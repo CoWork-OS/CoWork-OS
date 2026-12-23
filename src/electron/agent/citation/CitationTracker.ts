@@ -9,6 +9,8 @@
 
 import { Citation, CitationBundle } from "./types";
 import type { ConnectorSource } from "./connector-sources";
+import { SalesforceFacts } from "./salesforce-facts";
+import { repairSalesforceLinks } from "./salesforce-sources";
 import {
   type AnswerCitationReconciliation,
   reconcileAnswerCitations,
@@ -31,6 +33,7 @@ function extractDomain(url: string): string {
 }
 
 export class CitationTracker {
+  readonly salesforceFacts = new SalesforceFacts();
   private citations: Citation[] = [];
   private urlIndex = new Map<string, number>(); // url → citation index
 
@@ -134,7 +137,20 @@ export class CitationTracker {
       "When presenting findings, cite sources inline using [N] notation, only for sources that support the claim.",
       "Each [N] is a fixed source ID: cite only numbers listed above, and use a direct link for any other page.",
       "If you add a numbered source list, label each entry with the same [N] as above; do not renumber the list from 1.",
+      ...(this.citations.some((source) => source.sourceLabel === "Salesforce")
+        ? [
+            "Salesforce evidence rules: Copy record links exactly from sources. Distinguish LastModifiedDate from CreatedDate. Quote unfamiliar status codes literally. A name match or status code alone cannot establish an account relationship, billing state or the cause of a deal delay. If supporting fields are absent, state what remains unverified. Keep proposed actions separate from recorded facts.",
+          ]
+        : []),
     ].join("\n");
+  }
+
+  /** Apply the same evidence boundary before a draft can become a checkpoint
+   * or a later step's input. This must not register links from a draft. */
+  groundSalesforceReview(text: string, prompt: string, progress = false): string {
+    const linked = repairSalesforceLinks(text, this.citations);
+    if (!prompt || !this.citations.every((c) => c.sourceLabel === "Salesforce")) return linked;
+    return this.salesforceFacts.render(prompt, linked, progress, this.citations);
   }
 
   /**
@@ -143,10 +159,12 @@ export class CitationTracker {
    * panel shows. Sources the answer cites by URL but the registry lacks are
    * registered so they get a stable index too.
    */
-  reconcileAnswer(text: string): AnswerCitationReconciliation {
-    return reconcileAnswerCitations(text, this.citations, {
+  reconcileAnswer(text: string, prompt = "", progress = false): AnswerCitationReconciliation {
+    const repaired = this.groundSalesforceReview(text, prompt, progress);
+    const result = reconcileAnswerCitations(repaired, this.citations, {
       registerSource: (url, title) => this.addAnswerSource(url, title),
     });
+    return repaired === text ? result : { ...result, changed: true };
   }
 
   // ── internal ──────────────────────────────────────────────────────

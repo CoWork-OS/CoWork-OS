@@ -86,7 +86,30 @@ export interface ApprovalEventState {
  * that task, which is deterministic without guessing across concurrent IDs.
  */
 export function deriveApprovalEventState(events: TaskEvent[]): ApprovalEventState {
-  const ordered = events.map((event, index) => ({ event, index })).sort(compareApprovalEventOrder);
+  // Ordinary transcripts have few approval events. Mixed sequence and timestamp
+  // ordering can depend on intervening events, so retain the full sort in that case.
+  let ordered: OrderedApprovalEvent[] = [];
+  let hasRequest = false;
+  let hasSequence = false;
+  let hasUnsequenced = false;
+  let invalidOrder = false;
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    if (typeof event.seq === "number") {
+      hasSequence = true;
+      if (!Number.isFinite(event.seq)) invalidOrder = true;
+    } else hasUnsequenced = true;
+    if (!Number.isFinite(event.timestamp)) invalidOrder = true;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "approval_requested") hasRequest = true;
+    else if (type !== "approval_granted" && type !== "approval_denied") continue;
+    ordered.push({ event, index });
+  }
+  if (!hasRequest) return { pendingRequests: [], resolvedRequestEventIds: new Set() };
+  if (invalidOrder || (hasSequence && hasUnsequenced)) {
+    ordered = events.map((event, index) => ({ event, index }));
+  }
+  ordered.sort(compareApprovalEventOrder);
   const orderIndexByEvent = new Map(ordered.map(({ event }, index) => [event, index]));
   const pendingByKey = new Map<string, TaskEvent>();
   const pendingIdlessByTask = new Map<string, TaskEvent[]>();

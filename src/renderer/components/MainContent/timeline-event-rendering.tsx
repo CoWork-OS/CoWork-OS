@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import React from "react";
 import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import type { Components } from "react-markdown";
@@ -758,12 +760,10 @@ export function renderEventTitle(
       return isDispatchFailureEvent(event) ? "Failed to create an agent" : "An agent failed";
     case "task_created":
       return getMessage("taskStart", msgCtx);
-    case "task_completed":
-      return event.payload?.terminalStatus === "needs_user_action"
-        ? "Completed - action required"
-        : event.payload?.terminalStatus === "partial_success"
-          ? "Completed - partial success"
-          : getMessage("taskComplete", msgCtx);
+    case "task_completed": {
+      const outcome = classifyRunOutcome({ ...event.payload, status: "completed" });
+      return outcome.successful ? getMessage("taskComplete", msgCtx) : outcome.label;
+    }
     case "follow_up_completed": {
       const followUpMessage =
         typeof event.payload?.followUpMessage === "string"
@@ -1361,7 +1361,9 @@ export function renderEventDetails(
 
   switch (effectiveType) {
     case "task_completed": {
-      if (event.payload?.terminalStatus !== "needs_user_action") return null;
+      const snapshot = { ...event.payload, status: "completed" };
+      const outcome = classifyRunOutcome(snapshot);
+      if (outcome.successful || outcome.exitCode === null) return null;
       const pendingChecklist: string[] = Array.isArray(event.payload?.pendingChecklist)
         ? event.payload.pendingChecklist.filter(
             (item: unknown): item is string => typeof item === "string",
@@ -1369,9 +1371,9 @@ export function renderEventDetails(
         : [];
       return (
         <div className="event-details completion-output-card">
-          <div className="completion-output-header">Action required</div>
+          <div className="completion-output-header">{outcome.label}</div>
           <div className="completion-output-subtitle">
-            Complete the pending verification items to fully close this task.
+            {describeOutcomeFollowUp(snapshot, outcome)}
           </div>
           {pendingChecklist.length > 0 && (
             <ul style={{ marginTop: 8, paddingLeft: 18 }}>

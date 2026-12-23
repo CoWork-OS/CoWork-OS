@@ -11,7 +11,7 @@ export function isVisualAnalysisConsentRequest(
 
 /**
  * Requests that send local content to the selected model provider and keep explicit consent
- * even in Full access: visual analysis (file pixels) and read_terminal (what the user's own
+ * even in Full access: external child briefs, visual analysis and read_terminal (what the user's own
  * terminal tab printed, which can hold secrets redaction misses). A desktop task asks the
  * user; a headless task without an approval channel stays blocked.
  */
@@ -21,6 +21,6 @@ export function isExplicitExportConsentRequest(
 ): boolean {
   return (
     isVisualAnalysisConsentRequest(toolName, approvalType) ||
-    (approvalType === "data_export" && toolName === "read_terminal")
+    (approvalType === "data_export" && (toolName === "read_terminal" || toolName === "spawn_agent"))
   );
 }

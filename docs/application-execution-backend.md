@@ -70,9 +70,13 @@ Runtime-driver and controlled-tool interfaces remain provider neutral. The nativ
 
 An idempotency key can only repeat the same request and route. The original adapter/version/environment remains pinned. Leases and generations prevent an expired worker from replacing current results. They do not provide remote fencing unless the adapter/application supports it.
 
+The host records `taskRunId` when it saves an operation. Creation, approval, dispatch and resume must still belong to that task, workspace and run. Older rows without this field belong only to the initial run. A late receipt can settle the original attempt after cancellation or a follow-up, but it cannot grant permission or resume a different run.
+
+A successful `create` or `prepare` acknowledges the saved proposal. The `execute` attempt stays open while a job is pending or its result lacks verification. A fresh, verified receipt for that operation can close its attempt. A definitive failure or cancellation closes the attempt with the corresponding outcome.
+
 Interrupted dispatch becomes unknown, retains its resource ownership, and is never blindly repeated through another route. Unknown effects also block direct mutations through the same task's normal tools; readback and current host-owned effectful attempts remain available. Observation/verifier attempts cannot issue mutating tools through that gateway. Shared resource locks and conservative workspace locks coordinate cooperating application operations.
 
-Only original-route authoritative observation plus a declared replay guarantee can make an absent action eligible to retry. The logical operation ID remains the downstream idempotency key. Execution attempts, observation polls, deadlines, and adapter calls are bounded. Poll exhaustion preserves an unknown outcome rather than releasing potentially active work.
+Only original-route authoritative observation plus a declared replay guarantee can make an absent action eligible to retry. Reconciliation checks the original operation without repeating the action or exporting another copy of its files. If the action is confirmed absent, a new execute request is required before dispatch. The logical operation ID remains the downstream idempotency key. Execution attempts, observation polls, deadlines, and adapter calls are bounded. Poll exhaustion preserves an unknown outcome and retains the resource locks.
 
 Long jobs return their external ID promptly. A timer polls through the adapter without holding an LLM turn open. Requested operations waiting for resources can dispatch when eligible. Startup recovers expired leases and resumes supported observations; shutdown aborts and drains local phase waiters. Local computation requires a running host; unavailable adapters remain unresolved rather than being substituted.
 
@@ -117,7 +121,7 @@ npm run lint:async-sqlite
 
 The conformance suite requires real SQLite and includes a real database worker, an older-profile upgrade/reopen, file/non-file outcomes, competing dispatch, decisions and revisions, unknown effects, cooperative/lost cancellation, shutdown, limits, scope checks, and stale evidence. Its loopback HTTP server commits a change then destroys the response; recovery must read back the original account/operation and show one write. It binds explicitly to `127.0.0.1`.
 
-[The compiled-runtime smoke](../scripts/qa/application-execution-smoke.cjs) uses a real AgentDaemon, ToolRegistry, coordinator, permission boundary, SQLite profile, and file tools without a model. It checks qualified verification, legacy uncertainty, blocked direct retries, and original-route recovery. Both builds run on Node; this does not establish live Electron UI behavior or packaged release proof. All smoke state is temporary.
+[The compiled-runtime smoke](../scripts/qa/application-execution-smoke.cjs) uses a real AgentDaemon, ToolRegistry, attempt tracker, coordinator, permission boundary, SQLite profile and file tools without a model. It checks qualified verification, legacy uncertainty, blocked direct retries and cancellation. It also checks that original-route recovery closes only the matching attempt. Both builds run on Node. The smoke covers backend behavior and uses a temporary profile.
 
 For each pilot, qualify installation/account readiness, input/resource identity, native fidelity, conditional writes/conflict detection, observation after a lost reply, cancellation, domain verifiers, and the actual browser/desktop environment when needed. Add the pilot's failures to this conformance suite before expanding categories.
 

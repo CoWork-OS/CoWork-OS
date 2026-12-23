@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
+import { useArtifactRefresh } from "./useArtifactRefresh";
 import { requestArtifactClose } from "./utils/artifact-close";
 import {
   ArrowUp,
@@ -93,7 +94,8 @@ export type SpreadsheetTurnContext = {
 
 type SpreadsheetArtifactViewerProps = {
   /** Told whenever the file gains or loses unsaved changes. */
-  onUnsavedChange?: (unsaved: boolean) => void;
+  onUnsavedChange?: (unsaved: boolean, saving?: boolean) => void;
+  refreshKey?: string | number | null;
   filePath: string;
   workspacePath: string;
   mode: SpreadsheetArtifactViewerMode;
@@ -357,6 +359,7 @@ export function SpreadsheetArtifactViewer({
   onModelChange,
   onOpenSettings,
   turnContext,
+  refreshKey,
   onUnsavedChange,
 }: SpreadsheetArtifactViewerProps) {
   const [loading, setLoading] = useState(true);
@@ -379,11 +382,14 @@ export function SpreadsheetArtifactViewer({
   const [editingCell, setEditingCell] = useState<CellPosition | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const [dirty, setDirty] = useState(false);
-  // The side panel asks before switching away from a file with unsaved changes.
-  useEffect(() => {
-    onUnsavedChange?.(dirty);
-  }, [dirty, onUnsavedChange]);
   const [saving, setSaving] = useState(false);
+  const refresh = useArtifactRefresh(
+    filePath,
+    refreshKey,
+    dirty || editingCell !== null,
+    saving,
+    onUnsavedChange,
+  );
   const [saveMessage, setSaveMessage] = useState("");
   const [zoom, setZoom] = useState<(typeof ZOOM_OPTIONS)[number]>(100);
   const [fullscreenMessage, setFullscreenMessage] = useState("");
@@ -492,7 +498,7 @@ export function SpreadsheetArtifactViewer({
         void window.electronAPI.closeSpreadsheetWorkbook({ sessionId: openedSessionId });
       }
     };
-  }, [filePath, workspaceId, workspacePath]);
+  }, [filePath, workspaceId, workspacePath, refresh.loaded]);
 
   const preview = useMemo(() => {
     if (!fileData) return null;
@@ -926,6 +932,7 @@ export function SpreadsheetArtifactViewer({
       setSaveMessage("Read-only");
       return;
     }
+    if (!refresh.confirmSave()) return;
     let previewToSave = editablePreview;
     let patchesToSave = pendingPatches;
     const draft = editingDraftRef.current;
@@ -999,7 +1006,7 @@ export function SpreadsheetArtifactViewer({
         }
       }
       const result = await window.electronAPI.updateSpreadsheetFile({
-        filePath,
+        filePath: fileData?.path || filePath,
         workspacePath,
         preview: previewToSave,
       });
@@ -1246,6 +1253,7 @@ export function SpreadsheetArtifactViewer({
         />
       )}
 
+      {refresh.notice}
       {editablePreview?.readOnlyReason && (
         <div className="spreadsheet-viewer-calculation-notice" role="status">
           {editablePreview.readOnlyReason}

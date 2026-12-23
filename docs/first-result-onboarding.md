@@ -2,9 +2,10 @@
 
 New users start with a task, before naming their assistant or completing a profile.
 The opening screen offers a project update, inbox triage, a local meeting checklist,
-and a comparison task, alongside an editable request. Suggestions fill the request;
-only **Start task** submits it. **Personalize first** retains the existing guided
-setup, and **Explore CoWork** enters the app without starting a task.
+and a comparison task, alongside an editable request. Suggestions only fill the
+request. **Start task** submits it. **Personalize first** retains the existing
+guided setup. **Explore CoWork**, **Explore without AI** and **Skip onboarding**
+leave setup without starting any pending task.
 
 The task-first path reuses the selected model route when configured. Otherwise it
 opens the existing model setup, preserving the request until setup succeeds. It
@@ -14,10 +15,34 @@ still uses the existing credential storage and connection test.
 
 After the existing security notice, a first task enters the normal task runtime
 in the current workspace or a private starter workspace. Launch failure or
-connector cancellation returns to the editable request. Pending requests stay in
-renderer memory, rather than a new persisted prompt or credential store; a reload
-before task admission does not recover that pending request. Once admitted, normal
-task persistence applies.
+connector cancellation returns to the editable request. **Cancel task** during
+the AI access check and Back from provider setup also restore the request.
+Changing workspaces invalidates the pending submission and requires a fresh click.
+
+After an unconfirmed start, **Retry task** uses the original submission ID and
+workspace. The host stores a request digest and task reference in the same SQLite
+transaction that creates the task. If the reply was lost, retry opens the existing
+task without dispatching it twice. Editing the request or changing workspaces
+creates a new submission. Check the original workspace for admitted work before
+starting a different request.
+
+The same window can recover a submitted draft after a reload. Its session storage
+contains the request text, submission ID and workspace and model identifiers.
+It never restores an executable command or workspace permissions. A successful
+reply or explicit exit clears the draft. Changing the selected AI route during
+setup blocks the stale request. Ordinary text requests enter the durable queue
+with their ID in one transaction so startup can recover a crash before dispatch.
+Collaborative requests retain their separate setup phase.
+
+The onboarding request is plain text. A quoted `@everyone` or role name cannot
+dispatch agents. To select a role, open the desktop new-task composer and
+[choose it from the mention menu](composer-mentions.md#choosing-agents).
+
+Run `node scripts/qa/smoke-onboarding-project-review.mjs` with Playwright Chromium
+installed, or set `COWORK_QA_CHROME_CHANNEL=chrome` for local Chrome. This offline
+smoke test serves synthetic replies from inside the browser automation process.
+It covers the real wizard, reload and explicit retry, provider Back, Skip,
+Explore, cancellation, and the [project review UI](project-delivery.md).
 
 ## Contextual connector setup
 

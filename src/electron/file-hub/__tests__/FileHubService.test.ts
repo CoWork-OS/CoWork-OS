@@ -288,6 +288,9 @@ describe("FileHubService", () => {
             createdAt: 12345,
             taskId: "t1",
             workspacePath: "/output",
+            workspaceId: "w1",
+            workspaceName: "Output",
+            taskTitle: "Create report",
           },
         ],
       }),
@@ -299,7 +302,14 @@ describe("FileHubService", () => {
     expect(files[0].source).toBe("artifacts");
     expect(files[0].mimeType).toBe("application/pdf");
     expect(files[0].modifiedAt).toBe(12345);
-    expect(files[0].metadata).toEqual({ taskId: "t1", workspacePath: "/output" });
+    expect(files[0].metadata).toEqual({
+      artifactId: "a1",
+      taskId: "t1",
+      taskTitle: "Create report",
+      workspaceId: "w1",
+      workspaceName: "Output",
+      workspacePath: "/output",
+    });
   });
 
   // ── Search ────────────────────────────────────────────────────

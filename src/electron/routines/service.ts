@@ -1,3 +1,9 @@
+import {
+  connectorsOffField,
+  MAX_CONNECTOR_ID_LENGTH,
+  MAX_CONNECTORS_OFF,
+} from "../../shared/connectors-off";
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import { BotResponsibilityRepository } from "../automation/BotResponsibilityRepository";
 import { RoutineRepository, RoutineWorkflowRepository } from "./routine-repository-facades";
 import { RoutineStore } from "./routine-sql";
@@ -410,6 +416,20 @@ export class RoutineService {
 
   async create(input: RoutineCreate): Promise<Routine> {
     const now = this.deps.now();
+    if (input.expectedNextRunAtMs !== undefined) {
+      const schedules = input.triggers?.filter((trigger) => trigger.type === "schedule") ?? [];
+      if (
+        !Number.isSafeInteger(input.expectedNextRunAtMs) ||
+        input.expectedNextRunAtMs <= 0 ||
+        input.enabled === false ||
+        input.workflow ||
+        schedules.length !== 1 ||
+        schedules[0].enabled === false ||
+        schedules[0].managedCronJobId ||
+        input.triggers?.some((trigger) => trigger.type !== "manual" && trigger.type !== "schedule")
+      )
+        throw new Error("A schedule preview applies to one new enabled schedule.");
+    }
     let routine = toCompatibilityRoutine({
       id: randomUUID(),
       name: input.name.trim(),
@@ -462,7 +482,7 @@ export class RoutineService {
       });
     }
 
-    const synced = await this.syncRoutine(routine, null);
+    const synced = await this.syncRoutine(routine, null, input.expectedNextRunAtMs);
     await this.persist(synced);
     return synced;
   }
@@ -1014,7 +1034,11 @@ export class RoutineService {
     });
   }
 
-  private async syncRoutine(routine: Routine, previous: Routine | null): Promise<Routine> {
+  private async syncRoutine(
+    routine: Routine,
+    previous: Routine | null,
+    expectedNextRunAtMs?: number,
+  ): Promise<Routine> {
     const previousById = new Map(
       (previous?.triggers || []).map((trigger) => [trigger.id, trigger]),
     );
@@ -1029,13 +1053,17 @@ export class RoutineService {
           // Workflow versions rederive the trigger, so the existing binding is
           // authoritative even if the newly derived trigger has no job ID.
           syncedTriggers.push(
-            await this.syncScheduleTrigger(routine, {
-              ...trigger,
-              managedCronJobId:
-                previousTrigger?.type === "schedule"
-                  ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
-                  : trigger.managedCronJobId,
-            }),
+            await this.syncScheduleTrigger(
+              routine,
+              {
+                ...trigger,
+                managedCronJobId:
+                  previousTrigger?.type === "schedule"
+                    ? (previousTrigger.managedCronJobId ?? trigger.managedCronJobId)
+                    : trigger.managedCronJobId,
+              },
+              expectedNextRunAtMs,
+            ),
           );
           break;
         case "api":
@@ -1078,6 +1106,7 @@ export class RoutineService {
   private async syncScheduleTrigger(
     routine: Routine,
     trigger: RoutineScheduleTrigger,
+    expectedNextRunAtMs?: number,
   ): Promise<RoutineScheduleTrigger> {
     const cronService = this.deps.getCronService();
     if (!cronService) {
@@ -1128,7 +1157,10 @@ export class RoutineService {
       }
     }
 
-    const created = await cronService.add(payload);
+    const created =
+      expectedNextRunAtMs === undefined
+        ? await cronService.add(payload)
+        : await cronService.add(payload, expectedNextRunAtMs);
     if (!created.ok) {
       throw new Error(created.error || "Failed to create scheduled routine trigger");
     }
@@ -1304,7 +1336,10 @@ export class RoutineService {
   }
 
   private async buildRoutineAgentConfig(routine: Routine): Promise<AgentConfig | undefined> {
-    const config: AgentConfig = { automationRoutineId: routine.id };
+    const config: AgentConfig = {
+      automationRoutineId: routine.id,
+      ...connectorsOffField(routine.contextBindings.connectorsOff),
+    };
     const binding = await new BotResponsibilityRepository(this.deps.db).getForEngine(
       "routine",
       routine.id,
@@ -1765,12 +1800,21 @@ export class RoutineService {
       if (run.backingManagedSessionId && this.deps.getManagedSessionSnapshot) {
         const snapshot = await this.deps.getManagedSessionSnapshot(run.backingManagedSessionId);
         if (!snapshot) continue;
+        const backingTaskId = run.backingTaskId || snapshot.backingTaskId;
+        if (backingTaskId && this.deps.getTaskSnapshot) {
+          await this.refreshTaskBackedRun({ ...run, backingTaskId });
+          continue;
+        }
         const status =
           snapshot.status === "completed"
             ? "completed"
-            : snapshot.status === "failed" || snapshot.status === "cancelled"
-              ? "failed"
-              : "running";
+            : snapshot.status === "partial_success"
+              ? "partial_success"
+              : snapshot.status === "needs_user_action" || snapshot.status === "unverified"
+                ? "needs_user_action"
+                : ["failed", "cancelled", "verification_failed"].includes(snapshot.status)
+                  ? "failed"
+                  : "running";
         await this.upsertRun({
           ...run,
           status,
@@ -1794,7 +1838,7 @@ export class RoutineService {
     if (!run.backingTaskId || !this.deps.getTaskSnapshot) return;
     const snapshot = await this.deps.getTaskSnapshot(run.backingTaskId);
     if (!snapshot) return;
-    const status = mapTaskSnapshotStatus(snapshot.status, snapshot.terminalStatus);
+    const status = mapTaskSnapshotStatus(snapshot);
     const routine = await this.get(run.routineId);
     const isNonTerminal = status === "queued" || status === "running";
     const isFailed = status === "failed";
@@ -2035,6 +2079,17 @@ function normalizeExecutionTarget(
 function normalizeContextBindings(
   bindings?: RoutineDefinition["contextBindings"],
 ): RoutineDefinition["contextBindings"] {
+  const excluded = bindings?.connectorsOff;
+  if (
+    excluded !== undefined &&
+    (!Array.isArray(excluded) ||
+      excluded.length > MAX_CONNECTORS_OFF ||
+      excluded.some(
+        (id) => typeof id !== "string" || !id.trim() || id.length > MAX_CONNECTOR_ID_LENGTH,
+      ))
+  ) {
+    throw new Error("Invalid routine connector exclusions.");
+  }
   const rawChannelType = bindings?.chatContext?.channelType?.trim();
   const normalizedChannelType =
     rawChannelType && CHANNEL_TYPES.includes(rawChannelType as ChannelType)
@@ -2053,6 +2108,7 @@ function normalizeContextBindings(
       .filter(([key, value]) => key && value),
   );
   return {
+    ...connectorsOffField(excluded?.map((id) => id.trim())),
     chatContext,
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
   };
@@ -2643,9 +2699,11 @@ function mapCronStatus(
       return "needs_user_action";
     case "error":
     case "timeout":
+    case "cancelled":
       return "failed";
     case "skipped":
-      return "completed";
+    case "unknown":
+      return "needs_user_action";
     default:
       return "running";
   }
@@ -2658,7 +2716,7 @@ function mapCronOutputStatus(
 ): RoutineRun["outputStatus"] {
   if (!hasTaskId) return "none";
   if (status === "timeout" && taskStillRunning) return "queued";
-  if (status === "error" || status === "timeout") return "failed";
+  if (status === "error" || status === "timeout" || status === "cancelled") return "failed";
   return "queued";
 }
 
@@ -2706,20 +2764,24 @@ function summarizeTriggerEvent(event: TriggerEvent): string {
   }
 }
 
-function mapTaskSnapshotStatus(status: string, terminalStatus?: string | null): RoutineRunStatus {
-  if (status === "pending" || status === "queued") return "queued";
-  if (status === "planning" || status === "executing") return "running";
-  if (
-    status === "paused" ||
-    terminalStatus === "needs_user_action" ||
-    terminalStatus === "awaiting_verification"
-  ) {
-    return "needs_user_action";
+function mapTaskSnapshotStatus(snapshot: RunSnapshot): RoutineRunStatus {
+  const outcome = classifyRunOutcome(snapshot);
+  switch (outcome.kind) {
+    case "active":
+      return snapshot.status === "pending" || snapshot.status === "queued" ? "queued" : "running";
+    case "waiting":
+      return snapshot.terminalStatus === "awaiting_verification" ? "running" : "needs_user_action";
+    case "verified":
+      return "completed";
+    case "partial":
+      return "partial_success";
+    case "needs_action":
+    case "legacy":
+    case "interrupted":
+      return "needs_user_action";
+    default:
+      return "failed";
   }
-  if (status === "failed" || terminalStatus === "failed") return "failed";
-  if (terminalStatus === "partial_success") return "partial_success";
-  if (status === "completed" || terminalStatus === "ok") return "completed";
-  return "running";
 }
 
 function dedupeRoutineRuns(runs: RoutineRunRecord[]): RoutineRun[] {

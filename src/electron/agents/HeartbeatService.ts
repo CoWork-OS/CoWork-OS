@@ -1,3 +1,4 @@
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import { dispatchOccurrenceKey } from "../automation/dispatch-occurrence";
 import { serviceStatements } from "../database/service-statements";
 import {
@@ -23,7 +24,6 @@ import {
   ProactiveTaskDefinition,
   Task,
   type HeartbeatDispatchKind,
-  type TaskStatus,
   type AwarenessSummary,
   type CreateAutomationRunOutcomeInput,
   type MemoryFeaturesSettings,
@@ -50,7 +50,6 @@ import {
 } from "./BackgroundDispatchBudget";
 import type { SuggestionSource } from "../agent/SuggestionSink";
 import {
-  TERMINAL_TASK_STATUSES,
   type PruneHeartbeatRunsInput,
   type PruneHeartbeatRunsResult,
 } from "./HeartbeatRunRepository";
@@ -133,7 +132,7 @@ export interface HeartbeatServiceDeps {
   updateTask?: (taskId: string, updates: Partial<Task>) => void;
   getTasksForAgent: (agentRoleId: string, workspaceId?: string) => Task[] | Promise<Task[]>;
   /** Current status of a task (undefined when it no longer exists); settles in-flight dispatches. */
-  getTaskStatus?: (taskId: string) => TaskStatus | undefined | Promise<TaskStatus | undefined>;
+  getTaskStatus?: (taskId: string) => RunSnapshot | undefined | Promise<RunSnapshot | undefined>;
   getDefaultWorkspaceId: () => string | undefined;
   getDefaultWorkspacePath: () => string | undefined;
   getWorkspacePath: (workspaceId: string) => string | undefined;
@@ -1431,15 +1430,16 @@ export class HeartbeatService extends EventEmitter {
       let status: "completed" | "failed" | undefined;
       let error: string | undefined;
       if (run.taskId && this.deps.getTaskStatus) {
-        const taskStatus = await this.deps.getTaskStatus(run.taskId);
-        if (!taskStatus) {
+        const task = await this.deps.getTaskStatus(run.taskId);
+        if (!task) {
           status = "failed";
           error = "Dispatched task no longer exists";
-        } else if (taskStatus === "completed") {
-          status = "completed";
-        } else if ((TERMINAL_TASK_STATUSES as readonly string[]).includes(taskStatus)) {
-          status = "failed";
-          error = `Dispatched task ended as ${taskStatus}`;
+        } else {
+          const outcome = classifyRunOutcome(task);
+          if (outcome.exitCode !== null) {
+            status = outcome.successful ? "completed" : "failed";
+            if (!outcome.successful) error = `Dispatched task ended as ${outcome.label}`;
+          }
         }
       }
       if (!status && now - (run.startedAt || run.createdAt) > STALE_DISPATCH_MS) {

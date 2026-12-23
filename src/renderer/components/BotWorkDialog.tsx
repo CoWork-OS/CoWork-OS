@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import { BotNotificationPanel } from "./BotNotificationPanel";
 import { BotWorkResultCard } from "./BotWorkResultCard";
 import { BotResponsibilityPanel } from "./BotResponsibilityPanel";
@@ -104,6 +106,9 @@ function controlNotice(control: BotWorkControlState): string | null {
 function itemState(item: BotWorkItem): string {
   if (item.schedulePaused === "bot") return "Paused with the bot — won't run until resumed";
   if (item.schedulePaused === "responsibility") return "Paused — won't run until resumed";
+  const outcome = classifyRunOutcome(item);
+  if (outcome.exitCode !== null || item.terminalStatus === "awaiting_verification")
+    return [outcome.label, describeOutcomeFollowUp(item, outcome)].filter(Boolean).join(" · ");
   if (item.waitingKind === "approval") return WAITING_COPY.approval;
   if (item.waitingKind === "input") return WAITING_COPY.question;
   if (item.waitingReason) return item.waitingReason;

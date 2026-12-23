@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { SOURCE_SCAN_TIMEOUT_MS } from "../../../tests/helpers/source-scan";
 
 /**
  * React needs every hook to run on every render. A hook placed after an early return
@@ -121,7 +122,7 @@ function scan(file: string): Violation[] {
   return out;
 }
 
-describe("hooks after an early return", () => {
+describe("hooks after an early return", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   it("never calls a hook after a component or hook may already have returned", () => {
     const violations = RENDERER_ROOTS.flatMap((root) => sourceFiles(root)).flatMap(scan);
     expect(

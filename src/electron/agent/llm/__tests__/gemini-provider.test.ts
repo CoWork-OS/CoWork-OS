@@ -156,6 +156,88 @@ describe("GeminiProvider stop reasons", () => {
 });
 
 describe("GeminiProvider blocked responses", () => {
+  function convert(response: unknown) {
+    const provider = new GeminiProvider({
+      type: "gemini",
+      model: "gemini-2.5-pro",
+      geminiApiKey: "test-key",
+    });
+    return (provider as Any).convertResponse(response);
+  }
+
+  it("preserves the prompt block reason and usage without echoing private feedback", () => {
+    const response = convert({
+      promptFeedback: { blockReason: "SAFETY", blockReasonMessage: "private feedback" },
+      usageMetadata: { promptTokenCount: 123 },
+    });
+    expect(response).toMatchObject({
+      stopReason: "refusal",
+      providerStopReason: "SAFETY",
+      providerBlock: "prompt",
+      content: [],
+      usage: { inputTokens: 123, outputTokens: 0 },
+    });
+    expect(JSON.stringify(response)).not.toContain("private feedback");
+  });
+
+  it.each([
+    [{}, "empty", "NO_CANDIDATES"],
+    [
+      { candidates: [{ finishReason: "STOP", content: { parts: [{ text: " " }] } }] },
+      "empty",
+      "STOP",
+    ],
+    [
+      { candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }] },
+      "malformed",
+      "MALFORMED_FUNCTION_CALL",
+    ],
+    [
+      { candidates: [{ finishReason: "UNEXPECTED_TOOL_CALL" }] },
+      "malformed",
+      "UNEXPECTED_TOOL_CALL",
+    ],
+    [{ candidates: [{ finishReason: "MAX_TOKENS" }] }, "max_tokens", "MAX_TOKENS"],
+  ])("separates malformed, empty and limited turns %j", (payload, stopReason, reason) => {
+    const response = convert(payload);
+    expect(response).toMatchObject({ stopReason, providerStopReason: reason });
+    expect(response.content.some((part: Any) => part.type === "tool_use")).toBe(false);
+  });
+
+  it.each([
+    "SAFETY",
+    "MALFORMED_FUNCTION_CALL",
+    "NO_IMAGE",
+    "MAX_TOKENS",
+    "UNEXPECTED_TOOL_CALL",
+    "untrusted private reason",
+  ])("suppresses executable payloads on %s", (finishReason) => {
+    const response = convert({
+      candidates: [
+        {
+          finishReason,
+          content: { parts: [{ functionCall: { name: "write_file", args: { path: "x" } } }] },
+        },
+      ],
+    });
+    expect(response.content).toEqual([]);
+    expect(response.stopReason).not.toBe("tool_use");
+    expect(JSON.stringify(response)).not.toContain("untrusted private reason");
+  });
+
+  it("rejects malformed calls even when the provider labels the turn STOP", () => {
+    const response = convert({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: { parts: [{ functionCall: { name: "", args: "not-an-object" } }] },
+        },
+      ],
+    });
+    expect(response.stopReason).toBe("malformed");
+    expect(response.content).toEqual([]);
+  });
+
   it.each(["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "OTHER"])(
     "reports finishReason %s as a refusal",
     (finishReason) => {

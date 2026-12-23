@@ -52,25 +52,29 @@ function splitPath(filePath: string): string[] {
 }
 
 /**
- * Each tab's label: the file name, with as much of its folder as it takes to tell two files
- * with the same name apart ("a/notes.md", "b/notes.md").
+ * Use the shortest unambiguous suffix in tabs, the conversation and the Files panel.
+ * Count only colliding suffixes on subsequent passes. File lists can be much larger
+ * than the set of open tabs.
  */
-export function artifactTabLabels(tabs: readonly ArtifactTab[]): Map<string, string> {
+export function artifactTabLabels<T extends { path: string }>(
+  tabs: readonly T[],
+): Map<string, string> {
   const labels = new Map<string, string>();
-  const parts = tabs.map((tab) => splitPath(tab.path));
-  tabs.forEach((tab, index) => {
-    const own = parts[index];
-    let depth = 1;
-    const sameTail = (other: string[], count: number) =>
-      other.slice(-count).join("/") === own.slice(-count).join("/");
-    while (
-      depth < own.length &&
-      parts.some((other, otherIndex) => otherIndex !== index && sameTail(other, depth))
-    ) {
-      depth += 1;
+  let pending = Array.from(new Set(tabs.map((tab) => tab.path)), (path) => ({
+    path,
+    parts: splitPath(path),
+  }));
+  for (let depth = 1; pending.length; depth++) {
+    const counts = new Map<string, number>();
+    for (const { path, parts } of pending) {
+      const label = parts.slice(-depth).join("/") || path;
+      labels.set(path, label);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
     }
-    labels.set(tab.path, own.slice(-depth).join("/") || tab.path);
-  });
+    pending = pending.filter(
+      ({ path, parts }) => parts.length > depth && (counts.get(labels.get(path)!) ?? 0) > 1,
+    );
+  }
   return labels;
 }
 

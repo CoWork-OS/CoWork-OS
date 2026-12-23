@@ -50,11 +50,13 @@ import {
   maskShellDataArguments,
   SENSITIVE_SHELL_COMMAND_WORD,
 } from "../../../shared/shell-network";
+import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
   evaluateWorkspaceFilesystemAccess,
-  isApprovalRequiredWorkspacePath,
+  approvalRequiredWorkspacePathKind,
+  type ApprovalRequiredWorkspacePathKind,
   resolveAccessControlledPath,
   type AccessFilesystemOperation,
 } from "../../security/access-profile-paths";
@@ -107,6 +109,8 @@ type PermissionFacts = {
   normalizedPath: string;
   normalizedCommand: string;
   executableCommand: string;
+  rawCommand: string;
+  isIrreversibleCommand: boolean;
   normalizedServerName: string;
   normalizedDomain: string;
   isReadOnly: boolean;
@@ -169,7 +173,6 @@ const DANGEROUS_COMMAND_PATTERNS = [
   /\brm\s+-rf\b/i,
   /\bgit\s+reset\s+--hard\b/i,
   /\bgit\s+clean\b.*(?:^|\s)-f/i,
-  /\bgit\s+checkout\s+--\b/i,
   /\bmkfs(?:\.[a-z0-9_+-]+)?\b/i,
   /\bdd\b/i,
   /\bshutdown\b/i,
@@ -282,7 +285,7 @@ const FILESYSTEM_WRITE_TOOLS = new Set([
   "batch_image_process",
 ]);
 
-/** Input keys a file tool may take its write or delete target from (isSkillStorageMutation). */
+/** Input keys a file tool may take its write or delete target from (approvalRequiredMutationKind). */
 const SKILL_STORAGE_TARGET_KEYS = [
   "path",
   "file_path",
@@ -473,12 +476,19 @@ export class PermissionEngine {
    * Denials stand: Plan mode, deny rules and hard boundaries still refuse it, and a profile
    * that never asks denies it, as it does any other explicit consent. The prompt offers
    * only "once" answers, because a saved "always allow" rule would not answer the next one.
+   *
+   * The game brief (`.cowork/GAME.md`) gets the same treatment. This strengthens policy: the
+   * brief is trusted context for every later game task and is often shared through git, so
+   * an agent must not launder untrusted text (a web page, an issue, a file it read) into it,
+   * or quietly edit its limits, without the user seeing and approving each change.
    */
   private static withSkillStorageApproval(
     request: PermissionEngineRequest,
     result: PermissionEvaluationResult,
   ): PermissionEvaluationResult {
-    if (result.decision === "deny" || !this.isSkillStorageMutation(request)) return result;
+    if (result.decision === "deny") return result;
+    const kind = this.approvalRequiredMutationKind(request);
+    if (!kind) return result;
     const onceOnly = this.buildSuggestions(false, this.buildFacts(request));
     if (result.decision === "ask") return { ...result, suggestions: onceOnly };
 
@@ -487,7 +497,7 @@ export class PermissionEngine {
     delete allowed.matchedRule;
     const metadata = {
       ...allowed.metadata,
-      policyReason: "skill_storage_write",
+      policyReason: kind === "game_brief" ? "game_brief_write" : "skill_storage_write",
       originalReason: result.reason.summary,
     };
     if (this.getRuntimeAccessProfile(request)?.approval === "never") {
@@ -497,7 +507,9 @@ export class PermissionEngine {
         reason: {
           type: "other",
           summary:
-            "Changing skills or skill proposals requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry.",
+            kind === "game_brief"
+              ? "Changing the game brief (.cowork/GAME.md) requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry."
+              : "Changing skills or skill proposals requires explicit consent, but the active access profile is set to never ask. Switch to an on-request profile and retry.",
           metadata,
         },
         suggestions: [],
@@ -508,19 +520,28 @@ export class PermissionEngine {
       decision: "ask",
       reason: {
         type: "other",
-        summary: "Changing skills or skill proposals needs the user's approval each time.",
+        summary:
+          kind === "game_brief"
+            ? "Changing the game brief (.cowork/GAME.md) needs the user's approval each time: it steers later game tasks and is often shared through git."
+            : "Changing skills or skill proposals needs the user's approval each time.",
         metadata,
       },
       suggestions: onceOnly,
     };
   }
 
-  private static isSkillStorageMutation(request: PermissionEngineRequest): boolean {
+  /**
+   * Which approval-required workspace location a write or delete touches (skills first when
+   * a call names both), or null when it touches none.
+   */
+  private static approvalRequiredMutationKind(
+    request: PermissionEngineRequest,
+  ): ApprovalRequiredWorkspacePathKind | null {
     const toolName = canonicalizeToolName(String(request.toolName || "").trim());
     const mutations = this.extractFilesystemOperations(request, toolName).filter(
       ({ operation }) => operation !== "read",
     );
-    if (mutations.length === 0) return false;
+    if (mutations.length === 0) return null;
     // extractFilesystemOperations takes the first path key it finds, but a handler can read
     // another one (edit_file edits `file_path`, so a decoy `path` would hide the target).
     // For a call that writes or deletes, every target key it carries is checked.
@@ -536,16 +557,26 @@ export class PermissionEngine {
         (value): value is string => typeof value === "string" && value.trim().length > 0,
       ),
     ];
-    return candidates.some((candidate) => {
+    // Policy tightening (game brief): renaming, moving, copying onto or deleting the
+    // workspace-root `.cowork` folder swaps GAME.md without naming it, so those count as
+    // changing the brief. Only creating the folder (create_directory) is left alone.
+    const includeBriefFolder = toolName !== "create_directory";
+    let found: ApprovalRequiredWorkspacePathKind | null = null;
+    for (const candidate of candidates) {
+      let kind: ApprovalRequiredWorkspacePathKind | null = null;
       try {
-        return isApprovalRequiredWorkspacePath(
+        kind = approvalRequiredWorkspacePathKind(
           request.workspace.path,
           resolveAccessControlledPath(request.workspace.path, candidate.trim()),
+          { includeBriefFolder },
         );
       } catch {
-        return false;
+        kind = null;
       }
-    });
+      if (kind === "skills") return kind;
+      found ??= kind;
+    }
+    return found;
   }
 
   private static evaluateHardPolicies(
@@ -1240,6 +1271,20 @@ export class PermissionEngine {
     );
   }
 
+  private static irreversibleCommandNeedsConsent(mode: PermissionMode): {
+    decision: PermissionEffect;
+    reason: PermissionDecisionReason;
+  } {
+    return {
+      decision: "ask",
+      reason: {
+        type: "mode",
+        mode,
+        summary: "A command that can't be undone always requires an explicit prompt.",
+      },
+    };
+  }
+
   private static evaluateModeDefaults(
     mode: PermissionMode,
     facts: PermissionFacts,
@@ -1318,6 +1363,7 @@ export class PermissionEngine {
           },
         };
       case "dont_ask":
+        if (facts.isIrreversibleCommand) return this.irreversibleCommandNeedsConsent(mode);
         if (facts.isDataExport || facts.isProtectedCredential) {
           return {
             decision: "ask",
@@ -1339,6 +1385,7 @@ export class PermissionEngine {
           },
         };
       case "bypass_permissions":
+        if (facts.isIrreversibleCommand) return this.irreversibleCommandNeedsConsent(mode);
         if (facts.isDataExport || facts.isProtectedCredential) {
           return {
             decision: "ask",
@@ -1396,7 +1443,10 @@ export class PermissionEngine {
   private static buildFacts(request: PermissionEngineRequest): PermissionFacts {
     const toolName = canonicalizeToolName(String(request.toolName || "").trim());
     const approvalType = request.approvalType;
-    const rawCommand = request.command || this.extractCommand(request.toolInput);
+    const rawCommand =
+      request.command ||
+      this.extractCommand(request.toolInput) ||
+      this.extractIrreversibleShellCode(toolName, request.toolInput);
     const normalizedCommand = normalizeCommandPrefix(rawCommand);
     const normalizedPath = this.normalizePathAgainstWorkspace(
       request.workspace.path,
@@ -1414,6 +1464,7 @@ export class PermissionEngine {
     const isShell =
       approvalType === "run_command" || toolName === "run_command" || toolName === "execute_code";
     const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
+    const isIrreversibleCommand = isShell && isIrreversibleShellCommand(rawCommand);
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||
@@ -1442,7 +1493,8 @@ export class PermissionEngine {
     const consentKinds: Record<ExplicitConsentKind, boolean> = {
       dangerous_shell:
         isShell &&
-        (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
+        (isIrreversibleCommand ||
+          DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
           DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
           SENSITIVE_SHELL_COMMAND_WORD.test(executableCommand)),
       risk_gate: approvalType === "risk_gate",
@@ -1538,6 +1590,8 @@ export class PermissionEngine {
       normalizedPath,
       normalizedCommand,
       executableCommand,
+      rawCommand: rawCommand.trim(),
+      isIrreversibleCommand,
       normalizedServerName,
       normalizedDomain,
       isReadOnly,
@@ -1674,7 +1728,9 @@ export class PermissionEngine {
       return true;
     }
     if (facts.isShell) {
-      return !this.isDangerousOnlySafeCommand(facts.executableCommand);
+      return (
+        facts.isIrreversibleCommand || !this.isDangerousOnlySafeCommand(facts.executableCommand)
+      );
     }
     if (facts.toolName === "run_applescript") {
       return true;
@@ -1695,6 +1751,18 @@ export class PermissionEngine {
     const obj =
       toolInput && typeof toolInput === "object" ? (toolInput as Record<string, unknown>) : null;
     return typeof obj?.command === "string" ? obj.command : "";
+  }
+
+  /**
+   * Shell code given to execute_code, when it can't be taken back. Other code there is limited
+   * by the sandbox alone, which doesn't stop `git clean` from deleting files in the workspace.
+   */
+  private static extractIrreversibleShellCode(toolName: string, toolInput: unknown): string {
+    if (toolName !== "execute_code" || !toolInput || typeof toolInput !== "object") return "";
+    const { language, code } = toolInput as Record<string, unknown>;
+    return language === "shell" && typeof code === "string" && isIrreversibleShellCommand(code)
+      ? code
+      : "";
   }
 
   private static extractPath(toolInput: unknown): string {
@@ -1759,11 +1827,29 @@ export class PermissionEngine {
     return candidates[0]?.rule;
   }
 
+  /** Whether an allow rule was saved for this irreversible command, not for something milder. */
+  private static allowsIrreversibleCommand(
+    rule: PermissionRule,
+    scope: PermissionRule["scope"],
+    facts: PermissionFacts,
+  ): boolean {
+    if (scope.kind === "tool") {
+      // Made from the auto-approve setting or a task's autonomy, not saved by a person.
+      return rule.source !== "legacy_builtin_settings" && !rule.metadata?.legacyAutonomyType;
+    }
+    if (scope.kind !== "command_prefix" || facts.normalizedCommand === scope.prefix) return true;
+    // An allow for `git push` must not also cover `git push --force`. The prefix check runs on
+    // text whose newlines became spaces, so more arguments are accepted only for one command.
+    return isIrreversibleShellCommand(scope.prefix) && !/[;&|`<>\n\r]|\$\(/.test(facts.rawCommand);
+  }
+
   private static ruleMatches(rule: PermissionRule, facts: PermissionFacts): boolean {
     const scope = normalizePermissionScope(rule.scope);
     // Restrictions keep their breadth. Allows must never gain sensitivity when
     // loaded from legacy storage or reused with a different HTTP operation.
     if (rule.effect === "allow") {
+      if (facts.isIrreversibleCommand && !this.allowsIrreversibleCommand(rule, scope, facts))
+        return false;
       const current = facts.constraints;
       if (scope.effectClass !== undefined && scope.effectClass !== current.effectClass)
         return false;

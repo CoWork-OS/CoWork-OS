@@ -53,11 +53,13 @@ export function isQwen4MaxModel(model: string): boolean {
 }
 
 export function getBundledModelInfo(key: string) {
-  const model = isGeminiNeonModel(key)
-    ? GEMINI_NEON_MODEL
-    : isQwen4MaxModel(key)
-      ? QWEN4_MAX_MODEL
-      : undefined;
+  const model = isGpt63Astra(key)
+    ? GPT_6_3_ASTRA_MODEL
+    : isGeminiNeonModel(key)
+      ? GEMINI_NEON_MODEL
+      : isQwen4MaxModel(key)
+        ? QWEN4_MAX_MODEL
+        : undefined;
   if (!model) return undefined;
   return {
     key,
@@ -98,7 +100,27 @@ const ZAI_KNOWN_MODELS = [
   "glm-4.5-air",
 ];
 
-export const GPT_6_2_MODELS = [
+export const GPT_6_3_ASTRA_MODEL = {
+  id: "gpt-6.3-astra",
+  gatewayId: "openai/gpt-6.3-astra",
+  displayName: "GPT-6.3 Astra",
+  description: "Complex coding, visual design, and research",
+  contextLength: 1_050_000,
+} as const;
+
+export function isGpt63Astra(model: string): boolean {
+  return (
+    /gpt-6[.-]3-astra/i.test(model) && modelIdCandidates(model).includes(GPT_6_3_ASTRA_MODEL.id)
+  );
+}
+
+// These models share the Low through Max effort range and token limits.
+export const GPT_6_FIXED_EFFORT_MODELS = [
+  {
+    id: GPT_6_3_ASTRA_MODEL.id,
+    name: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   {
     id: "gpt-6.2-astra",
     name: "GPT-6.2 Astra",
@@ -111,8 +133,11 @@ export const GPT_6_2_MODELS = [
   },
 ] as const;
 
-export function isGpt62Model(model: string): boolean {
-  return modelIdCandidates(model).some((id) => GPT_6_2_MODELS.some((entry) => entry.id === id));
+export function isGpt6FixedEffortModel(model: string): boolean {
+  if (!/gpt-6[.-]/i.test(model)) return false;
+  return modelIdCandidates(model).some((id) =>
+    GPT_6_FIXED_EFFORT_MODELS.some((entry) => entry.id === id),
+  );
 }
 
 export const FABLE_5_2_MODEL = {
@@ -129,7 +154,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     baseUrl: "https://opencode.ai/zen/v1",
     defaultModel: "gpt-5.5",
     knownModels: [
-      ...GPT_6_2_MODELS.map(({ id }) => id),
+      ...GPT_6_FIXED_EFFORT_MODELS.map(({ id }) => id),
       "gpt-6-astra",
       "gpt-6.1-terra",
       "gpt-5.6-sol",
@@ -197,7 +222,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     name: "Google Vertex",
     compatibility: "openai",
     defaultModel: GEMINI_DEFAULT_MODEL,
-    knownModels: [GEMINI_NEON_MODEL.gatewayId],
+    knownModels: [GEMINI_NEON_MODEL.gatewayId, GPT_6_3_ASTRA_MODEL.id],
     apiKeyLabel: "Access Token",
     apiKeyPlaceholder: "ya29...",
     requiresBaseUrl: true,
@@ -239,7 +264,11 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     compatibility: "anthropic",
     baseUrl: "https://ai-gateway.vercel.sh/v1",
     defaultModel: "claude-sonnet-4-6",
-    knownModels: [GEMINI_NEON_MODEL.gatewayId, QWEN4_MAX_MODEL.vercelId],
+    knownModels: [
+      GEMINI_NEON_MODEL.gatewayId,
+      QWEN4_MAX_MODEL.vercelId,
+      GPT_6_3_ASTRA_MODEL.gatewayId,
+    ],
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "vgw_...",
     apiKeyUrl: "https://vercel.com/docs/ai-gateway",
@@ -407,6 +436,118 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyUrl: "https://console.trymorse.ai",
     description:
       "OpenAI-compatible Morse endpoint. The catalog includes uncensored open-weight models alongside standard ones.",
+  },
+  {
+    id: "atlascloud",
+    name: "Atlas Cloud",
+    compatibility: "openai",
+    baseUrl: "https://api.atlascloud.ai/v1",
+    defaultModel: "deepseek-ai/deepseek-v4-flash",
+    knownModels: [
+      "deepseek-ai/deepseek-v4-flash",
+      "deepseek-ai/deepseek-v4-pro",
+      "zai-org/glm-5.3",
+      "moonshotai/kimi-k3.1-pro",
+      "qwen/qwen3.8-max",
+    ],
+    apiKeyLabel: "Atlas Cloud API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl:
+      "https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=CoWork-OS",
+    description: "OpenAI-compatible Atlas Cloud endpoint for open-weight and hosted models.",
+  },
+  {
+    id: "atlara",
+    name: "Atlara",
+    compatibility: "openai",
+    baseUrl: "https://api.atlara.ai/v1",
+    defaultModel: "DeepSeek-V4.1-Flash",
+    knownModels: [
+      "DeepSeek-V4.1-Flash",
+      "GLM-5.3",
+      "qwen/qwen3.8-27b",
+      "claude-haiku-5.5",
+      "sonnet-5.5",
+      "gemini-3.8-flash",
+    ],
+    apiKeyLabel: "Atlara API Key",
+    apiKeyPlaceholder: "sk-...",
+    apiKeyUrl: "https://cloud.atlara.ai",
+    description:
+      "OpenAI-compatible Atlara endpoint for open models plus Claude and Gemini under one key.",
+  },
+  {
+    id: "hopscotch",
+    name: "Hopscotch",
+    compatibility: "openai",
+    baseUrl: "https://api.hopscotchlabs.ai/v1",
+    defaultModel: "google-aistudio/gemini-4-neon",
+    knownModels: [
+      "google-aistudio/gemini-4-neon",
+      "anthropic/claude-sonnet-5-5",
+      "moonshot-kimi/kimi-k3.1-pro",
+    ],
+    apiKeyLabel: "Hopscotch API Key",
+    apiKeyPlaceholder: "Paste your Hopscotch API key",
+    apiKeyUrl: "https://docs.hopscotchlabs.ai/integrations/overview",
+    description: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices.",
+  },
+  {
+    id: "bf16",
+    name: "bf16.ai",
+    compatibility: "openai",
+    baseUrl: "https://api.bf16.ai/v1",
+    defaultModel: "bf16/auto",
+    knownModels: [
+      "bf16/auto",
+      "bf16/auto:fast",
+      "bf16/auto:coding",
+      "bf16/auto:reasoning",
+      "deepseek/deepseek-v4.1-flash-uncensored",
+      "deepseek/deepseek-v4.1-flash-uncensored-fast",
+      "zai-org/glm-5.3-uncensored",
+      "zai-org/glm-5.3-flash-uncensored",
+      "qwen/qwen4-35b-a3b-uncensored",
+      "moonshotai/kimi-k3.1-pro-uncensored",
+    ],
+    apiKeyLabel: "bf16.ai API Key",
+    apiKeyPlaceholder: "sk-bf16-...",
+    apiKeyUrl: "https://bf16.ai/docs",
+    description:
+      "OpenAI-compatible bf16.ai endpoint for uncensored open-weight models and smart routers.",
+  },
+  {
+    id: "cheaperinference",
+    name: "Cheaper Inference",
+    compatibility: "openai",
+    baseUrl: "https://api.cheaperinference.com/v1",
+    defaultModel: "gpt-5.4-mini",
+    knownModels: ["gpt-5.4-mini", "gpt-5.4", GEMINI_NEON_MODEL.id],
+    apiKeyLabel: "Cheaper Inference API Key",
+    apiKeyPlaceholder: "Paste your Cheaper Inference API key",
+    apiKeyUrl: "https://platform.cheaperinference.com/dashboard/keys",
+    description: "Use a Cheaper Inference model ID with the OpenAI-compatible chat API.",
+  },
+  {
+    id: "scrokroad",
+    name: "Scrokroad",
+    compatibility: "openai",
+    baseUrl: "https://api.scrokroad.com/v1",
+    defaultModel: "deepseek-v4.1-flash-1214",
+    knownModels: [
+      "deepseek-v4.1-flash-1214",
+      "kimi-k3.1-pro-turbo",
+      "deepseek-v4.1-flash-uncensored",
+      "deepseek-v4.1-flash-uncensored-turbo",
+      "glm-5.3-uncensored",
+      "glm-5.3-flash-uncensored",
+      "kimi-k3.1-pro-uncensored",
+      "qwen4-35b-uncensored",
+    ],
+    apiKeyLabel: "Scrokroad API Key",
+    apiKeyPlaceholder: "sk_sr_live_...",
+    apiKeyUrl: "https://scrokroad.com/dashboard/keys",
+    description: "OpenAI-compatible API for open-weight models, including uncensored variants.",
   },
   {
     id: "kimi-code",

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { buildAssistantApprovalRequest } from "../../assistant-approval";
 import { buildMcpApprovalPresentation, withMcpCostLines } from "../mcp-approval-preview";
+import { GAME_SPEND_CARD_LINES, buildGameSpendCardLines } from "../game-spend-gate";
+import { chargeLines, pendingCharge } from "../../../mcp/tool-costs";
+import { MESHY_COST_POLICY } from "../../../meshy/meshy-server";
 
 const NAME_CHANGE = {
   workersId: "693618e08cc11000cb2ec622bc370001",
@@ -100,5 +103,35 @@ describe("connector rules on the approval card", () => {
   it("is unchanged without rules", () => {
     const card = buildMcpApprovalPresentation("mcp_x", "S", {}, [], "  ");
     expect(card.description).toBe("Allow mcp_x to call S with no arguments?");
+  });
+});
+
+describe("game spend lines on a costed MCP card", () => {
+  const meshy = pendingCharge(MESHY_COST_POLICY, "task-1", "meshy", "meshy_text_to_3d")!;
+
+  it("puts the game lines before Meshy's own cost lines", () => {
+    const gameLines = buildGameSpendCardLines("mcp_costed", true);
+    const card = buildMcpApprovalPresentation("mcp_meshy_text_to_3d", "Meshy", { prompt: "a" }, [
+      ...gameLines,
+      ...chargeLines(meshy),
+    ]);
+    const text = card.approvalPreview!.text;
+    expect(text.startsWith(GAME_SPEND_CARD_LINES.base[0])).toBe(true);
+    expect(text.indexOf(GAME_SPEND_CARD_LINES.base[1])).toBeLessThan(
+      text.indexOf("Costs 5–25 credits."),
+    );
+  });
+
+  it("keeps Meshy's wording unchanged when the game guard is off", () => {
+    const card = buildMcpApprovalPresentation(
+      "mcp_meshy_text_to_3d",
+      "Meshy",
+      { prompt: "a" },
+      chargeLines(meshy),
+    );
+    expect(card.approvalPreview!.text.split("\n\n")[0]).toBe(
+      "Costs 5–25 credits.\nSpend limit for this task on Meshy: 200 credits.",
+    );
+    expect(card.approvalPreview!.text).not.toContain("Game workspace");
   });
 });

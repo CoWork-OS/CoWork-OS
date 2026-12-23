@@ -39,6 +39,7 @@ export interface UseVirtualListOptions<T> {
   suppressAutoScrollOnItemsChange?: boolean;
   /** Stable task/surface key; a new key lands the list on its latest item. */
   scrollAnchorKey?: string | null;
+  scrollToLatestOnKeyChange?: boolean;
 }
 
 export interface UseVirtualListResult<T> {
@@ -125,6 +126,7 @@ export function useVirtualList<T>(options: UseVirtualListOptions<T>): UseVirtual
     scrollOffsetTop = 0,
     suppressAutoScrollOnItemsChange = false,
     scrollAnchorKey = null,
+    scrollToLatestOnKeyChange = true,
   } = options;
 
   const [scrollTop, setScrollTop] = useState(0);
@@ -187,14 +189,15 @@ export function useVirtualList<T>(options: UseVirtualListOptions<T>): UseVirtual
     if (!container) return;
     isAtBottomRef.current = true;
     setIsAtBottom(true);
-    previousItemCountRef.current = items.length;
-    requestAnimationFrame(() => {
+    if (!scrollToLatestOnKeyChange) return;
+    const frame = requestAnimationFrame(() => {
       const current = containerRef.current;
       if (!current) return;
       current.scrollTop = current.scrollHeight;
       setScrollTop(current.scrollTop);
     });
-  }, [containerRef, items.length, scrollAnchorKey]);
+    return () => cancelAnimationFrame(frame);
+  }, [containerRef, scrollAnchorKey, scrollToLatestOnKeyChange]);
 
   // Correct the scroll position when a measured row above the viewport grows
   // or shrinks. Late Markdown/image measurement must not move the reader's

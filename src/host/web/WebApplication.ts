@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { SIGNATURE_DIRECTORY_PATH } from "../../electron/security/http-message-signature";
+import { isPathInside } from "../../electron/utils/path-containment";
 import fs from "fs";
 import http from "http";
 import path from "path";
@@ -1592,7 +1593,8 @@ export class WebApplication {
     try {
       const canonicalRoot = await fs.promises.realpath(this.webDirectory);
       let canonicalFile = await fs.promises.realpath(filePath).catch(() => null);
-      if (!canonicalFile) {
+      // Stale asset links must not download the application shell as a document.
+      if (!canonicalFile && !relative.startsWith("assets/")) {
         filePath = path.join(this.webDirectory, "index.html");
         canonicalFile = await fs.promises.realpath(filePath).catch(() => null);
       }
@@ -2013,8 +2015,7 @@ function writeError(res: http.ServerResponse, error: WebApplicationError): void 
 }
 
 function isWithinPath(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(root, target);
 }
 
 function contentTypeFor(filePath: string): string {
@@ -2026,6 +2027,10 @@ function contentTypeFor(filePath: string): string {
     ".css": "text/css; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".png": "image/png",
+    ".webp": "image/webp",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".svg": "image/svg+xml",

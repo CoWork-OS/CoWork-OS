@@ -8,6 +8,7 @@ import type {
   AzureReasoningEffort,
   OpenAIReasoningEffort,
   LLMReasoningEffort,
+  TaskModelOptions,
   LLMTextVerbosity,
   RuntimeToolMetadata,
   ExecutionMode,
@@ -19,6 +20,7 @@ import type {
 } from "../../../shared/types";
 import {
   FABLE_5_2_MODEL,
+  GPT_6_3_ASTRA_MODEL,
   GEMINI_NEON_MODEL,
   QWEN4_MAX_MODEL,
 } from "../../../shared/llm-provider-catalog";
@@ -32,6 +34,8 @@ export interface LLMProviderConfig {
   type: LLMProviderType;
   model: string;
   reasoningEffort?: LLMRequest["reasoningEffort"];
+  /** Settings the task chose for its pinned model; they win over the saved ones. */
+  modelOptions?: Pick<TaskModelOptions, "reasoningEffort" | "replayReasoning">;
   // Anthropic-specific
   anthropicApiKey?: string;
   /** Saved reasoning effort; mapped to thinking/effort per model (anthropic-thinking.ts). */
@@ -442,10 +446,20 @@ export type StreamProgressCallback = (progress: StreamProgress) => void;
 export interface LLMRequest {
   model: string;
   maxTokens: number;
+  /** Hard output ceiling including hidden reasoning. Do not send as a separate wire parameter. */
+  outputTokenCap?: number;
   system: string;
   systemBlocks?: LLMSystemBlock[];
   promptCache?: LLMPromptCacheConfig;
   reasoningEffort?: OpenAIReasoningEffort;
+  /**
+   * The task asked for this effort itself, so Chat Completions endpoints get it as
+   * `reasoning_effort`. Without it a saved effort is only sent to models known to take one,
+   * because other servers may reject the field.
+   */
+  sendReasoningEffort?: boolean;
+  /** Send earlier `reasoning_content` back to the Chat Completions model that wrote it. */
+  replayReasoning?: boolean;
   textVerbosity?: LLMTextVerbosity;
   messages: LLMMessage[];
   tools?: LLMTool[];
@@ -469,7 +483,17 @@ export interface LLMResponse {
    * (Anthropic refusal, OpenAI/Azure content_filter, Gemini SAFETY and similar,
    * Bedrock guardrails). Repeating the request will not produce an answer.
    */
-  stopReason: "end_turn" | "tool_use" | "max_tokens" | "stop_sequence" | "refusal";
+  stopReason:
+    | "end_turn"
+    | "tool_use"
+    | "max_tokens"
+    | "stop_sequence"
+    | "refusal"
+    | "malformed"
+    | "empty";
+  /** A known vendor enum value only. Never copy a vendor message into diagnostics. */
+  providerStopReason?: string;
+  providerBlock?: "prompt" | "response";
   /**
    * Usage contract shared by every adapter: `inputTokens` counts every prompt
    * token the provider processed, including tokens read from and written to its
@@ -506,6 +530,11 @@ export interface LLMProviderError extends Error {
  */
 export interface LLMProvider {
   readonly type: LLMProviderType;
+  /** Limits learned on the actual deployment, scoped to this route and model. */
+  getOutputBudgetSettings?(modelId: string): {
+    endpointMaxOutputTokens?: number;
+    reasoningEffort?: string;
+  };
 
   /**
    * Send a message to the LLM and get a response
@@ -674,6 +703,11 @@ export const GEMINI_MODELS = {
  * OpenRouter provides access to many models from different providers
  */
 export const OPENROUTER_MODELS = {
+  [GPT_6_3_ASTRA_MODEL.gatewayId]: {
+    id: GPT_6_3_ASTRA_MODEL.gatewayId,
+    displayName: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   [QWEN4_MAX_MODEL.openRouterId]: {
     id: QWEN4_MAX_MODEL.openRouterId,
     displayName: QWEN4_MAX_MODEL.displayName,
@@ -761,6 +795,11 @@ export const OPENROUTER_MODELS = {
  * Users with ChatGPT Plus/Team/Enterprise subscriptions can use these models
  */
 export const OPENAI_MODELS = {
+  [GPT_6_3_ASTRA_MODEL.id]: {
+    id: GPT_6_3_ASTRA_MODEL.id,
+    displayName: GPT_6_3_ASTRA_MODEL.displayName,
+    description: GPT_6_3_ASTRA_MODEL.description,
+  },
   "gpt-6-astra": {
     id: "gpt-6-astra",
     displayName: "GPT-6 Astra",

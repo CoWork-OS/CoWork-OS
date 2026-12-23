@@ -20,6 +20,8 @@ describe("AgentDaemon.handleTransientTaskFailure recovery", () => {
     };
 
     const daemonLike = {
+      findUnverifiedToolAttempts: () => [],
+      commitRunTransition: (AgentDaemon.prototype as Any).commitRunTransition,
       retryCounts: new Map<string, number>(),
       pendingRetries: new Map<string, ReturnType<typeof setTimeout>>(),
       activeTasks: new Map<string, Any>([[taskId, { executor: {} }]]),
@@ -79,6 +81,8 @@ describe("AgentDaemon.handleTransientTaskFailure recovery", () => {
     };
 
     const daemonLike = {
+      findUnverifiedToolAttempts: () => [],
+      commitRunTransition: (AgentDaemon.prototype as Any).commitRunTransition,
       retryCounts: new Map<string, number>(),
       pendingRetries: new Map<string, ReturnType<typeof setTimeout>>(),
       activeTasks: new Map<string, Any>([[taskId, { executor: {} }]]),

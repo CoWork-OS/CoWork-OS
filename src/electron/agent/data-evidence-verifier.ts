@@ -1,4 +1,5 @@
 import path from "node:path";
+import { parseTableRecords } from "./csv-arithmetic-verifier";
 
 interface CsvSourceSchema {
   absolutePath: string;
@@ -6,56 +7,14 @@ interface CsvSourceSchema {
   columns: Set<string>;
   hasCurrencyMarker: boolean;
   rows: string[][];
+  summary?: string;
 }
 
 const CURRENCY_CODES =
   "USD|EUR|GBP|JPY|CAD|AUD|CHF|CNY|INR|NZD|SEK|NOK|DKK|PLN|BRL|MXN|ZAR|AED|SGD|HKD";
 
-function parseCsvRows(content: string): string[][] | null {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let closedQuote = false;
-  for (let index = 0; index < content.length; index += 1) {
-    const character = content[index];
-    if (quoted) {
-      if (character === '"' && content[index + 1] === '"') {
-        field += '"';
-        index += 1;
-      } else if (character === '"') {
-        quoted = false;
-        closedQuote = true;
-      } else {
-        field += character;
-      }
-      continue;
-    }
-    if (character === ",") {
-      row.push(field);
-      field = "";
-      closedQuote = false;
-    } else if (character === "\n" || character === "\r") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-      closedQuote = false;
-      if (character === "\r" && content[index + 1] === "\n") index += 1;
-    } else if (character === '"' && field.length === 0 && !closedQuote) {
-      quoted = true;
-    } else if (closedQuote && /\s/.test(character)) {
-      continue;
-    } else if (closedQuote || character === '"') {
-      return null;
-    } else {
-      field += character;
-    }
-  }
-  if (quoted) return null;
-  if (field || row.length || closedQuote) rows.push([...row, field]);
-  return rows;
-}
+const CURRENCY_CODE = new RegExp(`\\b(?:${CURRENCY_CODES})\\b`, "gi");
+const DECIMAL = /^-?\d+(?:\.\d+)?$/;
 
 function normalizeColumn(value: string): string {
   return value
@@ -66,42 +25,46 @@ function normalizeColumn(value: string): string {
     .replace(/^_|_$/g, "");
 }
 
-function parseNumericCell(value: string): number | null {
-  const withoutCurrency = value
+function numericText(value: string): string | null {
+  if (DECIMAL.test(value)) return value;
+  const clean = value
     .replace(/[$€£¥₹]/g, "")
-    .replace(new RegExp(`\\b(?:${CURRENCY_CODES})\\b`, "gi"), "")
+    .replace(CURRENCY_CODE, "")
     .trim();
-  const normalized = /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(withoutCurrency)
-    ? withoutCurrency.replace(/,/g, "")
-    : withoutCurrency;
-  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return null;
-  const number = Number(normalized);
+  if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(clean)) return clean.replace(/,/g, "");
+  return DECIMAL.test(clean) ? clean : null;
+}
+
+function parseNumericCell(value: string): number | null {
+  const clean = numericText(value);
+  if (clean === null) return null;
+  const number = Number(clean);
   return Number.isFinite(number) ? number : null;
 }
 
+function columnTotal(rows: string[][], columnIndex: number) {
+  if (!rows.length) return null;
+  let total = 0;
+  let precision = 0;
+  for (const row of rows) {
+    const clean = numericText(row[columnIndex] || "");
+    if (clean === null) return null;
+    const value = Number(clean);
+    if (!Number.isFinite(value)) return null;
+    total += value;
+    const dot = clean.indexOf(".");
+    if (dot >= 0) precision = Math.max(precision, clean.length - dot - 1);
+  }
+  return { total, precision: Math.min(8, precision) };
+}
+
 function sumColumn(rows: string[][], columnIndex: number): number | null {
-  const values = rows.map((row) => parseNumericCell(row[columnIndex] || ""));
-  if (values.length === 0 || values.some((value) => value === null)) return null;
-  return (values as number[]).reduce((total, value) => total + value, 0);
+  return columnTotal(rows, columnIndex)?.total ?? null;
 }
 
 function formatColumnTotal(rows: string[][], columnIndex: number): string | null {
-  const total = sumColumn(rows, columnIndex);
-  if (total === null) return null;
-  const precision = Math.min(
-    8,
-    rows.reduce((max, row) => {
-      const value = row[columnIndex] || "";
-      const decimal =
-        value
-          .replace(/[$€£¥₹]/g, "")
-          .replace(new RegExp(`\\b(?:${CURRENCY_CODES})\\b`, "gi"), "")
-          .trim()
-          .match(/\.(\d+)$/)?.[1].length || 0;
-      return Math.max(max, decimal);
-    }, 0),
-  );
-  return total.toFixed(precision);
+  const result = columnTotal(rows, columnIndex);
+  return result ? result.total.toFixed(result.precision) : null;
 }
 
 function parseMarkdownCells(line: string): string[] {
@@ -170,17 +133,22 @@ function requestedRows(source: CsvSourceSchema, scope: string): string[][] | und
   const text = " " + normalizeGroupValue(scope) + " ";
   let selected: { index: number; value: string } | undefined;
   for (const [index, column] of Array.from(source.columns).entries()) {
-    const values = new Set(source.rows.map((row) => normalizeGroupValue(row[index])));
-    const mentioned = [...values].filter(
-      (value) => /\p{L}/u.test(value) && text.includes(` ${value} `),
-    );
-    if (!mentioned.length) continue;
+    // Normalize repeated labels once and keep only matches. Different source
+    // spellings may represent one group. Numeric cells cannot name a group.
+    const values = new Set(source.rows.map((row) => row[index]));
+    const mentioned = new Set<string>();
+    for (const raw of values) {
+      if (text !== " __unspecified__ " && !/\p{L}/u.test(raw)) continue;
+      const value = normalizeGroupValue(raw);
+      if (text.includes(` ${value} `)) mentioned.add(value);
+    }
+    if (!mentioned.size) continue;
     // A named value in another column (e.g. Paid), several dimensions, or a
     // comparison of labels has no single unambiguous set of rows to sum.
     if (
       !GROUP_COLUMN.test(column) ||
       selected ||
-      mentioned.length !== 1 ||
+      mentioned.size !== 1 ||
       /\b(?:mention|examples?|compar(?:e|ison)|contrast|context)\b/i.test(scope)
     )
       return undefined;
@@ -235,6 +203,9 @@ function validateReportedCsvMetrics(
   request: string,
 ): string[] {
   const issues: string[] = [];
+  // Every prose metric needs a numeric claim. A table can still omit a
+  // requested group or duplicate a label even when every amount is blank.
+  if (!source.rows.length || (!report.includes("|") && !/\d/.test(report))) return issues;
   const scopedRows = requestedRows(source, request);
   const rows = scopedRows ?? source.rows;
   if (rows.length === 0) return issues;
@@ -243,14 +214,13 @@ function validateReportedCsvMetrics(
   const orderIdIndex = columns.findIndex((column) =>
     /^(?:order_id|order_number|order_no|order)$/.test(column),
   );
-  const expectedOrders = distinctOrders(rows, orderIdIndex);
   const orderCount = (
     report.match(
       new RegExp(`\\b(?:total orders|order count|number of orders)\\b${CLAIMED_VALUE}`, "i"),
     ) || []
   )[1];
+  const expectedOrders = scopedRows && orderCount ? distinctOrders(rows, orderIdIndex) : undefined;
   if (
-    scopedRows &&
     expectedOrders !== undefined &&
     orderCount &&
     Number(orderCount.replace(/,/g, "")) !== expectedOrders
@@ -260,40 +230,40 @@ function validateReportedCsvMetrics(
     );
   }
 
-  const amountIndex = Array.from(source.columns).findIndex((column) =>
+  const amountIndex = columns.findIndex((column) =>
     /^(?:amount|total_amount|order_amount|value|revenue|sales|income)$/.test(column),
   );
-  const expectedAmount = amountIndex >= 0 ? sumColumn(rows, amountIndex) : null;
   const reportedAmount = (
     report.match(
       new RegExp(`\\b(?:(?:grand\\s+)?total|combined|overall)\\s+amount\\b${CLAIMED_VALUE}`, "i"),
     ) || []
   )[1];
+  const claimedAmount = reportedAmount ? parseNumericCell(reportedAmount) : null;
+  const expectedAmount =
+    scopedRows && claimedAmount !== null && amountIndex >= 0 ? sumColumn(rows, amountIndex) : null;
   if (
-    scopedRows &&
-    reportedAmount &&
     expectedAmount !== null &&
-    parseNumericCell(reportedAmount) !== null &&
-    Math.abs((parseNumericCell(reportedAmount) as number) - expectedAmount) > 0.005
+    claimedAmount !== null &&
+    Math.abs(claimedAmount - expectedAmount) > 0.005
   ) {
     issues.push(
       `The source total amount is ${expectedAmount}; the report claims ${reportedAmount}. Correct the total.`,
     );
   }
 
-  const unitsIndex = Array.from(source.columns).findIndex((column) =>
+  const unitsIndex = columns.findIndex((column) =>
     /^(?:units?|quantity|qty|units_sold)$/.test(column),
   );
-  const expectedUnits = unitsIndex >= 0 ? sumColumn(rows, unitsIndex) : null;
   const reportedUnits = (
     report.match(new RegExp(`\\btotal units(?: sold)?\\b${CLAIMED_VALUE}`, "i")) || []
   )[1];
+  const claimedUnits = reportedUnits ? parseNumericCell(reportedUnits) : null;
+  const expectedUnits =
+    scopedRows && claimedUnits !== null && unitsIndex >= 0 ? sumColumn(rows, unitsIndex) : null;
   if (
-    scopedRows &&
-    reportedUnits &&
     expectedUnits !== null &&
-    parseNumericCell(reportedUnits) !== null &&
-    Math.abs((parseNumericCell(reportedUnits) as number) - expectedUnits) > 0.005
+    claimedUnits !== null &&
+    Math.abs(claimedUnits - expectedUnits) > 0.005
   ) {
     issues.push(
       `The source total units is ${expectedUnits}; the report claims ${reportedUnits}. Correct the total.`,
@@ -426,7 +396,8 @@ function validateReportedCsvMetrics(
         );
       }
       const amount = parseNumericCell(cells[reportAmountIndex] || "");
-      const expectedAmount = amountIndex >= 0 ? sumColumn(expected, amountIndex) : null;
+      const expectedAmount =
+        amount !== null && amountIndex >= 0 ? sumColumn(expected, amountIndex) : null;
       if (amount !== null && expectedAmount !== null && Math.abs(amount - expectedAmount) > 0.005) {
         issues.push(
           totalRow
@@ -435,7 +406,8 @@ function validateReportedCsvMetrics(
         );
       }
       const units = parseNumericCell(cells[reportUnitsIndex] || "");
-      const expectedUnits = unitsIndex >= 0 ? sumColumn(expected, unitsIndex) : null;
+      const expectedUnits =
+        units !== null && unitsIndex >= 0 ? sumColumn(expected, unitsIndex) : null;
       if (units !== null && expectedUnits !== null && Math.abs(units - expectedUnits) > 0.005) {
         issues.push(
           totalRow
@@ -484,7 +456,7 @@ export class CsvReportEvidenceVerifier {
 
   recordRead(filePath: string, content: string, truncated: boolean): void {
     if (!/\.csv$/i.test(filePath) || truncated || content.length > 100_000) return;
-    const parsedRows = parseCsvRows(content);
+    const parsedRows = parseTableRecords(content, ",", { allowWhitespaceAfterQuote: true });
     const columns = parsedRows?.[0]?.map(normalizeColumn);
     if (!parsedRows || !columns || columns.length < 2 || !columns.some(Boolean)) return;
     const dataRows = parsedRows.slice(1).filter((row) => row.some((cell) => cell.trim()));
@@ -510,6 +482,8 @@ export class CsvReportEvidenceVerifier {
   getEvidenceSummary(requestText: string): string | null {
     const source = this.selectSource(requestText);
     if (!source || source.rows.length === 0) return null;
+    // A successful reread replaces the entire source, including its derived summary.
+    if (source.summary !== undefined) return source.summary;
     const rows = source.rows;
     const columns = Array.from(source.columns);
     const amountIndex = columns.findIndex((column) =>
@@ -561,10 +535,11 @@ export class CsvReportEvidenceVerifier {
       metrics.push(`by ${columns[groupIndex]}: ${groupDetails.join("; ")}`);
     }
 
-    return [
+    source.summary = [
       "SOURCE CSV CALCULATIONS (computed from the complete file read; use these as authoritative):",
       `${source.basename}: ${metrics.join("; ")}.`,
     ].join("\n");
+    return source.summary;
   }
 
   validateMarkdownWrite(params: {

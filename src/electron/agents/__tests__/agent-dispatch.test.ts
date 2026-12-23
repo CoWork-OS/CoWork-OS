@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 
 import { buildAgentDispatchPrompt } from "../agent-dispatch";
+import { buildCompletionContract } from "../../agent/executor-completion-utils";
 
 describe("agent-dispatch", () => {
   let tmpDir: string;
@@ -14,6 +15,31 @@ describe("agent-dispatch", () => {
 
   afterEach(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["Explain the examples in this paragraph.", false],
+    ["Write output/report.md with your findings.", true],
+  ] as const)("checks only the assigned request for output evidence in %s", (request, writes) => {
+    const prompt = buildAgentDispatchPrompt(
+      { displayName: "QA", description: "Write output files for a review" },
+      { title: "Work", prompt: request },
+      {
+        planSummary: "A peer is to write a PDF into their folder.",
+        fileOwnershipZone: "output/qa",
+        peerAgentZones: [{ role: "Peer", zone: "output/peer" }],
+      },
+    );
+    expect(prompt).toContain("output/qa");
+    expect(prompt).toContain("output/peer");
+    const contract = buildCompletionContract({
+      taskTitle: "@QA: Work",
+      taskPrompt: prompt,
+      requiresDirectAnswer: true,
+      requiresDecisionSignal: false,
+      isWatchSkipRecommendationTask: false,
+    });
+    expect(contract.requiresArtifactEvidence).toBe(writes);
   });
 
   it("injects role profile when workspacePath is provided", () => {

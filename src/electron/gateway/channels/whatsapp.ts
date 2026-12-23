@@ -57,8 +57,13 @@ import { formatChannelReplyContext } from "../../../shared/channel-reply-context
 import { installWhatsAppProtobufDepthLimit } from "./whatsapp-protobuf-limits";
 
 const log = createLogger("WhatsApp");
-const WHATSAPP_USER_JID_RE = /^(\d+)(?::\d+)?@s\.whatsapp\.net$/i;
-const WHATSAPP_LID_JID_RE = /^(\d+)@lid$/i;
+const WHATSAPP_USER_JID_RE = /^(\d+)(?::\d+)?@(?:s\.whatsapp\.net|hosted)$/i;
+const WHATSAPP_LID_JID_RE = /^(\d+)(?::\d+)?@(?:hosted\.)?lid$/i;
+
+function normalizeWhatsAppLid(jid: string | null | undefined): string | null {
+  const lid = jid?.match(WHATSAPP_LID_JID_RE);
+  return lid ? `${lid[1]}@lid` : null;
+}
 
 function maskWhatsAppIdentity(value: string | undefined): string {
   if (!value) return "unknown";
@@ -94,11 +99,6 @@ export function normalizeWhatsAppPhoneTarget(value: string): string | null {
   const userMatch = candidate.match(WHATSAPP_USER_JID_RE);
   if (userMatch) {
     return userMatch[1];
-  }
-
-  const lidMatch = candidate.match(WHATSAPP_LID_JID_RE);
-  if (lidMatch) {
-    return lidMatch[1];
   }
 
   if (candidate.includes("@")) {
@@ -153,6 +153,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
   private _status: ChannelStatus = "disconnected";
   private _selfJid?: string;
   private _selfE164?: string;
+  private _selfLid?: string;
   private messageHandlers: MessageHandler[] = [];
   private errorHandlers: ErrorHandler[] = [];
   private statusHandlers: StatusHandler[] = [];
@@ -444,8 +445,11 @@ export class WhatsAppAdapter implements ChannelAdapter {
         prevConnectedAt > 0 && Date.now() - prevConnectedAt >= this.MIN_STABLE_DURATION_MS;
 
       this.connectedAtMs = Date.now();
-      this._selfJid = this.sock?.user?.id;
-      this._selfE164 = this._selfJid ? (this.jidToE164(this._selfJid) ?? undefined) : undefined;
+      const account = this.sock?.user;
+      this._selfJid = account?.id;
+      this._selfE164 =
+        this.jidToE164(account?.phoneNumber) ?? this.jidToE164(account?.id) ?? undefined;
+      this._selfLid = normalizeWhatsAppLid(account?.lid ?? account?.id) ?? undefined;
 
       log.info(`WhatsApp connected as ${maskWhatsAppIdentity(this._selfE164 || this._selfJid)}`);
       this.setStatus("connected");
@@ -525,11 +529,21 @@ export class WhatsAppAdapter implements ChannelAdapter {
 
     // Skip status and broadcast messages
     if (remoteJid.endsWith("@status") || remoteJid.endsWith("@broadcast")) return;
+    if (this.isSelfChatMode && !this._selfJid) return;
 
     const rawBody = this.extractText(msg.message) ?? "";
     const body = rawBody.trim();
     const isGroup = isJidGroup(remoteJid) === true;
     const participantJid = msg.key?.participant;
+    const isFromMe = msg.key?.fromMe === true;
+    const senderJid = isGroup ? participantJid : remoteJid;
+    // On outgoing direct messages the alternate ID can describe our own sender device.
+    const alternateJid = isGroup
+      ? msg.key?.participantAlt
+      : isFromMe
+        ? undefined
+        : msg.key?.remoteJidAlt;
+    const senderE164 = await this.resolveInboundPhone(senderJid, alternateJid);
     const quotedMessageContext = this.extractQuotedMessageContext(msg.message);
     const isCommand = body.startsWith("/");
     const isPairingCode = body.length > 0 && this.looksLikePairingCode(body);
@@ -551,7 +565,12 @@ export class WhatsAppAdapter implements ChannelAdapter {
       const selfJidNormalized = this.normalizeJid(this._selfJid);
       const remoteJidNormalized = this.normalizeJid(remoteJid);
 
-      if (remoteJidNormalized !== selfJidNormalized) {
+      const isSelfChat =
+        remoteJidNormalized === selfJidNormalized ||
+        (!isGroup &&
+          ((senderE164 !== null && senderE164 === this._selfE164) ||
+            (this._selfLid !== undefined && normalizeWhatsAppLid(remoteJid) === this._selfLid)));
+      if (!isSelfChat) {
         nonSelfChat = true;
         if (this.config.ingestNonSelfChatsInSelfChatMode) {
           ingestOnly = true;
@@ -582,9 +601,6 @@ export class WhatsAppAdapter implements ChannelAdapter {
       }
     }
 
-    const from = isGroup ? remoteJid : this.jidToE164(remoteJid) || remoteJid;
-    const senderE164 = isGroup ? (participantJid ? this.jidToE164(participantJid) : null) : from;
-    const isFromMe = msg.key?.fromMe === true;
     const normalizedText = isGroup ? this.normalizeGroupMessageText(body, botMentioned) : body;
     const groupTextForRouting = isGroup
       ? stripWhatsAppCommandPreamble(normalizedText)
@@ -594,11 +610,13 @@ export class WhatsAppAdapter implements ChannelAdapter {
     }
 
     // Check access control
-    const allowedNumbers = this.getAllowedNumbersSet(this.config.allowedNumbers);
-    if (allowedNumbers.size > 0) {
-      const senderNumber = senderE164?.replace(/[^0-9]/g, "");
-      if (senderNumber && !allowedNumbers.has(senderNumber)) {
-        log.info(`WhatsApp: Ignoring message from unauthorized number: ${senderNumber}`);
+    const allowedSenders = this.getAllowedSenders(this.config.allowedNumbers);
+    if (allowedSenders.size > 0) {
+      const senderLid =
+        normalizeWhatsAppLid(senderJid) ??
+        (this.jidToE164(senderJid) ? normalizeWhatsAppLid(alternateJid) : null);
+      if (!allowedSenders.has(senderE164 ?? "") && !allowedSenders.has(senderLid ?? "")) {
+        log.info("WhatsApp: Ignoring message without a matching allowlist identity.");
         return;
       }
     }
@@ -807,6 +825,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
 
     this._selfJid = undefined;
     this._selfE164 = undefined;
+    this._selfLid = undefined;
     this.setStatus("disconnected");
   }
 
@@ -1566,8 +1585,21 @@ export class WhatsAppAdapter implements ChannelAdapter {
    * Convert JID to E.164 phone number format
    */
   private jidToE164(jid: string | null | undefined): string | null {
-    if (!jid) return null;
-    return normalizeWhatsAppPhoneTarget(jid);
+    return jid?.match(WHATSAPP_USER_JID_RE)?.[1] ?? null;
+  }
+
+  private async resolveInboundPhone(
+    senderJid: string | null | undefined,
+    alternateJid: string | null | undefined,
+  ): Promise<string | null> {
+    const lid = normalizeWhatsAppLid(senderJid);
+    if (!lid) return this.jidToE164(senderJid);
+    if (lid === this._selfLid && this._selfE164) return this._selfE164;
+
+    const alternatePhone = this.jidToE164(alternateJid);
+    if (alternatePhone) return alternatePhone;
+    const mappedPhoneJid = await this.sock?.signalRepository?.lidMapping?.getPNForLID(lid);
+    return this.jidToE164(mappedPhoneJid);
   }
 
   /**
@@ -1880,19 +1912,19 @@ export class WhatsAppAdapter implements ChannelAdapter {
     );
   }
 
-  private getAllowedNumbersSet(allowedNumbers: unknown): Set<string> {
+  private getAllowedSenders(allowedNumbers: unknown): Set<string> {
     if (!Array.isArray(allowedNumbers) || allowedNumbers.length === 0) {
       return new Set();
     }
 
     const values = allowedNumbers
       .filter((value): value is string => typeof value === "string")
-      .map((value) => normalizeWhatsAppPhoneTarget(value))
-      .filter((value): value is string => Boolean(value))
-      .flatMap((value) => {
-        const normalized = value.replace(/[^0-9]/g, "").trim();
-        return normalized.length >= 5 ? [normalized] : [];
-      });
+      .map(
+        (value) =>
+          normalizeWhatsAppLid(stripWhatsAppTargetPrefixes(value)) ??
+          normalizeWhatsAppPhoneTarget(value),
+      )
+      .filter((value): value is string => value !== null && value.replace(/@lid$/, "").length >= 5);
 
     return new Set(values);
   }

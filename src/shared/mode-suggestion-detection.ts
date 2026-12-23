@@ -1,3 +1,5 @@
+import { isSpawnSubagentsPrompt } from "./spawn-intent-detection";
+
 /**
  * Mode Suggestion Detection
  *
@@ -89,7 +91,10 @@ export function detectModeSuggestions(text: string, options?: DetectOptions): Mo
   for (const config of MODE_CONFIGS) {
     if (excludeModes.has(config.mode)) continue;
 
-    const confidence = scoreText(trimmed, config.patterns);
+    const confidence = Math.max(
+      scoreText(trimmed, config.patterns),
+      config.mode === "collaborative" && isSpawnSubagentsPrompt(trimmed) ? 0.3 : 0,
+    );
     if (confidence >= threshold) {
       suggestions.push({
         mode: config.mode,

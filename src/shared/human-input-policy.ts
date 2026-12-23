@@ -39,6 +39,20 @@ export function allowsStructuredHumanInput(policy: HumanInputPolicy): boolean {
   return policy === "structured_plan" || policy === "legacy_interactive";
 }
 
+/** Project workers can ask for a decision only when the project graph opts them in. */
+export function allowsProjectInput(config?: AgentConfig): boolean {
+  const project = config?.workspaceProjectTask;
+  return Boolean(
+    project?.projectId &&
+    project.runId &&
+    project.key &&
+    config?.executionMode === "execute" &&
+    config.allowUserInput === true &&
+    config.humanInputPolicy === "structured_plan" &&
+    !config.autonomousMode,
+  );
+}
+
 export function allowsClarifyingHumanInput(policy: HumanInputPolicy): boolean {
   return policy === "structured_plan" || policy === "legacy_interactive";
 }

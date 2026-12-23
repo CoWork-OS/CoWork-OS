@@ -77,11 +77,33 @@ describe("matchesPatternEach", () => {
   });
 
   it("charges ordinary checks only what they use", () => {
-    const budget = createMatchTimeBudget(500);
-    for (let index = 0; index < 100; index += 1) {
-      expect(matchesPattern("urgent|asap", "please do this ASAP", budget)).toBe(true);
+    // Every check takes exactly 1 ms on a fake clock, and the loop runs without the real watchdog,
+    // so a busy runner can neither drain the budget nor time a check out halfway through.
+    let clockMs = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+    const runInContext = vi
+      .spyOn(vm.Script.prototype, "runInContext")
+      .mockImplementation((context) => {
+        for (; context.index < context.texts.length; context.index++) {
+          context.results[context.index] = context.pattern.test(context.texts[context.index]);
+        }
+        clockMs += 1;
+      });
+    try {
+      const budget = createMatchTimeBudget(500);
+      for (let index = 0; index < 100; index += 1) {
+        expect(matchesPattern("urgent|asap", "please do this ASAP", budget)).toBe(true);
+      }
+      // Charging each check its full 50 ms turn would have spent the budget after 10 checks.
+      expect(budget.remainingMs).toBe(400);
+      expect(runInContext).toHaveBeenCalledTimes(100);
+      expect(runInContext).toHaveBeenLastCalledWith(expect.anything(), {
+        timeout: MATCH_TIME_LIMIT_MS,
+      });
+    } finally {
+      runInContext.mockRestore();
+      now.mockRestore();
     }
-    expect(budget.remainingMs).toBeGreaterThan(250);
   });
 });
 

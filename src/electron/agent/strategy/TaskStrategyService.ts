@@ -8,6 +8,7 @@ import {
 import { requestsCliAnythingApp } from "../../applications/application-task-intent";
 import { IntentRoute } from "./IntentRouter";
 import { hasAffirmativeDelegationAction } from "../../../shared/delegation-intent";
+import { userTypedWords } from "../user-typed-words";
 import type { DirectResponseMode, TaskStrategySnapshot } from "./TaskStrategySnapshot";
 
 export interface DerivedTaskStrategy {
@@ -42,7 +43,9 @@ const IMAGE_TOOL_CALL_ONCE =
 
 export class TaskStrategyService {
   static hasExplicitDelegationRequest(text: string): boolean {
-    return hasAffirmativeDelegationAction(text);
+    return hasAffirmativeDelegationAction(
+      userTypedWords(text).replace(STRATEGY_CONTEXT_BLOCK_REGEX, " "),
+    );
   }
   private static hasTextToImageGenerationIntent(lower: string): boolean {
     return (
@@ -405,7 +408,7 @@ export class TaskStrategyService {
       preflightGates: preflightRequired ? ["preflight_framing"] : [],
       workflowMode:
         route.intent === "workflow" || route.intent === "deep_work" ? route.intent : "none",
-      requiresDelegation: this.hasExplicitDelegationRequest(taskText),
+      requiresDelegation: this.hasExplicitDelegationRequest(taskContext?.prompt ?? ""),
       llmProfileHint,
       confidence: route.confidence,
       overrides: [],

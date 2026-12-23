@@ -1,4 +1,5 @@
 import type { AgentRole, Task, VerificationVerdict } from "./types";
+import { classifyRunOutcome, type RunSnapshot } from "./run-outcome";
 
 export interface MissionBoardWorkflowConfig {
   reviewerRoleId: string;
@@ -49,21 +50,16 @@ export function isMissionBoardRoleEligible(
   return role.isActive && role.worksOn !== "own_desktop" && !role.executionEnvironment;
 }
 
-export function isSuccessfulBoardTask(task: Pick<Task, "status" | "terminalStatus">): boolean {
-  return task.status === "completed" && (!task.terminalStatus || task.terminalStatus === "ok");
+export function isSuccessfulBoardTask(task: RunSnapshot): boolean {
+  return classifyRunOutcome(task).canAdvance;
 }
 
 export function missionBoardDependencyState(
-  task: Pick<Task, "workspaceId" | "status" | "terminalStatus"> | undefined,
+  task: (RunSnapshot & Pick<Task, "workspaceId">) | undefined,
   workspaceId: string,
 ): "ready" | "waiting" | "blocked" {
   if (!task || task.workspaceId !== workspaceId) return "blocked";
-  if (isSuccessfulBoardTask(task)) return "ready";
-  if (
-    ["failed", "cancelled", "completed"].includes(task.status) ||
-    task.terminalStatus === "partial_success" ||
-    task.terminalStatus === "failed"
-  )
-    return "blocked";
-  return "waiting";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.canAdvance) return "ready";
+  return outcome.kind === "active" || outcome.kind === "waiting" ? "waiting" : "blocked";
 }

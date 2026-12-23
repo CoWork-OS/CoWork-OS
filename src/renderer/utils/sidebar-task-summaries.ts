@@ -1,3 +1,4 @@
+import { isOlderRunSnapshot } from "./task-run-update";
 import type { Task } from "../../shared/types";
 
 export const SELECTED_TASK_HYDRATION_ATTEMPT_CACHE_MAX = 200;
@@ -6,12 +7,27 @@ export function hasFullTaskPrompt(task: Task | undefined): boolean {
   return Boolean(task && (task.rawPrompt || task.userPrompt || task.prompt));
 }
 
-export function shouldHydrateTaskSummary(task: Task | undefined): boolean {
-  if (!task) return false;
-  if (hasFullTaskPrompt(task)) return false;
-  return Boolean(
-    task.sidebarPromptPreview || task.title || task.resultSummary || task.semanticSummary,
+export function shouldHydrateTaskSummary(task: Task | undefined, mentionsLoaded = false): boolean {
+  if (!task || !hasFullTaskPrompt(task)) return true;
+  if (mentionsLoaded || task.agentConfig?.integrationMentions) return false;
+  const prompt = [task.rawPrompt, task.userPrompt, task.prompt].find(
+    (value) => typeof value === "string" && value.trim().length > 0,
   );
+  return prompt?.includes("@") ?? false;
+}
+
+// An effect may be replaced while IPC is in flight. Let the new subscriber
+// receive the same result, without caching a stale response or a failed read.
+export function loadTaskForHydration(
+  pending: Map<string, Promise<Task | null>>,
+  key: string,
+  read: () => Promise<Task | null>,
+): Promise<Task | null> {
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const request = read().finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
 }
 
 export function getTaskHydrationAttemptKey(taskId: string, task: Task | undefined): string {
@@ -70,11 +86,17 @@ export function mergeSidebarTaskSummariesWithExisting(
 
   const merged = summaries.map((summary) => {
     const existing = existingById.get(summary.id);
+    if (existing && isOlderRunSnapshot(existing, summary)) {
+      changed = true;
+      return existing;
+    }
     if (!existing || !hasFullTaskPrompt(existing) || hasFullTaskPrompt(summary)) {
       return summary;
     }
 
     changed = true;
+    const newerRun =
+      summary.runRevision !== undefined && summary.runRevision > (existing.runRevision ?? -1);
     return {
       ...existing,
       ...summary,
@@ -85,9 +107,13 @@ export function mergeSidebarTaskSummariesWithExisting(
       agentConfig: existing.agentConfig
         ? { ...existing.agentConfig, ...summary.agentConfig }
         : summary.agentConfig,
-      resultSummary: existing.resultSummary ?? summary.resultSummary,
-      semanticSummary: existing.semanticSummary ?? summary.semanticSummary,
-      bestKnownOutcome: existing.bestKnownOutcome,
+      resultSummary: newerRun
+        ? summary.resultSummary
+        : (existing.resultSummary ?? summary.resultSummary),
+      semanticSummary: newerRun
+        ? summary.semanticSummary
+        : (existing.semanticSummary ?? summary.semanticSummary),
+      bestKnownOutcome: newerRun ? summary.bestKnownOutcome : existing.bestKnownOutcome,
     };
   });
 

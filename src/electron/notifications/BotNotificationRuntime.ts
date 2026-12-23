@@ -76,21 +76,23 @@ export class BotNotificationRuntime {
             type:
               first.kind === "decision"
                 ? "input_required"
-                : first.kind === "failure"
+                : receipts.some((row) => row.kind === "failure")
                   ? "task_failed"
-                  : "info",
+                  : receipts.some((row) => row.kind === "review")
+                    ? "warning"
+                    : "info",
             title:
               receipts.length > 1
                 ? `${receipts.length} bot work updates`
                 : first.kind === "decision"
                   ? "Bot needs your decision"
-                  : first.kind === "failure"
-                    ? "Bot work failed"
-                    : "Bot result is ready",
+                  : first.kind === "result"
+                    ? "Bot result is ready"
+                    : `Bot work · ${first.outcomeLabel || "Needs attention"}`,
             message:
               receipts.length > 1
                 ? "Open this bot’s Work view to inspect the results and failures."
-                : "Open the work item to inspect its current state and evidence.",
+                : first.guidance || "Open the work item to inspect its current state and evidence.",
             taskId: receipts.length === 1 ? first.taskId : undefined,
             workspaceId: first.scope.workspaceId,
             agentRoleId: first.scope.agentRoleId,

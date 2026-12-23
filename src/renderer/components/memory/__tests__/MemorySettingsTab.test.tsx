@@ -137,13 +137,23 @@ describe("Memory Settings tab layout", () => {
   it("shows the sections in order, each with its scope", () => {
     const markup = html();
     const order = [...markup.matchAll(/data-section="([^"]+)"/g)].map((match) => match[1]);
-    expect(order).toEqual(["workspace", "memory-folder", "import", "connections", "proactive"]);
+    expect(order).toEqual([
+      "workspace",
+      "memory-folder",
+      "linked-memory",
+      "memory-for-agents",
+      "import",
+      "connections",
+      "proactive",
+    ]);
     const headings = [
       ...markup.matchAll(/<h3[^>]*>([^<]+)<\/h3><span class="memory-settings-scope">([^<]+)</g),
     ].map((match) => [match[1], match[2]]);
     expect(headings).toEqual([
       ["This workspace", "this workspace: Acme"],
       ["Memory folder", "all workspaces"],
+      ["Linked memory", "all workspaces"],
+      ["Memory for other agents", "all workspaces"],
       ["Import", "this workspace: Acme"],
       ["Connections", "all workspaces"],
       ["Proactive", "all workspaces"],

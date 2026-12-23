@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   ContextManager,
   estimateMessageTokens,
+  estimateTotalTokens,
   getTokenizerInflation,
   truncateToolResult,
 } from "../context-manager";
@@ -21,14 +22,18 @@ describe("ContextManager.compactMessagesWithMeta", () => {
     expect(new ContextManager(model).getModelTokenLimit()).toBe(limit);
   });
 
-  it.each(["gpt-6.2-astra", "openai-codex/gpt-6.2-sol@high", "openai/gpt-6.2-sol"])(
-    "keeps %s prompts within the model's published input cap",
-    (model) => {
-      const manager = new ContextManager(model);
-      expect(manager.getModelTokenLimit()).toBe(1_050_000);
-      expect(manager.getAvailableTokens(1_000)).toBe(921_000);
-    },
-  );
+  it.each([
+    "gpt-6.3-astra",
+    "openai/gpt-6.3-astra",
+    "openai-codex/gpt-6.3-astra@fast",
+    "gpt-6.2-astra",
+    "openai-codex/gpt-6.2-sol@high",
+    "openai/gpt-6.2-sol",
+  ])("keeps %s prompts within the model's published input cap", (model) => {
+    const manager = new ContextManager(model);
+    expect(manager.getModelTokenLimit()).toBe(1_050_000);
+    expect(manager.getAvailableTokens(1_000)).toBe(921_000);
+  });
 
   it("uses Astra's documented long context window", () => {
     expect(new ContextManager("gpt-6.1-sol").getModelTokenLimit()).toBe(1_050_000);
@@ -56,6 +61,49 @@ describe("ContextManager.compactMessagesWithMeta", () => {
     runtimeWindow = 16_384;
     expect(manager.getModelTokenLimit()).toBe(16_384);
     expect(manager.estimateMaxOutputTokens([], "")).toBe(16_384);
+  });
+
+  it("scales the reply reserve down for windows under 32K", () => {
+    let runtimeWindow = 16_384;
+    const manager = new ContextManager("qwen3:8b", { contextWindowLimit: () => runtimeWindow });
+
+    // A fixed 8,000-token reserve took half of a 16K window.
+    expect(manager.getReservedReplyTokens()).toBe(4_096);
+    expect(manager.getAvailableTokens(4_296)).toBe(16_384 - 4_096 - 4_296);
+
+    runtimeWindow = 8_192;
+    expect(manager.getReservedReplyTokens()).toBe(2_048);
+
+    runtimeWindow = 2_048;
+    expect(manager.getReservedReplyTokens()).toBe(1_024);
+
+    // Windows of 32K and more keep the full reserve.
+    runtimeWindow = 32_768;
+    expect(manager.getReservedReplyTokens()).toBe(8_000);
+    expect(new ContextManager("claude-sonnet-4-6").getReservedReplyTokens()).toBe(8_000);
+    expect(new ContextManager("gpt-6.2-astra").getAvailableTokens(1_000)).toBe(921_000);
+  });
+
+  it("splits a small window between tool definitions, the conversation and the reply", () => {
+    const manager = new ContextManager("qwen3:8b", { contextWindowLimit: () => 16_384 });
+
+    const systemPromptTokens = 4_296;
+    const { counted, offered } = manager.getToolSchemaBudget(systemPromptTokens);
+    const conversation = manager.getAvailableTokens(systemPromptTokens) - counted;
+
+    expect(counted).toBe(3_996);
+    expect(offered).toBe(3_996 + 2_048);
+    // The reported step needed 2,863 tokens of retained context; 2,044 were left before.
+    expect(conversation).toBeGreaterThanOrEqual(2_863);
+    // Even with the most tools a request may carry, half of the reply reserve stays free.
+    expect(systemPromptTokens + offered + conversation).toBeLessThanOrEqual(16_384 - 2_048);
+
+    // A large window gives a limit the usual tool sets do not reach.
+    expect(
+      new ContextManager("qwen3:8b", { contextWindowLimit: () => 32_768 }).getToolSchemaBudget(
+        systemPromptTokens,
+      ).offered,
+    ).toBeGreaterThan(14_000);
   });
 
   it("gives Claude 4.6+ and the Claude 5 family their 1M window across id shapes", () => {
@@ -133,6 +181,36 @@ describe("ContextManager.compactMessagesWithMeta", () => {
     expect(res.meta.removedMessages.didRemove).toBe(false);
     expect(res.meta.removedMessages.messages).toEqual([]);
     expect(res.messages).toEqual(messages);
+  });
+
+  it.each(["hard", "proactive"])("reports exact totals at every %s compaction stage", (mode) => {
+    const cm = new ContextManager("gpt-4");
+    const input = { content: "x".repeat(12_000) };
+    const messages: LLMMessage[] = [
+      { role: "user", content: "Initial request" },
+      { role: "assistant", content: [{ type: "tool_use", id: "a", name: "write_file", input }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "b", name: "read_file", input: {} }] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "b", content: "y".repeat(62_000) }],
+      },
+    ];
+    for (const size of [12_000, 15_000]) {
+      input.content = "x".repeat(size);
+      const result =
+        mode === "hard"
+          ? cm.compactMessagesWithMeta(messages)
+          : cm.proactiveCompactWithMeta(messages);
+      const { meta } = result;
+      expect(meta.originalTokens).toBe(estimateTotalTokens(messages));
+      expect(meta.truncatedToolResults.count).toBe(1);
+      expect(meta.removedMessages.count).toBe(2);
+      expect(meta.removedMessages.tokensAfter).toBe(estimateTotalTokens(result.messages));
+      expect(meta.truncatedToolResults.tokensAfter).toBe(
+        estimateTotalTokens(result.messages) + estimateTotalTokens(meta.removedMessages.messages),
+      );
+    }
   });
 
   it("keeps pinned messages and reports removed messages", () => {
@@ -227,6 +305,24 @@ describe("ContextManager active-file path retention", () => {
     return { role, content: "x".repeat(size) };
   }
 
+  it("matches paths embedded in longer names after a large directory listing", () => {
+    const cm = new ContextManager("gpt-3.5-turbo");
+    const keep = msgWithPath("assistant", "/parent/src/main.tsx");
+    const stale = msgWithPath("assistant", "/parent/src/old.ts");
+    const paths = Array.from({ length: 100 }, (_, i) => "/src/file" + i + ".ts");
+    const messages: LLMMessage[] = [
+      { role: "user", content: "Review these files" },
+      keep,
+      stale,
+      ...Array.from({ length: 60 }, () => fillerMsg("assistant", 1000)),
+      { role: "user", content: [...paths, "/src/main.ts", "/src/main.ts.map"].join("\n") },
+    ];
+    const result = cm.compactMessagesWithMeta(messages, 0);
+    expect(result.meta.kind).toBe("message_removal");
+    expect(result.messages).toContainEqual(keep);
+    expect(result.meta.removedMessages.messages).toContainEqual(stale);
+  });
+
   it("retains an older message referencing a file touched in recent turns during compaction", () => {
     const cm = new ContextManager("gpt-3.5-turbo");
 
@@ -242,8 +338,8 @@ describe("ContextManager active-file path retention", () => {
     ];
 
     // Bulk filler to force compaction — use 1000 chars (~250 tokens) each so
-    // 35 × 250 = 8,750 tokens, which exceeds the gpt-3.5-turbo 8,000-token available budget.
-    for (let i = 0; i < 35; i++) {
+    // 60 × 250 = 15,000 tokens, which exceeds gpt-3.5-turbo's ~12K available budget.
+    for (let i = 0; i < 60; i++) {
       messages.push(fillerMsg(i % 2 === 0 ? "assistant" : "user", 1000));
     }
 
@@ -278,8 +374,8 @@ describe("ContextManager active-file path retention", () => {
       msgWithPath("assistant", staleFile), // index 1 — stale, should be evicted
     ];
 
-    // Bulk filler — 1000 chars each to exceed the 8,000-token available budget
-    for (let i = 0; i < 35; i++) {
+    // Bulk filler — 1000 chars each to exceed the ~12K-token available budget
+    for (let i = 0; i < 60; i++) {
       messages.push(fillerMsg(i % 2 === 0 ? "assistant" : "user", 1000));
     }
 

@@ -40,7 +40,7 @@ import {
 // Real SQLite is required: these tests must fail rather than silently skip if it cannot load.
 const LEGACY_SCHEMA = `
 CREATE TABLE workspaces (id TEXT PRIMARY KEY);
-CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'executing');
+CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'executing', run_id TEXT, terminal_status TEXT, outcome_reason TEXT);
 CREATE TABLE work_sessions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
 CREATE TABLE work_session_task_bindings (task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 INSERT INTO workspaces VALUES ('workspace');
@@ -456,6 +456,48 @@ describe("Application execution conformance", () => {
     now += 20;
     expect(fresh.projection(complete).status).toBe("unverified");
   });
+  it("requires a complete stored observation before claiming a dependency or reporting success", async () => {
+    const a = adapter();
+    const s = service(a);
+    const first = await s.create(request());
+    const completed = await s.execute(first.id);
+    const dependent = await s.create(request({ idempotencyKey: "next", dependsOn: [first.id] }));
+    expect(s.projection(completed).status).toBe("complete");
+    const receipt = completed.verificationResult!;
+    const rejected = [
+      { verificationResult: undefined },
+      { verificationResult: { ...receipt, status: "unavailable" } },
+      { verificationResult: { ...receipt, evidence: [] } },
+      { verificationResult: { ...receipt, evidence: [{ source: "fixture" }] } },
+      { verificationResult: { ...receipt, checkedAt: now + 1 } },
+      { verificationResult: { ...receipt, expiresAt: 0 } },
+      {
+        verificationResult: {
+          ...receipt,
+          result: { ...result(), unmetCriteria: ["Missing data"] },
+        },
+      },
+      { result: undefined },
+      { result: { unmetCriteria: [] } },
+      { result: { ...result(), unmetCriteria: ["Missing data"] } },
+      { error: "Conflicting result" },
+    ];
+    for (const delta of rejected) {
+      db.prepare("UPDATE application_operations SET data=? WHERE id=?").run(
+        JSON.stringify({ ...completed, ...delta }),
+        first.id,
+      );
+      expect(s.projection(await s.get(first.id)).status).not.toBe("complete");
+      expect((await s.execute(dependent.id)).execution).toBe("planned");
+    }
+    expect(a.execute).toHaveBeenCalledOnce();
+    db.prepare("UPDATE application_operations SET data=? WHERE id=?").run(
+      JSON.stringify(completed),
+      first.id,
+    );
+    expect((await s.execute(dependent.id)).execution).toBe("completed");
+    expect(a.execute).toHaveBeenCalledTimes(2);
+  });
   it("blocks dependent work until the prior operation is verified and preserves partial cross-app outcomes", async () => {
     const a = adapter();
     const s = service(a);
@@ -509,6 +551,7 @@ describe("Application execution conformance", () => {
     });
     const daemon = {
       getDatabase: () => db,
+      getTask: () => ({ id: "task", workspaceId: "workspace", status: "executing" }),
       logEvent: vi.fn(),
       resumeAfterApplicationOperations: vi.fn().mockResolvedValue(undefined),
       getWorkSessionContractService: () => ({
@@ -563,6 +606,46 @@ describe("Application execution conformance", () => {
       error: expect.stringContaining("Permission denied"),
     });
   });
+  it("keeps a sent action unknown when a later readback is refused", async () => {
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ id: "created" })
+      .mockRejectedValueOnce(new ApplicationNotDispatchedError("Readback was not dispatched"));
+    const a = adapter({
+      execute: async (context) => {
+        await context.tools.call("create", {}, context);
+        await context.tools.call("inspect", {}, context);
+        return { status: "completed", result: result() };
+      },
+    });
+    const s = service(a, { call });
+    const op = await s.create(request());
+    const moved = await s.execute(op.id);
+    expect(moved.execution).toBe("unknown");
+    expect(moved.notDispatched).not.toBe(true);
+    await s.execute(op.id);
+    expect(call).toHaveBeenCalledTimes(2);
+    await expect(s.reconcile(op.id)).resolves.toMatchObject({ verification: "verified" });
+  });
+
+  it("does not grant a mutating tool lease during a read-only preparation", async () => {
+    const a = adapter({
+      route: route({ preparationEffect: "read", supports: { ...route().supports, prepare: true } }),
+      prepare: async () => ({ kind: "summary", summary: "Preview", references: [] }),
+    });
+    const s = service(a);
+    const op = await s.create(request());
+    const claim = (await repository.claim(op.id, "prepare", "preview", now, 1000))!;
+    await expect(
+      s.assertToolDispatch("task", false, {
+        operationId: op.id,
+        attemptId: claim.attempt.id,
+        generation: claim.generation,
+        phase: "prepare",
+      }),
+    ).rejects.toThrow("read-only observation");
+  });
+
   it("holds a shared resource while an effect is unknown and dispatches queued work after reconciliation", async () => {
     const a = adapter({
       execute: vi.fn(async () => {
@@ -622,6 +705,9 @@ describe("Application execution conformance", () => {
     await s.execute(op.id);
     expect(a.execute).toHaveBeenCalledTimes(1);
     expect((await s.reconcile(op.id)).execution).toBe("planned");
+    now += 60_000;
+    await s.runWorkerOnce();
+    expect(a.execute).toHaveBeenCalledTimes(1);
     await s.execute(op.id);
     expect(a.execute).toHaveBeenCalledTimes(2);
     expect((await s.reconcile(op.id)).execution).toBe("failed");

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import type { CustomSkill } from "../types";
 import {
+  createSkillRoutingMatcher,
   matchesSkillRoutingQuery,
   rankModelInvocableSkillsForQuery,
   matchesExplicitSkillInvocationPhrase,
@@ -24,6 +25,20 @@ const skill = (id: string, overrides: Partial<CustomSkill> = {}): CustomSkill =>
 });
 
 describe("production skill routing", () => {
+  it("shares a query across candidates while keeping explicit requests and exclusions distinct", () => {
+    const matches = createSkillRoutingMatcher("Never use Gemini. Run CODEX\nCLI for a review.");
+    expect(matches(skill("gemini"))).toBe(false);
+    expect(matches(skill("codex-cli"))).toBe(true);
+    expect(matches(skill("gemini"))).toBe(false);
+  });
+
+  it("still admits reordered multi-word keywords without a literal phrase", () => {
+    const matches = createSkillRoutingMatcher("Review the quarterly regional sales numbers");
+    expect(
+      matches(skill("reports", { metadata: { routing: { keywords: ["sales review"] } } })),
+    ).toBe(true);
+  });
+
   it.each([
     "Use when the user asks to run atlas-cli for a task.",
     "Use this skill when a user asks to run atlas-cli --help.",

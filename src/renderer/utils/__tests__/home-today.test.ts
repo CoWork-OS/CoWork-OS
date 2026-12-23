@@ -64,6 +64,7 @@ const suggestion = (id: string, urgent: boolean) =>
   });
 
 const sessions: HomeSessions = {
+  recent: [],
   needsYou: [{ id: "t9", title: "Draft the memo", updatedAt: NOW - HOUR, attention: "Paused" }],
   handled: [{ id: "h1", title: "Morning inbox sweep", updatedAt: NOW - 2 * HOUR }],
 };

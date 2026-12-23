@@ -26,7 +26,9 @@ import {
 } from "./types";
 import { imageToTextFallback } from "./image-utils";
 import { loadPiAiModule } from "./pi-ai-loader";
+import { GPT_6_3_ASTRA_MODEL } from "../../../shared/llm-provider-catalog";
 import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import {
   buildOpenAIPromptCacheFields,
   applyExplicitSystemBlockMarker,
@@ -38,6 +40,22 @@ import {
 } from "./prompt-cache";
 
 const DEFAULT_PI_PROVIDER: KnownProvider = "anthropic";
+
+// Until the installed SDK lists 6.3, reuse the same backend's 6.2 Astra
+// transport, effort map, and rates. Always send the exact 6.3 model ID.
+function modelsForBackend(provider: KnownProvider, models: Model<Any>[]): Model<Any>[] {
+  if (!["openai", "openai-codex", "openrouter"].includes(provider)) return models;
+  const astra = GPT_6_3_ASTRA_MODEL;
+  const id = provider === "openrouter" ? astra.gatewayId : astra.id;
+  if (models.some((model) => model.id === id)) return models;
+  const templateId = provider === "openrouter" ? "openai/gpt-6.2-astra" : "gpt-6.2-astra";
+  const template = models.find((model) => model.id === templateId);
+  if (!template) return models;
+  return [
+    { ...template, id, name: astra.displayName, contextWindow: astra.contextLength },
+    ...models,
+  ];
+}
 
 /** Placeholder usage data for historical assistant messages replayed as context.
  *  pi-ai requires these fields but the actual values are unknown for past messages. */
@@ -193,12 +211,15 @@ export class PiProvider implements LLMProvider {
       // pi-ai returns failed/aborted requests as AssistantMessages, not rejected
       // promises. Surface them before conversion so fallback and cancellation work.
       if (response.stopReason === "aborted") throw new Error("Request cancelled");
-      if (response.stopReason === "error")
+      if (response.stopReason === "error") {
+        throwIfProviderBlocked(response);
         throw new Error(response.errorMessage || "Pi request failed");
+      }
 
       // Convert pi-ai response to CoWork OS format
       return replay.bind(this.convertPiAiResponse(response));
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       if (
         error.name === "AbortError" ||
         error.message?.includes("aborted") ||
@@ -266,7 +287,7 @@ export class PiProvider implements LLMProvider {
     const provider = (piProvider as KnownProvider) || DEFAULT_PI_PROVIDER;
     try {
       const { getModels } = await loadPiAiModule();
-      const models = getModels(provider);
+      const models = modelsForBackend(provider, getModels(provider));
       return models.map((m) => ({
         id: m.id,
         name: m.name || m.id,
@@ -311,7 +332,7 @@ export class PiProvider implements LLMProvider {
    */
   private async resolveModel(modelId: string): Promise<Model<Any>> {
     const { getModels } = await loadPiAiModule();
-    const availableModels = getModels(this.piProvider);
+    const availableModels = modelsForBackend(this.piProvider, getModels(this.piProvider));
     const found = availableModels.find((m) => m.id === modelId);
     if (found) {
       return found;

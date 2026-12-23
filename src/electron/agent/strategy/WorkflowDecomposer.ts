@@ -120,7 +120,7 @@ export class WorkflowDecomposer {
    */
   static async decomposeWithLLM(
     prompt: string,
-    provider: LLMProvider,
+    provider: Pick<LLMProvider, "type" | "createMessage">,
     modelId: string,
   ): Promise<WorkflowPhase[] | null> {
     try {
@@ -202,7 +202,7 @@ export class WorkflowDecomposer {
    */
   static async decomposeStepWithLLM(
     stepDescription: string,
-    provider: LLMProvider,
+    provider: Pick<LLMProvider, "type" | "createMessage">,
     modelId: string,
   ): Promise<Array<{ description: string }> | null> {
     if (!stepDescription || stepDescription.trim().length < 40) return null;

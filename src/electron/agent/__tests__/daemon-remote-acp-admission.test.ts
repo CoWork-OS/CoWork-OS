@@ -142,11 +142,58 @@ describe("AgentDaemon remote ACP admission wiring", () => {
           acpAgentId: "remote-agent-1",
           host: "agent.example.com",
           policyReason: "needs consent",
-          promptPreview: request.prompt,
+          approvalPreview: { label: "Remote agent brief", text: request.prompt },
           redactedSecretCount: 1,
         }),
       }),
     );
+  });
+
+  it("shows the full outbound draft and requires a one-off decision", async () => {
+    const daemon = makeDaemon({ rootTask });
+    const prompt =
+      "Review the following facts. ".repeat(50) + "This last instruction must be visible.";
+    expect(await daemon.requestRemoteAcpApproval({ ...request, prompt }, "needs consent")).toEqual({
+      approved: true,
+    });
+    expect(daemon.authorizeToolAction).toHaveBeenCalledWith(
+      rootTask.id,
+      expect.objectContaining({
+        requireExplicitApproval: true,
+        allowAutoApprove: false,
+        noStandingApproval: true,
+        details: expect.objectContaining({
+          approvalPreview: { label: "Remote agent brief", text: prompt },
+          workspaceId: rootTask.workspaceId,
+        }),
+      }),
+    );
+  });
+
+  it.each(["workspace", "run", "cancelled"])(
+    "rejects decisions after the parent changed %s",
+    async (change) => {
+      const parent = { ...rootTask, runId: "turn-1" };
+      const daemon = makeDaemon({ rootTask: parent });
+      daemon.authorizeToolAction.mockImplementation(async () => {
+        if (change === "workspace") parent.workspaceId = "other";
+        if (change === "run") parent.runId = "turn-2";
+        if (change === "cancelled") parent.status = "cancelled";
+        return true;
+      });
+      expect((await daemon.requestRemoteAcpApproval(request, "needs consent")).approved).toBe(
+        false,
+      );
+    },
+  );
+
+  it("does not offer truncated remote drafts", async () => {
+    const daemon = makeDaemon({ rootTask });
+    expect(
+      (await daemon.requestRemoteAcpApproval({ ...request, prompt: "x".repeat(20_001) }, "consent"))
+        .approved,
+    ).toBe(false);
+    expect(daemon.authorizeToolAction).not.toHaveBeenCalled();
   });
 
   it("reports a declined approval as not approved", async () => {

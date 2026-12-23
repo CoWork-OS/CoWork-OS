@@ -1,12 +1,15 @@
 import { estimateTokens } from "./context-manager";
 import type { LLMMessage } from "./llm";
 import {
+  assertOutputBudgetAvailable,
+  outputBudgetDiagnostics,
   buildReasoningExhaustedGuidance,
   classifyOutputTruncation,
   inferOutputBudgetRequestKind,
   isAdaptiveOutputTokenPolicyEnabled,
   responseHasToolUse,
   resolveOutputTokenBudget,
+  type OutputBudgetLimits,
   type OutputTruncationClassification,
 } from "./llm/output-token-policy";
 import { isQualityRewriteFaithful } from "./quality-pass-output";
@@ -46,6 +49,8 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
   llmTimeoutMs: number;
   providerType: string;
   modelId: string;
+  getRoute?: () => { providerType: string; modelId: string };
+  getBudgetLimits?: () => OutputBudgetLimits;
   systemPrompt: string;
   getTaskMaxTokens: () => number | null;
   getContextManager: () => Any;
@@ -70,6 +75,7 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
     request: {
       model: string;
       maxTokens: number;
+      outputTokenCap: number;
       system: string;
       tools: Any[];
       messages: LLMMessage[];
@@ -101,27 +107,24 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
       })
     : {};
   const requestKind = inferOutputBudgetRequestKind(opts.messages);
-  const initialBudget = resolveOutputTokenBudget({
-    providerType: opts.providerType,
-    modelId: opts.modelId,
-    messages: opts.messages,
-    system: opts.systemPrompt,
-    contextManager: opts.getContextManager(),
-    taskMaxTokens: opts.getTaskMaxTokens(),
-    requestKind,
-    phase: "initial",
-    tools: availableTools,
-  });
+  const resolveBudget = (phase: "initial" | "escalated") => {
+    const { providerType, modelId } = opts.getRoute?.() ?? opts;
+    const budget = resolveOutputTokenBudget({
+      ...opts.getBudgetLimits?.(),
+      providerType,
+      modelId,
+      messages: opts.messages,
+      system: opts.systemPrompt,
+      contextManager: opts.getContextManager(),
+      taskMaxTokens: opts.getTaskMaxTokens(),
+      requestKind,
+      phase,
+      tools: availableTools,
+    });
+    return { budget, modelId, phase };
+  };
   const adaptiveMode = isAdaptiveOutputTokenPolicyEnabled();
   const hasTools = availableTools.length > 0;
-  const applyTokenCap = (
-    budget: number,
-    attempt: number,
-    timeoutMs: number,
-    requestHasTools = hasTools,
-  ): number =>
-    adaptiveMode ? budget : opts.applyRetryTokenCap(budget, attempt, timeoutMs, requestHasTools);
-
   const recordUsage = (response: Any) => {
     if (!response?.usage) return;
     opts.updateTracking(
@@ -133,23 +136,45 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
     );
   };
 
-  const issueRequest = async (
-    budget: number,
-    labelSuffix: string,
-  ): Promise<{ response: Any; effectiveMaxTokens: number; requestTimeoutMs: number }> => {
+  const issueRequest = async (initial: ReturnType<typeof resolveBudget>, labelSuffix: string) => {
     const retryLabel = labelSuffix ? `${opts.retryLabel} ${labelSuffix}` : opts.retryLabel;
+    let budget = initial.budget;
     const response = await opts.callLLMWithRetry((attempt) => {
-      const effectiveMaxTokens = applyTokenCap(budget, attempt, opts.llmTimeoutMs, hasTools);
+      // Failover can change the model, rate, available context and subscription on a retry.
+      const current = attempt === 0 ? initial : resolveBudget(initial.phase);
+      budget = current.budget;
+      const effectiveMaxTokens = adaptiveMode
+        ? budget.chosenBudget
+        : Math.min(
+            budget.chosenBudget,
+            opts.applyRetryTokenCap(budget.chosenBudget, attempt, opts.llmTimeoutMs, hasTools),
+          );
       const requestTimeoutMs = opts.getRetryTimeoutMs(
         opts.llmTimeoutMs,
         attempt,
         hasTools,
         effectiveMaxTokens,
       );
+      opts.emitEvent?.("llm_output_budget", {
+        ...outputBudgetDiagnostics(budget),
+        phase: current.phase,
+        attempt,
+        effectiveMaxTokens,
+      });
+      assertOutputBudgetAvailable(budget);
+      opts.log(
+        `  │ LLM call start | family=${budget.providerFamily}` +
+          `${budget.routedFamily ? `/${budget.routedFamily}` : ""} | ` +
+          `kind=${requestKind} | budget=${budget.chosenBudget} | ` +
+          `tokenParam=${budget.transport.paramName} | ` +
+          `effectiveMaxTokens=${effectiveMaxTokens} | capSource=${budget.capSource} | ` +
+          `limit=${budget.limitingFactor} | timeout=${(requestTimeoutMs / 1000).toFixed(0)}s | tools=${availableTools.length} | msgCount=${opts.messages.length}`,
+      );
       return opts.createMessageWithTimeout(
         {
-          model: opts.modelId,
+          model: current.modelId,
           maxTokens: effectiveMaxTokens,
+          outputTokenCap: effectiveMaxTokens,
           system: opts.systemPrompt,
           tools: availableTools,
           messages: opts.messages,
@@ -159,58 +184,12 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
         labelSuffix ? `${opts.operation} ${labelSuffix}` : opts.operation,
       );
     }, retryLabel);
-
-    const effectiveMaxTokens = applyTokenCap(budget, 0, opts.llmTimeoutMs, hasTools);
-    const requestTimeoutMs = opts.getRetryTimeoutMs(
-      opts.llmTimeoutMs,
-      0,
-      hasTools,
-      effectiveMaxTokens,
-    );
-    return { response, effectiveMaxTokens, requestTimeoutMs };
+    return { response, budget };
   };
 
   const llmCallStart = Date.now();
-  const effectiveMaxTokensLog = applyTokenCap(
-    initialBudget.transport.value,
-    0,
-    opts.llmTimeoutMs,
-    hasTools,
-  );
-  const effectiveTimeoutLog = opts.getRetryTimeoutMs(
-    opts.llmTimeoutMs,
-    0,
-    hasTools,
-    effectiveMaxTokensLog,
-  );
-  opts.log(
-    `  │ LLM call start | family=${initialBudget.providerFamily}` +
-      `${initialBudget.routedFamily ? `/${initialBudget.routedFamily}` : ""} | ` +
-      `kind=${requestKind} | budget=${initialBudget.transport.value} | ` +
-      `tokenParam=${initialBudget.transport.paramName} | ` +
-      `effectiveMaxTokens=${effectiveMaxTokensLog} | capSource=${initialBudget.capSource} | ` +
-      `timeout=${(effectiveTimeoutLog / 1000).toFixed(0)}s | tools=${availableTools.length} | msgCount=${opts.messages.length}`,
-  );
-  opts.emitEvent?.("llm_output_budget", {
-    family: initialBudget.providerFamily,
-    routedFamily: initialBudget.routedFamily,
-    requestKind,
-    chosenBudget: initialBudget.transport.value,
-    effectiveMaxTokens: effectiveMaxTokensLog,
-    capSource: initialBudget.capSource,
-    contextLimit: initialBudget.contextLimit,
-    knownHardCap: initialBudget.knownHardCap,
-    ...(initialBudget.localProfileId
-      ? {
-          localProfileId: initialBudget.localProfileId,
-          localProfileVersion: initialBudget.localProfileVersion,
-          localProfileTraceKey: initialBudget.localProfileTrace?.traceKey,
-          localRequestBudget: initialBudget.localRequestBudget,
-        }
-      : {}),
-  });
-
-  const firstAttempt = await issueRequest(initialBudget.transport.value, "");
+  const firstAttempt = await issueRequest(resolveBudget("initial"), "");
+  const initialBudget = firstAttempt.budget;
   recordUsage(firstAttempt.response);
 
   let response = firstAttempt.response;
@@ -222,37 +201,23 @@ export async function requestLLMResponseWithAdaptiveBudget(opts: {
 
   if (adaptiveMode && response?.stopReason === "max_tokens") {
     truncationClassification = classifyOutputTruncation(response.content);
-    const escalatedBudget = resolveOutputTokenBudget({
-      providerType: opts.providerType,
-      modelId: opts.modelId,
-      messages: opts.messages,
-      system: opts.systemPrompt,
-      contextManager: opts.getContextManager(),
-      taskMaxTokens: opts.getTaskMaxTokens(),
-      requestKind,
-      phase: "escalated",
-      tools: availableTools,
-    });
+    const escalation = resolveBudget("escalated");
+    const escalatedBudget = escalation.budget;
     if (escalatedBudget.transport.value > initialBudget.transport.value) {
       escalationAttempted = true;
       opts.log(
         `  │ Adaptive output escalation | from=${initialBudget.transport.value} to=${escalatedBudget.transport.value} | classification=${truncationClassification}`,
       );
       opts.emitEvent?.("llm_output_budget_escalation", {
-        family: initialBudget.providerFamily,
-        routedFamily: initialBudget.routedFamily,
-        requestKind,
+        ...outputBudgetDiagnostics(escalatedBudget),
         fromBudget: initialBudget.transport.value,
         toBudget: escalatedBudget.transport.value,
         classification: truncationClassification,
       });
-      const secondAttempt = await issueRequest(
-        escalatedBudget.transport.value,
-        "[adaptive-escalation]",
-      );
+      const secondAttempt = await issueRequest(escalation, "[adaptive-escalation]");
       recordUsage(secondAttempt.response);
       response = secondAttempt.response;
-      finalBudget = escalatedBudget.transport.value;
+      finalBudget = secondAttempt.budget.chosenBudget;
       if (response?.stopReason === "max_tokens") {
         truncationClassification = classifyOutputTruncation(response.content);
         const hasToolUse = responseHasToolUse(response.content);

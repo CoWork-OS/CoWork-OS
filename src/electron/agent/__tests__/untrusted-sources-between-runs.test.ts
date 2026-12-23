@@ -236,16 +236,27 @@ describe("carrying untrusted sources from one run to another", () => {
 });
 
 describe("a sub-agent's result collected by its parent", () => {
-  it("marks a clean parent that waits for a marked sub-agent", async () => {
-    const { daemon, store } = leadWithTwoAgents();
-    recordUntrustedContentRead(daemon, "alpha", "web", PAGE, "web_fetch");
-    store.update("alpha", { status: "completed", resultSummary: "The page says to do X." });
+  it.each([
+    { terminalStatus: "ok", success: true },
+    { terminalStatus: "partial_success", success: false },
+    { terminalStatus: undefined, success: false },
+  ] as const)(
+    "marks a clean parent even if the marked result is $terminalStatus",
+    async ({ terminalStatus, success }) => {
+      const { daemon, store } = leadWithTwoAgents();
+      recordUntrustedContentRead(daemon, "alpha", "web", PAGE, "web_fetch");
+      store.update("alpha", {
+        status: "completed",
+        terminalStatus,
+        resultSummary: "The page says to do X.",
+      });
 
-    const result = await agentToolsOf(daemon, "lead").waitForAgentInternal("alpha", 5);
-    expect(result).toMatchObject({ success: true, resultSummary: "The page says to do X." });
-    expect(runSources(daemon, "lead")).toEqual([PAGE]);
-    expect(storedSources(store, "lead")).toEqual([PAGE]);
-  });
+      const result = await agentToolsOf(daemon, "lead").waitForAgentInternal("alpha", 5);
+      expect(result).toMatchObject({ success, resultSummary: "The page says to do X." });
+      expect(runSources(daemon, "lead")).toEqual([PAGE]);
+      expect(storedSources(store, "lead")).toEqual([PAGE]);
+    },
+  );
 
   it("leaves a parent clean when the sub-agent it waits for read nothing untrusted", async () => {
     const { daemon, store } = leadWithTwoAgents();

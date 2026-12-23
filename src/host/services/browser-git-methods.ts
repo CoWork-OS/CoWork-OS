@@ -18,6 +18,7 @@ import type {
 import type { HostCapabilities } from "../../shared/host-api/contracts";
 import { isTempWorkspaceId, type Workspace } from "../../shared/types";
 import { GitService } from "../../electron/git/GitService";
+import { isPathInside } from "../../electron/utils/path-containment";
 import {
   evaluateWorkspaceFilesystemAccess,
   resolveAccessControlledPath,
@@ -1341,8 +1342,7 @@ function boundedInteger(value: number | undefined): number {
 }
 
 function isWithin(rootPath: string, candidatePath: string): boolean {
-  const relative = path.relative(rootPath, candidatePath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(rootPath, candidatePath);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

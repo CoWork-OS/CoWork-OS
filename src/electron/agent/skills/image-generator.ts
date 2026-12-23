@@ -8,6 +8,18 @@ import { OpenAIOAuth, OpenAIOAuthTokens } from "../llm/openai-oauth";
 import { getOpenAISiwcClientId } from "../llm/openai-siwc-oauth";
 import { loadPiAiModule } from "../llm/pi-ai-loader";
 import { loadOpenAISdk } from "../llm/sdk-loaders";
+import {
+  classifyProviderError,
+  LLM_REFUSAL_MESSAGE,
+  LLMRefusalError,
+  throwIfProviderBlocked,
+} from "../llm/provider-error-classifier";
+import {
+  builtInProviderRefusal,
+  isGeminiRefusal,
+  safeProviderReason,
+} from "../llm/provider-outcome";
+import { throwIfResponsesStreamBlocked } from "../llm/responses-stream";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import {
   assertWorkspaceReadableFileAccessWithApproval,
@@ -113,6 +125,7 @@ export interface ImageGenerationRequest {
  */
 export interface ImageGenerationResult {
   success: boolean;
+  providerStop?: "refusal";
   images: Array<{
     path: string;
     filename: string;
@@ -130,6 +143,29 @@ function throwIfImageGenerationAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new Error("Image generation cancelled");
   }
+}
+
+function imageErrorMessage(body: string, fallback: string): string {
+  let payload: Any;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    return fallback;
+  }
+  // Inspect the provider code before extracting any user-visible text. A
+  // filter can be wrapped in an otherwise transient HTTP error.
+  throwIfProviderBlocked(payload);
+  return payload?.error?.message || fallback;
+}
+
+function imageRefusal(
+  error: unknown,
+  provider: ImageProvider,
+  model: string,
+): ImageGenerationResult | undefined {
+  const refusal = builtInProviderRefusal(classifyProviderError(error, { structuredOnly: true }));
+  if (!refusal) return undefined;
+  return { success: false, images: [], provider, model, ...refusal, error: LLM_REFUSAL_MESSAGE };
 }
 
 const DEFAULT_IMAGE_PROVIDER_TIMEOUT_SECONDS = 300;
@@ -1267,6 +1303,7 @@ export class ImageGenerator {
               }),
           );
           if (
+            attempt.result.providerStop === "refusal" ||
             attempt.result.success ||
             (!attempt.timedOut &&
               (providerOverride !== "auto" || !isTransientImageProviderError(attempt.result.error)))
@@ -1326,6 +1363,7 @@ export class ImageGenerator {
               }),
           );
           if (
+            attempt.result.providerStop === "refusal" ||
             attempt.result.success ||
             (!attempt.timedOut &&
               (providerOverride !== "auto" || !isTransientImageProviderError(attempt.result.error)))
@@ -1395,6 +1433,7 @@ export class ImageGenerator {
               }),
           );
           if (
+            attempt.result.providerStop === "refusal" ||
             attempt.result.success ||
             (!attempt.timedOut &&
               (providerOverride !== "auto" || !isTransientImageProviderError(attempt.result.error)))
@@ -1477,7 +1516,7 @@ export class ImageGenerator {
                   signal: attemptSignal,
                 }),
             );
-            if (attempt.result.success) {
+            if (attempt.result.providerStop === "refusal" || attempt.result.success) {
               return attempt.result;
             }
             azureLast = attempt.result;
@@ -1576,7 +1615,8 @@ export class ImageGenerator {
                 signal: attemptSignal,
               }),
           );
-          if (attempt.result.success) return attempt.result;
+          if (attempt.result.providerStop === "refusal" || attempt.result.success)
+            return attempt.result;
           considerError(
             "openrouter",
             attempt.result.error || "OpenRouter image generation failed",
@@ -1682,9 +1722,6 @@ export class ImageGenerator {
 
     try {
       console.log(`[ImageGenerator] Generating image with gemini (${args.modelId})`);
-      console.log(
-        `[ImageGenerator] Prompt: "${args.prompt.substring(0, 100)}${args.prompt.length > 100 ? "..." : ""}"`,
-      );
 
       const images: ImageGenerationResult["images"] = [];
       let textResponse: string | undefined;
@@ -1705,14 +1742,10 @@ export class ImageGenerator {
         });
 
         if (!response.ok) {
-          const errorBody = await response.text();
-          let errorMessage = `Gemini image generation failed: ${response.status} ${response.statusText}`;
-          try {
-            const errorJson = JSON.parse(errorBody);
-            if (errorJson.error?.message) errorMessage = errorJson.error.message;
-          } catch {
-            // Preserve fallback message when API error is not JSON.
-          }
+          const errorMessage = imageErrorMessage(
+            await response.text(),
+            `Gemini image generation failed: ${response.status} ${response.statusText}`,
+          );
 
           if (imageIndex === 0) {
             return {
@@ -1728,7 +1761,10 @@ export class ImageGenerator {
         }
 
         const data = (await response.json()) as {
+          error?: unknown;
+          promptFeedback?: { blockReason?: string };
           candidates?: Array<{
+            finishReason?: string;
             content?: {
               parts?: Array<{
                 text?: string;
@@ -1738,7 +1774,16 @@ export class ImageGenerator {
           }>;
         };
 
-        const parts = data.candidates?.[0]?.content?.parts || [];
+        if (data.error) throwIfProviderBlocked(data);
+        const blocked = data.promptFeedback?.blockReason;
+        if (blocked && blocked !== "BLOCK_REASON_UNSPECIFIED") {
+          throw new LLMRefusalError(undefined, safeProviderReason(blocked), "prompt");
+        }
+        const candidate = data.candidates?.[0];
+        if (isGeminiRefusal(candidate?.finishReason)) {
+          throw new LLMRefusalError(undefined, candidate?.finishReason, "response");
+        }
+        const parts = candidate?.content?.parts || [];
         for (const part of parts) {
           throwIfImageGenerationAborted(args.signal);
           if (part.text) {
@@ -1781,6 +1826,8 @@ export class ImageGenerator {
 
       return { success: true, images, provider: "gemini", model: args.modelId, textResponse };
     } catch (error: Any) {
+      const refusal = imageRefusal(error, "gemini", args.modelId);
+      if (refusal) return refusal;
       return {
         success: false,
         images: [],
@@ -1834,14 +1881,10 @@ export class ImageGenerator {
       });
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        let errorMessage = `OpenAI image generation failed: ${response.status} ${response.statusText}`;
-        try {
-          const errorJson = JSON.parse(errorBody);
-          if (errorJson.error?.message) errorMessage = errorJson.error.message;
-        } catch {
-          // Preserve fallback message when API error is not JSON.
-        }
+        const errorMessage = imageErrorMessage(
+          await response.text(),
+          `OpenAI image generation failed: ${response.status} ${response.statusText}`,
+        );
         return {
           success: false,
           images: [],
@@ -1853,6 +1896,7 @@ export class ImageGenerator {
       }
 
       const data = (await response.json()) as Any;
+      if (data?.error) throwIfProviderBlocked(data);
       const items: Any[] = Array.isArray(data?.data) ? data.data : [];
       for (let i = 0; i < items.length; i++) {
         throwIfImageGenerationAborted(args.signal);
@@ -1905,6 +1949,8 @@ export class ImageGenerator {
 
       return { success: true, images, provider: "openai", model: args.model };
     } catch (error: Any) {
+      const refusal = imageRefusal(error, "openai", args.model);
+      if (refusal) return refusal;
       return {
         success: false,
         images: [],
@@ -1992,6 +2038,7 @@ export class ImageGenerator {
 
         for await (const event of stream) {
           throwIfImageGenerationAborted(args.signal);
+          throwIfResponsesStreamBlocked(event);
           if (
             event.type === "response.output_item.done" &&
             event.item.type === "image_generation_call"
@@ -2008,6 +2055,7 @@ export class ImageGenerator {
 
         const finalResponse = await stream.finalResponse();
         throwIfImageGenerationAborted(args.signal);
+        throwIfResponsesStreamBlocked({ type: "response.completed", response: finalResponse });
         for (const item of finalResponse.output || []) {
           if (
             item.type === "image_generation_call" &&
@@ -2049,6 +2097,8 @@ export class ImageGenerator {
       return { success: true, images, provider: "openai-codex", model: args.model };
     } catch (error: Any) {
       await cleanupWrittenImages();
+      const refusal = imageRefusal(error, "openai-codex", args.model);
+      if (refusal) return refusal;
       return {
         success: false,
         images: [],
@@ -2103,14 +2153,10 @@ export class ImageGenerator {
       });
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        let errorMessage = `Azure OpenAI image generation failed: ${response.status} ${response.statusText}`;
-        try {
-          const errorJson = JSON.parse(errorBody);
-          if (errorJson.error?.message) errorMessage = errorJson.error.message;
-        } catch {
-          // Preserve fallback message when API error is not JSON.
-        }
+        const errorMessage = imageErrorMessage(
+          await response.text(),
+          `Azure OpenAI image generation failed: ${response.status} ${response.statusText}`,
+        );
         console.error("[ImageGenerator] Azure images/generations error:", {
           status: response.status,
           statusText: response.statusText,
@@ -2129,6 +2175,7 @@ export class ImageGenerator {
       }
 
       const data = (await response.json()) as Any;
+      if (data?.error) throwIfProviderBlocked(data);
       const items: Any[] = Array.isArray(data?.data) ? data.data : [];
       for (let i = 0; i < items.length; i++) {
         throwIfImageGenerationAborted(args.signal);
@@ -2181,6 +2228,8 @@ export class ImageGenerator {
 
       return { success: true, images, provider: "azure", model: args.deployment };
     } catch (error: Any) {
+      const refusal = imageRefusal(error, "azure", args.deployment);
+      if (refusal) return refusal;
       const errorMessage = formatImageGenerationError(error);
       console.error("[ImageGenerator] Azure images/generations request failed:", {
         deployment: args.deployment,
@@ -2386,14 +2435,10 @@ export class ImageGenerator {
       });
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        let errorMessage = `OpenRouter image generation failed: ${response.status} ${response.statusText}`;
-        try {
-          const errorJson = JSON.parse(errorBody);
-          if (errorJson.error?.message) errorMessage = errorJson.error.message;
-        } catch {
-          // Preserve fallback message when API error is not JSON.
-        }
+        const errorMessage = imageErrorMessage(
+          await response.text(),
+          `OpenRouter image generation failed: ${response.status} ${response.statusText}`,
+        );
         return {
           success: false,
           images: [],
@@ -2405,6 +2450,7 @@ export class ImageGenerator {
       }
 
       const data = (await response.json()) as Any;
+      if (data?.error) throwIfProviderBlocked(data);
       const imageItems: Any[] = Array.isArray(data?.data) ? data.data : [];
 
       const images: ImageGenerationResult["images"] = [];
@@ -2465,6 +2511,8 @@ export class ImageGenerator {
 
       return { success: true, images, provider: "openrouter", model: args.model };
     } catch (error: Any) {
+      const refusal = imageRefusal(error, "openrouter", args.model);
+      if (refusal) return refusal;
       return {
         success: false,
         images: [],

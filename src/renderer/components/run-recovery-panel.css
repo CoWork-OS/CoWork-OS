@@ -1,0 +1,31 @@
+.task-status-banner.run-recovery {
+  flex-direction: column;
+  align-items: stretch;
+  font-size: 13px;
+  max-height: min(36vh, 360px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.run-recovery-heading,
+.run-recovery li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-recovery ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.run-recovery li {
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+}
+.run-recovery .task-status-banner-actions {
+  flex-shrink: 1;
+}
+.run-recovery [role="alert"] {
+  color: var(--color-error, currentColor);
+}

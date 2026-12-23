@@ -1,0 +1,295 @@
+/* Keep the writing surface in one place when a draft replaces the starters
+   or new work arrives. The body, not the composer, scrolls at short heights. */
+html.visual-oblivion .work-home .main-body.welcome-view {
+  align-items: flex-start;
+  padding: clamp(32px, 11vh, 144px) clamp(20px, 4vw, 56px) 48px;
+  overflow-y: auto;
+}
+html.visual-oblivion .work-home .welcome-content.cli-style {
+  max-width: 736px;
+  min-width: 0;
+  text-align: left;
+  font-family: var(--font-ui);
+  container: home / inline-size;
+}
+.work-home-heading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 2px 26px;
+  color: var(--color-text-primary);
+}
+.work-home-mark {
+  flex: 0 0 44px;
+  height: 52px;
+  background: url("/cowork-os-mark-paper.svg") center / contain no-repeat;
+}
+.theme-light .work-home-mark {
+  background-image: url("/cowork-os-mark-ink.svg");
+}
+.work-home-heading p {
+  margin-bottom: 4px;
+  font: 500 13px/1.35 var(--font-ui);
+  color: var(--color-text-secondary);
+}
+.work-home-heading h1 {
+  margin: 0;
+  font: 550 clamp(25px, 4.2cqi, 32px)/1.16 var(--font-ui);
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+html.visual-oblivion .work-home .welcome-input-container {
+  padding: 10px;
+  border-radius: 20px;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  box-shadow:
+    0 3px 14px -6px rgb(18 24 31 / 14%),
+    0 1px 3px rgb(18 24 31 / 4%);
+}
+html.visual-oblivion .work-home .welcome-input-container:focus-within {
+  border-color: color-mix(in srgb, var(--color-text) 26%, transparent);
+  box-shadow:
+    0 5px 22px -8px rgb(18 24 31 / 19%),
+    0 1px 3px rgb(18 24 31 / 4%);
+}
+html.visual-oblivion .work-home .cli-input-wrapper {
+  padding: 9px 10px 0;
+  align-items: stretch;
+  min-height: 84px;
+}
+html.visual-oblivion .work-home .cli-input-wrapper > .mention-autocomplete-wrapper {
+  align-items: flex-start;
+}
+.work-home .work-home-placeholder {
+  position: absolute;
+  inset: 0 0 auto;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.work-home
+  .mention-autocomplete-wrapper:has(.prompt-composer-input:not(:empty, .input-whitespace-only))
+  > .work-home-placeholder {
+  display: none;
+}
+html.visual-oblivion .work-home .cli-input-wrapper .prompt-composer-input,
+html.visual-oblivion .work-home .cli-input-wrapper .work-home-placeholder {
+  align-self: flex-start;
+  font: 400 16px/1.5 var(--font-ui) !important;
+  caret-color: var(--color-text);
+}
+html.visual-oblivion .work-home .welcome-input-footer {
+  padding: 2px 0 0;
+  background: transparent;
+}
+html.visual-oblivion .work-home .welcome-input-status {
+  min-height: 32px;
+  padding: 0 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.work-home .welcome-input-status .input-status-left {
+  min-width: 0;
+}
+.work-home .welcome-input-status .input-status-right {
+  flex-wrap: wrap;
+}
+.work-home .work-home-activity {
+  display: grid;
+  gap: 28px;
+  margin-top: 36px;
+  text-align: left;
+}
+/* Leave the last recent session visible below a single decision on a laptop. */
+html.visual-calm .work-home .main-body.welcome-view:has(.calm-today) {
+  padding-top: clamp(32px, 6vh, 80px);
+}
+html.visual-calm .work-home .calm-today {
+  margin-top: 26px;
+}
+html.visual-calm .work-home .calm-today + .work-home-activity {
+  margin-top: 20px;
+}
+.work-home-activity:empty {
+  display: none;
+}
+.work-home-activity section {
+  min-width: 0;
+}
+.work-home-section {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 2px 6px;
+}
+.work-home-section h2 {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font: 600 13px/1.5 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+.work-home-link {
+  justify-self: end;
+  padding: 6px 8px;
+  margin-right: -8px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: 450 13px/1.45 var(--font-ui);
+  cursor: pointer;
+  border-radius: 8px;
+}
+.work-home-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(0, max-content) 52px;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 20px);
+  margin: 0 -10px;
+  padding: 0 12px;
+  min-height: 50px;
+  border: none;
+  border-radius: 10px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  position: relative;
+  text-align: left;
+  font: 400 13px/1.45 var(--font-ui);
+  transition: background-color 140ms ease;
+  cursor: pointer;
+}
+.work-home-row + .work-home-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: var(--color-border-subtle);
+}
+.work-home-row:is(:hover, :focus-visible)::before,
+.work-home-row:is(:hover, :focus-visible) + .work-home-row::before {
+  opacity: 0;
+}
+.work-home-title,
+.work-home-state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.work-home-title {
+  color: var(--color-text-primary);
+  font: 500 14px/1.5 var(--font-ui);
+}
+.work-home-state {
+  max-width: 34cqi;
+}
+.work-home-row[data-state="waiting"] > :is(svg:first-child, .work-home-state) {
+  color: var(--calm-warning-text, #f8b575);
+}
+.theme-light .work-home-row[data-state="waiting"] > :is(svg:first-child, .work-home-state) {
+  color: var(--calm-warning-text, #97510b);
+}
+.work-home-row[data-state="active"] > :is(svg:first-child, .work-home-state) {
+  color: color-mix(in srgb, var(--color-accent) 52%, var(--color-text));
+}
+.work-home-time,
+.work-home-open {
+  grid-area: 1 / 4;
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.work-home-open,
+.work-home-row:is(:hover, :focus-visible) .work-home-time {
+  opacity: 0;
+}
+.work-home-row:is(:hover, :focus-visible) .work-home-open {
+  opacity: 1;
+}
+.work-home-row:is(:hover, :focus-visible),
+.work-home-link:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+.work-home-row:active,
+.work-home-link:active {
+  background: var(--color-bg-secondary);
+}
+.work-home-row:focus-visible,
+.work-home-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 60%, var(--color-text));
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-home-row {
+    transition: none;
+  }
+}
+.work-home-starter {
+  grid-template-columns: 22px minmax(165px, 0.8fr) minmax(0, 1.4fr) 16px;
+  min-height: 60px;
+}
+@container home (width < 560px) {
+  .work-home-row {
+    gap: 8px;
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, max-content) 38px;
+  }
+  .work-home-starter {
+    grid-template-columns: 20px minmax(0, 1fr) 16px;
+    min-height: 50px;
+  }
+  .work-home-detail {
+    display: none;
+  }
+  .work-home .welcome-input-footer {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .work-home .welcome-input-footer .input-right-actions {
+    margin-left: auto;
+  }
+}
+@media (max-height: 820px) {
+  html.visual-oblivion .work-home .main-body.welcome-view {
+    padding-top: 40px;
+  }
+  .work-home .work-home-activity {
+    margin-top: 24px;
+    gap: 18px;
+  }
+}
+
+/* Keep model, skills, microphone and send together when the project and
+   permissions need their own row in the full toolbar. */
+html.density-full.visual-oblivion .work-home .welcome-input-footer,
+html.density-full.visual-oblivion .work-home .input-left-actions {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+html.density-full.visual-oblivion .work-home .input-left-actions {
+  max-width: 100%;
+}
+html.density-full.visual-oblivion .work-home .input-right-actions {
+  margin-left: auto;
+  max-width: 100%;
+}
+html.density-full.visual-oblivion .work-home .input-right-actions .model-label-text {
+  max-width: min(154px, 25cqi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.density-full.visual-oblivion .work-home .input-left-actions > * {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+html.density-full.visual-oblivion .work-home .input-left-actions .folder-selector {
+  max-width: min(185px, 42cqi);
+}
+html.density-full.visual-oblivion .work-home .input-left-actions .folder-selector > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

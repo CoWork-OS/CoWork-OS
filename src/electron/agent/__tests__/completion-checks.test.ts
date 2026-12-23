@@ -70,37 +70,35 @@ describe("evaluateDomainCompletion", () => {
     expect(result.failed).toBe(false);
   });
 
-  // ── Research domain: tool success + 'done' → still fails ─────────────
-  it("fails for research domain when tools succeeded but response is just 'done'", () => {
+  it("suggests elaboration for research domain when tools succeeded but response is just 'done'", () => {
     const result = evaluateDomainCompletion({
       domain: "research",
       isLastStep: true,
       assistantText: "done",
       hadAnyToolSuccess: true,
     });
-    expect(result.failed).toBe(true);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
     expect(result.reason).toMatch(/findings/i);
   });
 
-  it("fails for research domain when tools succeeded but response is 'completed.'", () => {
+  it("suggests elaboration for research domain when tools succeeded but response is 'completed.'", () => {
     const result = evaluateDomainCompletion({
       domain: "research",
       isLastStep: true,
       assistantText: "completed.",
       hadAnyToolSuccess: true,
     });
-    expect(result.failed).toBe(true);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
   });
 
-  // ── Writing domain: tool success + 'done' → still fails ──────────────
-  it("fails for writing domain when tools succeeded but response is just 'finished'", () => {
+  it("suggests elaboration for writing domain when tools succeeded but response is just 'finished'", () => {
     const result = evaluateDomainCompletion({
       domain: "writing",
       isLastStep: true,
       assistantText: "finished",
       hadAnyToolSuccess: true,
     });
-    expect(result.failed).toBe(true);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
     expect(result.reason).toMatch(/content/i);
   });
 
@@ -128,7 +126,7 @@ describe("evaluateDomainCompletion", () => {
     expect(result.failed).toBe(false);
   });
 
-  it("fails for a general-domain status-only reply when only prior tool execution succeeded", () => {
+  it("suggests elaboration for a general-domain status-only reply when only prior tool execution succeeded", () => {
     const result = evaluateDomainCompletion({
       domain: "general",
       isLastStep: true,
@@ -137,20 +135,19 @@ describe("evaluateDomainCompletion", () => {
       hadPriorToolSuccess: true,
       stepDescription: "Return the result directly.",
     });
-    expect(result.failed).toBe(true);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
     expect(result.reason).toMatch(/actual result|next step/i);
   });
 
-  // ── No tool success: NON_SUBSTANTIVE_RESPONSES still blocked ─────────
-  it("fails when no tool success and response is a non-substantive phrase", () => {
+  it("suggests elaboration when no tool success and response is a non-substantive phrase", () => {
     const result = evaluateDomainCompletion({
       domain: "general",
       isLastStep: true,
       assistantText: "all set",
       hadAnyToolSuccess: false,
     });
-    expect(result.failed).toBe(true);
-    expect(result.reason).toMatch(/brief/i);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
+    expect(result.reason).toMatch(/actual result/i);
   });
 
   it("passes for a concise literal reply when the task explicitly asks for direct output", () => {
@@ -268,7 +265,7 @@ describe("evaluateDomainCompletion", () => {
     expect(result.failed).toBe(false);
   });
 
-  it("still rejects a too-short reply to a short request that needs substance", () => {
+  it("leaves creative quality to review instead of enforcing a character count", () => {
     const result = evaluateDomainCompletion({
       domain: "general",
       isLastStep: true,
@@ -276,7 +273,7 @@ describe("evaluateDomainCompletion", () => {
       hadAnyToolSuccess: false,
       taskIntent: "Cat poem\nWrite a poem about cats",
     });
-    expect(result.failed).toBe(true);
+    expect(result.failed).toBe(false);
   });
 
   it("accepts a plain summary of a file in the research domain", () => {
@@ -291,7 +288,7 @@ describe("evaluateDomainCompletion", () => {
     expect(result.failed).toBe(false);
   });
 
-  it("still rejects a bare acknowledgement to a short question", () => {
+  it("suggests elaboration for a bare acknowledgement to a short question", () => {
     const result = evaluateDomainCompletion({
       domain: "general",
       isLastStep: true,
@@ -299,10 +296,10 @@ describe("evaluateDomainCompletion", () => {
       hadAnyToolSuccess: false,
       taskIntent: "can you summarize the quarterly report?",
     });
-    expect(result.failed).toBe(true);
+    expect(result).toMatchObject({ failed: false, needsElaboration: true });
   });
 
-  it("still rejects a too-short answer to a request that did not ask for brevity", () => {
+  it("does not infer a missing milestone from answer length", () => {
     const result = evaluateDomainCompletion({
       domain: "general",
       isLastStep: true,
@@ -311,7 +308,7 @@ describe("evaluateDomainCompletion", () => {
       taskIntent: "Plan the migration of our billing service to the new provider.",
       stepDescription: "Draft a migration plan with milestones.",
     });
-    expect(result.failed).toBe(true);
+    expect(result.failed).toBe(false);
   });
 
   it("accepts a requested direct comparison without requiring research keywords", () => {
@@ -328,7 +325,7 @@ describe("evaluateDomainCompletion", () => {
     ).toBe(false);
   });
 
-  it("still rejects a status-only response when a direct comparison was requested", () => {
+  it("suggests elaboration for a status-only response when a direct comparison was requested", () => {
     expect(
       evaluateDomainCompletion({
         domain: "research",
@@ -336,19 +333,18 @@ describe("evaluateDomainCompletion", () => {
         hadAnyToolSuccess: false,
         taskIntent: "Compare the budgets and answer directly.",
         assistantText: "Done.",
-      }).failed,
+      }).needsElaboration,
     ).toBe(true);
   });
 
-  it("fails for research domain without sufficient signal even with longer text", () => {
+  it("does not require a fixed vocabulary for research answers", () => {
     const result = evaluateDomainCompletion({
       domain: "research",
       isLastStep: true,
       assistantText: "The topic is interesting and I looked into it a bit.",
       hadAnyToolSuccess: false,
     });
-    expect(result.failed).toBe(true);
-    expect(result.reason).toMatch(/findings/i);
+    expect(result.failed).toBe(false);
   });
 
   it("passes for research domain with findings signal and sufficient length", () => {
@@ -379,10 +375,34 @@ describe("evaluateDomainCompletion", () => {
       expect(
         evaluateDomainCompletion({
           ...input,
-          stepDescription: "Write a project brief",
+          taskIntent: 'Reply exactly "First".',
+          stepDescription: 'Reply exactly "Recovery acknowledged."',
           assistantText: "Recovery acknowledged.",
         }).failed,
       ).toBe(true);
     },
   );
+
+  it.each([
+    ["writing", "Give this product a title.", "Azul"],
+    ["research", "Bu plan hangi dosya biçimini destekler?", "Yalnızca CSV."],
+    ["research", "Which option costs less?", "A, €9."],
+    [
+      "research",
+      "What formats are available?",
+      "The plan only supports CSV. PDF is not supported.",
+    ],
+    ["writing", 'Reply exactly "Done."', "Done."],
+    ["general", "Why does this log contain 'Reply exactly \"x\"'?", "It is quoted."],
+  ] as const)("accepts the actual %s answer to %s", (domain, taskIntent, assistantText) => {
+    expect(
+      evaluateDomainCompletion({
+        domain,
+        taskIntent,
+        assistantText,
+        isLastStep: true,
+        hadAnyToolSuccess: false,
+      }),
+    ).toEqual({ failed: false });
+  });
 });

@@ -1,3 +1,4 @@
+import { ConnectorWritePause } from "./ConnectorWritePause";
 import type {
   BrowserProviderAuthApi,
   BrowserProviderSignIn,
@@ -99,8 +100,9 @@ import {
   getBundledModelInfo,
   QWEN4_MAX_MODEL,
   OPENROUTER_DEFAULT_MODEL_ID,
-  GPT_6_2_MODELS,
-  isGpt62Model,
+  GPT_6_FIXED_EFFORT_MODELS,
+  GPT_6_3_ASTRA_MODEL,
+  isGpt6FixedEffortModel,
 } from "../../shared/llm-provider-catalog";
 import { KIMI_DEFAULT_MODEL } from "../../shared/kimi-models";
 import {
@@ -445,7 +447,7 @@ interface SettingsProps {
   onShowOnboarding?: () => void;
   onboardingCompletedAt?: string;
   workspaceId?: string;
-  onCreateTask?: (title: string, prompt: string) => void;
+  onCreateTask?: (title: string, prompt: string, connectorsOff?: string[]) => void;
   onOpenTask?: (taskId: string) => void;
 }
 
@@ -1099,7 +1101,11 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       ],
     },
   ],
-  voice: [{ terms: ["voice", "voice mode", "speech", "microphone", "audio"] }],
+  voice: [
+    {
+      terms: ["voice", "voice mode", "speech", "microphone", "audio", "live session", "realtime"],
+    },
+  ],
   aimodels: [
     {
       terms: [
@@ -1192,7 +1198,21 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
     terms: [item.label, ...(secondaryChannelSearchTerms[item.key] ?? [])],
     target: { tab: "morechannels", secondaryChannel: item.key },
   })),
-  memory: [{ terms: ["memory", "memories", "memory hub", "knowledge"] }],
+  memory: [
+    {
+      terms: [
+        "memory",
+        "memories",
+        "memory hub",
+        "knowledge",
+        "workspace kit",
+        "kit files",
+        "game brief",
+        "game.md",
+        "design.md",
+      ],
+    },
+  ],
   import: [
     {
       terms: [
@@ -2018,6 +2038,7 @@ export function Settings({
   const [azureDeployment, setAzureDeployment] = useState("");
   const [azureDeploymentsText, setAzureDeploymentsText] = useState("");
   const [azureApiVersion, setAzureApiVersion] = useState("2024-02-15-preview");
+  const azureUsesFixedEfforts = isGpt6FixedEffortModel(azureDeployment);
   const [azureReasoningEffort, setAzureReasoningEffort] = useState<AzureReasoningEffort>("medium");
 
   // Azure Anthropic state
@@ -2937,6 +2958,12 @@ export function Settings({
       }
     }
   }, [azureDeploymentsText, azureDeployment]);
+
+  useEffect(() => {
+    if (!azureUsesFixedEfforts) return;
+    if (azureReasoningEffort === "none") setAzureReasoningEffort("low");
+    if (azureReasoningEffort === "extra_high") setAzureReasoningEffort("xhigh");
+  }, [azureUsesFixedEfforts, azureReasoningEffort]);
 
   useEffect(() => {
     if (!azureAnthropicDeployment) {
@@ -4937,7 +4964,7 @@ export function Settings({
           <p className="settings-hint jev-settings-control-hint">
             {jevEnabled
               ? jevToolReviewMode === "active"
-                ? "Active harness mode also lets Jev choose bounded single-agent, team, multitask, verification, and lane decisions for eligible tasks."
+                ? "Jev can suggest a team. After you select Collab or /multitask, Jev can choose roles and divide the work."
                 : "Used when CoWork starts a collaborative task with multiple agents."
               : "Enable Jev decision support to turn on automatic team selection."}
           </p>
@@ -5014,7 +5041,7 @@ export function Settings({
             disabled={!jevEnabled || !jevHarnessEnabled}
             onChange={(event) => setJevAdaptiveStrategyEnabled(event.target.checked)}
           />
-          Adaptive task strategy (single-agent, team, multitask, or verification)
+          Adaptive task strategy (single-agent, verification, and team suggestions)
         </label>
         <label className="settings-label" style={{ display: "flex", gap: "8px" }}>
           <input
@@ -6555,6 +6582,7 @@ export function Settings({
                 options={[
                   ...openrouterModels,
                   ...[
+                    { ...GPT_6_3_ASTRA_MODEL, id: GPT_6_3_ASTRA_MODEL.gatewayId },
                     { ...GEMINI_NEON_MODEL, id: GEMINI_NEON_MODEL.gatewayId },
                     { ...QWEN4_MAX_MODEL, id: QWEN4_MAX_MODEL.openRouterId },
                   ]
@@ -6936,7 +6964,7 @@ export function Settings({
                       ...openaiModels,
                       ...(openaiAuthMethod === "oauth" && openaiOAuthVariant === "siwc"
                         ? []
-                        : GPT_6_2_MODELS.filter(
+                        : GPT_6_FIXED_EFFORT_MODELS.filter(
                             ({ id }) => !openaiModels.some((model) => model.id === id),
                           )),
                       ...(openaiModels.some((model) => model.id === "gpt-6.1-terra")
@@ -7094,13 +7122,12 @@ export function Settings({
                 <div className="settings-section">
                   <h3>Deployment Names</h3>
                   <p className="settings-description">
-                    Enter the deployment names from your Azure resource, one per line. For GPT-6.2,
-                    use deployments named gpt-6.2-astra or gpt-6.2-sol to enable model-specific
-                    controls.
+                    Enter your Azure deployment names, one per line. Use the model ID as the
+                    deployment name to enable model-specific controls.
                   </p>
                   <textarea
                     className="settings-input"
-                    placeholder={"gpt-6.2-astra\ngpt-6.2-sol"}
+                    placeholder={GPT_6_FIXED_EFFORT_MODELS.map(({ id }) => id).join("\n")}
                     rows={3}
                     value={azureDeploymentsText}
                     onChange={(e) => setAzureDeploymentsText(e.target.value)}
@@ -7139,8 +7166,7 @@ export function Settings({
                 <div className="settings-section">
                   <h3>Reasoning Effort</h3>
                   <p className="settings-description">
-                    Controls how much reasoning Azure should spend on supported models. GPT-6 Sol
-                    and Luna support Extra High and Max when the deployment exposes those levels.
+                    Choose the reasoning effort supported by your Azure deployment.
                   </p>
                   <select
                     className="settings-input"
@@ -7150,7 +7176,9 @@ export function Settings({
                     }
                   >
                     {AZURE_REASONING_EFFORT_OPTIONS.filter(
-                      (option) => option.value !== "none" || !isGpt62Model(azureDeployment),
+                      (option) =>
+                        !azureUsesFixedEfforts ||
+                        (option.value !== "none" && option.value !== "extra_high"),
                     ).map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -9969,11 +9997,15 @@ export function Settings({
                   <div className="more-channels-content">
                     {activeIntegrationsSubTab === "git" && <WorktreeSettings />}
                     {activeIntegrationsSubTab === "connectors" && (
-                      <ConnectorsSettings
-                        initialSelection={
-                          addToolsSelection?.kind === "native" ? addToolsSelection : undefined
-                        }
-                      />
+                      <>
+                        <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
+                        <ConnectorsSettings
+                          onCreateTask={workspaceId ? onCreateTask : undefined}
+                          initialSelection={
+                            addToolsSelection?.kind === "native" ? addToolsSelection : undefined
+                          }
+                        />
+                      </>
                     )}
                     {activeIntegrationsSubTab === "identity" && (
                       <ContactIdentitySettings workspaceId={workspaceId} />
@@ -9981,11 +10013,14 @@ export function Settings({
                   </div>
                 </div>
               ) : activeTab === "mcp" ? (
-                <MCPSettings
-                  initialSelection={
-                    addToolsSelection?.kind === "mcp" ? addToolsSelection : undefined
-                  }
-                />
+                <>
+                  <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
+                  <MCPSettings
+                    initialSelection={
+                      addToolsSelection?.kind === "mcp" ? addToolsSelection : undefined
+                    }
+                  />
+                </>
               ) : activeTab === "tools" ? (
                 <div className="settings-tools-stack">
                   <BuiltinToolsSettings />

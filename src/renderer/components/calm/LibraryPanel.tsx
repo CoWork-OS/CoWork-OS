@@ -1,11 +1,7 @@
-import { FileHub } from "../FileHub";
-
-interface LibraryPanelProps {
-  workspaceId?: string;
-}
+import { FileHub, type FileHubProps } from "../FileHub";
 
 /** One place for every file CoWork has produced or can reach. */
-export function LibraryPanel({ workspaceId }: LibraryPanelProps) {
+export function LibraryPanel(props: FileHubProps) {
   return (
     <main className="main-content calm-view calm-library">
       <div className="calm-view-inner">
@@ -17,7 +13,7 @@ export function LibraryPanel({ workspaceId }: LibraryPanelProps) {
           </p>
         </header>
         <section className="calm-card calm-library-card">
-          <FileHub workspaceId={workspaceId} />
+          <FileHub {...props} />
         </section>
       </div>
     </main>

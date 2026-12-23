@@ -89,7 +89,7 @@ describe("resolveTaskResultText", () => {
     expect(result).toBe("Detailed user-facing completion text with context.");
   });
 
-  it("ignores internal assistant messages unless no better candidate exists", () => {
+  it("withholds internal assistant messages even when no better candidate exists", () => {
     const events: TaskEvent[] = [
       makeEvent(
         "assistant_message",
@@ -104,9 +104,23 @@ describe("resolveTaskResultText", () => {
     ];
 
     const result = resolveTaskResultText({ summary: "", events });
-    expect(result).toBe(
-      "Internal note with details about final output selection and delivery context for downstream channels.",
+    expect(result).toBeUndefined();
+  });
+
+  it("only sends output after the matching follow-up start", () => {
+    const previous = makeEvent(
+      "assistant_message",
+      { message: "This belongs to a different run and should not be published." },
+      100,
     );
+    const task = { id: previous.taskId, runId: "current" };
+    const start = makeEvent("task_resumed", { runId: "current", newRunStarted: true }, 101);
+    const current = makeEvent("assistant_message", { message: "Current answer." }, 102);
+    expect(resolveTaskResultText({ task, events: [previous, start, current] })).toBe(
+      "Current answer.",
+    );
+    expect(resolveTaskResultText({ task, events: [previous] })).toBeUndefined();
+    expect(resolveTaskResultText({ task, events: [previous, start] })).toBeUndefined();
   });
 
   it("never returns progress commentary as the run's result", () => {

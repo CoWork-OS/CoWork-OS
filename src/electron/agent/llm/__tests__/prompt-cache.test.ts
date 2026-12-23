@@ -540,6 +540,23 @@ describe("prompt-cache stable prefix hashing", () => {
 });
 
 describe("applyAnthropicExplicitCacheControl with thinking blocks", () => {
+  it("shares untouched history and copies marked blocks without changing the source", () => {
+    const block = Object.freeze({ type: "text", text: "latest" });
+    const history = [
+      Object.freeze({ role: "system", content: "policy" }),
+      Object.freeze({ role: "user", content: "early" }),
+      Object.freeze({ role: "assistant", content: Object.freeze([block]) }),
+      Object.freeze({ role: "system", content: "later" }),
+    ];
+    const marked = applyAnthropicExplicitCacheControl(history, { ttl: "1h", maxBreakpoints: 2 });
+    const marker = { type: "ephemeral", ttl: "1h" };
+    expect(marked[0].content).toEqual([{ type: "text", text: "policy", cache_control: marker }]);
+    expect(marked[1]).toBe(history[1]);
+    expect(marked[2].content).toEqual([{ ...block, cache_control: marker }]);
+    expect(marked[3]).toBe(history[3]);
+    expect(block).not.toHaveProperty("cache_control");
+  });
+
   it("marks the last non-thinking block, since thinking blocks cannot carry cache_control", () => {
     const marked = applyAnthropicExplicitCacheControl(
       [

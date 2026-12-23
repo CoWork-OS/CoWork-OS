@@ -1,10 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { diffHunks, diffRows, revertHunk, splitLinesKeepEndings } from "../line-diff";
+import {
+  buildLineDiff,
+  diffHunks,
+  diffRows,
+  revertHunk,
+  splitLinesKeepEndings,
+} from "../line-diff";
 
 const before = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].join("\n") + "\n";
 const after = ["a", "B", "c", "d", "e", "f", "g", "h", "i", "j", "k"].join("\n") + "\n";
 
 describe("line diff", () => {
+  it("uses the same hunk keys for review and undo across distant edits", () => {
+    const body = "repeat\r\n".repeat(1500);
+    const before = "first\n" + body + "last";
+    const after = "changed\ninserted\n" + body + "end";
+    const review = buildLineDiff(before, after)!;
+    expect(review.hunks).toHaveLength(2);
+    expect(review.hunks[1]).toMatchObject({ beforeStart: 1501, afterStart: 1502 });
+    expect(review.rows).toContainEqual({ kind: "fold", count: 1494 });
+    expect(revertHunk(before, after, 1, review.hunks[1].key)).toBe(
+      "changed\ninserted\n" + body + "last",
+    );
+  });
+
+  it("preserves deletion-first ties when optimal alignment leaves the narrow band", () => {
+    const a = "a\n".repeat(60);
+    const b = "b\n".repeat(60);
+    const review = buildLineDiff(a + b, b + a)!;
+    expect(review.hunks.map(({ removed, added }) => [removed.join(""), added.join("")])).toEqual([
+      [a, ""],
+      ["", a],
+    ]);
+  });
+
+  it("still limits the middle span even if a narrow diff would fit", () => {
+    const body = "same\n".repeat(1999);
+    expect(buildLineDiff("a\n" + body + "z", "b\n" + body + "y")).toBeNull();
+  });
+
   it("keeps line endings so joining gives the text back", () => {
     for (const text of ["", "x", "x\n", "a\r\nb", "a\n\nb\n"]) {
       expect(splitLinesKeepEndings(text).join("")).toBe(text);

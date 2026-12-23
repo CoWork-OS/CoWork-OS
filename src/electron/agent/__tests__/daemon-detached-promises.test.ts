@@ -60,6 +60,7 @@ describe("AgentDaemon detached promise handling", () => {
       releaseComputerUseSession: vi.fn(),
       logEvent: vi.fn(),
       isTransientRetryErrorMessage: vi.fn(() => false),
+      attemptStore: { openForTask: () => [] },
       startTask,
     }) as Any;
     const errors = loggedErrors();

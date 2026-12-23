@@ -13,6 +13,7 @@ import type {
   LocalPreviewTemplateId,
 } from "../../shared/local-preview";
 import { createLogger } from "../utils/logger";
+import { relativePathEscapes } from "../utils/path-containment";
 
 const logger = createLogger("LocalPreviewProcessService");
 
@@ -312,7 +313,7 @@ export class LocalPreviewProcessService {
     const workspacePath = await resolveDirectory(request.workspacePath);
     const workingDirectory = await resolveDirectory(request.workingDirectory || workspacePath);
     const relative = path.relative(workspacePath, workingDirectory);
-    if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) {
+    if (relativePathEscapes(relative)) {
       throw new Error("Preview working directory must stay within the workspace.");
     }
     const key = `${request.workspaceId}:${workingDirectory}`;

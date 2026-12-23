@@ -410,6 +410,22 @@ describe("ACP Handler", () => {
       expect(deps.createTask).not.toHaveBeenCalled();
     });
 
+    it("requires a workspace before dispatching to an installed external runtime", async () => {
+      shutdownACP();
+      deps.runtimeAgents = () => [hermesCard()];
+      deps.createDelegatedGraphTask = vi.fn().mockResolvedValue({ status: "running" });
+      registerACPMethods(server as Any, deps);
+      await expect(
+        server.invoke(ACPMethods.TASK_CREATE, {
+          assigneeId: "runtime:hermes",
+          title: "Test",
+          prompt: "Check scope",
+          workspaceId: "  ",
+        }),
+      ).rejects.toMatchObject({ code: "INVALID_PARAMS" });
+      expect(deps.createDelegatedGraphTask).not.toHaveBeenCalled();
+    });
+
     it("rejects unknown assignee", async () => {
       await expect(
         server.invoke(ACPMethods.TASK_CREATE, {
@@ -422,6 +438,53 @@ describe("ACP Handler", () => {
   });
 
   describe("acp.task.get", () => {
+    it.each([
+      [{ terminalStatus: "ok" }, "completed", undefined],
+      [{ terminalStatus: "ok", verificationVerdict: "FAIL" }, "failed", "Verification failed"],
+      [{ terminalStatus: "partial_success" }, "failed", "Partly done"],
+      [{ terminalStatus: "needs_user_action" }, "failed", "Needs attention"],
+      [{ terminalStatus: "awaiting_verification" }, "running", undefined],
+      [{}, "failed", "Unverified"],
+    ] as const)("preserves local results and classifies %j", async (row, status, error) => {
+      const { task } = (await server.invoke(ACPMethods.TASK_CREATE, {
+        assigneeId: "local:coder",
+        title: "Test",
+        prompt: "Verify",
+        workspaceId: "ws-1",
+      })) as Any;
+      (deps.getTask as Any).mockReturnValue({
+        id: "task-123",
+        status: "completed",
+        resultSummary: "Saved output",
+        ...row,
+      });
+      const response = (await server.invoke(ACPMethods.TASK_GET, { taskId: task.id })) as Any;
+      expect(response.task).toMatchObject({ status, result: "Saved output" });
+      expect(response.task.error).toBe(error);
+      const list = (await server.invoke(ACPMethods.TASK_LIST, { status: "completed" })) as Any;
+      expect(list.tasks).toHaveLength(status === "completed" ? 1 : 0);
+    });
+
+    it("applies list filtering after refreshing the current local status", async () => {
+      await server.invoke(ACPMethods.TASK_CREATE, {
+        assigneeId: "local:coder",
+        title: "Test",
+        prompt: "Verify",
+        workspaceId: "ws-1",
+      });
+      (deps.getTask as Any).mockReturnValue({
+        id: "task-123",
+        status: "completed",
+        terminalStatus: "partial_success",
+      });
+      const list = (await server.invoke(ACPMethods.TASK_LIST, { status: "failed" })) as Any;
+      expect(list.tasks).toHaveLength(1);
+      await expect(
+        server.invoke(ACPMethods.TASK_CANCEL, { taskId: list.tasks[0].id }),
+      ).rejects.toMatchObject({ code: "INVALID_PARAMS" });
+      expect(deps.cancelTask).not.toHaveBeenCalled();
+    });
+
     it("retrieves a task", async () => {
       const created = (await server.invoke(ACPMethods.TASK_CREATE, {
         assigneeId: "local:coder",
@@ -514,7 +577,11 @@ describe("ACP Handler", () => {
       // Manually mark as completed
       const _reg = getACPRegistry();
       // Access via task.get to force status sync
-      (deps.getTask as Any).mockReturnValue({ id: "task-123", status: "completed" });
+      (deps.getTask as Any).mockReturnValue({
+        id: "task-123",
+        status: "completed",
+        terminalStatus: "ok",
+      });
       await server.invoke(ACPMethods.TASK_GET, { taskId: created.task.id });
 
       await expect(
@@ -568,6 +635,7 @@ describe("ACP Handler", () => {
         assigneeId: registered.agent.id,
         title: "Remote task",
         prompt: "Handle this remotely",
+        workspaceId: "ws-1",
       })) as Any;
 
       const result = (await server.invoke(ACPMethods.TASK_CANCEL, {

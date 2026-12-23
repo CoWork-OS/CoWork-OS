@@ -7,6 +7,11 @@ The host shares the `coworkosapp.com` Search Console property and its API paths 
 source, so search crawlers do reach it. `/robots.txt` disallows all crawling and every JSON
 response carries `X-Robots-Tag: noindex`; the collector has no indexable pages.
 
+For the [measurement definitions](../../docs/cowork-pulse.md#measurement-definitions), use the client
+version that produced each package. New clients count only successful task outcomes in `tasksCompleted`
+and `usefulTasks`. The wire format is unchanged. Older clients included partial and unverified outcomes
+in useful work, so historical cohorts may differ. The collector does not reclassify historical packages.
+
 ## Production deployment record
 
 Deployed on **2026-09-06**. These identifiers describe that deployment; recheck live state before

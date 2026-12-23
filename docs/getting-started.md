@@ -45,11 +45,21 @@ Start with **Ask for approval** so CoWork pauses for review when an action needs
 
 ### Step 4: Create and inspect one result
 
-Choose **Do** (shown as **Smart** in releases before 0.5.60) and try:
+Choose **Do** (shown as **Smart** in releases before 0.5.60) and send this prompt with the rows below it, in one message:
 
-> Create a small spreadsheet with six columns and four example rows for a project tracker. Save it in this workspace.
+```text
+Create a spreadsheet for a project tracker from these rows. Keep the six columns and four rows exactly as given. Save it in this workspace.
+```
 
-When the task finishes, open its output card, review the contents, and ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
+```csv
+Task,Owner,Status,Priority,Start date,Due date
+Write the launch checklist,Maya,In progress,High,2026-03-02,2026-03-06
+Book the venue,Leo,Done,Medium,2026-02-23,2026-02-27
+Order event banners,Ravi,Not started,Low,2026-03-09,2026-03-13
+Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
+```
+
+When the task finishes, open the spreadsheet it created and review the contents: the sheet should have a header row and four task rows, and the **Owner** of "Order event banners" should be **Ravi**. Then ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
 
 After a response, an empty composer may suggest a next message. Press **Tab** to accept it, edit if needed, then send. Predictions use your selected LLM provider and consume tokens even if you dismiss them; the configured Cheap model is used when profile routing is enabled. Turn the feature on or off under **Settings → Appearance → Composer → Enable composer predictions**. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
 
@@ -381,7 +391,7 @@ CoWork samples the video into representative still frames for image-capable mode
 - **Command menu**: press **Cmd/Ctrl+K** anywhere to search actions, sessions, files in the workspace, Settings sections and message text in one place. See [Command menu](command-menu.md).
 - **Keyboard shortcuts**: **Cmd/Ctrl+/** lists them all. **Ctrl+1–9** on macOS (**Alt+1–9** elsewhere) opens a session by its place in the list, and **Cmd/Ctrl+Shift+U** goes to the next session that needs you. On macOS, **Cmd+Shift+2** from any app attaches the window in front to your message. With dictation turned on, **Control+Shift+Space** dictates into any app, and with voice tasks turned on, **Control+Shift+Return** starts or steers a session by voice. While the agent works, **Cmd/Ctrl+Enter** sends a message the other way: after this run instead of steering now, or the reverse. See [Keyboard shortcuts](keyboard-shortcuts.md).
   - In the Calm visual style the panel keeps pinned items, your projects and the five most recent other sessions, then **All work** opens Work, which lists every session, automated ones included. Searching or filtering the panel still lists everything.
-- **Notices**: one dismissable notice area above Automated sessions, for tips such as the use-case gallery.
+- **Notices**: what's new sits above Automated sessions as a deck of cards. Drag or flick the top card sideways to see the next, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](sidebar-notices.md). [Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4).
 
 ### Today, Work and Team (Calm)
 
@@ -427,7 +437,7 @@ Offers, such as a suggested hold, meeting prep or the offer to draft replies, us
 - **Comments on an image**: open an image from the session's answer and choose the comment button. Click the image where something should change and say what; add as many pins as you need, then **Ask for these changes**. They're asked for as one edit, saved as a new version (`name-v2.png`), and the versions show in a strip so you can go back to an earlier one.
 - **Bookmarks**: the bookmark button under your message (the first one too) marks that turn. The session's **…** menu lists your bookmarks; picking one scrolls to that turn, loading older messages first if needed. Bookmarks are kept in this window.
 - **Pull requests the session opened**: when the agent opens a GitHub pull request (with `gh pr create` or a GitHub connector), a chip beside the session title shows its number and status: **Checks failing**, **Changes requested**, **Has merge conflicts**, **Ready to merge**, **Merged** and so on. Click it for the checks, the review, the comment count and what stands between it and merging, with **Open on GitHub** and **Refresh**. **Repair** sends the agent a follow-up to **Fix failing checks**, **Address review comments** or **Update with the base branch**; the agent reads the details on GitHub itself. The status is read with your own `gh` sign-in (install the GitHub CLI and run `gh auth login`), when you open the session and then every minute while it's on screen.
-- **Session diagnostics**: for a session that failed or hit an error, **Diagnostics** under an error, **Session diagnostics…** in the **…** menu, or **Show session diagnostics** in the command menu opens a report of the app version, model, settings and errors. Your messages and files aren't included, and folder names, emails and anything that looks like a key are masked; error text appears as written and can quote parts of your work, so read it before sharing. **Copy** puts it on the clipboard; **Report an issue** copies it and opens a new GitHub issue to paste it into.
+- **Session diagnostics**: for a session that failed or hit an error, **Diagnostics** under an error, **Session diagnostics…** in the **…** menu, or **Show session diagnostics** in the command menu opens a report of the app version, model, settings and errors. Your messages and files aren't included, and folder names, emails and anything that looks like a key are masked; error text appears as written and can quote parts of your work, so read it before sharing. **Copy** puts it on the clipboard; **Report an issue** copies it and opens a new GitHub issue with only the app version, system and status codes filled in; paste the rest there yourself.
 
 ### Approvals
 
@@ -605,7 +615,7 @@ Don't use system folders like `/System` or `/Applications`.
 5. **Goal Mode**: Define success criteria and let the agent auto-retry until verification passes
 6. **Custom Skills**: Create reusable workflows with custom prompts in **Settings > Skills > Custom Skills**
 7. **MCP Servers**: Connect to external tools via MCP in **Settings > MCP Servers**. **View tools** on a server lists its tools with a switch each: turn one off and the agent never sees or calls it. **Refresh tools** asks the server for its list again. **Rules for** the server, at the top of that list, takes your own rules for it, one per line (for example "Never delete tickets"): the agent sees them with each of its tools, and any call that can change something asks you first, showing the rules (in Full access the agent keeps to them without asking).
-8. **Lifecycle hooks**: **Settings > System > Lifecycle hooks** lists the commands a workspace defines in `.cowork/policy/hooks.json` (a folder the agent can't write): before or after the agent's tools, after it edits a file, or when a session finishes. Each runs only after you approve its exact content; a changed hook needs approval again. They run in the OS sandbox without network and only where the workspace allows shell commands, and one that runs before a tool can stop it. In a command, `$1` is the event, `$2` the tool, `$3` the edited file and `$4` the command a `run_command` call would run or the path a file tool works on. `$3` and `$4` come from the agent: always quote them (`"$4"`) and never `eval` them. Hooks see calls made with CoWork's tools; a file changed by a shell command doesn't trigger `after_file_edit`. What a hook prints when it stops a tool is shown to the agent.
+8. **Lifecycle hooks**: **Settings > System > Lifecycle hooks** lists the commands a workspace defines in `.cowork/policy/hooks.json` (a folder the agent can't write): before or after the agent's tools, after it edits a file, before a session finishes, or once it has. Each runs only after you approve its exact content; a changed hook needs approval again. They run in the OS sandbox without network and only where the workspace allows shell commands, and one that runs before a tool can stop it. In a command, `$1` is the event, `$2` the tool, `$3` the edited file and `$4` the command a `run_command` call would run or the path a file tool works on. `$3` and `$4` come from the agent: always quote them (`"$4"`) and never `eval` them. Hooks see calls made with CoWork's tools; a file changed by a shell command doesn't trigger `after_file_edit`. What a hook prints when it stops a tool is shown to the agent. A `before_finish` hook, such as `npm test`, holds the session until it passes: when it exits non-zero or times out, its output goes to the agent, which works on it and tries again, up to three rounds per message. If it still fails, or can't run, the session finishes as a partial result and the answer names the hook. It runs only when the turn used tools that can change something, and not in temporary sessions, sub-agents (the main session's own finish covers their work), agent team runs, or sessions run by an external agent over ACP. A session that fails, times out or is stopped finishes without it. Hooks stop after 30 seconds unless `timeoutSeconds` (at most 120) says otherwise.
 9. **Enterprise Connectors**: Install shipped connectors (Salesforce, Jira, HubSpot, Stripe, Tavily, Grafana, Rhino, Blender, ComfyUI, and more) via **Settings > Integrations > Connectors**
 10. **Cloud Storage/Productivity**: Connect Notion, Box, OneDrive, Google Workspace (Gmail/Calendar/Drive/Docs/Sheets/Slides/Tasks/Chat), Dropbox, or SharePoint — click their cards in Settings > Integrations
 11. **Parallel Tasks**: Run multiple tasks concurrently (configure in **Settings > Automations > Task Queue**)

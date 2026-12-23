@@ -11,7 +11,15 @@ The menu is grouped in this order:
 3. **Files**
 4. **Sessions**
 
-Agents keep their existing behavior. The Integrations section lists configured external services and only shows locally usable options. Files remains the final section; this feature does not add a new file index.
+The Integrations section lists configured, locally usable services.
+
+## Choosing agents
+
+In the desktop new-task composer, type `@` and **choose the agent in the menu**. Its chip and role ID stay with that workspace’s draft. Deleting a chip or replacing it with pasted text removes the selection. If a selected role has been renamed, disabled or deleted, choose another role or remove the chip before sending.
+
+Choose **Everybody** to let CoWork pick up to four active agents for the task. You can also select individual agents. Explicit selections take priority. After planning, each selected role gets at most one assignment and keeps its tool restrictions.
+
+Typing or pasting `@everyone`, quoting a role name, or including an email address cannot enroll agents. This also applies to task titles, project instructions, and previous task results. Existing bot conversations and explicitly configured agent teams keep their own routing and permissions.
 
 ## User Experience
 
@@ -131,9 +139,20 @@ Focused checks:
 
 ```bash
 npx vitest run \
+  src/shared/__tests__/composer-drafts.test.ts \
+  src/electron/agents/__tests__/mentions.test.ts \
+  src/electron/agents/__tests__/agent-dispatch.test.ts \
+  src/renderer/components/MainContent/__tests__/task-connector-submission.test.ts \
   src/electron/integrations/__tests__/integration-mention-options.test.ts \
   src/renderer/components/__tests__/prompt-composer-input.test.ts \
   src/renderer/components/__tests__/integration-mention-text.test.ts
 npm run lint
 npm run type-check
 ```
+
+After rebuilding Electron and the renderer, run
+`node scripts/qa/workspace-project-restart-smoke.mjs --agent-mentions`.
+It uses a disposable profile and a fake provider bound to `127.0.0.1`, with
+keychain access disabled. The UI test reopens a saved role chip, submits the
+draft and checks that one agent completes. It also checks that a stale role
+selection is rejected and quoted names create no extra assignments.

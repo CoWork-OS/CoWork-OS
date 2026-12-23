@@ -19,10 +19,12 @@ export type PdfPageRender = {
 export function createPdfDocumentRenderer({
   openDocument,
   onPages,
+  onPageRendered,
   onError,
 }: {
   openDocument: () => Promise<PDFDocumentLoadingTask>;
   onPages: (pages: PdfPageRender[]) => void;
+  onPageRendered?: (pageIndex: number, pageCount: number) => void;
   onError: (message: string) => void;
 }) {
   let disposed = false;
@@ -89,9 +91,14 @@ export function createPdfDocumentRenderer({
               const task = renderTask;
               renderTasks.add(task);
               void task.promise
-                .catch((error: unknown) => {
-                  if (!cancelled) reportError(error);
-                })
+                .then(
+                  () => {
+                    if (!cancelled && !disposed) onPageRendered?.(pageIndex, document.numPages);
+                  },
+                  (error: unknown) => {
+                    if (!cancelled) reportError(error);
+                  },
+                )
                 .finally(() => renderTasks.delete(task));
             } catch (error: unknown) {
               reportError(error);

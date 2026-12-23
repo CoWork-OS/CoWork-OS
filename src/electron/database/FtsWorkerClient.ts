@@ -1,4 +1,5 @@
-import { Worker } from "worker_threads";
+import type { Worker } from "worker_threads";
+import { startDatabaseThread } from "./worker-thread";
 import path from "path";
 import type { MemorySearchResult } from "./repositories";
 import type { EmbeddingInvalidation, MissingEmbeddingRow } from "../memory/memory-embedding-cache";
@@ -38,8 +39,8 @@ export class FtsWorkerClient {
   private spawnWorker(): void {
     if (this.destroyed) return;
     this.handlingCrash = false;
-    const worker = new Worker(path.join(__dirname, "fts-worker.js"), {
-      workerData: { dbPath: this.dbPath },
+    const worker = startDatabaseThread(path.join(__dirname, "fts-worker.js"), {
+      dbPath: this.dbPath,
     });
     this.worker = worker;
     worker.on("message", (msg: { id: string; result?: unknown; error?: string }) => {

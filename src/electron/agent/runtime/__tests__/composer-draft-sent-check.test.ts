@@ -208,6 +208,7 @@ describe("composer draft start and needle", () => {
       "Attached files (relative to workspace):",
     );
     expect(composerDraftSentNeedle(draft())).toBeNull();
+    expect(composerDraftSentNeedle(draft({ text: "hello", connectorsOff: ["mail"] }))).toBeNull();
   });
 });
 

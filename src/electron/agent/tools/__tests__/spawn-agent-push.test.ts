@@ -225,7 +225,12 @@ function scenario(
   const finishChild = async (status: "completed" | "failed", resultSummary: string) => {
     node.status = status;
     node.output = resultSummary;
-    tasks.set(child.id, { ...child, status, resultSummary });
+    tasks.set(child.id, {
+      ...child,
+      status,
+      terminalStatus: status === "completed" ? "ok" : "failed",
+      resultSummary,
+    });
     await daemon.notifySpawnedAgentCompletion({
       runId: run.id,
       nodeId: node.id,

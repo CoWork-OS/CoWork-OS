@@ -91,7 +91,8 @@ See [Integration Setup, Skill Proposals, and Bootstrap Lifecycle](../integration
 Writes and deletes to these workspace locations need the user's approval (`isApprovalRequiredWorkspacePath` in `src/electron/security/access-profile-paths.ts`, enforced in `PermissionEngine`):
 
 - `.cowork/skills/**` at any depth: proposal records (`proposals/`) and eval reports (`evals/`);
-- the workspace skill folder `skills/` and the `.json` skill files directly in it.
+- the workspace skill folder `skills/` and the `.json` skill files directly in it;
+- the game brief, `.cowork/GAME.md`, at exactly that path. It steers later game tasks and is often shared through git, so an agent could otherwise carry untrusted text into it or quietly change its limits. Its prompt says "Changing the game brief (.cowork/GAME.md) needs the user's approval each time" and the decision is recorded with reason `game_brief_write`. Renaming, moving, copying onto or deleting the workspace-root `.cowork` folder itself counts as changing the brief, because it swaps GAME.md without naming it; creating that folder does not ask. A root `GAME.md` or a copy under `.cowork/projects/` is not covered. Shell commands (`run_command`, for example `mv staging .cowork`) are not seen by this check and can change the brief under the ordinary shell approval only. Setting the brief up from Settings does not go through this check. See [Game Brief](../game-brief.md).
 
 The rule works like this:
 

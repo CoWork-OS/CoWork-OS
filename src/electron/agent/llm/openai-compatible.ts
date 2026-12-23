@@ -10,6 +10,9 @@ import { createHash } from "node:crypto";
 import { imageToTextFallback } from "./image-utils";
 import { chatReasoningContentReplay, openRouterReasoningDetailsReplay } from "./reasoning-replay";
 import { splitReasoningFromText } from "./reasoning-text";
+import { normalizeResponseToolMetadata } from "./response-tool-metadata";
+import { responsesRefusalReason } from "./responses-stream";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import { createLogger } from "../../utils/logger";
 import { assertNormalizedTurnTranscript } from "../runtime/turn-transcript-normalizer";
 import {
@@ -378,21 +381,67 @@ export function toOpenAICompatibleTools(
   }));
 }
 
+/** Only run after the envelope and completion status have been checked. */
+export function finalizeCompatibleToolCalls(response: LLMResponse): LLMResponse {
+  const calls = response.content.filter((part) => part.type === "tool_use");
+  if (!calls.length) return response;
+  // Keep the terminal malformed signal when no call can be correlated. In a
+  // mixed batch, keep each rejection alongside its independently valid siblings.
+  if (
+    !calls.some(
+      ({ id, name }) =>
+        typeof id === "string" && id.trim() && typeof name === "string" && name.trim(),
+    )
+  ) {
+    return {
+      content: [],
+      stopReason: "malformed",
+      providerStopReason: "MALFORMED_FUNCTION_CALL",
+      usage: response.usage,
+    };
+  }
+  return normalizeResponseToolMetadata(response);
+}
+
 export function fromOpenAICompatibleResponse(
   response: Any,
   options?: { captureVertexThoughtSignatures?: boolean },
 ): LLMResponse {
   const content: LLMContent[] = [];
-  const choice = response.choices?.[0];
-
-  if (!choice) {
+  const choice = response?.choices?.[0];
+  const usage = response?.usage
+    ? {
+        inputTokens: response.usage.prompt_tokens ?? response.usage.input_tokens ?? 0,
+        outputTokens: response.usage.completion_tokens ?? response.usage.output_tokens ?? 0,
+        ...extractOpenAICompatibleCacheUsage(response.usage),
+      }
+    : undefined;
+  if (response?.error) throwIfProviderBlocked(response);
+  if (choice?.error) throwIfProviderBlocked(choice);
+  const message = choice?.message;
+  const stopReason = mapStopReason(choice?.finish_reason);
+  if (
+    stopReason === "refusal" ||
+    message?.refusal ||
+    (Array.isArray(message?.content) &&
+      message.content.some((part: Any) => part?.type === "refusal"))
+  ) {
     return {
-      content: [{ type: "text", text: "" }],
-      stopReason: "end_turn",
+      content: [],
+      stopReason: "refusal",
+      providerStopReason: choice.finish_reason === "content_filter" ? "content_filter" : "refusal",
+      usage,
     };
   }
-
-  const message = choice.message;
+  if (response?.error || choice?.error) {
+    return {
+      content: [],
+      stopReason: "malformed",
+      providerStopReason: "MALFORMED_MODEL_OUTPUT",
+      usage,
+    };
+  }
+  if (!choice) return { content, stopReason: "empty", providerStopReason: "NO_CHOICES", usage };
   // Local servers can mix a reasoning model's thinking into content
   // (see reasoning-text.ts); only the answer belongs in the reply.
   const text =
@@ -407,9 +456,17 @@ export function fromOpenAICompatibleResponse(
     });
   }
 
-  if (message?.tool_calls) {
+  if (stopReason !== "max_tokens" && message?.tool_calls) {
+    if (!Array.isArray(message.tool_calls)) {
+      return {
+        content: [],
+        stopReason: "malformed",
+        providerStopReason: "MALFORMED_FUNCTION_CALL",
+        usage,
+      };
+    }
     for (const toolCall of message.tool_calls) {
-      if (toolCall.type === "function") {
+      if (toolCall?.type === "function") {
         const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.function?.arguments);
         const signature = options?.captureVertexThoughtSignatures
           ? toolCall.extra_content?.google?.thought_signature
@@ -432,17 +489,12 @@ export function fromOpenAICompatibleResponse(
     content.push({ type: "text", text: "" });
   }
 
-  return {
+  return finalizeCompatibleToolCalls({
     content,
-    stopReason: mapStopReason(choice.finish_reason),
-    usage: response.usage
-      ? {
-          inputTokens: response.usage.prompt_tokens || 0,
-          outputTokens: response.usage.completion_tokens || 0,
-          ...extractOpenAICompatibleCacheUsage(response.usage),
-        }
-      : undefined,
-  };
+    stopReason,
+    ...(stopReason === "max_tokens" ? { providerStopReason: "length" } : {}),
+    usage,
+  });
 }
 
 export function mapStopReason(finishReason?: string): LLMResponse["stopReason"] {
@@ -454,30 +506,81 @@ export function mapStopReason(finishReason?: string): LLMResponse["stopReason"] 
     case "tool_calls":
       return "tool_use";
     case "content_filter":
+    case "refusal":
       return "refusal";
     default:
       return "end_turn";
   }
 }
 
-/** Stop reason for an OpenAI Responses API result (OpenAI and Azure adapters). */
-export function mapResponsesApiStopReason(
-  response: Any,
-  hasToolUse: boolean,
-): LLMResponse["stopReason"] {
-  const incompleteReason = String(response?.incomplete_details?.reason || "");
-  const refusedInOutput =
-    Array.isArray(response?.output) &&
-    response.output.some(
-      (item: Any) =>
-        item?.type === "message" &&
-        Array.isArray(item.content) &&
-        item.content.some((part: Any) => part?.type === "refusal"),
-    );
-  if (incompleteReason === "content_filter" || refusedInOutput) return "refusal";
-  if (incompleteReason === "max_output_tokens" || response?.status === "incomplete") {
-    return "max_tokens";
+/**
+ * OpenAI, Azure and xAI share the Responses wire format. Inspect the terminal
+ * envelope before extracting any calls. A sparse terminal event can omit the
+ * status, but an explicit failure or incomplete call is never dispatchable.
+ */
+export function fromResponsesApiOutput(response: Any): LLMResponse {
+  const refusal = responsesRefusalReason(response);
+  if (refusal) return { content: [], stopReason: "refusal", providerStopReason: refusal };
+  if (response?.error) throwIfProviderBlocked(response);
+  if (
+    response?.error ||
+    (response?.status !== undefined &&
+      response.status !== "completed" &&
+      response.status !== "incomplete") ||
+    (response?.output != null && !Array.isArray(response.output))
+  ) {
+    return { content: [], stopReason: "malformed", providerStopReason: "MALFORMED_MODEL_OUTPUT" };
   }
-  if (hasToolUse) return "tool_use";
-  return "end_turn";
+  const truncated =
+    response?.status === "incomplete" ||
+    response?.incomplete_details?.reason === "max_output_tokens";
+  const content: LLMContent[] = [];
+  for (const item of response?.output ?? []) {
+    if (item?.type === "message") {
+      for (const part of Array.isArray(item.content) ? item.content : []) {
+        const text = part?.text ?? part?.content;
+        if (
+          typeof text === "string" &&
+          text &&
+          (!part.type ||
+            part.type === "output_text" ||
+            part.type === "text" ||
+            part.type === "input_text")
+        ) {
+          content.push({ type: "text", text });
+        }
+      }
+    } else if (item?.type === "output_text" && typeof item.text === "string" && item.text) {
+      content.push({ type: "text", text: item.text });
+    } else if (item?.type === "function_call" && !truncated) {
+      if (item.status !== undefined && item.status !== "completed") {
+        return {
+          content: [],
+          stopReason: "malformed",
+          providerStopReason: "MALFORMED_FUNCTION_CALL",
+        };
+      }
+      content.push({
+        type: "tool_use",
+        id: item.call_id || item.id,
+        name: item.name,
+        ...parseOpenAICompatibleToolArguments(item.arguments),
+      });
+    }
+  }
+  if (!content.length && typeof response?.output_text === "string" && response.output_text) {
+    content.push({ type: "text", text: response.output_text });
+  }
+  if (truncated)
+    return {
+      content,
+      stopReason: "max_tokens",
+      ...(response?.incomplete_details?.reason === "max_output_tokens"
+        ? { providerStopReason: "max_output_tokens" }
+        : {}),
+    };
+  return finalizeCompatibleToolCalls({
+    content,
+    stopReason: "end_turn",
+  });
 }

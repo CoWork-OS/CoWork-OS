@@ -2,9 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskEvent, Workspace } from "../../../shared/types";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { SessionRetentionService } from "../SessionRetentionService";
 import { QueuedAttachmentStore } from "../../agent/runtime/queued-attachment-store";
 
@@ -82,6 +83,68 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(
       taskRepo.findSidebarSummaries(10, 0, { includeArchivedSessions: true }).map((row) => row.id),
     ).toEqual([task.id]);
+  });
+
+  it("loads usage only for the requested page, including every task in each selected session", () => {
+    const root = createTask("completed", "Project");
+    const followUp = createTask("completed", "Project follow-up");
+    const other = createTask("completed", "Other");
+    const archived = createTask("completed", "Project archived");
+    service.archiveSession(archived.id);
+    db.prepare("UPDATE tasks SET session_id = ?, updated_at = ? WHERE id = ?").run(
+      root.id,
+      Date.now() + 100,
+      followUp.id,
+    );
+    seedLlmUsage(root.id, "openai", "one", 10, 5, 0.1);
+    seedLlmUsage(followUp.id, "local", "two", 20, 7, 0.2);
+    seedLlmUsage(other.id, "other", "unused", 3, 5, 1);
+    const read = vi.spyOn(eventRepo, "findSessionUsageEvents");
+    const page = service.listSessions({ limit: 1 });
+    expect(page).toHaveLength(1);
+    expect(page[0]).toMatchObject({
+      id: root.id,
+      count: 2,
+      totalTokens: 42,
+      providers: ["local", "openai"],
+      models: ["one", "two"],
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][0].slice().sort()).toEqual([root.id, followUp.id].sort());
+    read.mockClear();
+    expect(service.listSessions({ title: "archived" })).toEqual([]);
+    service.archiveInactiveSessions({ olderThanMs: 1, dryRun: true });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps reading older sessions if the newest page fails usage filters", () => {
+    const older = createTask("completed", "Older");
+    const recent = createTask("completed", "Recent");
+    db.prepare("UPDATE tasks SET updated_at = 1 WHERE id = ?").run(older.id);
+    seedLlmUsage(older.id, "openai", "one", 100, 25, 0.2);
+    seedLlmUsage(recent.id, "local", "two", 5, 1, 0);
+    const page = service.listSessions({
+      limit: 1,
+      provider: "OPENAI",
+      minCost: 0.1,
+      minTokens: 10,
+    });
+    expect(page.map((s) => s.id)).toEqual([older.id]);
+  });
+
+  it("reports the saved result of each latest turn separately from its lifecycle", () => {
+    const rows = stoppedRunCases.map(({ snapshot, kind, label }) => {
+      const task = createTask("completed", label);
+      taskRepo.update(task.id, snapshot);
+      return { id: task.id, status: snapshot.status, kind, label };
+    });
+    const sessions = service.listSessions();
+    for (const { id, status, kind, label } of rows) {
+      expect(sessions.find((session) => session.id === id)).toMatchObject({
+        latestStatus: status,
+        latestOutcome: { kind, label, successful: kind === "verified" },
+      });
+    }
   });
 
   it("archives every session in a workspace, not just a loaded page", () => {
@@ -194,6 +257,22 @@ describeWithSqlite("SessionRetentionService", () => {
     expect(archived.map((row) => row.id)).not.toContain(child.id);
   });
 
+  it("preserves metadata, de-duplicates ids and rolls back an incomplete archive", () => {
+    const before = metadataRepo.rename("named", "Weekly report");
+    expect(metadataRepo.archiveMany(["named", " named ", "", "new"], 1234.5)).toBe(2);
+    expect(metadataRepo.findBySessionId("named")).toMatchObject({
+      name: before.name,
+      createdAt: before.createdAt,
+      archivedAt: 1234,
+    });
+    expect(metadataRepo.findBySessionId("new")?.archivedAt).toBe(1234);
+    db.exec(`CREATE TEMP TRIGGER ignore_archive BEFORE INSERT ON task_session_metadata
+      WHEN NEW.session_id = 'skip' BEGIN SELECT RAISE(IGNORE); END`);
+    expect(() => metadataRepo.archiveMany(["named", "another", "skip"], 9999)).toThrow();
+    expect(metadataRepo.findBySessionId("named")?.archivedAt).toBe(1234);
+    expect(metadataRepo.findBySessionId("another")).toBeUndefined();
+  });
+
   it("archives nothing for a workspace without unarchived sessions", () => {
     const task = createTask("completed", "Already archived");
     service.archiveSession(task.id);
@@ -229,6 +308,45 @@ describeWithSqlite("SessionRetentionService", () => {
     const fork = taskRepo.create({ title: "Fork", prompt: "Fork", status: "pending", workspaceId });
     taskRepo.update(fork.id, { branchFromTaskId: source.id });
     expect(service.archiveSession(fork.id).taskCount).toBe(1);
+  });
+
+  it("rechecks running children and idle forks in bulk, including unassigned roots", () => {
+    const root = createTask("completed", "Parent");
+    const child = createTask("executing", "Child");
+    const fork = createTask("pending", "Idle fork");
+    taskRepo.update(child.id, { parentTaskId: root.id, sessionId: root.id });
+    taskRepo.update(fork.id, { branchFromTaskId: root.id });
+    db.prepare("UPDATE tasks SET session_id = NULL WHERE id = ?").run(root.id);
+    const ids = Array.from({ length: 400 }, (_, i) => "missing-" + i);
+    const activity = taskRepo.findSessionActivityTasks([...ids, root.id, root.id, fork.id]);
+    expect(
+      activity
+        .get(root.id)
+        ?.map((task) => task.status)
+        .sort(),
+    ).toEqual(["completed", "executing"]);
+    const single = vi.spyOn(taskRepo, "findBySessionId");
+    expect(service.archiveWorkspaceSessions(workspaceId)).toEqual({
+      sessionCount: 1,
+      skippedRunning: 1,
+    });
+    expect(single).not.toHaveBeenCalled();
+    expect(metadataRepo.findBySessionId(fork.id)?.archivedAt).toBeTruthy();
+    expect(metadataRepo.findBySessionId(root.id)?.archivedAt).toBeFalsy();
+  });
+
+  it("checks bot flags across the entire session before auto-archiving", () => {
+    const root = createTask("completed", "Parent");
+    const child = createTask("completed", "Bot");
+    db.prepare("UPDATE tasks SET session_id = ?, agent_config = ? WHERE id = ?").run(
+      root.id,
+      JSON.stringify({ botConversation: true }),
+      child.id,
+    );
+    db.prepare("UPDATE tasks SET updated_at = 1").run();
+    const single = vi.spyOn(taskRepo, "findBySessionId");
+    expect(service.archiveInactiveSessions({ olderThanMs: 1 }).sessionIds).toEqual([]);
+    expect(single).not.toHaveBeenCalled();
   });
 
   it("leaves running sessions in place when archiving a workspace", () => {
@@ -397,7 +515,7 @@ describeWithSqlite("SessionRetentionService", () => {
     return workspace.id;
   }
 
-  function createTask(status: "completed" | "executing", title: string) {
+  function createTask(status: "completed" | "executing" | "pending", title: string) {
     return taskRepo.create({
       title,
       prompt: title,
@@ -785,6 +903,7 @@ function makeService(
   findAllOverride?: (limit: number, offset: number) => Task[],
 ): SessionRetentionService {
   const taskRepo = {
+    findSessionSummaryTasks: () => [...tasks],
     findAll: (limit = 100, offset = 0) =>
       findAllOverride ? findAllOverride(limit, offset) : [...tasks],
     findBySessionId: (sessionId: string) =>
@@ -808,6 +927,8 @@ function makeService(
     },
   };
   const eventRepo = {
+    findSessionUsageEvents: (taskIds: string[]) =>
+      events.filter((event) => taskIds.includes(event.taskId)),
     findByTaskIds: (taskIds: string[], types?: string[]) =>
       events.filter((event) => {
         const effectiveType = event.legacyType || event.type;

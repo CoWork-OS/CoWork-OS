@@ -22,6 +22,7 @@ import {
 } from "./variables";
 import type { RoutineStepTextSources } from "./step-agent-config";
 import { createMatchTimeBudget, type MatchTimeBudget } from "../../utils/bounded-regex";
+import { normalizeToolOutcome } from "../../agent/runtime/tool-outcome";
 
 export interface RoutineWorkflowActionExecutorParams {
   routine: Routine;
@@ -30,6 +31,10 @@ export interface RoutineWorkflowActionExecutorParams {
   input: Record<string, unknown>;
   runId: string;
   stepId: string;
+  /** Nested calls share a step. Keep repeated writes to different items distinct. */
+  iterationPath?: number[];
+  /** Recheck a durable claim before a queued connector actually sends a request. */
+  assertActive?: () => Promise<void>;
   /** Stable receipt key for a top-level Chat delivery. Nested actions share a step ID. */
   deliveryRequestId?: string;
   dryRun: boolean;
@@ -45,7 +50,8 @@ export interface RoutineWorkflowActionExecutorParams {
 }
 
 /** A Chat create may have crossed the network, but no provider receipt came back. */
-export class WorkflowChatDeliveryUnconfirmedError extends Error {}
+export class WorkflowActionUnconfirmedError extends Error {}
+export class WorkflowChatDeliveryUnconfirmedError extends WorkflowActionUnconfirmedError {}
 
 export interface RoutineWorkflowEngineOptions {
   executeAction?: (params: RoutineWorkflowActionExecutorParams) => Promise<Record<string, unknown>>;
@@ -138,36 +144,7 @@ export class RoutineWorkflowEngine {
       } satisfies StoredRunContext,
     });
 
-    const existingSteps = await this.repository.listSteps(run.id);
-    if (existingSteps.length > 0) {
-      if (
-        run.status === "completed" ||
-        run.status === "partial_success" ||
-        run.status === "failed" ||
-        run.status === "cancelled" ||
-        run.status === "waiting_for_approval"
-      ) {
-        return run;
-      }
-      return this.continueRun(input.routine, input.workflow, run.id);
-    }
-
-    await this.repository.initializeSteps(run.id, input.routine.id, input.workflow.nodes);
-    const starterStep = await this.repository.findStep(run.id, input.workflow.starterNodeId);
-    if (starterStep?.status === "pending") {
-      await this.repository.updateStep(starterStep.id, {
-        status: "completed",
-        attemptCount: 1,
-        input: input.trigger,
-        output: { ...input.trigger, __port: "success" },
-        startedAt: this.now(),
-        finishedAt: this.now(),
-      });
-    }
-    await this.repository.updateRun(run.id, {
-      status: "running",
-      startedAt: run.startedAt || this.now(),
-    });
+    if (run.status !== "queued" && run.status !== "running") return run;
     return this.continueRun(input.routine, input.workflow, run.id);
   }
 
@@ -180,8 +157,17 @@ export class RoutineWorkflowEngine {
     this.running.add(runId);
     try {
       let run = await this.requireRun(runId);
-      if (run.status === "completed" || run.status === "failed" || run.status === "cancelled")
-        return run;
+      if (run.status === "queued") {
+        // A restart can land between creating a run and saving the starter.
+        // Use the original durable trigger, never a repeated caller's payload.
+        await this.repository.initializeSteps(run.id, routine.id, workflow.nodes, {
+          nodeId: workflow.starterNodeId,
+          trigger: this.getContext(run).trigger,
+          startedAt: run.startedAt ?? this.now(),
+        });
+        run = await this.requireRun(runId);
+      }
+      if (run.status !== "running") return run;
       const limits = { ...DEFAULT_WORKFLOW_LIMITS, ...workflow.settings };
       const initialContext = this.getContext(run);
       const deadline =
@@ -197,7 +183,7 @@ export class RoutineWorkflowEngine {
 
       while (budget.remaining > 0) {
         run = await this.requireRun(runId);
-        if (run.status === "waiting_for_approval" || run.status === "cancelled") return run;
+        if (run.status !== "running") return run;
         if (this.now() > deadline) {
           return (await this.repository.updateRun(runId, {
             status: "failed",
@@ -209,6 +195,14 @@ export class RoutineWorkflowEngine {
         const stepByNode = new Map(
           (await this.repository.listSteps(runId)).map((step) => [step.nodeId, step]),
         );
+        // Recovery owns abandoned claims. A concurrent start must wait for the owner.
+        if (
+          Array.from(stepByNode.values()).some(
+            (step) => step.status === "running" || step.status === "retrying",
+          )
+        ) {
+          return run;
+        }
         const ready = this.findReadyNodes(workflow, stepByNode);
         if (ready.length === 0) {
           const waiting = Array.from(stepByNode.values()).find(
@@ -233,11 +227,16 @@ export class RoutineWorkflowEngine {
 
         for (const candidate of ready) {
           if (candidate.skip) {
-            await this.repository.updateStep(candidate.step.id, {
-              status: "skipped",
-              output: { __port: "skipped" },
-              finishedAt: this.now(),
-            });
+            const skipped = await this.repository.updateStep(
+              candidate.step.id,
+              {
+                status: "skipped",
+                output: { __port: "skipped" },
+                finishedAt: this.now(),
+              },
+              { expected: candidate.step },
+            );
+            if (!skipped) return await this.requireRun(runId);
             continue;
           }
           const outcome = await this.executeNode(
@@ -250,7 +249,8 @@ export class RoutineWorkflowEngine {
           );
           if ((await this.requireRun(runId)).status === "cancelled")
             return await this.requireRun(runId);
-          if (outcome === "waiting_for_approval") return await this.requireRun(runId);
+          if (outcome === "waiting_for_approval" || outcome === "changed")
+            return await this.requireRun(runId);
           if (outcome === "failed" && candidate.node.onError !== "continue") {
             const failedStep = await this.repository.getStep(candidate.step.id);
             return (await this.repository.updateRun(runId, {
@@ -377,17 +377,47 @@ export class RoutineWorkflowEngine {
 
   async cancel(runId: string): Promise<RoutineWorkflowRunRecord | null> {
     const run = await this.repository.getRun(runId);
-    if (!run || run.status === "completed" || run.status === "failed" || run.status === "cancelled")
+    if (
+      !run ||
+      run.status === "completed" ||
+      run.status === "partial_success" ||
+      run.status === "failed" ||
+      run.status === "cancelled"
+    )
       return run;
+    const cancelled = await this.repository.updateRun(
+      runId,
+      { status: "cancelled", finishedAt: this.now() },
+      run.status,
+    );
+    if (cancelled?.status !== "cancelled") return cancelled;
     for (const controller of this.activeControllers.get(runId) || []) {
       controller.abort(new Error("Workflow run was cancelled."));
     }
     for (const step of await this.repository.listSteps(runId)) {
       if (!TERMINAL_STEP_STATUSES.has(step.status)) {
-        await this.repository.updateStep(step.id, { status: "cancelled", finishedAt: this.now() });
+        const interrupted =
+          (step.status === "running" || step.status === "retrying") &&
+          !this.getContext(run).dryRun &&
+          (step.operation === "control.foreach" ||
+            getWorkflowOperation(step.operation)?.risk !== "read");
+        await this.repository.updateStep(
+          step.id,
+          {
+            status: "cancelled",
+            finishedAt: this.now(),
+            ...(interrupted
+              ? {
+                  output: { ...step.output, outcome: "unknown" },
+                  error: "Cancelled during delivery. Check the original action before retrying.",
+                }
+              : {}),
+          },
+          { expected: step, runStatus: "cancelled" },
+        );
       }
     }
-    return this.repository.updateRun(runId, { status: "cancelled", finishedAt: this.now() });
+    return cancelled;
   }
 
   async recoverInterruptedRun(
@@ -395,7 +425,7 @@ export class RoutineWorkflowEngine {
     runId: string,
   ): Promise<RoutineWorkflowRunRecord | null> {
     const run = await this.repository.getRun(runId);
-    if (!run) return null;
+    if (!run || run.status !== "running") return run;
     const interrupted = (await this.repository.listSteps(runId)).filter(
       (step) => step.status === "running" || step.status === "retrying",
     );
@@ -410,24 +440,33 @@ export class RoutineWorkflowEngine {
     context.approvedStepIds = context.approvedStepIds.filter((id) => !interruptedIds.has(id));
     for (const step of interrupted) {
       const node = findWorkflowNode(workflow.nodes, step.nodeId);
-      await this.repository.updateStep(step.id, {
-        status: "waiting_for_approval",
-        approvalId: randomUUID(),
-        error:
-          step.output?.deliveryRequestId === step.id
-            ? "Chat delivery was interrupted. Approve once to check using the original request ID."
-            : node
-              ? `${node.name} was interrupted. Its external outcome is unknown; verify it before approving a retry.`
-              : "This step was interrupted. Verify its external outcome before approving a retry.",
-        finishedAt: undefined,
-      });
+      const saved = await this.repository.updateStep(
+        step.id,
+        {
+          status: "waiting_for_approval",
+          approvalId: randomUUID(),
+          error:
+            step.output?.deliveryRequestId === step.id
+              ? "Chat delivery was interrupted. Approve once to check using the original request ID."
+              : node
+                ? `${node.name} was interrupted. Its external outcome is unknown; verify it before approving a retry.`
+                : "This step was interrupted. Verify its external outcome before approving a retry.",
+          finishedAt: undefined,
+        },
+        { expected: step },
+      );
+      if (!saved) return this.requireRun(runId);
     }
-    return this.repository.updateRun(runId, {
-      status: "waiting_for_approval",
-      context,
-      error: "One or more interrupted steps require outcome verification before retrying.",
-      finishedAt: undefined,
-    });
+    return this.repository.updateRun(
+      runId,
+      {
+        status: "waiting_for_approval",
+        context,
+        error: "One or more interrupted steps require outcome verification before retrying.",
+        finishedAt: undefined,
+      },
+      "running",
+    );
   }
 
   private findReadyNodes(
@@ -473,7 +512,7 @@ export class RoutineWorkflowEngine {
     node: RoutineWorkflowNode,
     step: RoutineWorkflowStepRecord,
     budget: ExecutionBudget,
-  ): Promise<"completed" | "failed" | "waiting_for_approval"> {
+  ): Promise<"completed" | "failed" | "waiting_for_approval" | "changed"> {
     const run = await this.requireRun(runId);
     const context = this.getContext(run);
     const variableContext: WorkflowVariableContext = {
@@ -530,7 +569,7 @@ export class RoutineWorkflowEngine {
     const nodeRisk = highestNodeRisk(node);
     const retry = {
       maxAttempts:
-        nodeRisk === "external_write" || nodeRisk === "data_export"
+        nodeRisk !== "read"
           ? step.attemptCount + 1
           : Math.max(1, Math.min(10, node.retry?.maxAttempts ?? 1)),
       initialDelayMs: Math.max(0, node.retry?.initialDelayMs ?? 500),
@@ -539,17 +578,41 @@ export class RoutineWorkflowEngine {
     };
     const deliveryRequestId = node.operation === "chat.notify" ? step.id : undefined;
     let lastError: unknown;
+    let claim = step;
     for (let attempt = step.attemptCount + 1; attempt <= retry.maxAttempts; attempt += 1) {
-      await this.repository.updateStep(step.id, {
-        status: attempt === 1 ? "running" : "retrying",
-        attemptCount: attempt,
-        input: redactForStorage(resolvedInput),
-        ...(deliveryRequestId ? { output: { deliveryRequestId } } : {}),
-        error: undefined,
-        startedAt: step.startedAt || this.now(),
-      });
+      let acquired: RoutineWorkflowStepRecord | null;
+      try {
+        acquired = await this.repository.updateStep(
+          step.id,
+          {
+            status: attempt === 1 ? "running" : "retrying",
+            attemptCount: attempt,
+            input: redactForStorage(resolvedInput),
+            ...(deliveryRequestId ? { output: { deliveryRequestId } } : {}),
+            error: undefined,
+            startedAt: step.startedAt || this.now(),
+          },
+          { expected: claim },
+        );
+      } catch {
+        const error = "Workflow action could not be recorded and was not sent.";
+        const finishedAt = this.now();
+        await this.repository.updateStep(
+          step.id,
+          {
+            status: "failed",
+            error,
+            finishedAt,
+          },
+          { expected: claim, runPatch: { status: "failed", error, finishedAt } },
+        );
+        return "changed";
+      }
+      if (!acquired) return "changed";
+      claim = acquired;
       const controller = new AbortController();
       this.trackController(runId, controller);
+      let actionReturned = false;
       try {
         const output = await withTimeout(
           this.executeOperation(
@@ -565,28 +628,56 @@ export class RoutineWorkflowEngine {
             controller.signal,
             context.accessProfileId,
             deliveryRequestId,
+            [],
+            async () => {
+              const current = await this.repository.getStep(step.id);
+              if (
+                current?.status !== acquired.status ||
+                current?.attemptCount !== acquired.attemptCount ||
+                (await this.repository.getRun(runId))?.status !== "running"
+              ) {
+                throw new Error("Workflow action is no longer active.");
+              }
+            },
           ),
           Math.max(1_000, node.timeoutMs ?? 120_000),
           `${node.name} timed out.`,
           () => controller.abort(new Error(`${node.name} timed out.`)),
         );
+        actionReturned = true;
         throwIfAborted(controller.signal);
         const normalizedOutput = { ...output, __port: output.__port || "success" };
         context.nodes[node.id] = redactForStorage(normalizedOutput);
         context.executedOperationCount = budget.context.executedOperationCount;
-        await this.repository.updateRun(runId, { context });
-        await this.repository.updateStep(step.id, {
-          status: "completed",
-          output: redactForStorage(normalizedOutput),
-          error: undefined,
-          finishedAt: this.now(),
-        });
-        return "completed";
+        const completed = await this.repository.updateStep(
+          step.id,
+          {
+            status: "completed",
+            output: redactForStorage(normalizedOutput),
+            error: undefined,
+            finishedAt: this.now(),
+          },
+          { expected: claim, runPatch: { context } },
+        );
+        return completed ? "completed" : "changed";
       } catch (error) {
-        lastError = error;
+        const uncertain =
+          nodeRisk !== "read" &&
+          !context.dryRun &&
+          (actionReturned ||
+            controller.signal.aborted ||
+            normalizeToolOutcome(undefined, error, { effect: "unknown" }).status === "unknown" ||
+            (error instanceof Error &&
+              /fetch failed|HTTP 5\d\d|API error 5\d\d/i.test(error.message)));
+        lastError =
+          uncertain && !(error instanceof WorkflowActionUnconfirmedError)
+            ? new WorkflowActionUnconfirmedError(
+                "Action outcome unknown. Check the original action before retrying.",
+              )
+            : error;
+        delete context.nodes[node.id];
         context.executedOperationCount = budget.context.executedOperationCount;
-        await this.repository.updateRun(runId, { context });
-        if (controller.signal.aborted) break;
+        if (controller.signal.aborted || lastError instanceof WorkflowActionUnconfirmedError) break;
         if (attempt < retry.maxAttempts) {
           const delay = Math.min(
             retry.maxDelayMs,
@@ -607,10 +698,10 @@ export class RoutineWorkflowEngine {
       step.attemptCount < 1
     ) {
       context.approvedStepIds = context.approvedStepIds.filter((id) => id !== step.id);
-      await this.repository.updateRun(runId, { context });
       await this.savePendingActionReview({
         run,
-        step,
+        step: claim,
+        context,
         input: resolvedInput,
         reviewDigest: step.reviewDigest,
         message:
@@ -619,13 +710,26 @@ export class RoutineWorkflowEngine {
       return "waiting_for_approval";
     }
     const message = lastError instanceof Error ? lastError.message : String(lastError);
-    await this.repository.updateStep(step.id, {
-      status: "failed",
-      error: message,
-      output: { __port: "error" },
-      finishedAt: this.now(),
-    });
-    return "failed";
+    const unknown = lastError instanceof WorkflowActionUnconfirmedError;
+    const finishedAt = this.now();
+    const failed = await this.repository.updateStep(
+      step.id,
+      {
+        status: "failed",
+        error: message,
+        output: { __port: "error", ...(unknown ? { outcome: "unknown" } : {}) },
+        finishedAt,
+      },
+      {
+        expected: claim,
+        runPatch: {
+          context,
+          ...(unknown ? { status: "failed" as const, error: message, finishedAt } : {}),
+        },
+      },
+    );
+    // Unknown writes halt the run atomically, even when onError allows ordinary failures.
+    return failed && !unknown ? "failed" : "changed";
   }
 
   private async executeOperation(
@@ -641,6 +745,8 @@ export class RoutineWorkflowEngine {
     signal: AbortSignal,
     accessProfileId?: AccessProfileId,
     deliveryRequestId?: string,
+    iterationPath: number[] = [],
+    assertActive?: () => Promise<void>,
   ): Promise<Record<string, unknown>> {
     throwIfAborted(signal);
     if (this.now() > budget.deadline) {
@@ -708,6 +814,9 @@ export class RoutineWorkflowEngine {
             budget,
             signal,
             accessProfileId,
+            undefined,
+            [...iterationPath, index],
+            assertActive,
           );
         }
         results.push(childResult);
@@ -720,7 +829,7 @@ export class RoutineWorkflowEngine {
         return { preview: true, operation: node.operation, input: redactForStorage(input) };
       throw new Error(`No executor is registered for ${node.operation}.`);
     }
-    return this.options.executeAction({
+    const output = await this.options.executeAction({
       routine,
       workflow,
       node,
@@ -728,11 +837,25 @@ export class RoutineWorkflowEngine {
       runId,
       stepId,
       deliveryRequestId,
+      iterationPath,
+      assertActive,
       dryRun,
       signal,
       accessProfileId,
       textFrom: this.textSubstitutedInto(workflow, node, variableContext),
     });
+    if (!dryRun) {
+      const verdict = normalizeToolOutcome(output, undefined, {
+        effect: getWorkflowOperation(node.operation)?.risk === "read" ? "read" : "unknown",
+      });
+      if (verdict.status === "unknown" || verdict.status === "cancelled") {
+        throw new WorkflowActionUnconfirmedError(
+          "No final receipt for this workflow action. Check the original action before retrying.",
+        );
+      }
+      if (!verdict.success) throw new Error("The workflow action reported a failure.");
+    }
+    return output;
   }
 
   /**
@@ -786,20 +909,29 @@ export class RoutineWorkflowEngine {
     input: Record<string, unknown>;
     reviewDigest: string;
     message?: string;
+    context?: StoredRunContext;
   }): Promise<void> {
-    await this.repository.updateStep(input.step.id, {
-      status: "waiting_for_approval",
-      input: redactForStorage(input.input),
-      reviewDigest: input.reviewDigest,
-      approvalId: randomUUID(),
-      error: input.message,
-      finishedAt: undefined,
-    });
-    await this.repository.updateRun(input.run.id, {
-      status: "waiting_for_approval",
-      error: input.message,
-      finishedAt: undefined,
-    });
+    await this.repository.updateStep(
+      input.step.id,
+      {
+        status: "waiting_for_approval",
+        input: redactForStorage(input.input),
+        reviewDigest: input.reviewDigest,
+        approvalId: randomUUID(),
+        error: input.message,
+        finishedAt: undefined,
+      },
+      {
+        expected: input.step,
+        runStatus: input.run.status,
+        runPatch: {
+          status: "waiting_for_approval",
+          error: input.message,
+          finishedAt: undefined,
+          ...(input.context ? { context: input.context } : {}),
+        },
+      },
+    );
   }
 
   private async failUnreviewableAction(input: {
@@ -810,20 +942,27 @@ export class RoutineWorkflowEngine {
   }): Promise<void> {
     const message =
       "Action details exceed the review limit and cannot be approved safely. Split the target list or simplify the action.";
-    await this.repository.updateStep(input.step.id, {
-      status: "failed",
-      input: redactForStorage(input.input),
-      error: message,
-      approvalId: undefined,
-      reviewDigest: undefined,
-      finishedAt: this.now(),
-    });
-    await this.repository.updateRun(input.run.id, {
-      status: "failed",
-      ...(input.context ? { context: input.context } : {}),
-      error: message,
-      finishedAt: this.now(),
-    });
+    await this.repository.updateStep(
+      input.step.id,
+      {
+        status: "failed",
+        input: redactForStorage(input.input),
+        error: message,
+        approvalId: undefined,
+        reviewDigest: undefined,
+        finishedAt: this.now(),
+      },
+      {
+        expected: input.step,
+        runStatus: input.run.status,
+        runPatch: {
+          status: "failed",
+          ...(input.context ? { context: input.context } : {}),
+          error: message,
+          finishedAt: this.now(),
+        },
+      },
+    );
   }
 
   private async finishRun(
@@ -832,18 +971,22 @@ export class RoutineWorkflowEngine {
   ): Promise<RoutineWorkflowRunRecord> {
     const context = this.getContext(await this.requireRun(runId));
     const failed = Array.from(stepByNode.values()).filter((step) => step.status === "failed");
-    return (await this.repository.updateRun(runId, {
-      status: failed.length > 0 ? "partial_success" : "completed",
-      output: context.nodes,
-      error:
-        failed.length > 0
-          ? failed
-              .map((step) => step.error)
-              .filter(Boolean)
-              .join("; ")
-          : undefined,
-      finishedAt: this.now(),
-    }))!;
+    return (await this.repository.updateRun(
+      runId,
+      {
+        status: failed.length > 0 ? "partial_success" : "completed",
+        output: context.nodes,
+        error:
+          failed.length > 0
+            ? failed
+                .map((step) => step.error)
+                .filter(Boolean)
+                .join("; ")
+            : undefined,
+        finishedAt: this.now(),
+      },
+      "running",
+    ))!;
   }
 
   private async requireRun(runId: string): Promise<RoutineWorkflowRunRecord> {

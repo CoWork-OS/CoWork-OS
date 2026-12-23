@@ -251,13 +251,19 @@ def cmd_cdp(args) -> None:
     CoWork at the operator's real Chrome on a dedicated debug profile (see methods.md).
     """
     import shlex
+    import tempfile
     import time
 
+    mock_keychain = args.mock_keychain
+    if mock_keychain and (sys.platform != "darwin" or args.check):
+        raise ValueError("--mock-keychain is only available for macOS launches (without --check)")
+
     port = args.port
-    profile = Path(args.profile).expanduser() if args.profile else cdp.default_profile()
 
     live = cdp.endpoint_status(port)
     if live:
+        if mock_keychain:
+            raise ValueError(f"a debug browser is already listening on port {port}; choose a free --port")
         _out({"running": True, "endpoint": f"127.0.0.1:{port}",
               "browser": live.get("Browser"),
               "webSocketDebuggerUrl": live.get("webSocketDebuggerUrl"),
@@ -276,29 +282,43 @@ def cmd_cdp(args) -> None:
               "fix": "install Google Chrome, or pass --browser /path/to/chrome (or a command on PATH)"})
         return
 
-    cmd = cdp.launch_command(browser, port, profile)
+    if mock_keychain:
+        profile = Path(tempfile.mkdtemp(prefix="unbroker-chrome-mock-"))
+        disposable_note = "Use test data only. Close Chrome and delete the temporary profile when finished."
+    else:
+        profile = Path(args.profile).expanduser() if args.profile else cdp.default_profile()
+
     if getattr(args, "print_only", False):
+        cmd = cdp.launch_command(browser, port, profile, mock_keychain=mock_keychain)
         _out({"running": False, "browser": browser, "profile": str(profile), "command": cmd,
               "shell": " ".join(shlex.quote(c) for c in cmd),
-              "note": "run this yourself to launch the debug browser, then sign into your webmail once."})
+              "note": (disposable_note if mock_keychain else
+                       "run this yourself to launch the debug browser, then sign into your webmail once.")})
         return
 
-    pid = cdp.launch(browser, port, profile)
+    pid = cdp.launch(browser, port, profile, mock_keychain=mock_keychain)
     live = None
     for _ in range(20):  # give Chrome a few seconds to open the debug port
         live = cdp.endpoint_status(port)
         if live:
             break
         time.sleep(0.5)
+    if live:
+        next_steps = [f"point CoWork's browser tools at 127.0.0.1:{port} (CDP)"]
+        if not mock_keychain:
+            next_steps += [
+                "in the launched browser, sign into the operator's webmail ONCE (dedicated debug profile)",
+                "then run email/verify flows in browser mode -- they use this logged-in session",
+            ]
+    else:
+        next_steps = ["browser launched but the debug port has not answered yet; give it a few seconds, "
+                      f"then re-run `pdd.py cdp --check --port {port}`"]
+    if mock_keychain:
+        next_steps.append(disposable_note)
     _out({"running": bool(live), "launched_pid": pid, "browser": browser,
           "profile": str(profile), "endpoint": f"127.0.0.1:{port}",
           "webSocketDebuggerUrl": (live or {}).get("webSocketDebuggerUrl"),
-          "next": ([f"point CoWork's browser tools at 127.0.0.1:{port} (CDP)",
-                    "in the launched browser, sign into the operator's webmail ONCE (dedicated debug profile)",
-                    "then run email/verify flows in browser mode -- they use this logged-in session"]
-                   if live else
-                   ["browser launched but the debug port has not answered yet; give it a few seconds, then "
-                    f"re-run `pdd.py cdp --check --port {port}`"])})
+          "next": next_steps})
 
 
 def cmd_intake(args) -> None:
@@ -752,8 +772,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("cdp",
                        help="launch/detect the operator's Chrome over CDP (Phase-2 browser + webmail)")
     s.add_argument("--port", type=int, default=cdp.DEFAULT_PORT, help="remote debugging port (default 9222)")
-    s.add_argument("--profile",
-                   help="user-data-dir (default: CoWork runtime home/chrome-debug, a dedicated debug profile)")
+    profile = s.add_mutually_exclusive_group()
+    profile.add_argument("--profile",
+                         help="user-data-dir (default: CoWork runtime home/chrome-debug, a dedicated debug profile)")
+    profile.add_argument("--mock-keychain", action="store_true",
+                         help="macOS only: bypass login Keychain for a new temporary test profile")
     s.add_argument("--browser", help="path to (or PATH name of) a Chrome/Chromium/Brave/Edge binary")
     s.add_argument("--check", action="store_true",
                    help="only report whether a debug browser is live; do not launch")

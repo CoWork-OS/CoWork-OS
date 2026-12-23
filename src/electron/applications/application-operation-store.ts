@@ -1,6 +1,9 @@
 import type Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  applicationBelongsToRun,
+  applicationRunIsActive,
+  projectApplicationOperation,
   ApplicationOperationRequestSchema,
   ApplicationRouteSchema,
   type ApplicationOperation,
@@ -88,6 +91,38 @@ export function applicationDecisionBinding(operation: ApplicationOperation): str
 export class ApplicationOperationStore {
   constructor(private readonly db: Database.Database) {}
 
+  // Missing run identity always denotes the first run.
+  private task(taskId: string) {
+    const row = this.db
+      .prepare(
+        "SELECT id,workspace_id,run_id,status,outcome_reason,terminal_status FROM tasks WHERE id = ?",
+      )
+      .get(taskId) as
+      | {
+          id: string;
+          workspace_id: string;
+          run_id?: string;
+          status: string;
+          outcome_reason?: string;
+          terminal_status?: string;
+        }
+      | undefined;
+    return (
+      row && {
+        id: row.id,
+        workspaceId: row.workspace_id,
+        runId: row.run_id ?? row.id,
+        status: row.status,
+        outcomeReason: row.outcome_reason,
+        terminalStatus: row.terminal_status,
+      }
+    );
+  }
+  private dispatchAllowed(operation: ApplicationOperation): boolean {
+    const task = this.task(operation.request.taskId);
+    return applicationBelongsToRun(operation, task) && applicationRunIsActive(task);
+  }
+
   private row(id: string): OperationRow | undefined {
     return this.db
       .prepare(
@@ -122,11 +157,12 @@ export class ApplicationOperationStore {
     ).map((row) => JSON.parse(row.data));
   }
   private event(operation: ApplicationOperation, kind: string, now: number): void {
-    this.db
+    const saved = this.db
       .prepare(
         "INSERT INTO application_operation_events (operation_id, kind, at, revision) VALUES (?, ?, ?, ?)",
       )
       .run(operation.id, kind, now, operation.revision);
+    if (saved.changes !== 1) throw new Error("Application event was not saved");
   }
   private save(operation: ApplicationOperation, kind: string, now: number): ApplicationOperation {
     const next = { ...operation, revision: operation.revision + 1, updatedAt: now };
@@ -141,11 +177,12 @@ export class ApplicationOperationStore {
     };
     const data = JSON.stringify(safe);
     if (Buffer.byteLength(data) > 131_072) throw new Error("Application operation exceeds 128 KiB");
-    this.db
+    const saved = this.db
       .prepare(
         "UPDATE application_operations SET data = ?, revision = ?, execution = ?, updated_at = ? WHERE id = ?",
       )
       .run(data, safe.revision, safe.execution, now, safe.id);
+    if (saved.changes !== 1) throw new Error("Application operation was not saved");
     this.event(safe, kind, now);
     return safe;
   }
@@ -153,6 +190,7 @@ export class ApplicationOperationStore {
     raw: ApplicationOperationRequest,
     rawRoute: ApplicationRoute,
     now: number,
+    expectedTaskRunId?: string,
   ): ApplicationOperation {
     const request = ApplicationOperationRequestSchema.parse(raw);
     const route = ApplicationRouteSchema.parse(rawRoute);
@@ -171,11 +209,13 @@ export class ApplicationOperationStore {
         throw new Error("Idempotency key was already used for a different application request");
       return JSON.parse(found.data);
     }
-    const task = this.db
-      .prepare("SELECT workspace_id, status FROM tasks WHERE id = ?")
-      .get(request.taskId) as { workspace_id: string; status: string } | undefined;
-    if (task && ["completed", "failed", "cancelled"].includes(task.status))
-      throw new Error("Cannot create an application operation for a terminal task");
+    const task = this.task(request.taskId);
+    if (task && !applicationRunIsActive(task))
+      throw new Error(
+        "Cannot create an application operation for a terminal task or a stopping run",
+      );
+    if (expectedTaskRunId !== undefined && task?.runId !== expectedTaskRunId)
+      throw new Error("Application task run changed before admission");
     const session = this.db
       .prepare("SELECT workspace_id FROM work_sessions WHERE id = ?")
       .get(request.sessionId) as { workspace_id: string } | undefined;
@@ -186,7 +226,7 @@ export class ApplicationOperationStore {
       !task ||
       !session ||
       !bound ||
-      task.workspace_id !== request.workspaceId ||
+      task.workspaceId !== request.workspaceId ||
       session.workspace_id !== request.workspaceId
     )
       throw new Error(
@@ -196,6 +236,7 @@ export class ApplicationOperationStore {
       const dependency = this.get(dependencyId);
       if (
         !dependency ||
+        !applicationBelongsToRun(dependency, task) ||
         dependency.request.sessionId !== request.sessionId ||
         dependency.request.taskId !== request.taskId
       )
@@ -207,6 +248,7 @@ export class ApplicationOperationStore {
     if (count.n >= 500) throw new Error("Application operation limit reached for this task");
     const operation: ApplicationOperation = {
       id: randomUUID(),
+      taskRunId: task.runId,
       request,
       route,
       revision: 1,
@@ -244,6 +286,7 @@ export class ApplicationOperationStore {
           applicationDigest(previous.request.input.expected ?? null);
       if (
         !previous ||
+        !applicationBelongsToRun(previous, task) ||
         previous.request.taskId !== request.taskId ||
         previous.request.sessionId !== request.sessionId ||
         previous.supersededBy ||
@@ -271,7 +314,7 @@ export class ApplicationOperationStore {
         .prepare("DELETE FROM application_resource_locks WHERE operation_id = ?")
         .run(previous.id);
     }
-    this.db
+    const created = this.db
       .prepare(`INSERT INTO application_operations
       (id, session_id, task_id, workspace_id, idempotency_key, request_digest, revision, execution, data, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -287,6 +330,7 @@ export class ApplicationOperationStore {
         JSON.stringify(operation),
         now,
       );
+    if (created.changes !== 1) throw new Error("Application proposal was not saved");
     this.event(operation, "created", now);
     return operation;
   }
@@ -370,6 +414,13 @@ export class ApplicationOperationStore {
       }
     }
     if (phase === "execute" || phase === "prepare") {
+      if (!this.dispatchAllowed(operation)) {
+        return this.refuseDispatch(
+          operation,
+          "The original application run is no longer active",
+          now,
+        );
+      }
       if (operation.cancellation !== "none") return undefined;
       if (
         operation.request.constraints.deadlineAt !== undefined &&
@@ -380,11 +431,9 @@ export class ApplicationOperationStore {
         const dependency = this.get(dependencyId);
         if (
           !dependency ||
-          dependency.execution !== "completed" ||
-          dependency.verification !== "verified" ||
-          dependency.result?.unmetCriteria.length ||
-          (dependency.verificationResult?.expiresAt !== undefined &&
-            dependency.verificationResult.expiresAt <= now)
+          (dependency.taskRunId ?? dependency.request.taskId) !==
+            (operation.taskRunId ?? operation.request.taskId) ||
+          projectApplicationOperation(dependency, now).status !== "complete"
         )
           return undefined;
       }
@@ -457,16 +506,18 @@ export class ApplicationOperationStore {
       status: "started",
       startedAt: now,
     };
-    this.db
+    const intent = this.db
       .prepare(
         "INSERT INTO application_operation_attempts (id, operation_id, generation, data) VALUES (?, ?, ?, ?)",
       )
       .run(attempt.id, id, generation, JSON.stringify(attempt));
-    this.db
+    if (intent.changes !== 1) throw new Error("Application intent was not saved");
+    const lease = this.db
       .prepare(
         "UPDATE application_operations SET owner = ?, generation = ?, lease_until = ? WHERE id = ?",
       )
       .run(owner, generation, now + leaseMs, id);
+    if (lease.changes !== 1) throw new Error("Application lease was not saved");
     operation = this.save(
       {
         ...operation,
@@ -516,6 +567,12 @@ export class ApplicationOperationStore {
       {
         ...current,
         ...update,
+        // Observation can establish that a previous action did not run, or
+        // recover a draft. It cannot authorize a fresh business mutation.
+        ...(claim.attempt.phase === "observe" &&
+        (update.execution === "planned" || update.execution === "prepared")
+          ? { dispatchRequested: false }
+          : {}),
         pendingAction: ["prepared", "completed", "failed", "cancelled", "planned"].includes(
           update.execution,
         )
@@ -530,17 +587,21 @@ export class ApplicationOperationStore {
       `${claim.attempt.phase}.${update.execution}`,
       now,
     );
-    this.db.prepare("UPDATE application_operation_attempts SET data = ? WHERE id = ?").run(
-      JSON.stringify({
-        ...claim.attempt,
-        status: update.execution === "unknown" ? "unknown" : "completed",
-        finishedAt: now,
-      }),
-      claim.attempt.id,
-    );
-    this.db
+    const receipt = this.db
+      .prepare("UPDATE application_operation_attempts SET data = ? WHERE id = ?")
+      .run(
+        JSON.stringify({
+          ...claim.attempt,
+          status: update.execution === "unknown" ? "unknown" : "completed",
+          finishedAt: now,
+        }),
+        claim.attempt.id,
+      );
+    if (receipt.changes !== 1) throw new Error("Application receipt was not saved");
+    const released = this.db
       .prepare("UPDATE application_operations SET owner = NULL, lease_until = NULL WHERE id = ?")
       .run(current.id);
+    if (released.changes !== 1) throw new Error("Application lease was not released");
     if (["prepared", "completed", "failed", "cancelled", "planned"].includes(next.execution))
       this.db
         .prepare("DELETE FROM application_resource_locks WHERE operation_id = ?")
@@ -577,6 +638,13 @@ export class ApplicationOperationStore {
   requestExecute(id: string, now: number): ApplicationOperation {
     const operation = this.get(id);
     if (!operation) throw new Error("Application operation not found");
+    if (!this.dispatchAllowed(operation)) {
+      if (operation.dispatchRequested && ["planned", "prepared"].includes(operation.execution)) {
+        this.refuseDispatch(operation, "The original application run is no longer active", now);
+        return this.get(id)!;
+      }
+      throw new Error("The original application run is no longer active");
+    }
     if (operation.dispatchRequested || !["planned", "prepared"].includes(operation.execution))
       return operation;
     return this.save({ ...operation, dispatchRequested: true }, "dispatch.requested", now);
@@ -677,6 +745,8 @@ export class ApplicationOperationStore {
       if (decision.resolutionKey === resolutionKey && decision.status === status) return operation;
       throw new Error("Application decision has already been resolved");
     }
+    if (status === "accepted" && !this.dispatchAllowed(operation))
+      throw new Error("The original application run is no longer active");
     if (
       !resolutionKey ||
       resolutionKey.length > 256 ||
@@ -725,6 +795,7 @@ export class ApplicationOperationStore {
       phase: ApplicationAttempt["phase"];
     },
     now: number,
+    mutation = true,
   ): boolean {
     const row = this.row(reference.operationId);
     if (
@@ -737,6 +808,15 @@ export class ApplicationOperationStore {
       return false;
     const operation = JSON.parse(row.data) as ApplicationOperation;
     if (operation.request.taskId !== taskId) return false;
+    if (reference.phase === "cancel") {
+      if (
+        operation.cancellation !== "requested" ||
+        !applicationBelongsToRun(operation, this.task(taskId))
+      )
+        return false;
+    } else if (operation.cancellation !== "none" || !this.dispatchAllowed(operation)) return false;
+    if (mutation && reference.phase === "prepare" && operation.route.preparationEffect === "read")
+      return false;
     const attempt = this.db
       .prepare(
         "SELECT data FROM application_operation_attempts WHERE id = ? AND operation_id = ? AND generation = ?",

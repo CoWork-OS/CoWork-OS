@@ -1,6 +1,16 @@
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { artifactTabLabels } from "../../utils/artifact-tabs";
 import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { ChevronDown, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  artifactChecks,
+  artifactReviewLabel,
+  describeArtifactFinding,
+  describeClearedFinding,
+  hasArtifactDefect,
+  reviewLimits,
+  type ArtifactReview,
+} from "../../../shared/artifact-review";
 import { describeKeepCurrentEvery } from "../../../shared/keep-file-current";
 import {
   TURN_FILE_UNDO_BLOCK_TEXT,
@@ -130,9 +140,56 @@ function TurnUndoConfirm({
   );
 }
 
+export function FileChecks({
+  reviews,
+  id,
+  fileCount = reviews.length,
+}: {
+  reviews: ArtifactReview[];
+  id: string;
+  fileCount?: number;
+}) {
+  return (
+    <div id={id} className="turn-file-checks" role="region" aria-label="File checks at delivery">
+      {fileCount > reviews.length && (
+        <p>
+          Checks available for {reviews.length} of {fileCount} files
+        </p>
+      )}
+      {reviews.map((review) => (
+        <section key={review.path}>
+          <div className="turn-check-heading">
+            <strong>{review.path}</strong>
+            {review.sha256 && (
+              <span title={`SHA-256 at delivery · ${review.sha256}`}>
+                At delivery · {review.sha256.slice(0, 8)}
+              </span>
+            )}
+          </div>
+          <p>{review.scope}</p>
+          {review.findings.map((item) => (
+            <p key={item.code} className="turn-check-finding">
+              <strong>{describeArtifactFinding(item)}</strong> {artifactChecks[item.code][2]}
+            </p>
+          ))}
+          {review.limit && <p className="turn-check-finding">{reviewLimits[review.limit]}</p>}
+          {review.resolved && (
+            <div className="turn-check-resolved">
+              <strong>Cleared on recheck</strong>
+              {review.resolved.findings.map((item) => (
+                <p key={item.code}>{describeClearedFinding(item)}</p>
+              ))}
+            </div>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The single end-of-turn line listing the files a turn wrote. Each file opens in the side
- * panel (right-click for other apps or Finder); "View all" opens the Files list.
+ * panel (right-click for other apps or Finder). The session list spans all turns.
  */
 export function TurnOutputsRow({
   files,
@@ -169,6 +226,13 @@ export function TurnOutputsRow({
   const [reviewing, setReviewing] = useState(false);
   // The turn as it was when Review opened stays the frame if every change gets put back.
   const [reviewTurnKey, setReviewTurnKey] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [showChecks, setShowChecks] = useState(false);
+  const checksId = useId();
+  const reviews = changeSet?.undoneAt
+    ? []
+    : files.flatMap((file) => (file.review ? [file.review] : []));
+  const labels = useMemo(() => artifactTabLabels(files), [files]);
   if (files.length === 0) return null;
   const lineChanges = changeSet ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
@@ -184,8 +248,8 @@ export function TurnOutputsRow({
       setBusy(false);
     }
   };
-  const visibleFiles = files.slice(0, MAX_VISIBLE_FILES);
-  const hiddenCount = files.length - visibleFiles.length;
+  const visibleFiles = expanded ? files : files.slice(0, MAX_VISIBLE_FILES);
+  const hiddenCount = files.length - MAX_VISIBLE_FILES;
 
   return (
     <div className="turn-outputs" role="group" aria-label="Files from this turn">
@@ -209,7 +273,7 @@ export function TurnOutputsRow({
               <TruncatedText
                 className="turn-outputs-file-name"
                 mode="middle"
-                text={getFileName(file.path)}
+                text={labels.get(file.path) ?? getFileName(file.path)}
                 title={null}
               />
               {keptText && (
@@ -218,7 +282,16 @@ export function TurnOutputsRow({
             </button>
           );
         })}
-        {hiddenCount > 0 && <span className="turn-outputs-more">+{hiddenCount} more</span>}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            className="turn-outputs-more"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded ? "Show fewer" : `+${hiddenCount} more`}
+          </button>
+        )}
       </span>
       {lineChanges && (
         <span className="turn-outputs-lines" aria-label="Lines added and removed">
@@ -226,13 +299,27 @@ export function TurnOutputsRow({
           <span className="turn-outputs-lines-removed">−{lineChanges.removed}</span>
         </span>
       )}
+      {reviews.length > 0 && (
+        <button
+          type="button"
+          className="turn-check-toggle"
+          data-attention={reviews.some(hasArtifactDefect)}
+          aria-expanded={showChecks}
+          aria-controls={showChecks ? checksId : undefined}
+          title="See which checks ran on the files at delivery"
+          onClick={() => setShowChecks(!showChecks)}
+        >
+          {artifactReviewLabel(reviews)}
+          <ChevronDown size={13} aria-hidden="true" />
+        </button>
+      )}
       {onViewAll && (
         <button
           type="button"
           className="turn-outputs-view-all"
           onClick={() => onViewAll(files[0].path)}
         >
-          View all
+          Session files
         </button>
       )}
       {changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile && (
@@ -273,6 +360,9 @@ export function TurnOutputsRow({
           Undo
         </button>
       ) : null}
+      {showChecks && reviews.length > 0 && (
+        <FileChecks reviews={reviews} id={checksId} fileCount={files.length} />
+      )}
       {confirming && changeSet && !changeSet.undoneAt && (
         <TurnUndoConfirm
           changeSet={changeSet}

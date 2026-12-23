@@ -37,6 +37,21 @@ describe("TaskEventRepository.findTimelinePage", () => {
     });
   }
 
+  it("reuses page statements across readers on one connection without retaining results", () => {
+    insertEvent({ id: "first" });
+    expect(repo.findTimelinePage({ taskId: "task-1" }).events.map((e) => e.id)).toEqual(["first"]);
+    const prepared = db.preparedSqls.length;
+    expect(prepared).toBeGreaterThan(0);
+    insertEvent({ id: "other", taskId: "task-2" });
+    const reader = new TaskEventRepository(db as never);
+    expect(reader.findTimelinePage({ taskId: "task-2" }).events.map((e) => e.id)).toEqual([
+      "other",
+    ]);
+    expect(db.preparedSqls).toHaveLength(prepared);
+    const empty = new TaskEventRepository(new FakeTaskEventDb() as never);
+    expect(empty.findTimelinePage({ taskId: "task-1" }).events).toEqual([]);
+  });
+
   it("uses a stable id cursor so equal timestamp rows are not skipped", () => {
     insertEvent({ id: "evt-a" });
     insertEvent({ id: "evt-b" });
@@ -268,6 +283,31 @@ describe("TaskEventRepository.findTimelinePage sqlite integration", () => {
     );
   }
 
+  it("reads only through the first over-budget row and resumes from the last returned event", () => {
+    if (skipIfSqliteUnavailable()) return;
+    for (let seq = 1; seq <= 20; seq++) insertSqliteEvent({ id: `event-${seq}`, seq });
+    const text = "é".repeat(12 * 1024);
+    db.prepare("UPDATE task_events SET payload = ?").run(JSON.stringify({ text }));
+    const request = {
+      taskId: "task-1",
+      limit: 16,
+      byteLimit: 32 * 1024,
+      singleEventByteLimit: 16 * 1024,
+    };
+    const first = repo!.findTimelinePage(request);
+    expect(first.summary).toMatchObject({
+      metadataRowCount: 3,
+      truncatedEventCount: 2,
+      largestEventPayloadBytes: Buffer.byteLength(JSON.stringify({ text })),
+    });
+    expect(first.events.map((event) => event.id)).toEqual(["event-19", "event-20"]);
+    expect(first.nextCursor?.id).toBe("event-19");
+    const older = repo!.findTimelinePage({ ...request, cursor: first.nextCursor });
+    expect(older.summary.metadataRowCount).toBe(3);
+    expect(older.events.map((event) => event.id)).toEqual(["event-17", "event-18"]);
+    expect(db.inTransaction).toBe(false);
+  });
+
   it("runs the stable cursor query against real sqlite when the native binding is loadable", () => {
     if (skipIfSqliteUnavailable()) return;
     insertSqliteEvent({ id: "evt-a" });
@@ -283,6 +323,94 @@ describe("TaskEventRepository.findTimelinePage sqlite integration", () => {
 
     expect(first.events.map((event) => event.id)).toEqual(["evt-b", "evt-c"]);
     expect(second.events.map((event) => event.id)).toEqual(["evt-a"]);
+  });
+
+  it("limits a child's mixed output types together and respects a cursor without an ID", () => {
+    if (skipIfSqliteUnavailable()) return;
+    for (let seq = 1; seq <= 6; seq++) insertSqliteEvent({ id: "e-" + seq, seq, timestamp: seq });
+    db.exec(`UPDATE task_events SET task_id = 'child' WHERE seq > 1;
+      UPDATE task_events SET legacy_type = 'file_modified' WHERE seq IN (3,5);
+      UPDATE task_events SET legacy_type = 'tool_call' WHERE seq = 6;`);
+    const request = {
+      taskId: "task-1",
+      additionalTaskIds: ["child"],
+      additionalTaskEventTypes: ["file_modified", "file_created", "file_modified"],
+      limit: 3,
+    };
+    const page = repo!.findTimelinePage(request);
+    expect(page.events.map((e) => e.id)).toEqual(["e-3", "e-4", "e-5"]);
+    expect(page.nextCursor?.id).toBe("e-3");
+    const older = repo!.findTimelinePage({ ...request, cursor: { order: 3, timestamp: 3 } });
+    expect(older.events.map((e) => e.id)).toEqual(["e-1", "e-2"]);
+  });
+
+  it("resolves alternate IDs within scope and preserves chronology when IDs overlap", () => {
+    if (skipIfSqliteUnavailable()) return;
+    db.exec(`CREATE INDEX idx_task_events_alias
+      ON task_events(event_id) WHERE event_id IS NOT NULL AND event_id IS NOT id`);
+    insertSqliteEvent({ id: "shared", seq: 1 });
+    insertSqliteEvent({ id: "later", seq: 2 });
+    insertSqliteEvent({ id: "child", seq: 3 });
+    insertSqliteEvent({ id: "legacy", seq: 4 });
+    db.exec(`
+      UPDATE task_events SET event_id = 'shared' WHERE id IN ('later','child');
+      UPDATE task_events SET task_id = 'task-2' WHERE id = 'child';
+      UPDATE task_events SET event_id = NULL WHERE id = 'legacy';
+    `);
+    expect(repo!.findEventCursorById("task-1", "shared")?.id).toBe("later");
+    expect(repo!.findEventCursorById("task-2", "shared")?.id).toBe("child");
+    expect(repo!.findEventCursorById("task-3", "shared")).toBeNull();
+    expect(repo!.findEventCursorById("task-1", "legacy")?.id).toBe("legacy");
+    const scope = { taskId: "task-3", additionalTaskIds: ["task-2"] };
+    expect(repo!.findEventDetailById("shared", scope).event).toBeNull();
+    expect(
+      repo!.findEventDetailById("shared", {
+        ...scope,
+        additionalTaskEventTypes: ["tool_call"],
+      }).event,
+    ).toBeNull();
+    expect(
+      repo!.findEventDetailById("shared", {
+        ...scope,
+        additionalTaskEventTypes: ["file_created"],
+      }).event?.id,
+    ).toBe("child");
+    const payload = JSON.stringify({ text: "é🎈" });
+    db.prepare("UPDATE task_events SET payload = ?, event_id = 'alternate' WHERE id = 'later'").run(
+      payload,
+    );
+    expect(repo!.findEventDetailById("alternate")).toMatchObject({
+      event: { id: "later" },
+      payloadBytes: Buffer.byteLength(payload),
+    });
+    expect(repo!.findEventDetailById("shared", { taskId: "task-1" }).event?.id).toBe("shared");
+  });
+
+  it("seeks directly to a scoped message by event UUID or physical row ID", () => {
+    if (skipIfSqliteUnavailable()) return;
+    db.transaction(() => {
+      for (let i = 0; i < 1850; i++) {
+        insertSqliteEvent({ id: `row-${String(i).padStart(4, "0")}`, seq: i });
+      }
+    })();
+    db.prepare("UPDATE task_events SET event_id = ? WHERE id = ?").run("uuid-old", "row-0008");
+    for (const id of ["row-0008", "uuid-old"]) {
+      const page = repo!.findTimelinePage({ taskId: "task-1", aroundEventId: id, limit: 5 });
+      expect(page.resolvedAnchorId).toBe("row-0008");
+      expect(page.events.map((e) => e.id)).toEqual([
+        "row-0006",
+        "row-0007",
+        "row-0008",
+        "row-0009",
+        "row-0010",
+      ]);
+    }
+    const inaccessible = repo!.findTimelinePage({
+      taskId: "other",
+      additionalTaskIds: ["task-1"],
+      aroundEventId: "uuid-old",
+    });
+    expect(inaccessible).toMatchObject({ resolvedAnchorId: null, events: [], nextCursor: null });
   });
 });
 
@@ -311,11 +439,13 @@ class FakeTaskEventDb {
 
   prepare(sql: string): {
     all: (...args: unknown[]) => FakeTaskEventRow[];
+    iterate: (...args: unknown[]) => Iterable<FakeTaskEventRow>;
     get: (...args: unknown[]) => FakeTaskEventRow | undefined;
   } {
     this.preparedSqls.push(sql);
     return {
       all: (...args: unknown[]) => this.selectRows(sql, args),
+      iterate: (...args: unknown[]) => this.selectRows(sql, args),
       get: (...args: unknown[]) => {
         if (
           sql.includes("WHERE task_id = ?") &&

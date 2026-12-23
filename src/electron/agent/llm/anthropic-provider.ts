@@ -1,3 +1,5 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
+import { providerSdkFetch } from "./provider-sdk-fetch";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   LLMProvider,
@@ -97,7 +99,9 @@ export class AnthropicProvider implements LLMProvider {
           },
         }
       : { apiKey };
-    this.getClient = lazyClient(async () => new (await loadAnthropicSdk())(clientOptions));
+    this.getClient = lazyClient(
+      async () => new (await loadAnthropicSdk())({ ...clientOptions, fetch: providerSdkFetch }),
+    );
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
@@ -162,6 +166,7 @@ export class AnthropicProvider implements LLMProvider {
       try {
         response = await this.send(built, request.signal);
       } catch (error: Any) {
+        throwIfProviderBlocked(error);
         if (!error?.message?.includes(AnthropicProvider.STREAMING_REQUIRED_ERROR_FRAGMENT))
           throw error;
         logger.warn("Retrying with streaming because the SDK requires it for this output budget", {
@@ -173,6 +178,7 @@ export class AnthropicProvider implements LLMProvider {
 
       return this.convertResponse(response, built);
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       const contextRetry = retryWithoutTurnContext(error);
       if (contextRetry) return contextRetry;
       if (
@@ -344,6 +350,7 @@ export class AnthropicProvider implements LLMProvider {
       ? planAnthropicThinking({
           model,
           maxTokens: request.maxTokens,
+          outputTokenCap: request.outputTokenCap,
           effort: request.reasoningEffort || this.reasoningEffort,
         })
       : { maxTokens: request.maxTokens };
@@ -473,6 +480,14 @@ export class AnthropicProvider implements LLMProvider {
   }
 
   private convertResponse(response: Anthropic.Message, built: BuiltRequest): LLMResponse {
+    if (response.stop_reason === "refusal") {
+      return {
+        content: [],
+        stopReason: "refusal",
+        providerStopReason: "refusal",
+        usage: extractAnthropicUsage(response.usage),
+      };
+    }
     const content: LLMContent[] = response.content
       .filter((block) => block.type === "text" || block.type === "tool_use")
       .map((block) => {

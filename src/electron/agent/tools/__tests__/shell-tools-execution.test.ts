@@ -7,6 +7,18 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as pause from "../../../mcp/connector-pause";
+
+// Each test removes its simulated profile. Give its SQLite journal the same lifetime.
+beforeEach(() => {
+  const store = new pause.ConnectorPauseStore(":memory:");
+  const spy = vi.spyOn(pause, "connectorPauseStore").mockReturnValue(store);
+  return () => {
+    spy.mockRestore();
+    store.close();
+  };
+});
+
 const { testUserDataDir, spawnCalls, execSyncOverride } = vi.hoisted(() => ({
   testUserDataDir: `/tmp/cowork-shell-tools-execution-test-${process.pid}-${Date.now()}`,
   spawnCalls: [] as Array<{ command: string; args: string[] }>,
@@ -61,6 +73,7 @@ import { PermissionEngine } from "../../runtime/PermissionEngine";
 import type { Workspace } from "../../../../shared/types";
 import { loadPolicies } from "../../../admin/policies";
 import { createSandbox } from "../../sandbox/sandbox-factory";
+import { buildAssistantApprovalRequest } from "../../assistant-approval";
 
 const workspacePath = path.join(testUserDataDir, "workspace");
 
@@ -236,6 +249,29 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     } finally {
       vi.mocked(loadPolicies).mockReturnValue(previous);
     }
+  });
+
+  it("shows the exact command on the unsandboxed one-time approval", async () => {
+    const workspace = createWorkspace();
+    workspace.permissions.accessSandboxMode = "workspace-write";
+    workspace.permissions.accessApprovalPolicy = "on-request";
+    const policies = loadPolicies();
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(createSandbox).mockResolvedValueOnce({ type: "none", cleanup } as never);
+    const daemon = createDaemon();
+    const tools = new ShellTools(workspace, daemon as unknown as AgentDaemon, randomUUID());
+    const command = 'printf "proof details"';
+
+    await (tools as Any).acquireCommandSandbox(command, {
+      cwd: workspacePath,
+      policies: { ...policies, runtime: { ...policies.runtime, allowUnsandboxedShell: true } },
+      networkApproved: true,
+    });
+
+    const args = daemon.requestApproval.mock.calls[0];
+    expect(args[4]).toMatchObject({ allowAutoApprove: false, requireExplicitApproval: true });
+    const approval = buildAssistantApprovalRequest("run_command", args[2], args[3]);
+    expect(approval.questions[0].preview).toEqual({ label: "Command", text: command });
   });
 
   it("signals a shell before its children so it cannot go on to the next command", () => {

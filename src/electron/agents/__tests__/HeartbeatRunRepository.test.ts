@@ -1,3 +1,5 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
+import type { RunSnapshot } from "../../../shared/run-outcome";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HeartbeatRunStore, pruneHeartbeatRunHistory } from "../HeartbeatRunRepository";
 
@@ -25,7 +27,7 @@ describeWithSqlite("HeartbeatRunStore (SQLite)", () => {
   beforeEach(() => {
     db = new nativeSqlite!(":memory:");
     db.exec(`
-      CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, terminal_status TEXT, failure_class TEXT, verification_verdict TEXT, outcome_reason TEXT, provider_stop TEXT);
       CREATE TABLE issues (id TEXT PRIMARY KEY, active_run_id TEXT, updated_at INTEGER);
       CREATE TABLE heartbeat_runs (
         id TEXT PRIMARY KEY, issue_id TEXT, task_id TEXT, agent_role_id TEXT, workspace_id TEXT,
@@ -76,9 +78,45 @@ describeWithSqlite("HeartbeatRunStore (SQLite)", () => {
     return (db.prepare("SELECT status FROM heartbeat_runs WHERE id = ?").get(id) as Any)?.status;
   }
 
+  it.each(stoppedRunCases)(
+    "records $kind on dispatch recovery without assuming success",
+    ({ snapshot, kind }) => {
+      const now = Date.now();
+      const row: RunSnapshot = snapshot;
+      db.prepare("INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        "t",
+        row.status,
+        row.terminalStatus ?? null,
+        row.failureClass ?? null,
+        row.verificationVerdict ?? null,
+        row.outcomeReason ?? null,
+        row.providerStop ?? null,
+      );
+      insertRun({ id: "run", taskId: "t", status: "running", createdAt: now });
+      expect(store.reconcileStaleDispatchRuns({ now, maxAgeMs: HOUR, message: "stale" })).toBe(1);
+      expect(statusOf("run")).toBe(kind === "verified" ? "completed" : "failed");
+    },
+  );
+
+  it("keeps a task under verification in flight", () => {
+    const now = Date.now();
+    db.prepare("INSERT INTO tasks (id, status, terminal_status) VALUES (?, ?, ?)").run(
+      "t",
+      "completed",
+      "awaiting_verification",
+    );
+    insertRun({ id: "run", taskId: "t", status: "running", createdAt: now });
+    expect(store.reconcileStaleDispatchRuns({ now, maxAgeMs: HOUR, message: "stale" })).toBe(0);
+    expect(statusOf("run")).toBe("running");
+  });
+
   it("settles dispatch runs whose task is terminal, missing, or stale and releases issues", () => {
     const now = Date.now();
-    db.prepare("INSERT INTO tasks (id, status) VALUES (?, ?)").run("t-done", "completed");
+    db.prepare("INSERT INTO tasks (id, status, terminal_status) VALUES (?, ?, ?)").run(
+      "t-done",
+      "completed",
+      "ok",
+    );
     db.prepare("INSERT INTO tasks (id, status) VALUES (?, ?)").run("t-failed", "failed");
     db.prepare("INSERT INTO tasks (id, status) VALUES (?, ?)").run("t-live", "executing");
     db.prepare("INSERT INTO issues (id, active_run_id) VALUES (?, ?)").run("issue-1", "r-issue");

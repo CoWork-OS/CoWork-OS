@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LLMProviderConfig, LLMRequest } from "../types";
 import { OpenAIProvider, resetPromptCacheRejectionsForTests } from "../openai-provider";
+import { expectProtectedStop, responsesStreamStops } from "./responses-stream-stop-cases";
 
 const responsesCreateMock = vi.fn();
 const openAIConstructorMock = vi.fn();
@@ -61,6 +62,22 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
     getAccessTokenMock.mockResolvedValue({ accessToken: "siwc-access" });
   });
 
+  it("does not revive a streamed function call after a sparse incomplete event", async () => {
+    responsesCreateMock.mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "response.output_item.done",
+          item: { type: "function_call", name: "write_file", call_id: "write", arguments: "{}" },
+        },
+        { type: "response.incomplete", response: {} },
+      ]),
+    );
+    const result = await new OpenAIProvider(makeConfig()).createMessage(makeRequest());
+    expect(result.stopReason).toBe("max_tokens");
+    expect(result.content.some((block) => block.type === "tool_use")).toBe(false);
+    expect(responsesCreateMock).toHaveBeenCalledOnce();
+  });
+
   it("builds a Responses body that satisfies the SIWC preview route", () => {
     const provider = new OpenAIProvider(makeConfig());
     const body = provider.buildSiwcResponsesBody(
@@ -114,7 +131,7 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
     expect(body.reasoning).toEqual({ effort: "max" });
   });
 
-  it.each(["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-6-astra", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "streams a function call and sends its namespaced result for %s",
     async (model) => {
       responsesCreateMock.mockResolvedValueOnce(
@@ -140,7 +157,7 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
       );
       const provider = new OpenAIProvider(makeConfig());
 
-      const request = makeRequest({ model });
+      const request = makeRequest({ model, reasoningEffort: "ultra" });
       const response = await provider.createMessage(request);
 
       expect(openAIConstructorMock).toHaveBeenCalledWith(
@@ -159,7 +176,10 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
         { type: "tool_use", id: "call_2", name: "read_file", input: { path: "b" } },
       ]);
       expect(response.stopReason).toBe("tool_use");
-      expect(responsesCreateMock.mock.calls[0][0].model).toBe(model);
+      expect(responsesCreateMock.mock.calls[0][0]).toMatchObject({
+        model,
+        reasoning: { effort: "max" },
+      });
       responsesCreateMock.mockResolvedValueOnce(
         streamOf([
           {
@@ -343,6 +363,7 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
               { slug: "gpt-5.5", display_name: "GPT-5.5", visibility: "list" },
               { slug: "gpt-6-astra", display_name: "GPT-6 Astra", visibility: "list" },
               { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+              { slug: "gpt-6.3-astra", visibility: "list" },
               { slug: "gpt-6.2-astra", visibility: "hide" },
               { slug: "gpt-reserve", display_name: "Reserve", visibility: "hide" },
             ],
@@ -355,6 +376,7 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
       const models = await new OpenAIProvider(makeConfig()).getAvailableModels();
       expect(models.map((model) => model.id)).toEqual([
         "gpt-6-astra",
+        "gpt-6.3-astra",
         "gpt-6.2-sol",
         "gpt-6.1-sol",
         "gpt-6.1-terra",
@@ -390,6 +412,15 @@ describe("OpenAIProvider Sign in with ChatGPT", () => {
       message: expect.stringContaining("usage limit"),
     });
   });
+
+  it.each(responsesStreamStops)(
+    "stops a Responses stream on $kind without retry or tool output",
+    async ({ events }) => {
+      responsesCreateMock.mockResolvedValueOnce(streamOf(events));
+      await expectProtectedStop(new OpenAIProvider(makeConfig()).createMessage(makeRequest()));
+      expect(responsesCreateMock).toHaveBeenCalledOnce();
+    },
+  );
 
   it("treats a stream that never completes as a retryable interruption", async () => {
     responsesCreateMock.mockResolvedValue(streamOf([{ type: "response.created" }]));

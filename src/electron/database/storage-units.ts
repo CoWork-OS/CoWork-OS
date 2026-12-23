@@ -42,9 +42,11 @@ import {
 } from "./browser-host-sql";
 import { ComposerDraftStore } from "./composer-draft-repository";
 import { FollowUpRecoveryStore } from "./follow-up-recovery-sql";
+import { TaskSubmissionStore } from "./task-submission-sql";
 import { ToolAttemptStore } from "./tool-attempt-sql";
 import { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import { ResourceClaimStore } from "./resource-claims-sql";
+import { WorkspaceProjectStore } from "./workspace-project-sql";
 import { TaskLabelStore } from "./TaskLabelRepository";
 import { BrowserHistoryStore } from "./BrowserHistoryRepository";
 import { DeviceProfileStore } from "./DeviceProfileRepository";
@@ -158,10 +160,68 @@ export const STORAGE_UNITS = {
   toolAttempt_finish: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "finish", {
     readonly: false,
   }),
+  toolAttempt_markDispatched: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "markDispatched",
+    { readonly: false },
+  ),
+  toolAttempt_bindPilotCase: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "bindPilotCase",
+    { readonly: false },
+  ),
+  toolAttempt_bindJob: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "bindJob", {
+    readonly: false,
+  }),
+  toolAttempt_hasPendingJob: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "hasPendingJob",
+    { readonly: true },
+  ),
+  toolAttempt_settleJob: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "settleJob",
+    { readonly: false },
+  ),
+  toolAttempt_settleApplication: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "settleApplication",
+    { readonly: false },
+  ),
+  toolAttempt_reconcileApplications: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "reconcileApplications",
+    { readonly: false },
+  ),
   toolAttempt_listForTask: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
     "listForTask",
     { readonly: true },
+  ),
+  toolAttempt_unresolvedTaskIds: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "unresolvedTaskIds",
+    { readonly: true },
+  ),
+  toolAttempt_inFlightAt: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "inFlightAt",
+    { readonly: true },
+  ),
+  toolAttempt_openForTask: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "openForTask",
+    { readonly: true },
+  ),
+  toolAttempt_confirmFile: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "confirmFile",
+    { readonly: false },
+  ),
+  toolAttempt_resolveAttempt: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "resolveAttempt",
+    { readonly: false },
   ),
   toolAttempt_markStartedUnknown: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
@@ -212,6 +272,67 @@ export const STORAGE_UNITS = {
     (db: Database.Database) => new ResourceClaimStore(db),
     "listForTask",
     { readonly: true },
+  ),
+  // Workspace projects: the project, its plan revisions and the runs started from them.
+  workspaceProject_findById: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findById",
+    { readonly: true },
+  ),
+  workspaceProject_findByWorkspace: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findByWorkspace",
+    { readonly: true },
+  ),
+  workspaceProject_enable: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "enable",
+    { readonly: false },
+  ),
+  workspaceProject_latestPlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "latestPlan",
+    { readonly: true },
+  ),
+  workspaceProject_findPlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findPlan",
+    { readonly: true },
+  ),
+  workspaceProject_savePlan: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "savePlan",
+    { readonly: false },
+  ),
+  workspaceProject_findRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "findRun",
+    { readonly: true },
+  ),
+  workspaceProject_latestRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "latestRun",
+    { readonly: true },
+  ),
+  workspaceProject_startRun: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "startRun",
+    { readonly: false },
+  ),
+  workspaceProject_overviewRecords: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "overviewRecords",
+    { readonly: true },
+  ),
+  workspaceProject_revisionContext: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "revisionContext",
+    { readonly: true },
+  ),
+  workspaceProject_acceptRevision: storeUnit(
+    (db: Database.Database) => new WorkspaceProjectStore(db),
+    "acceptRevision",
+    { readonly: false },
   ),
   // Startup follow-up recovery: reads every follow-up receipt, so it runs on the reader.
   taskEvent_findUnstartedFollowUpTaskIds: storeUnit(
@@ -1165,6 +1286,12 @@ export const STORAGE_UNITS = {
   task_create: storeUnit((db: Database.Database) => new TaskStore(db), "create", {
     readonly: false,
   }),
+  task_createOnce: storeUnit((db: Database.Database) => new TaskSubmissionStore(db), "createOnce", {
+    readonly: false,
+  }),
+  task_transition: storeUnit((db: Database.Database) => new TaskStore(db), "transition", {
+    readonly: false,
+  }),
   task_update: storeUnit((db: Database.Database) => new TaskStore(db), "update", {
     readonly: false,
   }),
@@ -1189,6 +1316,9 @@ export const STORAGE_UNITS = {
     { readonly: true },
   ),
   task_search: storeUnit((db: Database.Database) => new TaskStore(db), "search", {
+    readonly: true,
+  }),
+  task_findTitlesByIds: storeUnit((db: Database.Database) => new TaskStore(db), "findTitlesByIds", {
     readonly: true,
   }),
   task_findSidebarSummaries: storeUnit(
@@ -1225,6 +1355,21 @@ export const STORAGE_UNITS = {
   task_searchByTerms: storeUnit((db: Database.Database) => new TaskStore(db), "searchByTerms", {
     readonly: true,
   }),
+  task_findTemporaryTaskIds: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findTemporaryTaskIds",
+    { readonly: true },
+  ),
+  task_isInTemporarySession: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "isInTemporarySession",
+    { readonly: true },
+  ),
+  task_findStartedTaskIds: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findStartedTaskIds",
+    { readonly: true },
+  ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),

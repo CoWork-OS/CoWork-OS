@@ -1,3 +1,4 @@
+import { externalFetch } from "../runtime/external-action";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { VoiceSettingsManager } from "../../voice/voice-settings-manager";
@@ -194,7 +195,7 @@ export class VoiceCallTools {
 
     await this.ensureDomainAllowed(url.toString());
 
-    const response = await fetch(url.toString(), {
+    const response = await externalFetch(url.toString(), {
       method: params.method,
       headers: {
         "xi-api-key": apiKey,

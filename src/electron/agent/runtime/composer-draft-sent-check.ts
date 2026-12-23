@@ -34,10 +34,12 @@ export function composerDraftStartedAt(draft: Pick<ComposerDraft, "expiresAt">):
     : null;
 }
 
-/** Text a message must contain to carry the draft, or null for an empty draft. */
+/** Text for finding a matching sent message, when the message can establish the match. */
 export function composerDraftSentNeedle(
-  draft: Pick<ComposerDraft, "text" | "attachments">,
+  draft: Pick<ComposerDraft, "text" | "attachments" | "connectorsOff">,
 ): string | null {
+  // Message text and files cannot establish which connector settings were submitted.
+  if (draft.connectorsOff?.length) return null;
   const text = draft.text.trim();
   if (text) return text;
   return draft.attachments.length > 0 ? ATTACHED_FILES_SUMMARY_HEADER : null;

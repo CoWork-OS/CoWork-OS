@@ -55,6 +55,20 @@ type ResolvedDraftAttachment = {
   resolved: { ref: DraftAttachmentRef; path: string } | null;
 };
 
+/** Match only external additions when the same draft is still open. */
+export function draftAttachmentsToHydrate(
+  refs: DraftAttachmentRef[],
+  previous: DraftAttachmentRef[] | null,
+  pending: PendingAttachment[],
+): DraftAttachmentRef[] {
+  if (!previous) return refs;
+  return refs.filter(
+    (ref) =>
+      !previous.some((seen) => seen.refId === ref.refId) &&
+      !pending.some((item) => item.draftRefId === ref.refId),
+  );
+}
+
 /** Merge a late lookup into the live owner without undoing attachment edits. */
 export const reconcileResolvedDraftAttachments = ({
   draftKeyAtRestore,

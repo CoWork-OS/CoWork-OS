@@ -1,5 +1,6 @@
 import * as nodeFs from "node:fs";
 import * as nodePath from "node:path";
+import { relativePathEscapes } from "../utils/path-containment";
 import type { Workspace } from "../../shared/types";
 import {
   canonicalizeAccessPath,
@@ -101,7 +102,7 @@ export function evaluateConfinedInternalWrite(
   for (const rawTarget of request.targets) {
     const target = nodePath.resolve(rawTarget);
     const relative = nodePath.relative(confineDir, target);
-    if (relative.startsWith("..") || nodePath.isAbsolute(relative)) {
+    if (relativePathEscapes(relative)) {
       return { allowed: false, reason: "outside_confined_dir" };
     }
     if (hasSymlinkBetween(root, target)) {

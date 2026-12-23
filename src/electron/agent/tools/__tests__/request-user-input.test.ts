@@ -14,6 +14,38 @@ const validQuestions = [
 ];
 
 describe("ToolRegistry request_user_input", () => {
+  it("requires a project and explicit interactive settings in execute mode", async () => {
+    const requestUserInput = vi.fn().mockResolvedValue({ requestId: "req-1", status: "submitted" });
+    const config = {
+      executionMode: "execute",
+      workspaceProjectTask: { projectId: "p", runId: "r", key: "brief" },
+      allowUserInput: true,
+      humanInputPolicy: "structured_plan",
+    };
+    const ask = (patch: Record<string, unknown>) =>
+      (ToolRegistry as Any).prototype.requestUserInput.call(
+        {
+          taskId: "task-1",
+          daemon: {
+            getTaskById: async () => ({ agentConfig: { ...config, ...patch } }),
+            requestUserInput,
+          },
+        },
+        { questions: validQuestions },
+      );
+    for (const patch of [
+      { workspaceProjectTask: undefined },
+      { workspaceProjectTask: { key: "brief" } },
+      { executionMode: "analyze" },
+      { allowUserInput: false },
+      { humanInputPolicy: "hard_blockers" },
+      { autonomousMode: true },
+    ])
+      await expect(ask(patch)).rejects.toThrow("interactive project");
+    expect(requestUserInput).not.toHaveBeenCalled();
+    await expect(ask({})).resolves.toMatchObject({ status: "submitted" });
+    expect(requestUserInput).toHaveBeenCalledOnce();
+  });
   it("accepts valid payload in plan mode and returns submitted response", async () => {
     const daemon = {
       getTaskById: vi.fn().mockResolvedValue({ agentConfig: { executionMode: "plan" } }),

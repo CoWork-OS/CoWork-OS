@@ -108,7 +108,7 @@ export async function scanWorkspaceFiles(
     entries >= limits.maxEntries ||
     now() - startedAt > limits.maxDurationMs;
 
-  for (let next = queue.shift(); next; next = queue.shift()) {
+  for (const next of queue) {
     if (outOfBudget()) {
       partial = true;
       break;
@@ -154,17 +154,34 @@ export async function scanWorkspaceFiles(
  */
 export function workspaceFileMatchScore(relativePath: string, query: string): number {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return 0;
-  const lowerPath = relativePath.toLowerCase();
-  if (!words.every((word) => lowerPath.includes(word))) return 0;
-  const name = lowerPath.slice(lowerPath.lastIndexOf("/") + 1);
-  const joined = words.join(" ");
-  if (name === joined || name.replace(/\.[^.]*$/, "") === joined) return 5;
-  if (name.startsWith(joined)) return 4;
+  return words.length ? scorePath(relativePath.toLowerCase(), words, words.join(" ")) : 0;
+}
+
+function scorePath(lowerPath: string, words: string[], joined: string): number {
+  for (const word of words) {
+    if (!lowerPath.includes(word)) return 0;
+  }
+  const start = lowerPath.lastIndexOf("/") + 1;
+  if (lowerPath.startsWith(joined, start)) {
+    const end = start + joined.length;
+    return lowerPath.length === end || lowerPath.lastIndexOf(".") === end ? 5 : 4;
+  }
+  if (words.length === 1) return lowerPath.includes(joined, start) ? 2 : 1;
+  const name = lowerPath.slice(start);
   if (words.every((word) => name.includes(word))) {
     return words.some((word) => name.startsWith(word)) ? 3 : 2;
   }
   return 1;
+}
+
+type ScoredFile = { file: string; score: number };
+
+function compareFiles(a: ScoredFile, b: ScoredFile): number {
+  return (
+    b.score - a.score ||
+    a.file.length - b.file.length ||
+    (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)
+  );
 }
 
 /** The best `limit` matches; ties go to the shorter path, then alphabetical order. */
@@ -172,29 +189,43 @@ export function matchWorkspaceFiles(
   files: readonly string[],
   query: string,
   limit: number,
+  lowerPaths?: readonly string[],
 ): string[] {
-  const scored: Array<{ file: string; score: number }> = [];
-  for (const file of files) {
-    const score = workspaceFileMatchScore(file, query);
-    if (score > 0) scored.push({ file, score });
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length || !limit) return [];
+  const joined = words.join(" ");
+  const scored: ScoredFile[] = [];
+  // Keep a small buffer of challengers. Once full, only better hits can change the top list.
+  const count = limit < 0 ? Infinity : Math.floor(limit);
+  if (!count) return [];
+  let cutoff: ScoredFile | undefined;
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const score = scorePath(lowerPaths?.[i] ?? file.toLowerCase(), words, joined);
+    if (!score) continue;
+    const candidate = { file, score };
+    if (cutoff && compareFiles(candidate, cutoff) >= 0) continue;
+    scored.push(candidate);
+    if (scored.length === count * 2) {
+      scored.sort(compareFiles);
+      scored.length = count;
+      cutoff = scored[count - 1];
+    }
   }
   return scored
-    .sort(
-      (a, b) => b.score - a.score || a.file.length - b.file.length || (a.file < b.file ? -1 : 1),
-    )
+    .sort(compareFiles)
     .slice(0, limit)
     .map((entry) => entry.file);
 }
+
+type IndexedScan = WorkspaceFileScan & { lowerPaths: string[] };
 
 /**
  * Keeps each workspace's file list for {@link WORKSPACE_INDEX_TTL_MS}. Searches that arrive
  * while a walk runs share that walk, and walks of different workspaces run one at a time.
  */
 export class WorkspaceFileIndex {
-  private readonly scans = new Map<
-    string,
-    { startedAt: number; scan: Promise<WorkspaceFileScan> }
-  >();
+  private readonly scans = new Map<string, { startedAt: number; scan: Promise<IndexedScan> }>();
   /** The walk running now, if any; the next one starts after it. */
   private walking: Promise<unknown> = Promise.resolve();
 
@@ -206,24 +237,28 @@ export class WorkspaceFileIndex {
 
   async search(root: string, query: string, limit: number): Promise<WorkspaceFileSearchResult> {
     const resolvedRoot = path.resolve(root);
-    const { files, partial } = await this.filesFor(resolvedRoot);
-    const hits = matchWorkspaceFiles(files, query, Math.min(limit, MAX_WORKSPACE_FILE_HITS)).map(
-      (relativePath) => ({
-        path: path.join(resolvedRoot, ...relativePath.split("/")),
-        relativePath,
-        name: relativePath.slice(relativePath.lastIndexOf("/") + 1),
-      }),
-    );
+    const { files, partial, lowerPaths } = await this.filesFor(resolvedRoot);
+    const hits = matchWorkspaceFiles(
+      files,
+      query,
+      Math.min(limit, MAX_WORKSPACE_FILE_HITS),
+      lowerPaths,
+    ).map((relativePath) => ({
+      path: path.join(resolvedRoot, ...relativePath.split("/")),
+      relativePath,
+      name: relativePath.slice(relativePath.lastIndexOf("/") + 1),
+    }));
     return { root: resolvedRoot, hits, partial };
   }
 
-  private filesFor(root: string): Promise<WorkspaceFileScan> {
+  private filesFor(root: string): Promise<IndexedScan> {
     const cached = this.scans.get(root);
     if (cached && this.now() - cached.startedAt < WORKSPACE_INDEX_TTL_MS) return cached.scan;
     const entry = {
       startedAt: this.now(),
       scan: this.walking
         .then(() => this.scan(root))
+        .then((scan) => ({ ...scan, lowerPaths: scan.files.map((file) => file.toLowerCase()) }))
         .catch((error: unknown) => {
           // Don't keep a failed walk: the next search tries again.
           if (this.scans.get(root) === entry) this.scans.delete(root);

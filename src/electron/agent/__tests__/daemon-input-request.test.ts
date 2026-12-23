@@ -357,7 +357,7 @@ describe("AgentDaemon structured input requests", () => {
   it("fails pending approval rows closed while rehydrating ordinary input rows", async () => {
     const previousPromptMode = process.env.COWORK_APPROVAL_PROMPTS;
     process.env.COWORK_APPROVAL_PROMPTS = "off";
-    const daemonLike = {
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       approvalRepo: {
         findPending: vi.fn().mockReturnValue([
           {
@@ -384,7 +384,7 @@ describe("AgentDaemon structured input requests", () => {
       },
       findRecoverableResponsibilityActionReviewInput: vi.fn().mockResolvedValue(undefined),
       logEvent: vi.fn(),
-    } as Any;
+    }) as Any;
 
     try {
       await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(daemonLike);
@@ -417,7 +417,7 @@ describe("AgentDaemon structured input requests", () => {
   it("reconciles pending approvals and inputs read through the async storage facades", async () => {
     // The approval and input-request repositories are async facades (storage slice A):
     // their pending lists arrive as promises.
-    const daemonLike = {
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       approvalRepo: {
         findAllPending: vi.fn().mockResolvedValue([
           {
@@ -441,7 +441,7 @@ describe("AgentDaemon structured input requests", () => {
       },
       findRecoverableResponsibilityActionReviewInput: vi.fn().mockResolvedValue(undefined),
       logEvent: vi.fn(),
-    } as Any;
+    }) as Any;
 
     await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(daemonLike);
 
@@ -452,7 +452,7 @@ describe("AgentDaemon structured input requests", () => {
   });
 
   it("fails assistant approval cards closed instead of rehydrating them after restart", async () => {
-    const daemonLike = {
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       approvalRepo: {
         findAllPending: vi.fn().mockReturnValue([]),
         findPendingByTaskId: vi.fn().mockReturnValue([]),
@@ -489,7 +489,7 @@ describe("AgentDaemon structured input requests", () => {
         update: vi.fn(),
       },
       logEvent: vi.fn(),
-    } as Any;
+    }) as Any;
 
     await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(daemonLike);
 
@@ -511,8 +511,8 @@ describe("AgentDaemon structured input requests", () => {
     );
   });
 
-  it("requeues verification-gated tasks after a restart", async () => {
-    const daemonLike = {
+  it("preserves work without requeuing a task when only verification was interrupted", async () => {
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       taskRepo: {
         findByStatus: vi.fn().mockReturnValue([
           {
@@ -521,19 +521,27 @@ describe("AgentDaemon structured input requests", () => {
             terminalStatus: "awaiting_verification",
           },
         ]),
-        findById: vi.fn(),
+        findById: vi.fn().mockReturnValue({
+          id: "task-verification",
+          status: "blocked",
+          terminalStatus: "awaiting_verification",
+        }),
         update: vi.fn(),
       },
       approvalRepo: { findPending: vi.fn().mockReturnValue([]) },
       inputRequestRepo: { list: vi.fn().mockReturnValue([]) },
       logEvent: vi.fn(),
-    } as Any;
+    }) as Any;
 
     await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(daemonLike);
 
     expect(daemonLike.taskRepo.update).toHaveBeenCalledWith(
       "task-verification",
-      expect.objectContaining({ status: "interrupted", terminalStatus: undefined }),
+      expect.objectContaining({
+        status: "failed",
+        terminalStatus: "failed",
+        failureClass: "required_verification",
+      }),
     );
     expect(daemonLike.logEvent).toHaveBeenCalledWith(
       "task-verification",

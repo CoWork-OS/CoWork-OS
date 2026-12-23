@@ -145,12 +145,17 @@ Package IDs are SHA-256 of `<installationId>:<period.start>`. Never put tokens i
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Opted-in installations       | Enrolled profile identities still in D1, not all downloads, people, or devices; enrollment waits for an eligible flush                  |
 | Sessions/tasks started       | Distinct local session keys and root task rows created during the UTC day; eval tasks excluded when the schema supplies the eval marker |
-| Useful tasks                 | Completed root tasks whose terminal status is null, `ok`, or `partial_success`; a completion proxy, not user-confirmed value            |
-| Active-minutes bucket        | Sum of completed root tasks' `last_run_duration_ms`, bucketed as `0`, `1-15`, `16-60`, `61-240`, `240+`; not foreground human time      |
+| Completed and useful tasks   | Root tasks with a successful `ok` result. Partial, unresolved, failed or legacy outcomes do not count as success. |
+| Active-minutes bucket        | Time on closed root rows with lifecycle `completed`, including partial results. Buckets are `0`, `1-15`, `16-60`, `61-240` and `240+`. |
 | Reached value                | Server identity has a first accepted package with `usefulTasks > 0`                                                                     |
 | 7/30-day return              | Any useful day 1–7 or 1–30 after first value, among identities old enough for that window; not exact day-7/day-30 retention             |
 | `daily.active_installations` | Count of submitted daily rows, including zero-work days; label this **reporting profiles** in reports                                   |
 | Daily Update Checks          | Requests counted by the update endpoint, not unique installations                                                                       |
+
+The completion and usefulness counters measure the run result. They do not measure user satisfaction.
+Older clients counted partial and legacy results as useful. Previously queued or accepted packages
+keep their original definitions, so comparisons across client versions can reflect this change.
+The collector receives aggregate counts only.
 
 Return rate is `returned_7d / mature_7d` (or the 30-day equivalents). Report an unavailable rate
 for zero denominator. Empty-table SQL sums currently return `null`; do not present them as a

@@ -221,8 +221,10 @@ starter signal
 Key guarantees and boundaries:
 
 - One routine and idempotency key produce at most one workflow run.
-- External writes and data exports receive only one automatic attempt, even if a higher retry count is configured. Read and local-write steps may retry up to ten times with bounded exponential backoff.
-- `onError: continue` allows later reachable work to continue and produces `partial_success` when at least one step failed. The default is to fail the run.
+- Each step must claim a durable attempt before dispatch. Only reads retry automatically, up to ten attempts with bounded exponential backoff. A loop containing a write also gets a single automatic attempt.
+- For a confirmed failure, `onError: continue` allows later reachable work to continue and produces `partial_success` when at least one step failed. The default is to fail the run.
+- An unconfirmed write stops the workflow even with `onError: continue`. Check the original destination before starting another run. A webhook that returns HTTP 202, a pending status or an unverified receipt still needs confirmation.
+- Google Chat can ask for one more approval after a lost delivery receipt. It uses the original request ID to check delivery.
 - Cancellation aborts active Google API requests, uploads, signed webhooks, and backing CoWork agent tasks, then marks unfinished steps cancelled.
 - MCP calls are checked for cancellation before and after the call. An arbitrary MCP server may not support mid-call abort, so its remote side effect can outlive a local cancellation.
 - On restart, inbox events left in `processing` are returned to `pending` before new events are drained.

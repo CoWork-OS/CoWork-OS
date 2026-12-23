@@ -48,6 +48,17 @@ describe("isSpawnSubagentsPrompt", () => {
 });
 
 describe("parseSpawnAgentCount", () => {
+  it.each([
+    "do not spawn 5 agents",
+    "spawn 5 agents?",
+    "spawn 5 agents？",
+    "'spawn 5 agents'",
+    "Explain this:\nspawn 5 agents",
+    "spawn 11 agents",
+  ])("ignores a non-command or out-of-range count in %s", (text) => {
+    expect(parseSpawnAgentCount(text)).toBeNull();
+  });
+
   it("returns 2 for 'spawn 2 subagents'", () => {
     expect(parseSpawnAgentCount("spawn 2 subagents")).toBe(2);
   });

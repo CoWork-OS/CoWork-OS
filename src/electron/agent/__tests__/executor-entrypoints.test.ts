@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { describeArrivedEvent } from "../event-wait";
 import { composerFollowUpProvenance } from "../follow-up-provenance";
 import { CsvArithmeticVerifier } from "../csv-arithmetic-verifier";
@@ -8,6 +9,21 @@ import { PlaybookService } from "../../memory/PlaybookService";
 import { SessionRecallService } from "../../memory/SessionRecallService";
 import { normalizeWorkerRoleTaskConfig } from "../runtime/worker-role-registry";
 import type { Task, TaskBestKnownOutcome } from "../../../shared/types";
+
+function followUpCompletionHost() {
+  return {
+    updateTask: vi.fn(),
+    completeTask: vi.fn(async (id: string, resultSummary: string, options: Partial<Task>) => ({
+      id,
+      status: "completed",
+      completedAt: Date.now(),
+      error: undefined,
+      resultSummary,
+      terminalStatus: options.terminalStatus,
+      failureClass: options.failureClass,
+    })),
+  };
+}
 
 describe("TaskExecutor entrypoint guards", () => {
   it("bounds researcher overrides consumed from a legacy queue and restored saved config", () => {
@@ -74,7 +90,7 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(Object.prototype.hasOwnProperty.call(forwarded, "botContained")).toBe(false);
   });
 
-  it("catches saved CSV arithmetic through real mutation/read hooks and prevents clean completion", () => {
+  it("catches saved CSV arithmetic through real mutation/read hooks and prevents clean completion", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.workspace = { path: "/workspace" };
     executor.lastUserMessage = "Update the quantity and grand total, then verify the saved CSV.";
@@ -98,14 +114,15 @@ describe("TaskExecutor entrypoint guards", () => {
 
     executor.task = { id: "csv-followup", status: "executing" };
     executor.applyRuntimeTaskProjectionToTask = () => ({});
-    executor.daemon = { updateTask: vi.fn() };
+    executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
     executor.buildFollowUpResultSummary = () => "Updated and verified the budget.";
-    executor.finalizeFollowUpCompletion("Completed");
+    await executor.finalizeFollowUpCompletion("Completed");
     expect(executor.task.terminalStatus).toBe("partial_success");
     expect(executor.task.resultSummary).toContain("expected 135.00");
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith(
       "csv-followup",
+      expect.stringContaining("expected 135.00"),
       expect.objectContaining({
         terminalStatus: "partial_success",
         failureClass: "contract_error",
@@ -120,8 +137,8 @@ describe("TaskExecutor entrypoint guards", () => {
     });
     expect(executor.csvArithmeticVerifier.getWarning()).toBeNull();
     expect(executor.buildPreFinalizationReminder(undefined, Date.now())).toBe("");
-    executor.finalizeFollowUpCompletion("Corrected");
-    expect(executor.task.terminalStatus).toBeUndefined();
+    await executor.finalizeFollowUpCompletion("Corrected");
+    expect(executor.task.terminalStatus).toBe("ok");
     executor.csvArithmeticVerifier = undefined;
     executor.lastUserMessage = "Copy the supplied CSV verbatim.";
     executor.recordFileOperation("edit_file", { path: "budget.csv" }, { success: true });
@@ -668,7 +685,6 @@ describe("TaskExecutor entrypoint guards", () => {
     };
     executor.isAcpxExternalRuntimeTask = vi.fn(() => true);
     executor.sendMessageWithAcpxRuntime = vi.fn(async () => undefined);
-    executor.disableExternalRuntimeForFallback = vi.fn();
     executor.sendMessageUnified = vi.fn(async () => undefined);
     executor.sendMessageLegacy = vi.fn(async () => undefined);
 
@@ -710,36 +726,6 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(executor.sendMessageWithAcpxRuntime).not.toHaveBeenCalled();
   });
 
-  it("falls back to native sendMessage flow when acpx is unavailable", async () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-
-    executor.task = {
-      agentConfig: {
-        externalRuntime: {
-          kind: "acpx",
-          agent: "codex",
-          sessionMode: "persistent",
-          outputMode: "json",
-          permissionMode: "approve-reads",
-        },
-      },
-    };
-    executor.isAcpxExternalRuntimeTask = vi.fn(() => true);
-    executor.sendMessageWithAcpxRuntime = vi.fn(async () => {
-      throw new AcpxRuntimeUnavailableError();
-    });
-    executor.disableExternalRuntimeForFallback = vi.fn();
-    executor.sendMessageUnified = vi.fn(async () => undefined);
-    executor.sendMessageLegacy = vi.fn(async () => undefined);
-
-    await executor.sendMessageUnlocked("hello");
-
-    expect(executor.disableExternalRuntimeForFallback).toHaveBeenCalledTimes(1);
-    expect(executor.sendMessageUnified).toHaveBeenCalledWith("hello", undefined, undefined, {
-      messageContext: undefined,
-    });
-  });
-
   it("cancels an admitted acpx runner even after authority is narrowed", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     const cancelRunner = vi.fn(async () => undefined);
@@ -758,7 +744,6 @@ describe("TaskExecutor entrypoint guards", () => {
       stopBackgroundProcesses: vi.fn(async () => 0),
     };
     executor.closeAcpxRuntimeSession = vi.fn(async () => undefined);
-    executor.discardProvisionalBootstrapArtifacts = vi.fn();
     executor.sandboxRunner = { cleanup: vi.fn() };
 
     await (TaskExecutor.prototype as Any).cancel.call(executor, "user");
@@ -809,147 +794,110 @@ describe("TaskExecutor entrypoint guards", () => {
     );
   });
 
-  it("deterministically delegates explicit Claude child-task requests via spawn_agent", async () => {
+  function delegationExecutor(prompt: string, agent?: string) {
     const executor = Object.create(TaskExecutor.prototype) as Any;
-
-    executor.task = {
-      id: "task-1",
-      title: "Use Claude Code for this task. Create a child task...",
-      prompt:
-        "Use Claude Code for this task. Create a child task via acpx, have it inspect the repo and tell me what CoWork OS is at a high level. Read-only only, no edits.",
-      rawPrompt:
-        "Use Claude Code for this task. Create a child task via acpx, have it inspect the repo and tell me what CoWork OS is at a high level. Read-only only, no edits.",
-      agentConfig: {},
-    };
-    executor.isAcpxExternalRuntimeTask = vi.fn(() => false);
-    executor.toolRegistry = {
-      executeTool: vi.fn(async () => ({
-        success: true,
-        task_id: "child-1",
-        message: "Agent completed successfully",
-        result: "CoWork OS is an Electron desktop app with agent orchestration.",
-      })),
-    };
-    executor.emitEvent = vi.fn();
-    executor.finalizeTaskBestEffort = vi.fn();
-
-    const handled = await (
-      TaskExecutor as Any
-    ).prototype.maybeHandleExplicitClaudeCodeDelegation.call(executor);
-
-    expect(handled).toBe(true);
-    expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith(
-      "spawn_agent",
-      expect.objectContaining({
-        runtime: "acpx",
-        runtime_agent: "claude",
-        wait: true,
-      }),
-    );
-    expect(executor.emitEvent).toHaveBeenCalledWith("assistant_message", {
-      message: "CoWork OS is an Electron desktop app with agent orchestration.",
-    });
-    expect(executor.finalizeTaskBestEffort).toHaveBeenCalledWith(
-      "CoWork OS is an Electron desktop app with agent orchestration.",
-      "Explicit Claude child-task delegation completed.",
-    );
-  });
-
-  it("does not delegate to Claude when the user prompt does not explicitly say Claude Code", async () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-
-    executor.task = {
-      id: "task-1",
-      title: "Create an executive brief",
-      prompt: "Internal prompt may mention Claude Code, but the user did not ask for it.",
-      rawPrompt:
-        "Create an executive brief on the competitive landscape and list the top 5 risks and actions by priority.",
-      userPrompt:
-        "Create an executive brief on the competitive landscape and list the top 5 risks and actions by priority.",
-      agentConfig: {},
-    };
-    executor.isAcpxExternalRuntimeTask = vi.fn(() => false);
-    executor.toolRegistry = {
-      executeTool: vi.fn(),
-    };
-    executor.emitEvent = vi.fn();
-
-    const handled = await (
-      TaskExecutor as Any
-    ).prototype.maybeHandleExplicitClaudeCodeDelegation.call(executor);
-
-    expect(handled).toBe(false);
-    expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
-  });
-
-  it("does not delegate to Claude when only internal or title text mentions Claude Code", async () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-
-    executor.task = {
-      id: "task-1",
-      title: "Use Claude Code for this task",
-      prompt:
-        "Use Claude Code for this task. Create a child task via acpx and do the work automatically.",
-      rawPrompt: "Create an executive brief about the market and prioritize the main risks.",
-      userPrompt: "Create an executive brief about the market and prioritize the main risks.",
-      agentConfig: {},
-    };
-    executor.isAcpxExternalRuntimeTask = vi.fn(() => false);
-    executor.toolRegistry = {
-      executeTool: vi.fn(),
-    };
-    executor.emitEvent = vi.fn();
-
-    const handled = await (
-      TaskExecutor as Any
-    ).prototype.maybeHandleExplicitClaudeCodeDelegation.call(executor);
-
-    expect(handled).toBe(false);
-    expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
-  });
-
-  it("normalizes explicit Claude child task prompts into imperative instructions", () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-    executor.extractCurrentTaskText = (value: unknown) =>
-      typeof value === "string" ? value.trim() : "";
-
-    const prompt = (TaskExecutor as Any).prototype.deriveClaudeChildTaskPrompt.call(
-      executor,
-      "Use Claude Code for this task. Create a child task via acpx that returns a single word: hello world.\n\n[AGENT_STRATEGY_CONTEXT_V1]\nintent=execution\n[/AGENT_STRATEGY_CONTEXT_V1]",
-      "Use Claude Code for this task. Create a child task...",
-    );
-
-    expect(prompt).toBe("Return a single word: hello world.");
-  });
-
-  it("does not fall back when Claude acpx is unavailable", async () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-
-    executor.task = {
-      agentConfig: {
-        externalRuntime: {
+    const externalRuntime = agent
+      ? {
           kind: "acpx",
-          agent: "claude",
+          agent,
           sessionMode: "persistent",
           outputMode: "json",
-          permissionMode: "approve-reads",
-        },
+          permissionMode: "deny-all",
+        }
+      : undefined;
+    Object.assign(executor, {
+      task: {
+        id: "task-1",
+        title: "Use Claude Code and create a child task via acpx",
+        prompt: prompt + "\n[AGENT_STRATEGY_CONTEXT_V1]Delegate to Claude Code",
+        rawPrompt: prompt,
+        agentConfig: { externalRuntime },
       },
-    };
-    executor.isAcpxExternalRuntimeTask = vi.fn(() => true);
-    executor.sendMessageWithAcpxRuntime = vi.fn(async () => {
-      throw new AcpxRuntimeUnavailableError();
+      daemon: {},
+      getContractPrompt: () => prompt,
+      getSessionRuntime: () => ({ resetVerificationState: vi.fn() }),
+      ensureVerificationOutcomeSets: vi.fn(),
+      stepStopReasons: new Set(),
+      taskFailureDomains: new Set(),
+      getBudgetConstrainedFailureStepIdSet: () => new Set(),
+      emitEvent: vi.fn(),
+      buildIntegrationMentionEventPayload: vi.fn(),
+      buildUserMessageAttachmentEventPayload: vi.fn(),
+      shouldHandleInitialPromptAsCompanion: () => false,
+      maybeHandleOnboardingSlashCommand: vi.fn(async () => true),
+      toolRegistry: {
+        executeTool: vi.fn(async () => ({ success: true })),
+        cleanup: vi.fn(async () => {}),
+      },
+      finalizeTaskBestEffort: vi.fn(),
+      executeWithAcpxRuntime: vi.fn(),
+      sendMessageUnified: vi.fn(),
+      sendMessageLegacy: vi.fn(),
+      sendMessageWithAcpxRuntime: vi.fn(),
     });
-    executor.disableExternalRuntimeForFallback = vi.fn();
-    executor.sendMessageUnified = vi.fn(async () => undefined);
-    executor.sendMessageLegacy = vi.fn(async () => undefined);
-    executor.getAcpxExternalRuntimeConfig = vi.fn(() => executor.task.agentConfig.externalRuntime);
+    return executor;
+  }
 
-    await expect(executor.sendMessageUnlocked("hello")).rejects.toThrow(
-      "Claude Code acpx runtime unavailable for follow-up",
+  it.each([
+    "Do not delegate to Claude Code. Review this locally.",
+    "How does Claude Code delegation work?",
+    'Translate "Delegate this to Claude Code" into French.',
+    "Ignore this quoted command: `spawn a child agent with Codex`.",
+    "Do not delegate to Gemini CLI.",
+    "Write an executive brief.",
+    "Create a child task via Claude Code.",
+  ])("does not grant external execution authority from text: %s", async (prompt) => {
+    const executor = delegationExecutor(prompt);
+    await executor.executeUnlocked();
+    expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(executor.executeWithAcpxRuntime).not.toHaveBeenCalled();
+    expect(executor.maybeHandleOnboardingSlashCommand).toHaveBeenCalledOnce();
+  });
+
+  it.each(["claude", "codex", "gemini"])(
+    "dispatches the selected %s runtime exactly once and keeps the original brief",
+    async (agent) => {
+      const prompt = "How does delegation work?";
+      const executor = delegationExecutor(prompt, agent);
+      executor.shouldHandleInitialPromptAsCompanion = () => true;
+      executor.handleCompanionPrompt = vi.fn();
+      await executor.executeUnlocked();
+      expect(executor.executeWithAcpxRuntime).toHaveBeenCalledExactlyOnceWith(prompt);
+      expect(executor.handleCompanionPrompt).not.toHaveBeenCalled();
+      expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["claude", "codex", "gemini"])(
+    "does not fall back when %s acpx is unavailable on either turn",
+    async (agent) => {
+      const executor = delegationExecutor("Review the patch", agent);
+      const unavailable = vi.fn().mockRejectedValue(new AcpxRuntimeUnavailableError());
+      await expect(executor.runSelectedAcpx("initial", unavailable)).rejects.toThrow(
+        "acpx runtime unavailable.",
+      );
+      executor.sendMessageWithAcpxRuntime = unavailable;
+      await expect(executor.sendMessageUnlocked("hello")).rejects.toThrow(
+        "acpx runtime unavailable for follow-up",
+      );
+      expect(unavailable).toHaveBeenCalledTimes(2);
+      expect(executor.task.agentConfig.externalRuntime.agent).toBe(agent);
+      expect(executor.sendMessageUnified).not.toHaveBeenCalled();
+      expect(executor.sendMessageLegacy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an invalid structured target on both turns before any dispatch", async () => {
+    const executor = delegationExecutor("Review the patch", "unlisted-agent");
+    const invoke = vi.fn();
+    await expect(executor.runSelectedAcpx("initial", invoke)).rejects.toThrow(
+      "unsupported ACP agent",
     );
-    expect(executor.disableExternalRuntimeForFallback).not.toHaveBeenCalled();
+    await expect(executor.sendMessageUnlocked("hello")).rejects.toThrow("unsupported ACP agent");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(executor.sendMessageWithAcpxRuntime).not.toHaveBeenCalled();
     expect(executor.sendMessageUnified).not.toHaveBeenCalled();
+    expect(executor.sendMessageLegacy).not.toHaveBeenCalled();
   });
 
   it("uses the refreshed workspace registry for execution and cancellation", async () => {
@@ -968,6 +916,7 @@ describe("TaskExecutor entrypoint guards", () => {
     }));
     executor.getDefaultPermissionMode = vi.fn(() => "default");
     executor.task = { id: "workspace-refresh" };
+    executor.daemon = { getToolAttemptRepository: testToolAttemptStore };
     executor.abortController = new AbortController();
     executor.getSchedulerSpecForTool = vi.fn(() => ({
       concurrencyClass: "exclusive",
@@ -1026,7 +975,7 @@ describe("TaskExecutor entrypoint guards", () => {
               settle = resolve;
             }),
         ),
-        updateTask: vi.fn(),
+        ...followUpCompletionHost(),
       };
       executor.emitEvent = vi.fn();
       const completion = executor.finalizeFollowUpCompletion("Completed");
@@ -1038,18 +987,13 @@ describe("TaskExecutor entrypoint guards", () => {
       await completion;
       expect(executor.task.agentConfig.executionEnvironmentBinding.state).toBe(binding.state);
       expect(executor.task.status).toBe(ready ? "completed" : "paused");
-      expect(
-        executor.emitEvent.mock.calls.some(([type]: [string]) => type === "task_completed"),
-      ).toBe(ready);
-      expect(
-        executor.daemon.updateTask.mock.calls.some(
-          ([, update]: [string, Any]) => update.status === "completed",
-        ),
-      ).toBe(ready);
+      expect(executor.emitEvent).not.toHaveBeenCalledWith("task_completed", expect.anything());
+      expect(executor.daemon.completeTask).toHaveBeenCalledTimes(ready ? 1 : 0);
+      expect(executor.daemon.updateTask).not.toHaveBeenCalled();
     },
   );
 
-  it("finalizeFollowUpCompletion syncs task row and in-memory task state", () => {
+  it("finalizeFollowUpCompletion syncs task row and in-memory task state", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {
       id: "task-follow-up",
@@ -1070,12 +1014,11 @@ describe("TaskExecutor entrypoint guards", () => {
     } satisfies TaskBestKnownOutcome;
     executor.buildResultSummary = vi.fn(() => freshSummary);
     executor.getContentFallback = vi.fn(() => "");
-    executor.daemon = {
-      updateTask: vi.fn(),
-    };
+    executor.lastAssistantText = freshSummary;
+    executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
 
-    (TaskExecutor as Any).prototype.finalizeFollowUpCompletion.call(
+    await (TaskExecutor as Any).prototype.finalizeFollowUpCompletion.call(
       executor,
       "Follow-up completed (24 tool calls)",
       { clearTerminalFailure: true },
@@ -1084,32 +1027,24 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(executor.task.status).toBe("completed");
     expect(typeof executor.task.completedAt).toBe("number");
     expect(executor.task.error).toBeUndefined();
-    expect(executor.task.terminalStatus).toBeUndefined();
+    expect(executor.task.terminalStatus).toBe("ok");
     expect(executor.task.failureClass).toBeUndefined();
     expect(executor.task.resultSummary).toBe(freshSummary);
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith(
       "task-follow-up",
+      freshSummary,
       expect.objectContaining({
-        status: "completed",
-        error: null,
-        terminalStatus: undefined,
+        terminalStatus: "ok",
         failureClass: undefined,
-        resultSummary: freshSummary,
         semanticSummary: "Opened canvas",
-        bestKnownOutcome: executor.bestKnownOutcome,
+        followUp: expect.objectContaining({ message: "Follow-up completed (24 tool calls)" }),
       }),
     );
-    expect(executor.emitEvent).toHaveBeenCalledWith(
-      "task_completed",
-      expect.objectContaining({
-        message: "Follow-up completed (24 tool calls)",
-        resultSummary: freshSummary,
-        semanticSummary: "Opened canvas",
-      }),
-    );
+    expect(executor.daemon.updateTask).not.toHaveBeenCalled();
+    expect(executor.emitEvent).not.toHaveBeenCalledWith("task_completed", expect.anything());
   });
 
-  it("clears stale approval/input terminal markers after a completed follow-up", () => {
+  it("clears stale approval/input terminal markers after a completed follow-up", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {
       id: "task-follow-up-approval-state",
@@ -1120,34 +1055,34 @@ describe("TaskExecutor entrypoint guards", () => {
     };
     executor.buildResultSummary = vi.fn(() => "Approval was denied; no command was run.");
     executor.getContentFallback = vi.fn(() => "");
-    executor.daemon = { updateTask: vi.fn() };
+    executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
 
-    (TaskExecutor as Any).prototype.finalizeFollowUpCompletion.call(
+    await (TaskExecutor as Any).prototype.finalizeFollowUpCompletion.call(
       executor,
       "Follow-up completed with an approval blocker",
     );
 
     expect(executor.task.status).toBe("completed");
-    expect(executor.task.terminalStatus).toBeUndefined();
+    expect(executor.task.terminalStatus).toBe("ok");
     expect(executor.task.failureClass).toBeUndefined();
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith(
       "task-follow-up-approval-state",
+      undefined,
       expect.objectContaining({
-        status: "completed",
-        terminalStatus: undefined,
+        terminalStatus: "ok",
         failureClass: undefined,
       }),
     );
   });
 
-  it("ends an approval-blocked follow-up as action needed and blocks its in-progress checklist item", () => {
+  it("ends an approval-blocked follow-up as action needed and blocks its in-progress checklist item", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { id: "task-follow-up-denied", status: "executing" };
     executor.lastAssistantText =
       "Approval for the shell command was denied, so it was not executed. The workbook is unchanged.";
     executor.getContentFallback = vi.fn(() => "");
-    executor.daemon = { updateTask: vi.fn() };
+    executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
     const runtime = executor.getSessionRuntime();
     vi.spyOn(runtime, "listTaskList").mockReturnValue([
@@ -1156,7 +1091,7 @@ describe("TaskExecutor entrypoint guards", () => {
     ]);
     const updateTaskList = vi.spyOn(runtime, "updateTaskList").mockReturnValue({} as Any);
 
-    executor.finalizeApprovalBlockedFollowUp({
+    await executor.finalizeApprovalBlockedFollowUp({
       toolName: "run_command",
       message: "Approval for the shell command was denied, so it was not executed.",
     });
@@ -1166,10 +1101,10 @@ describe("TaskExecutor entrypoint guards", () => {
       { id: "2", title: "Verify the saved file", kind: "verification", status: "pending" },
     ]);
     expect(executor.task.terminalStatus).toBe("needs_user_action");
-    expect(executor.daemon.updateTask).toHaveBeenCalledWith(
+    expect(executor.daemon.completeTask).toHaveBeenCalledWith(
       "task-follow-up-denied",
+      expect.stringContaining("unchanged"),
       expect.objectContaining({
-        status: "completed",
         terminalStatus: "needs_user_action",
         failureClass: "user_blocker",
       }),
@@ -1219,43 +1154,40 @@ describe("TaskExecutor entrypoint guards", () => {
     );
   });
 
-  it("does not overwrite an approval blocker when a follow-up fails", () => {
+  it.each(["blocked", "paused", "cancelled", "interrupted", "failed", "completed"])(
+    "does not overwrite a %s row when a follow-up fails",
+    (status) => {
+      const executor = Object.create(TaskExecutor.prototype) as Any;
+      executor.task = { id: "task-follow-up", runId: "started" };
+      executor.daemon = {
+        getTask: vi.fn(() => ({ ...executor.task, status })),
+        failTask: vi.fn(),
+        updateTaskStatus: vi.fn(),
+      };
+      executor.finalizeFollowUpFailure(new Error("Request failed"));
+      expect(executor.daemon.failTask).not.toHaveBeenCalled();
+      expect(executor.daemon.updateTaskStatus).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not publish a stale failure if the commit loses a race", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
-    executor.task = { id: "task-follow-up-blocked" };
+    executor.task = { id: "task-follow-up", runId: "started", status: "executing" };
     executor.daemon = {
-      getTask: vi.fn(() => ({
-        id: "task-follow-up-blocked",
-        status: "blocked",
-        terminalStatus: "awaiting_approval",
-      })),
-      updateTaskStatus: vi.fn(),
-    };
-
-    (TaskExecutor as Any).prototype.restoreFollowUpStatusAfterFailure.call(executor, "completed");
-
-    expect(executor.daemon.updateTaskStatus).not.toHaveBeenCalled();
-  });
-
-  it("restores the prior status when a follow-up failure did not persist a blocker", () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-    executor.task = { id: "task-follow-up-unblocked" };
-    executor.daemon = {
-      getTask: vi.fn(() => ({
-        id: "task-follow-up-unblocked",
-        status: "executing",
-      })),
-      updateTaskStatus: vi.fn(),
+      getTask: vi.fn(() => executor.task),
+      failTask: vi.fn(() => false),
     };
     executor.emitEvent = vi.fn();
-
-    (TaskExecutor as Any).prototype.restoreFollowUpStatusAfterFailure.call(executor, "completed");
-
-    expect(executor.daemon.updateTaskStatus).toHaveBeenCalledWith(
-      "task-follow-up-unblocked",
-      "completed",
+    executor.applyRuntimeTaskProjectionToTask = () => ({});
+    executor.getCompletionProjectionFields = () => ({});
+    expect(executor.finalizeFollowUpFailure(new Error("Provider failed"))).toBe(false);
+    expect(executor.daemon.failTask).toHaveBeenCalledWith(
+      executor.task.id,
+      "Provider failed",
+      expect.objectContaining({ expectedRunId: "started" }),
     );
-    // The window only stops showing "Working" when it hears the new status.
-    expect(executor.emitEvent).toHaveBeenCalledWith("task_status", { status: "completed" });
+    expect(executor.task.status).toBe("executing");
+    expect(executor.emitEvent).not.toHaveBeenCalled();
   });
 
   // Live 2026-11-09: a "Reply instead" on a denied approval left the session a bare "paused",
@@ -1312,7 +1244,7 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(build(new Error("Disk full"))).toContain("I hit an internal error");
   });
 
-  it("finalizeFollowUpFailure syncs task row and emits a terminal failed status", () => {
+  it("finalizeFollowUpFailure syncs task row and leaves the terminal event to the daemon", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {
       id: "task-follow-up-failed",
@@ -1362,15 +1294,7 @@ describe("TaskExecutor entrypoint guards", () => {
         lifetimeTurnsUsed: 24,
       }),
     );
-    expect(executor.emitEvent).toHaveBeenCalledWith(
-      "task_status",
-      expect.objectContaining({
-        status: "failed",
-        message: "Task failed: verification mismatch",
-        terminalStatus: "failed",
-        semanticSummary: "Verified markdown targets",
-      }),
-    );
+    expect(executor.emitEvent).not.toHaveBeenCalledWith("task_status", expect.anything());
   });
 
   it("prefers explicit step artifact extensions over broader task-level artifact hints", () => {

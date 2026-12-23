@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../runtime/external-action";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { GitService } from "../../git/GitService";
@@ -100,7 +101,9 @@ export class GitTools {
     }
 
     const addAll = input.add_all !== false; // default true
-    const result = await GitService.commitAll(this.workspace.path, input.message, { addAll });
+    const result = await dispatchExternal(() =>
+      GitService.commitAll(this.workspace.path, input.message, { addAll }),
+    );
     if (!result) {
       return addAll
         ? "Nothing to commit — working tree clean."
@@ -154,7 +157,7 @@ export class GitTools {
       message: `Merging "${info.branchName}" into "${info.baseBranch}"...`,
     });
 
-    const result = await worktreeManager.mergeToBase(this.taskId);
+    const result = await dispatchExternal(() => worktreeManager.mergeToBase(this.taskId));
 
     if (result.success) {
       this.daemon.logEvent(this.taskId, "worktree_merged", {

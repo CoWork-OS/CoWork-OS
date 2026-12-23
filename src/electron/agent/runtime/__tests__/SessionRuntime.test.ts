@@ -374,7 +374,7 @@ function createHarness() {
     callLLMWithRetry: async (requestFn) => requestFn(0),
     createMessageWithTimeout,
     log: () => {},
-    getTaskEvents: () => [],
+    getTaskEventCount: () => 0,
     getReplayEventType: (event) => event.type,
     loadCheckpointPayload: () => checkpointPayload,
     pruneOldSnapshots: () => {},
@@ -2251,6 +2251,70 @@ describe("SessionRuntime", () => {
     );
   });
 
+  it("names the model's context window when retained context does not fit", async () => {
+    const harness = createHarness();
+    const availableTokens = 20;
+    const unchanged = (currentMessages: LLMMessage[]) => ({
+      messages: currentMessages,
+      meta: {
+        availableTokens,
+        originalTokens: estimateTotalTokens(currentMessages),
+        truncatedToolResults: {
+          didTruncate: false,
+          count: 0,
+          tokensAfter: estimateTotalTokens(currentMessages),
+        },
+        removedMessages: {
+          didRemove: false,
+          messages: [],
+          count: 0,
+          tokensAfter: estimateTotalTokens(currentMessages),
+        },
+        kind: "none",
+      },
+    });
+    harness.runtime.deps.getContextManager = () =>
+      ({
+        getAvailableTokens: () => availableTokens,
+        getModelTokenLimit: () => 16_384,
+        getContextUtilization: (currentMessages: LLMMessage[]) => ({
+          currentTokens: estimateTotalTokens(currentMessages),
+          availableTokens,
+          utilization: estimateTotalTokens(currentMessages) / availableTokens,
+        }),
+        proactiveCompactWithMeta: unchanged,
+        compactMessagesWithMeta: unchanged,
+      }) as Any;
+
+    const preparation = harness.runtime.prepareMessagesForTurnIteration({
+      messages: [{ role: "user", content: "Original user requirement ".repeat(80) }],
+      phase: "step",
+      systemPromptTokens: 0,
+      allowSharedContextInjection: false,
+      allowMemoryInjection: false,
+      memoryQuery: "",
+      contextLabel: "step:budget",
+      lastTurnMemoryRecallQuery: "",
+      lastTurnMemoryRecallBlock: "",
+      lastSharedContextKey: "",
+      lastSharedContextBlock: "",
+    });
+
+    await expect(preparation).rejects.toMatchObject({
+      windowTokens: 16_384,
+      message: expect.stringContaining("16384-token context window"),
+    });
+    await expect(preparation).rejects.toMatchObject({
+      message: expect.stringContaining("COWORK_OLLAMA_NUM_CTX"),
+    });
+    expect(harness.emittedEvents).toContainEqual(
+      expect.objectContaining({
+        type: "context_capacity_recovery_exhausted",
+        payload: expect.objectContaining({ windowTokens: 16_384 }),
+      }),
+    );
+  });
+
   it("does not report recovery completed when retained context remains over the hard budget", async () => {
     const harness = createHarness();
     const messages: LLMMessage[] = [
@@ -2548,6 +2612,101 @@ describe("SessionRuntime", () => {
     expect(harness.createMessageWithTimeout.mock.calls[0][1]).toBe(600_000);
   });
 
+  it("reserves the full request before dispatch and rejects exhausted output budgets", async () => {
+    const { runtime, deps, emittedEvents, createMessageWithTimeout } = createHarness();
+    deps.getOutputBudgetLimits = () => ({ remainingTokens: 1 });
+    await expect(
+      runtime.requestLLMResponseWithAdaptiveBudget({
+        messages: [{ role: "user", content: "This input exceeds the remaining budget." }],
+        operation: "Budget boundary",
+        retryLabel: "budget",
+      }),
+    ).rejects.toMatchObject({ code: "output_budget_exhausted", retryable: false });
+    expect(createMessageWithTimeout).not.toHaveBeenCalled();
+    expect(emittedEvents).toContainEqual({
+      type: "llm_output_budget",
+      payload: expect.objectContaining({ limitingFactor: "token_budget", chosenBudget: 0 }),
+    });
+  });
+
+  it("re-evaluates the route, price and endpoint limits on failover below legacy retry floors", async () => {
+    const { runtime, deps, emittedEvents, createMessageWithTimeout } = createHarness();
+    let failover = false;
+    const metadata = deps.getModelMetadata();
+    deps.getModelMetadata = () => ({
+      ...metadata,
+      providerType: failover ? "openrouter" : "deepseek",
+      modelId: failover ? "deepseek/deepseek-v4-pro" : "deepseek-v4-pro",
+    });
+    deps.getOutputBudgetLimits = () => ({
+      endpointMaxOutputTokens: failover ? 75 : 125,
+      remainingCostUsd: 1,
+    });
+    deps.applyRetryTokenCap = () => 256;
+    deps.callLLMWithRetry = async (send) => {
+      await send(0);
+      failover = true;
+      return send(1);
+    };
+    createMessageWithTimeout.mockResolvedValue({
+      stopReason: "end_turn",
+      content: [{ type: "text", text: "OK" }],
+    });
+    const result = await runtime.requestLLMResponseWithAdaptiveBudget({
+      messages: [{ role: "user", content: "Start" }],
+      operation: "Failover",
+      retryLabel: "budget",
+    });
+    expect(createMessageWithTimeout.mock.calls.map(([request]) => request)).toMatchObject([
+      { model: "deepseek-v4-pro", maxTokens: 125, outputTokenCap: 125 },
+      { model: "deepseek/deepseek-v4-pro", maxTokens: 75, outputTokenCap: 75 },
+    ]);
+    expect(result.outputBudget.finalBudget).toBe(75);
+    expect(emittedEvents.filter(({ type }) => type === "llm_output_budget")).toMatchObject([
+      {
+        payload: {
+          limitingFactor: "endpoint",
+          family: "generic",
+          attempt: 0,
+          priceStatus: "priced",
+        },
+      },
+      {
+        payload: {
+          limitingFactor: "endpoint",
+          family: "openrouter",
+          attempt: 1,
+          priceStatus: "priced",
+        },
+      },
+    ]);
+  });
+
+  it("recomputes the adaptive allowance after usage instead of overspending on escalation", async () => {
+    const { runtime, deps, createMessageWithTimeout } = createHarness();
+    vi.stubEnv("COWORK_LLM_OUTPUT_POLICY", "adaptive");
+    try {
+      deps.getOutputBudgetLimits = () => ({
+        remainingTokens: 17_000 - runtime.getCumulativeOutputTokens(),
+      });
+      createMessageWithTimeout.mockResolvedValue({
+        stopReason: "max_tokens",
+        content: [{ type: "text", text: "Usable partial answer" }],
+        usage: { inputTokens: 5, outputTokens: 16_000 },
+      });
+      const result = await runtime.requestLLMResponseWithAdaptiveBudget({
+        messages: [{ role: "user", content: "Start" }],
+        operation: "Adaptive budget",
+        retryLabel: "budget",
+      });
+      expect(createMessageWithTimeout).toHaveBeenCalledOnce();
+      expect(result.outputBudget.escalationAttempted).toBe(false);
+      expect(result.response.stopReason).toBe("max_tokens");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("replays one same-request escalation before continuation recovery in adaptive mode", async () => {
     const previousPolicy = process.env.COWORK_LLM_OUTPUT_POLICY;
     try {
@@ -2753,6 +2912,46 @@ describe("SessionRuntime", () => {
     const updatedTools = harness.runtime.getAvailableTools();
     expect(updatedRegistry.getTools).toHaveBeenCalledTimes(1);
     expect(updatedTools.map((tool: Any) => tool.name)).toEqual(["browser_navigate"]);
+  });
+
+  it("keeps the offered tools within the model's tool-definition limit", () => {
+    const harness = createHarness();
+    harness.setToolRegistry({
+      getTools: vi.fn(() => [
+        { name: "read_file" },
+        { name: "create_spreadsheet" },
+        { name: "generate_video" },
+      ]),
+      getDeferredTools: vi.fn(() => []),
+      getToolCatalogVersion: vi.fn(() => "catalog:budget"),
+      cleanup: vi.fn(async () => undefined),
+    });
+    let limit: number | null = 1_000;
+    const applyContextToolBudget = vi.fn((tools: Any[], toolLimit: number) =>
+      toolLimit < 2_000 ? tools.filter((tool) => tool.name !== "generate_video") : tools,
+    );
+    harness.deps.getToolSchemaTokenLimit = () => limit;
+    harness.deps.applyContextToolBudget = applyContextToolBudget;
+
+    expect(harness.runtime.getAvailableTools().map((tool: Any) => tool.name)).toEqual([
+      "read_file",
+      "create_spreadsheet",
+    ]);
+    expect(applyContextToolBudget).toHaveBeenCalledWith(expect.any(Array), 1_000);
+
+    // The limit is part of the cache key: a larger window offers the full set again.
+    limit = 4_000;
+    expect(harness.runtime.getAvailableTools().map((tool: Any) => tool.name)).toEqual([
+      "read_file",
+      "create_spreadsheet",
+      "generate_video",
+    ]);
+
+    // Without a limit the tools are not narrowed at all.
+    limit = null;
+    applyContextToolBudget.mockClear();
+    harness.runtime.getAvailableTools();
+    expect(applyContextToolBudget).not.toHaveBeenCalled();
   });
 
   it("keeps the verified bot handoff tool visible in plan mode without exposing writes", () => {

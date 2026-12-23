@@ -1,5 +1,6 @@
 import type { IntegrationMentionSelection, QuotedAssistantMessage } from "./types";
 import type { InteractionModeSelection } from "./interaction-mode";
+import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "./connectors-off";
 
 export const COMPOSER_DRAFT_SCHEMA_VERSION = 1 as const;
 export const COMPOSER_DRAFT_DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -17,12 +18,66 @@ export const COMPOSER_DRAFT_MAX_KEY_PART_LENGTH = 256;
 export type ComposerDraftSurface = "main" | "side-chat";
 export type ComposerDraftScope = "local" | "remote";
 
+/** An explicit selection in the new-task picker. Plain text never grants this authority. */
+export interface ComposerAgentMention {
+  id: string;
+  label: string;
+  source: "agent" | "everyone";
+  iconKey: "agent";
+}
+
 /** A renderer-safe mention span. The composer may add transient cursor state around it. */
 export interface ComposerDraftMentionSpan {
   spanId: string;
   start: number;
   end: number;
-  mention: IntegrationMentionSelection;
+  mention: IntegrationMentionSelection | ComposerAgentMention;
+}
+
+export function isComposerAgentMention(
+  mention: ComposerDraftMentionSpan["mention"],
+): mention is ComposerAgentMention {
+  return mention.source === "agent" || mention.source === "everyone";
+}
+
+function isVisibleAgentChoice(text: string, span: ComposerDraftMentionSpan): boolean {
+  return (
+    typeof span.spanId === "string" &&
+    span.spanId.length > 0 &&
+    Number.isInteger(span.start) &&
+    Number.isInteger(span.end) &&
+    span.start >= 0 &&
+    span.end <= text.length &&
+    text.slice(span.start, span.end) === `@${span.mention.label}`
+  );
+}
+
+/** Recheck the submitted snapshot so deleted or replaced chips cannot dispatch a role. */
+export function selectedAgentMentions(
+  text: string,
+  spans: readonly ComposerDraftMentionSpan[],
+): ComposerAgentMention[] {
+  const choices = new Map<string, ComposerAgentMention>();
+  for (const span of spans) {
+    const data = span.mention;
+    if (
+      !isBoundedMention(data) ||
+      !isComposerAgentMention(data) ||
+      !isVisibleAgentChoice(text, span)
+    )
+      continue;
+    if (
+      spans.some(
+        (other) =>
+          other !== span &&
+          (other.spanId === span.spanId || (other.start < span.end && other.end > span.start)),
+      )
+    )
+      continue;
+    const { id, label, source, iconKey } = data;
+    choices.set(`${source}:${id}`, { id, label, source, iconKey });
+  }
+  return Array.from(choices.values());
 }
 
 /**
@@ -55,12 +110,43 @@ export interface ComposerDraft {
   remoteDeviceId?: string;
   text: string;
   interactionMode?: InteractionModeSelection;
+  /** MCP servers excluded from the task this local main draft will create. */
+  connectorsOff?: string[];
   mentions: ComposerDraftMentionSpan[];
   quotedAssistantMessage?: QuotedAssistantMessage;
   attachments: DraftAttachmentRef[];
   revision: number;
   updatedAt: number;
   expiresAt?: number;
+}
+
+export type ComposerDraftPatch = Partial<
+  Pick<
+    ComposerDraft,
+    | "text"
+    | "interactionMode"
+    | "mentions"
+    | "quotedAssistantMessage"
+    | "attachments"
+    | "connectorsOff"
+  >
+>;
+
+export function isNewLocalMainDraft(input: ComposerDraftKeyInput): boolean {
+  return input.scope === "local" && !input.taskId && (input.surface ?? "main") === "main";
+}
+
+/** Returns null for invalid input so an oversized exclusion list cannot be partially applied. */
+export function normalizeDraftConnectorsOff(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_CONNECTORS_OFF) return null;
+  const ids = new Set<string>();
+  for (const raw of value) {
+    if (typeof raw !== "string") return null;
+    const id = raw.trim();
+    if (!id || id.length > MAX_CONNECTOR_ID_LENGTH) return null;
+    ids.add(id);
+  }
+  return [...ids];
 }
 
 export interface ComposerDraftGetRequest {
@@ -88,13 +174,8 @@ export interface ComposerDraftRekeyRequest {
   nextRemoteDeviceId?: string;
 }
 
-export interface ComposerDraftAttachmentPutRequest {
-  draftKey: string;
-  scope: ComposerDraftScope;
-  workspaceId: string;
-  surface: ComposerDraftSurface;
-  taskId?: string | null;
-  remoteDeviceId?: string;
+interface ComposerDraftAttachmentInput {
+  artifactId?: never;
   name: string;
   size?: number;
   mimeType?: string;
@@ -103,6 +184,21 @@ export interface ComposerDraftAttachmentPutRequest {
   /** Copy an attachment already staged for another draft (a folder switch). */
   copyFrom?: ComposerDraftGetRequest & { refId: string };
 }
+
+export type ComposerDraftAttachmentPutRequest = ComposerDraftGetRequest &
+  (
+    | ComposerDraftAttachmentInput
+    | {
+        /** The desktop resolves the registered artifact and its source task locally. */
+        artifactId: string;
+        name?: never;
+        mimeType?: never;
+        size?: never;
+        dataBase64?: never;
+        sourcePath?: never;
+        copyFrom?: never;
+      }
+  );
 
 export interface ComposerDraftAttachmentReleaseRequest {
   draftKey: string;
@@ -235,7 +331,14 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
           end >= start &&
           end <= (typeof input.text === "string" ? input.text.length : 0) &&
           Boolean(candidate.mention && typeof candidate.mention === "object") &&
-          isBoundedMention(candidate.mention)
+          isBoundedMention(candidate.mention) &&
+          (!isComposerAgentMention(candidate.mention) ||
+            (input.surface === "main" &&
+              input.draftKey?.startsWith("local:") === true &&
+              !input.taskId &&
+              !input.remoteDeviceId &&
+              typeof input.text === "string" &&
+              isVisibleAgentChoice(input.text, mention)))
         );
       })
     : [];
@@ -311,6 +414,17 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
       : {}),
   };
 
+  if (
+    input.connectorsOff !== undefined &&
+    !draft.taskId &&
+    draft.surface === "main" &&
+    !draft.remoteDeviceId &&
+    draft.draftKey.startsWith("local:")
+  ) {
+    const ids = normalizeDraftConnectorsOff(input.connectorsOff);
+    if (!ids) return null;
+    if (ids.length) draft.connectorsOff = ids;
+  }
   if (utf8ByteLength(JSON.stringify(draft)) > COMPOSER_DRAFT_MAX_PAYLOAD_BYTES) return null;
   return draft;
 }
@@ -320,9 +434,22 @@ function utf8ByteLength(value: string): number {
   return value.length;
 }
 
-function isBoundedMention(value: unknown): value is IntegrationMentionSelection {
+function isBoundedMention(value: unknown): value is ComposerDraftMentionSpan["mention"] {
   if (!value || typeof value !== "object") return false;
-  const mention = value as Partial<IntegrationMentionSelection>;
+  const mention = value as Partial<ComposerDraftMentionSpan["mention"]>;
+  if (mention.source === "agent" || mention.source === "everyone") {
+    return (
+      mention.iconKey === "agent" &&
+      typeof mention.id === "string" &&
+      mention.id.trim().length > 0 &&
+      mention.id.length <= COMPOSER_DRAFT_MAX_KEY_PART_LENGTH &&
+      typeof mention.label === "string" &&
+      mention.label.trim().length > 0 &&
+      mention.label.length <= 512 &&
+      (mention.source !== "everyone" ||
+        (mention.id === "everyone" && mention.label === "everybody"))
+    );
+  }
   return (
     typeof mention.id === "string" &&
     mention.id.length <= COMPOSER_DRAFT_MAX_KEY_PART_LENGTH &&

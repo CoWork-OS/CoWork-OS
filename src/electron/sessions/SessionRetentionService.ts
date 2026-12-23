@@ -1,10 +1,13 @@
 import type { Task, TaskEvent, Workspace } from "../../shared/types";
+import { classifyRunOutcome, type RunOutcome } from "../../shared/run-outcome";
 import { isActiveTaskStatus, isIdleFork, isTerminalTaskStatus } from "../../shared/task-status";
 import {
   TaskEventRepository,
   TaskStore,
   TaskSessionMetadataStore,
   type TaskSessionMetadata,
+  type SessionSummaryTask,
+  type SessionUsageEvent,
   WorkspaceStore,
 } from "../database/repositories";
 import {
@@ -23,18 +26,18 @@ const QUEUED_ATTACHMENT_ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
  * would keep working (and could ask for approval) where nobody sees it. A fork waiting for its next
  * message is pending but idle.
  */
-function hasRunningWork(rows: readonly Task[]): boolean {
+function hasRunningWork(rows: readonly Pick<Task, "status" | "branchFromTaskId">[]): boolean {
   return rows.some((task) => isActiveTaskStatus(task.status) && !isIdleFork(task));
 }
 
-// Matches the session lineage cap used by archiveSession.
-const WORKSPACE_ARCHIVE_TASK_LIMIT = 10000;
+const MAX_SESSION_LIMIT = 10_000;
 
 export interface TaskSessionSummary {
   id: string;
   title: string;
   count: number;
   latestStatus: Task["status"];
+  latestOutcome: RunOutcome;
   createdAt: number;
   updatedAt: number;
   terminal: boolean;
@@ -50,6 +53,8 @@ export interface TaskSessionSummary {
   totalTokens: number;
   totalCost: number;
 }
+
+type SessionDetails = Omit<TaskSessionSummary, keyof ReturnType<typeof summarizeEvents>>;
 
 export interface SessionRetentionFilters {
   limit?: number;
@@ -100,11 +105,34 @@ export class SessionRetentionService {
 
   listSessions(filters: SessionRetentionFilters = {}): TaskSessionSummary[] {
     const limit = normalizeLimit(filters.limit, 1000);
-    const tasks = this.taskRepo.findAll(-1, 0, {
-      includeArchivedSessions: true,
-    });
-    const summaries = this.buildSessionSummaries(tasks);
-    return this.applyFilters(summaries, filters).slice(0, limit);
+    const candidates = this.sessionCandidates(filters);
+    const summaries: TaskSessionSummary[] = [];
+    // Keep sessions intact. Usage filters may reject the entire first page, so
+    // continue in bounded batches until enough sessions actually match.
+    let offset = 0;
+    while (offset < candidates.length) {
+      // Once a filter has rejected a session, fetch at least 50 at a time
+      // to avoid issuing one query per session for a small requested limit.
+      const minimum = summaries.length < offset ? 50 : 1;
+      const batchSize = Math.min(500, Math.max(minimum, limit - summaries.length));
+      const batch = candidates.slice(offset, offset + batchSize);
+      offset += batch.length;
+      const eventsByTaskId = groupEventsByTaskId(
+        this.eventRepo.findSessionUsageEvents(
+          batch.flatMap(({ rows }) => rows.map((task) => task.id)),
+        ),
+      );
+      for (const { details, rows } of batch) {
+        const stats = summarizeEvents(rows, eventsByTaskId);
+        if (!matchesSetFilter(stats.providers, filters.provider)) continue;
+        if (!matchesSetFilter(stats.models, filters.model)) continue;
+        if (!matchesNumberMinMax(stats.totalTokens, filters.minTokens, filters.maxTokens)) continue;
+        if (!matchesNumberMinMax(stats.totalCost, filters.minCost, filters.maxCost)) continue;
+        summaries.push({ ...details, ...stats });
+        if (summaries.length === limit) return summaries;
+      }
+    }
+    return summaries;
   }
 
   tasksForSession(sessionId: string, limit?: number): Task[] {
@@ -151,7 +179,7 @@ export class SessionRetentionService {
     workspaceId: string,
     options: { excludeSources?: Array<NonNullable<Task["source"]>> } = {},
   ): { sessionCount: number; skippedRunning: number } {
-    const tasks = this.taskRepo.findSidebarSummaries(WORKSPACE_ARCHIVE_TASK_LIMIT, 0, {
+    const tasks = this.taskRepo.findSidebarSummaries(MAX_SESSION_LIMIT, 0, {
       workspaceId,
       includeArchivedSessions: false,
       excludeBotConversations: true,
@@ -162,7 +190,10 @@ export class SessionRetentionService {
         tasks.filter((task) => !task.parentTaskId).map((task) => task.sessionId || task.id),
       ),
     ];
-    const idle = sessionIds.filter((sessionId) => !hasRunningWork(this.tasksForSession(sessionId)));
+    const activity = this.taskRepo.findSessionActivityTasks(sessionIds);
+    const idle = sessionIds.filter(
+      (id) => !hasRunningWork(activity.get(id.trim()) ?? this.tasksForSession(id)),
+    );
     return {
       sessionCount: this.metadataRepo.archiveMany(idle),
       skippedRunning: sessionIds.length - idle.length,
@@ -178,24 +209,27 @@ export class SessionRetentionService {
     sessionIds: string[];
   } {
     const cutoff = Date.now() - options.olderThanMs;
-    const candidates = this.listSessions({ limit: 100_000 }).filter(
-      (session) =>
-        !session.archivedAt &&
-        !session.pinned &&
-        session.terminal &&
-        session.updatedAt < cutoff &&
-        !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source)),
-    );
-    const sessionIds = candidates
-      .map((session) => session.id)
-      .filter((sessionId) => {
-        const tasks = this.tasksForSession(sessionId);
-        return (
-          tasks.length > 0 &&
-          !hasRunningWork(tasks) &&
-          !tasks.some((task) => task.agentConfig?.botConversation === true)
-        );
-      });
+    // Archival eligibility does not depend on usage or tool events.
+    const candidates = this.sessionCandidates({})
+      .slice(0, MAX_SESSION_LIMIT)
+      .filter(
+        ({ details: session }) =>
+          !session.archivedAt &&
+          !session.pinned &&
+          session.terminal &&
+          session.updatedAt < cutoff &&
+          !session.sources.some((source) => AUTO_ARCHIVE_SKIPPED_SOURCES.has(source)),
+      );
+    const ids = candidates.map(({ details }) => details.id);
+    const activity = this.taskRepo.findSessionActivityTasks(ids);
+    const sessionIds = ids.filter((sessionId) => {
+      const tasks = activity.get(sessionId.trim()) ?? this.tasksForSession(sessionId);
+      return (
+        tasks.length > 0 &&
+        !hasRunningWork(tasks) &&
+        !tasks.some((task) => task.agentConfig?.botConversation === true)
+      );
+    });
     if (!options.dryRun && sessionIds.length > 0) this.metadataRepo.archiveMany(sessionIds);
     return { sessionCount: sessionIds.length, sessionIds };
   }
@@ -441,8 +475,9 @@ export class SessionRetentionService {
     }
   }
 
-  private buildSessionSummaries(tasks: Task[]): TaskSessionSummary[] {
-    const groups = new Map<string, Task[]>();
+  private sessionCandidates(filters: SessionRetentionFilters) {
+    const tasks = this.taskRepo.findSessionSummaryTasks();
+    const groups = new Map<string, SessionSummaryTask[]>();
     for (const task of tasks) {
       const sessionId = getTaskSessionId(task);
       const existing = groups.get(sessionId) || [];
@@ -453,38 +488,31 @@ export class SessionRetentionService {
     const metadata = this.metadataRepo.findBySessionIds([...groups.keys()]);
     const workspaces = this.workspaceRepo ? this.workspaceRepo.findAll() : [];
     const workspacesById = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
-    const eventsByTaskId = groupEventsByTaskId(
-      this.eventRepo.findByTaskIds(
-        tasks.map((task) => task.id),
-        ["llm_usage", "tool_call"],
-      ),
-    );
-
-    return [...groups.entries()]
-      .map(([id, rows]) =>
-        this.buildSessionSummary({
-          id,
-          rows,
-          metadata: metadata.get(id),
-          workspacesById,
-          eventsByTaskId,
-        }),
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const candidates: Array<{ details: SessionDetails; rows: SessionSummaryTask[] }> = [];
+    for (const [id, rows] of groups) {
+      const meta = metadata.get(id);
+      if (filters.includeArchived !== true && meta?.archivedAt) continue;
+      const details = this.buildSessionDetails({ id, rows, metadata: meta, workspacesById });
+      if (!matchesStringFilter(details.title, filters.title)) continue;
+      if (!matchesSetFilter(details.sources, filters.source)) continue;
+      if (!matchesSetFilter(details.cwdValues, filters.cwd)) continue;
+      if (!matchesSetFilter(details.endReasons, filters.endReason)) continue;
+      if (!matchesTimeWindow(details.updatedAt, filters)) continue;
+      candidates.push({ details, rows });
+    }
+    return candidates.sort((a, b) => b.details.updatedAt - a.details.updatedAt);
   }
 
-  private buildSessionSummary(params: {
+  private buildSessionDetails(params: {
     id: string;
-    rows: Task[];
+    rows: SessionSummaryTask[];
     metadata?: TaskSessionMetadata;
     workspacesById: Map<string, Workspace>;
-    eventsByTaskId: Map<string, TaskEvent[]>;
-  }): TaskSessionSummary {
+  }): SessionDetails {
     const sorted = [...params.rows].sort(
       (a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0),
     );
     const latest = sorted[0];
-    const stats = summarizeEvents(params.rows, params.eventsByTaskId);
     const sources = uniqueSorted(params.rows.map((task) => task.source || "manual"));
     const workspaces = uniqueSorted(params.rows.map((task) => task.workspaceId).filter(Boolean));
     const cwdValues = uniqueSorted(
@@ -511,6 +539,7 @@ export class SessionRetentionService {
       title: params.metadata?.name || latest?.title || "Untitled",
       count: params.rows.length,
       latestStatus: latest?.status || "pending",
+      latestOutcome: classifyRunOutcome(latest ?? { status: "pending" }),
       createdAt: Math.min(...params.rows.map((task) => task.createdAt || 0)),
       updatedAt: latest?.updatedAt || latest?.createdAt || 0,
       terminal: params.rows.every((task) => isTerminalTaskStatus(task.status)),
@@ -519,33 +548,8 @@ export class SessionRetentionService {
       sources,
       workspaces,
       cwdValues,
-      providers: stats.providers,
-      models: stats.models,
       endReasons,
-      toolCallCount: stats.toolCallCount,
-      totalTokens: stats.totalTokens,
-      totalCost: stats.totalCost,
     };
-  }
-
-  private applyFilters(
-    summaries: TaskSessionSummary[],
-    filters: SessionRetentionFilters,
-  ): TaskSessionSummary[] {
-    return summaries.filter((session) => {
-      if (filters.includeArchived !== true && session.archivedAt) return false;
-      if (!matchesStringFilter(session.title, filters.title)) return false;
-      if (!matchesSetFilter(session.sources, filters.source)) return false;
-      if (!matchesSetFilter(session.cwdValues, filters.cwd)) return false;
-      if (!matchesSetFilter(session.providers, filters.provider)) return false;
-      if (!matchesSetFilter(session.models, filters.model)) return false;
-      if (!matchesSetFilter(session.endReasons, filters.endReason)) return false;
-      if (!matchesNumberMinMax(session.totalTokens, filters.minTokens, filters.maxTokens))
-        return false;
-      if (!matchesNumberMinMax(session.totalCost, filters.minCost, filters.maxCost)) return false;
-      if (!matchesTimeWindow(session.updatedAt, filters)) return false;
-      return true;
-    });
   }
 
   private isPruneCandidate(session: TaskSessionSummary, filters: SessionRetentionFilters): boolean {
@@ -579,8 +583,8 @@ export function getTaskSessionId(task: Pick<Task, "id" | "sessionId">): string {
 }
 
 function summarizeEvents(
-  tasks: Task[],
-  eventsByTaskId: Map<string, TaskEvent[]>,
+  tasks: SessionSummaryTask[],
+  eventsByTaskId: Map<string, SessionUsageEvent[]>,
 ): {
   providers: string[];
   models: string[];
@@ -642,8 +646,8 @@ function summarizeEvents(
   };
 }
 
-function groupEventsByTaskId(events: TaskEvent[]): Map<string, TaskEvent[]> {
-  const out = new Map<string, TaskEvent[]>();
+function groupEventsByTaskId(events: SessionUsageEvent[]): Map<string, SessionUsageEvent[]> {
+  const out = new Map<string, SessionUsageEvent[]>();
   for (const event of events) {
     const existing = out.get(event.taskId) || [];
     existing.push(event);
@@ -684,7 +688,7 @@ function uniqueSorted(values: Array<string | undefined | null>): string[] {
 function normalizeLimit(value: unknown, fallback: number): number {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
-  return Math.max(1, Math.min(10000, Math.floor(number)));
+  return Math.max(1, Math.min(MAX_SESSION_LIMIT, Math.floor(number)));
 }
 
 function matchesStringFilter(value: string, filter: string | undefined): boolean {

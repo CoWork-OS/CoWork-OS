@@ -58,6 +58,17 @@ describe("OpenAICompatibleProvider tool names", () => {
     resetTextToolCallFallbackStatsForTests();
   });
 
+  it("keeps an Atomic Chat refusal when the provider omits assistant content", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(completion({ refusal: "sensitive" }, "content_filter"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      provider("atomic-chat", "http://127.0.0.1:8080/v1").createMessage(request),
+    ).resolves.toMatchObject({ stopReason: "refusal", content: [] });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("sends dotted MCP tool names under a safe alias and maps native tool calls back", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const fetchMock = vi.fn().mockResolvedValue(

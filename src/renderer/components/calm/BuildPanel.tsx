@@ -1,3 +1,4 @@
+import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
@@ -73,7 +74,7 @@ interface BuildPanelProps {
   onOpenBuild?: (taskId: string) => void;
 }
 
-export interface RecentBuild {
+export interface RecentBuild extends RunSnapshot {
   id: string;
   title: string;
   status: TaskStatus;
@@ -87,13 +88,13 @@ const RUNNING_STATUSES: ReadonlySet<TaskStatus> = new Set([
   "executing",
 ]);
 
-function getRecentBuildState(status: TaskStatus): { label: string; tone: string } {
-  if (RUNNING_STATUSES.has(status)) return { label: "building", tone: "running" };
-  if (status === "completed") return { label: "ready", tone: "done" };
-  if (status === "failed") return { label: "failed", tone: "error" };
-  if (status === "cancelled" || status === "interrupted")
-    return { label: "stopped", tone: "error" };
-  return { label: status, tone: "idle" };
+export function getRecentBuildState(task: RecentBuild): { label: string; tone: string } {
+  const outcome = classifyRunOutcome(task);
+  if (outcome.successful) return { label: "ready", tone: "done" };
+  if (outcome.kind === "active" && RUNNING_STATUSES.has(task.status))
+    return { label: "building", tone: "running" };
+  if (outcome.kind === "waiting") return { label: outcome.label, tone: "idle" };
+  return { label: outcome.label, tone: "error" };
 }
 
 function formatAgo(timestamp: number, now = Date.now()): string {
@@ -765,7 +766,7 @@ export function BuildPanel({
             </div>
             <ul>
               {recentBuilds.map((build) => {
-                const state = getRecentBuildState(build.status);
+                const state = getRecentBuildState(build);
                 return (
                   <li key={build.id}>
                     <button

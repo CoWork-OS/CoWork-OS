@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import "../electron/utils/node-tls-bootstrap";
+import { MEMORY_MCP_SERVE_FLAG, protocolStdoutWriter } from "../electron/utils/direct-run-stdio";
 import { presentApprovalRevision } from "../electron/agent/approval-revision";
 import { toPlainAnswerText } from "../shared/answer-surfaces/blocks";
 import { formatApproval } from "./format";
@@ -58,13 +59,17 @@ import {
   getEnvSettingsImportModeFromArgsOrEnv,
   shouldImportEnvSettingsFromArgsOrEnv,
 } from "../electron/utils/runtime-mode";
+import { canRespondToTaskRequest } from "../shared/run-outcome-presentation";
+import { classifyRunOutcome } from "../shared/run-outcome";
 import { isTerminalTaskStatus } from "../shared/task-status";
 import type { AgentConfig, CliTaskOwnership, LLMProviderType, Task } from "../shared/types";
 import { DEFAULT_WORKSPACE_PERMISSIONS } from "../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
 import { secretReferenceSourceLabel } from "../shared/secret-references";
-import { buildTaskTitle } from "./format";
+import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
+import { API_KEY_STDIN_FLAG, receiveApiKey } from "./api-key-handoff";
+import { runMemoryOutboundCommand } from "./memory-outbound-command";
 import { NumbatService } from "../electron/security/numbat";
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
 import type { AgentSecurityFindingStatus } from "../shared/agent-security";
@@ -78,11 +83,23 @@ import {
   resolveRunModelPin,
   resolveSupportedProviderType,
 } from "./run-model-pin";
-import { describeUserActionStop, validateRunTimeoutMs } from "./run-wait";
+import { assertTrajectoryWritable, TrajectoryFile } from "./trajectory-file";
+import {
+  assertEffortSupported,
+  resolveRunModelSettings,
+  type RunModelFlags,
+} from "./run-model-options";
+import {
+  clientStopOutcome,
+  describeUserActionStop,
+  followedTaskOutcome,
+  formatCliTaskOutcome,
+  validateRunTimeoutMs,
+  type CliTaskOutcome,
+} from "./run-wait";
 import { startDatabaseWorker, stopDatabaseWorker } from "../electron/database/async/runtime";
 import { FtsWorkerClient } from "../electron/database/FtsWorkerClient";
 import {
-  EXIT_NEEDS_USER_ACTION,
   describePactSignInPause,
   runPactDirectCommand,
   type PactDirectAction,
@@ -101,8 +118,14 @@ const payloadRecord = (value: unknown): Payload => (isPayload(value) ? value : {
 interface DirectRunArgs extends PactDirectArgs {
   /** `cowork run`: stop with exit code 3 instead of waiting when a person must act. */
   exitOnInput?: boolean;
+  /** Let one plan step run as long as the task's own limits allow. */
+  noStepLimit?: boolean;
   /** `cowork run`: cancel the task and exit 1 when it hasn't finished after this long. */
   timeoutMs?: number;
+  /** `cowork run`: request settings for the run's model, as typed. */
+  modelFlags?: RunModelFlags;
+  /** `cowork run`: write the task's trajectory (ATIF JSON) to this file. */
+  trajectory?: string;
   command:
     | "run"
     | "doctor"
@@ -173,7 +196,9 @@ interface DirectRunArgs extends PactDirectArgs {
     | "prompt-preview"
     | "dashboard-status"
     | "pulse"
-    | "pact";
+    | "pact"
+    | "memory-search"
+    | "memory-mcp-serve";
   prompt: string;
   cwd: string;
   taskId?: string;
@@ -182,6 +207,8 @@ interface DirectRunArgs extends PactDirectArgs {
   days?: number;
   providerType?: string;
   apiKey?: string;
+  /** The key is read from stdin, never from an argument (see api-key-handoff.ts). */
+  apiKeyFromStdin?: boolean;
   model?: string;
   baseUrl?: string;
   output?: string;
@@ -203,10 +230,10 @@ interface DirectRunArgs extends PactDirectArgs {
   source?: string;
   cwdFilter?: string;
   endReason?: string;
-  minTokens?: number;
-  maxTokens?: number;
-  minCost?: number;
-  maxCost?: number;
+  minTokens?: string;
+  maxTokens?: string;
+  minCost?: string;
+  maxCost?: string;
   shellAccess?: boolean;
   accessProfileId?: AccessProfileId;
   permissionMode?: AgentConfig["permissionMode"];
@@ -227,6 +254,8 @@ interface DirectRunArgs extends PactDirectArgs {
   withSecrets?: boolean;
   refresh?: boolean;
   pulseAction?: "status" | "show" | "on" | "off" | "send" | "reset" | "delete";
+  /** `cowork mcp serve --memory`: offer history_search (still needs Context awareness). */
+  history?: boolean;
   json?: boolean;
 }
 
@@ -255,15 +284,26 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let activeCliRunId: string | null = null;
   let activeInterruptPolicy: CliTaskOwnership["interruptPolicy"] = "cancel";
   let cliHeartbeat: ReturnType<typeof setInterval> | null = null;
+  let ownershipWrite = Promise.resolve();
   let done = false;
   // Set by onSignal, which then finishes the run itself: cancel, shut down, exit 130.
   let interrupted = false;
   let removeSignalHandlers: (() => void) | null = null;
   let titleGeneration: Promise<void> | undefined;
+  let trajectory: TrajectoryFile | null = null;
   const restoreConsole = installCliLogFilter();
 
   try {
     if (args.command === "run") validateRunTimeoutMs(args.timeoutMs);
+    const modelSettings = resolveRunModelSettings(args.modelFlags ?? {});
+    if (args.trajectory !== undefined) {
+      if (!args.trajectory.trim()) throw new Error("--trajectory needs a file path.");
+      args.trajectory = path.resolve(args.trajectory);
+      await assertTrajectoryWritable(args.trajectory);
+    }
+    if (args.command === "providers-configure" && args.apiKeyFromStdin) {
+      args.apiKey = await receiveApiKey(process.stdin);
+    }
     // Schema initialization runs in a bootstrap worker (DB6).
     const dbManager = await DatabaseManager.open();
     openDbManager = dbManager;
@@ -272,7 +312,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Opt-in database worker (async SQLite plan, DB2); starts after schema setup.
     await startDatabaseWorker({ dbPath: dbManager.getDatabasePath(), runtime: "cli" });
     // Opens the data key that seals secrets before anything reads them (utils/safe-storage).
-    await new SecureSettingsRepository(dbManager.getDatabase()).openDataKey(getUserDataDir());
+    // One handle for this run's direct database work (also used by the memory commands below).
+    const runDb = dbManager.getDatabase();
+    await new SecureSettingsRepository(runDb).openDataKey(getUserDataDir());
     taskRepo = new TaskRepository(dbManager.getDatabase());
 
     LLMProviderFactory.initialize();
@@ -317,6 +359,35 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     ftsWorkerClient = new FtsWorkerClient(dbManager.getDatabasePath());
     MemoryService.initFtsWorker(ftsWorkerClient);
 
+    if (args.command === "memory-search" || args.command === "memory-mcp-serve") {
+      // Read-only memory for other agents: no agent runtime, no MCP clients, no task.
+      const workspaceStore = new WorkspaceRepository(runDb);
+      const listWorkspaces = async () =>
+        (await workspaceStore.findAll()).filter((workspace) => !workspace.isTemp);
+      const protocolOut = protocolStdoutWriter();
+      return await runMemoryOutboundCommand(
+        {
+          command: args.command,
+          query: args.query,
+          workspace: args.workspaceId,
+          history: args.history,
+          limit: args.limit,
+          json: args.json,
+        },
+        {
+          db: runDb,
+          listWorkspaces,
+          listWorkspacePaths: async () => (await listWorkspaces()).map((w) => w.path),
+          stdin: process.stdin,
+          writeOut: (text) =>
+            protocolOut && args.command === "memory-mcp-serve"
+              ? protocolOut(text)
+              : process.stdout.write(text),
+          writeErr: (text) => process.stderr.write(text),
+        },
+      );
+    }
+
     daemon = new AgentDaemon(dbManager, { startupRecovery: false });
     removeSignalHandlers = onFirstStopSignal(onSignal);
     await daemon.initialize();
@@ -349,17 +420,28 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       lastSeenAt: Date.now(),
     };
     const modelPin = resolveRunModelPin(
-      { provider: args.providerType, model: args.model },
+      {
+        // Model settings belong to one model, so they pin the current one when none is named.
+        provider:
+          args.providerType ||
+          (modelSettings?.modelOptions && !args.model
+            ? LLMProviderFactory.getConfigStatus().currentProvider
+            : undefined),
+        model: args.model,
+      },
       {
         configStatus: () => LLMProviderFactory.getConfigStatus(),
         resolveSelection: (config, options) =>
           LLMProviderFactory.resolveTaskModelSelection(config, options),
       },
     );
+    if (modelPin) assertEffortSupported(modelSettings, modelPin.agentConfig.providerType);
     const agentConfig: AgentConfig = {
       ...(requestedAccessProfileId ? { accessProfileId: requestedAccessProfileId } : {}),
       ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       ...modelPin?.agentConfig,
+      ...modelSettings,
+      ...(args.noStepLimit ? { noStepLimit: true } : {}),
       cli: cliOwnership,
     };
 
@@ -398,7 +480,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { providerType, modelKey } = modelPin.agentConfig;
       writeEvent(
         args,
-        { type: "task_model", taskId: task.id, providerType, modelKey, modelId: modelPin.modelId },
+        {
+          type: "task_model",
+          taskId: task.id,
+          providerType,
+          modelKey,
+          modelId: modelPin.modelId,
+          ...modelSettings,
+        },
         `Model for this run: ${providerType}/${modelPin.modelId}`,
       );
     }
@@ -406,57 +495,58 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await writeDetachedReadyFile(args.readyFile, task);
     }
 
-    daemon.on("assistant_message", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
-      // Interactive answer components print as their text version.
-      const message = toPlainAnswerText(
-        stringifyMessage(payload.message || payload.text || payload.content),
-      );
-      if (message)
-        writeEvent(args, { type: "assistant_message", taskId: task.id, message }, message);
-    });
+    if (args.trajectory) {
+      const taskDaemon = daemon;
+      trajectory = new TrajectoryFile({
+        filePath: args.trajectory,
+        task: { id: task.id, prompt: args.prompt },
+        agent: {
+          version: String((await readPackageInfo()).version || "unknown"),
+          modelName: modelPin?.modelId,
+          reasoningEffort: modelSettings?.modelOptions?.reasoningEffort,
+        },
+        source: {
+          on: (event, listener) => taskDaemon.on(event, listener),
+          getTaskById: async (id) => (await taskDaemon.getTaskById(id)) ?? undefined,
+        },
+        onError: (message) => writeError(args, message, task.id),
+      });
+    }
+    const answers = observeTaskAnswers(daemon, task.id, args, () => done);
     daemon.on("task_status", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
+      if (done || payload?.taskId !== task.id) return;
+      // Terminal events can precede a fresh snapshot or belong to an older run.
+      if (["completed", "failed", "cancelled", "interrupted"].includes(String(payload.status)))
+        return;
       const message = stringifyMessage(payload.message || payload.status);
       if (message) writeEvent(args, { type: "task_status", taskId: task.id, message }, message);
     });
-    daemon.on("task_completed", (payload: Payload) => {
-      if (payload?.taskId !== task.id) return;
-      const message = stringifyMessage(
-        payload.message || payload.resultSummary || "Task completed.",
-      );
-      if (message) writeEvent(args, { type: "task_completed", taskId: task.id, message }, message);
-      done = true;
-    });
 
     await daemon.startTask(task);
-
-    const status = await waitForTerminalTask(daemon, task.id, args, () => interrupted);
-    if (status === "interrupted") return await untilSignalExit();
-    if (status === "timed_out") {
-      await daemon.cancelTask(task.id).catch(() => {
-        // Best-effort: the run still ends at its limit.
-      });
-      writeError(args, `Timed out after ${args.timeoutMs} ms. The task was cancelled.`, task.id);
-    }
-    const exitCode =
-      status === "needs_user_action"
-        ? EXIT_NEEDS_USER_ACTION
-        : status === "failed" || status === "cancelled" || status === "timed_out"
-          ? 1
-          : 0;
-    await updateActiveCliOwnership({
-      endedAt: Date.now(),
-      exitCode: status === "completed" ? 0 : exitCode,
-    });
+    const outcome = await waitForTerminalTask(daemon, task.id, args, () => interrupted, answers);
+    if (interrupted) return await untilSignalExit();
+    done = true;
     stopCliHeartbeat();
+    if (outcome.outcome === "timed_out") {
+      await daemon.cancelTask(task.id).catch(() => {
+        // Best effort only. A timeout is a client result, independent of successful cancellation.
+      });
+      writeError(
+        args,
+        `Timed out after ${args.timeoutMs} ms. Check the task before retrying.`,
+        task.id,
+      );
+    }
+    await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: outcome.exitCode });
     activeTaskId = null;
     activeCliRunId = null;
-    done = true;
-    return exitCode;
+    return printTaskOutcome(args, outcome);
   } catch (error) {
     // After a signal the runtime is shut down under the run, so its errors aren't the run's.
     if (interrupted) return await untilSignalExit();
+    done = true;
+    stopCliHeartbeat();
+    await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 1 }).catch(() => {});
     writeError(args, formatError(error));
     return 1;
   } finally {
@@ -465,6 +555,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     stopCliHeartbeat();
     hostPerfMonitor?.stop({ flush: true });
     await shutdownRuntime();
+    await flushCliOutput();
     restoreConsole();
   }
 
@@ -472,15 +563,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (done) return;
     done = true;
     interrupted = true;
+    stopCliHeartbeat();
+    const taskId = activeTaskId;
     const shouldCancel =
       activeInterruptPolicy === "cancel" || signal === "SIGTERM" || signal === "SIGHUP";
     const settle = shouldCancel
       ? cancelActiveTask()
       : updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
-    void settle.finally(() => {
-      stopCliHeartbeat();
-      void shutdownRuntime().finally(() => process.exit(130));
-    });
+    void settle
+      .catch(() => {})
+      .finally(() => {
+        if (taskId) printTaskOutcome(args, clientStopOutcome(taskId, "client_interrupted"));
+        void shutdownRuntime().finally(async () => {
+          await flushCliOutput();
+          process.exit(130);
+        });
+      });
   }
 
   /** Parks the run while onSignal finishes it; it exits the process, so this never settles. */
@@ -493,10 +591,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (!daemon || !taskId) return;
     try {
       await daemon.cancelTask(taskId);
-      await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
     } catch {
       // Best-effort: SIGINT should still tear down the direct runner.
     } finally {
+      await updateActiveCliOwnership({ endedAt: Date.now(), exitCode: 130 });
       activeTaskId = null;
       activeCliRunId = null;
     }
@@ -505,7 +603,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   function startCliHeartbeat(): void {
     stopCliHeartbeat();
     cliHeartbeat = setInterval(() => {
-      void updateActiveCliOwnership({ lastSeenAt: Date.now() });
+      void updateActiveCliOwnership({ lastSeenAt: Date.now() }).catch(() => {});
     }, 5000);
   }
 
@@ -516,25 +614,28 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
   }
 
-  async function updateActiveCliOwnership(updates: Partial<CliTaskOwnership>): Promise<void> {
+  // Serialize metadata-only writes. An in-flight heartbeat must not erase the exit code.
+  function updateActiveCliOwnership(updates: Partial<CliTaskOwnership>): Promise<void> {
     const taskId = activeTaskId;
     const runId = activeCliRunId;
-    if (!taskRepo || !taskId || !runId) return;
-    const task = await taskRepo.findById(taskId);
-    const cli = getCliOwnership(task);
-    if (!task || !cli || cli.runId !== runId) return;
-    await taskRepo.update(taskId, {
-      agentConfig: {
-        ...task.agentConfig,
-        cli: {
-          ...cli,
-          ...updates,
-        },
-      },
-    });
+    const repo = taskRepo;
+    if (!repo || !taskId || !runId) return Promise.resolve();
+    ownershipWrite = ownershipWrite
+      .catch(() => {})
+      .then(async () => {
+        const task = await repo.findById(taskId);
+        const cli = getCliOwnership(task);
+        if (!task || !cli || cli.runId !== runId) return;
+        await repo.update(taskId, {
+          agentConfig: { ...task.agentConfig, cli: { ...cli, ...updates } },
+        });
+      });
+    return ownershipWrite;
   }
 
   async function shutdownRuntime(): Promise<void> {
+    // Looks up sub-agent tasks, so it needs the database.
+    await trajectory?.finish();
     // Let the bounded metadata request finish before its database is closed.
     await titleGeneration;
     try {
@@ -581,57 +682,97 @@ async function resolveWorkspace(daemon: AgentDaemon, args: DirectRunArgs) {
   return daemon.createWorkspace(path.basename(cwd) || "Workspace", cwd);
 }
 
-async function waitForTerminalTask(
+function printTaskOutcome(args: DirectRunArgs, outcome: CliTaskOutcome): number {
+  writeEvent(args, { ...outcome }, formatCliTaskOutcome(outcome));
+  return outcome.exitCode;
+}
+
+export function observeTaskAnswers(
+  daemon: Pick<AgentDaemon, "on">,
+  taskId: string,
+  args: DirectRunArgs,
+  isDone: () => boolean,
+) {
+  const print = (message: string) => {
+    if (!isDone()) writeEvent(args, { type: "assistant_message", taskId, message }, message);
+  };
+  const answers = new CliAnswerDisplay(taskId, print);
+  daemon.on("assistant_message", (payload: Payload) => {
+    if (isDone() || payload?.taskId !== taskId) return;
+    const raw = stringifyMessage(payload.message || payload.text || payload.content);
+    if (answers.deferPreview(payload, raw, true)) return;
+    answers.flushPreview();
+    const message = toPlainAnswerText(raw);
+    if (!message) return;
+    answers.assistant(message, payload.taskRunId ?? payload.runId);
+    print(message);
+  });
+  return answers;
+}
+
+export async function waitForTerminalTask(
   daemon: AgentDaemon,
   taskId: string,
   args: DirectRunArgs,
   isInterrupted: () => boolean = () => false,
-): Promise<Task["status"] | "needs_user_action" | "timed_out" | "interrupted"> {
+  answers = new CliAnswerDisplay(taskId),
+): Promise<CliTaskOutcome> {
   let lastStatus = "";
   let announcedSignIn = "";
   const deadline = args.timeoutMs ? Date.now() + args.timeoutMs : Number.POSITIVE_INFINITY;
   while (true) {
-    // A signal shuts the runtime down under this loop; stop before reading the closing database.
-    if (isInterrupted()) return "interrupted";
+    // A signal shuts the runtime down under this loop. Don't read the closing database.
+    if (isInterrupted()) return clientStopOutcome(taskId, "client_interrupted");
     const task = await daemon.getTaskById(taskId);
-    if (isInterrupted()) return "interrupted";
-    if (!task) throw new Error(`Task disappeared: ${taskId}`);
-    if (task.status !== lastStatus) {
-      lastStatus = task.status;
-      if (task.status !== "pending" && task.status !== "executing") {
-        writeEvent(args, { type: "status", taskId, status: task.status }, `Status: ${task.status}`);
+    if (isInterrupted()) return clientStopOutcome(taskId, "client_interrupted");
+    if (!task || task.id !== taskId) throw new Error(`Task disappeared: ${taskId}`);
+    const final = followedTaskOutcome(task);
+    if (final) {
+      answers.flushPreview(task.resultSummary, task.runId);
+      if (task.resultSummary) {
+        const summary = toPlainAnswerText(task.resultSummary);
+        if (args.json || answers.summary(summary, task.runId))
+          writeEvent(args, { type: "result_summary", taskId, message: summary }, summary);
+      }
+      if (task.error) writeError(args, task.error, taskId);
+      return final;
+    }
+    const display = classifyRunOutcome(task);
+    if (task.status === "paused" || task.status === "blocked") {
+      answers.flushPreview(task.resultSummary, task.runId);
+    }
+    const status = display.kind === "waiting" ? display.label : task.status;
+    if (status !== lastStatus) {
+      lastStatus = status;
+      if (status !== "pending" && status !== "executing") {
+        writeEvent(
+          args,
+          { type: "status", taskId, status: task.status, terminalStatus: task.terminalStatus },
+          `Status: ${status}`,
+        );
       }
     }
-    if (task.status === "paused" || task.status === "blocked") {
-      // A PACT sign-in: show the business's own login link to the owner at this terminal.
+    if ((task.status === "paused" || task.status === "blocked") && canRespondToTaskRequest(task)) {
+      // A PACT sign-in shows the business's own login link to the owner at this terminal.
       const signIn = await describePactSignInPause(daemon, taskId).catch(() => null);
       if (signIn && signIn.authorizationId !== announcedSignIn) {
         announcedSignIn = signIn.authorizationId;
         writeEvent(args, signIn.payload, signIn.text);
-        // Unattended runs stop here (exit 3); a detached worker keeps waiting in the background.
         if (args.exitOnInput || (!process.stdout.isTTY && !args.detachedWorker)) {
-          return "needs_user_action";
+          return followedTaskOutcome(task, "pact_authorization")!;
         }
       }
     }
     const userAction = describeUserActionStop(task, { exitOnInput: args.exitOnInput === true });
     if (userAction) {
       writeEvent(args, userAction.payload, userAction.text);
-      return "needs_user_action";
-    }
-    if (isTerminalTaskStatus(task.status)) {
-      if (task.resultSummary) {
-        writeEvent(
-          args,
-          { type: "result_summary", taskId, message: task.resultSummary },
-          task.resultSummary,
-        );
-      }
-      if (task.error) writeError(args, task.error, taskId);
-      return task.status;
+      return followedTaskOutcome(task, String(userAction.payload.reason))!;
     }
     const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) return "timed_out";
+    if (remainingMs <= 0) {
+      answers.flushPreview(task.resultSummary, task.runId);
+      return clientStopOutcome(taskId, "timed_out");
+    }
     await new Promise((resolve) => setTimeout(resolve, Math.min(500, remainingMs)));
   }
 }
@@ -744,6 +885,15 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--mcp-list":
         args.command = "mcp-list";
+        break;
+      case "--memory-search":
+        args.command = "memory-search";
+        break;
+      case MEMORY_MCP_SERVE_FLAG:
+        args.command = "memory-mcp-serve";
+        break;
+      case "--history":
+        args.history = true;
         break;
       case "--mcp-add":
         args.command = "mcp-add";
@@ -906,9 +1056,8 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         args.ruleId = next || "";
         i++;
         break;
-      case "--api-key":
-        args.apiKey = next || "";
-        i++;
+      case API_KEY_STDIN_FLAG:
+        args.apiKeyFromStdin = true;
         break;
       case "--model":
         args.model = next || "";
@@ -971,19 +1120,19 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         i++;
         break;
       case "--min-tokens":
-        args.minTokens = sanitizeNonNegativeNumber(next);
+        args.minTokens = next || "";
         i++;
         break;
       case "--max-tokens":
-        args.maxTokens = sanitizeNonNegativeNumber(next);
+        args.maxTokens = next || "";
         i++;
         break;
       case "--min-cost":
-        args.minCost = sanitizeNonNegativeNumber(next);
+        args.minCost = next || "";
         i++;
         break;
       case "--max-cost":
-        args.maxCost = sanitizeNonNegativeNumber(next);
+        args.maxCost = next || "";
         i++;
         break;
       case "--shell":
@@ -1080,6 +1229,28 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--exit-on-input":
         args.exitOnInput = true;
+        break;
+      case "--no-step-limit":
+        args.noStepLimit = true;
+        break;
+      case "--trajectory":
+        args.trajectory = next ?? "";
+        i++;
+        break;
+      case "--effort":
+        args.modelFlags = { ...args.modelFlags, effort: next ?? "" };
+        i++;
+        break;
+      case "--context-window":
+        args.modelFlags = { ...args.modelFlags, contextWindow: next ?? "" };
+        i++;
+        break;
+      case "--max-output-tokens":
+        args.modelFlags = { ...args.modelFlags, maxOutputTokens: next ?? "" };
+        i++;
+        break;
+      case "--replay-reasoning":
+        args.modelFlags = { ...args.modelFlags, replayReasoning: true };
         break;
       case "--timeout-ms":
         // Validated in main: an unreadable limit must not turn into no limit.
@@ -1326,7 +1497,7 @@ async function runLocalMetadataCommand(
         args,
         { type: "task_events", task, events },
         events.length
-          ? events.map(formatTaskEventLine).join("\n")
+          ? events.map((event) => formatTaskEventLine(event)).join("\n")
           : `No events found for task ${args.taskId}.`,
       );
       return 0;
@@ -1398,13 +1569,13 @@ async function runLocalMetadataCommand(
     case "tasks-list":
       return listCliTasks(tasks, args);
     case "tasks-cancel":
-      return cancelCliTask(tasks, new TaskEventRepository(db), args);
+      return cancelCliTask(tasks, args);
     case "tasks-attach":
       return await attachCliTask(tasks, new TaskEventRepository(db), args);
     case "tasks-stale":
       return listStaleCliTasks(tasks, args);
     case "tasks-cleanup":
-      return cleanupStaleCliTasks(tasks, new TaskEventRepository(db), args);
+      return cleanupStaleCliTasks(tasks, args);
     case "logs-latest":
     case "logs-tail":
     case "logs-grep":
@@ -1522,7 +1693,7 @@ async function showSession(
       ...(metadata?.archivedAt ? [`Archived: ${formatDate(metadata.archivedAt)}`] : []),
       ...rows.map(
         (task) =>
-          `${formatDate(task.updatedAt || task.createdAt)}  ${task.status}  ${task.id}  ${task.title}`,
+          `${formatDate(task.updatedAt || task.createdAt)}  ${cliTaskStatus(task)}  ${task.id}  ${task.title}`,
       ),
     ].join("\n"),
   );
@@ -1585,27 +1756,37 @@ function archiveSession(sessionRetention: SessionRetentionService, args: DirectR
   return 0;
 }
 
-function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilters {
+export function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilters {
+  const minTokens = requireNonNegativeNumber("--min-tokens", args.minTokens);
+  const maxTokens = requireNonNegativeNumber("--max-tokens", args.maxTokens);
+  const minCost = requireNonNegativeNumber("--min-cost", args.minCost);
+  const maxCost = requireNonNegativeNumber("--max-cost", args.maxCost);
+  const title = requireFilterValue("--title", args.title);
+  const source = requireFilterValue("--source", args.source);
+  const cwd = requireFilterValue("--cwd-filter", args.cwdFilter);
+  const provider = requireFilterValue("--provider", args.providerType);
+  const model = requireFilterValue("--model", args.model);
+  const endReason = requireFilterValue("--end-reason", args.endReason);
   const hasExplicitWindowOrSelection = Boolean(
     args.all ||
     args.olderThan ||
     args.newerThan ||
     args.after ||
     args.before ||
-    args.title ||
-    args.source ||
-    args.cwdFilter ||
-    args.providerType ||
-    args.model ||
-    args.endReason ||
-    typeof args.minTokens === "number" ||
-    typeof args.maxTokens === "number" ||
-    typeof args.minCost === "number" ||
-    typeof args.maxCost === "number",
+    title ||
+    source ||
+    cwd ||
+    provider ||
+    model ||
+    endReason ||
+    typeof minTokens === "number" ||
+    typeof maxTokens === "number" ||
+    typeof minCost === "number" ||
+    typeof maxCost === "number",
   );
   const olderThanMs = args.all
     ? undefined
-    : (parseDurationMs(args.olderThan) ??
+    : (requireDurationMs("--older-than", args.olderThan) ??
       (hasExplicitWindowOrSelection ? undefined : (args.days || 30) * 24 * 60 * 60 * 1000));
 
   return {
@@ -1613,28 +1794,30 @@ function buildSessionRetentionFilters(args: DirectRunArgs): SessionRetentionFilt
     includeArchived: args.includeArchived,
     all: args.all,
     olderThanMs,
-    newerThanMs: parseDurationMs(args.newerThan),
-    afterMs: parseTimestampMs(args.after),
-    beforeMs: parseTimestampMs(args.before),
-    title: args.title,
-    source: args.source,
-    cwd: args.cwdFilter,
-    provider: args.providerType,
-    model: args.model,
-    endReason: args.endReason,
-    minTokens: args.minTokens,
-    maxTokens: args.maxTokens,
-    minCost: args.minCost,
-    maxCost: args.maxCost,
+    newerThanMs: requireDurationMs("--newer-than", args.newerThan),
+    afterMs: requireTimestampMs("--after", args.after),
+    beforeMs: requireTimestampMs("--before", args.before),
+    title,
+    source,
+    cwd,
+    provider,
+    model,
+    endReason,
+    minTokens,
+    maxTokens,
+    minCost,
+    maxCost,
   };
 }
 
 function formatSessionSummaryLine(session: TaskSessionSummary): string {
+  const label =
+    session.latestOutcome.kind === "active" ? session.latestStatus : session.latestOutcome.label;
   const archived = session.archivedAt ? "  archived" : "";
   const pinned = session.pinned ? "  pinned" : "";
   const tokenPart = session.totalTokens > 0 ? `  tokens=${session.totalTokens}` : "";
   const costPart = session.totalCost > 0 ? `  cost=${session.totalCost.toFixed(4)}` : "";
-  return `${session.id}  ${session.title || "Untitled"}  tasks=${session.count}  latest=${session.latestStatus}  updated=${formatDate(session.updatedAt)}${tokenPart}${costPart}${pinned}${archived}`;
+  return `${session.id}  ${session.title || "Untitled"}  tasks=${session.count}  latest=${label}  updated=${formatDate(session.updatedAt)}${tokenPart}${costPart}${pinned}${archived}`;
 }
 
 async function pruneSessions(
@@ -1673,7 +1856,7 @@ async function pruneSessions(
 
 async function listCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Promise<number> {
   const rows = (await taskRepo.findAll(args.limit || 1000))
-    .filter((task) => !args.activeOnly || !isTerminalTaskStatus(task.status))
+    .filter((task) => !args.activeOnly || classifyRunOutcome(task).exitCode === null)
     .filter((task) => !args.cliOnly || Boolean(getCliOwnership(task)))
     .slice(0, args.limit || 50);
   writeEvent(
@@ -1684,9 +1867,8 @@ async function listCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Prom
   return 0;
 }
 
-async function cancelCliTask(
+export async function cancelCliTask(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   const taskId = (args.taskId || args.name || args.prompt || "").trim();
@@ -1697,7 +1879,7 @@ async function cancelCliTask(
     writeEvent(
       args,
       { type: "task_cancel_noop", task },
-      `Task ${task.id} is already ${task.status}.`,
+      `Task ${task.id} has ended. ${classifyRunOutcome(task).label}.`,
     );
     return 0;
   }
@@ -1706,56 +1888,71 @@ async function cancelCliTask(
       "Local task cancellation is limited to CLI-owned tasks. Use `cowork tasks cancel <taskId> --remote` to cancel a task owned by the desktop app.",
     );
   }
+  if (!(await markTaskCancelled(taskRepo, task, "Task was stopped by CLI command", 130))) {
+    writeError(args, "The run changed before cancellation. Check its current status.", taskId);
+    return 1;
+  }
   terminateCliOwner(task);
-  await markTaskCancelled(taskRepo, eventRepo, task, "Task was stopped by CLI command", 130);
   writeEvent(args, { type: "task_cancelled", taskId: task.id }, `Cancelled task ${task.id}.`);
   return 0;
 }
 
-async function attachCliTask(
+export async function attachCliTask(
   taskRepo: TaskRepository,
   eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   const taskId = (args.taskId || args.name || args.prompt || "").trim();
   if (!taskId) throw new Error("Usage: cowork tasks attach <taskId>");
-  const task = await taskRepo.findById(taskId);
-  if (!task) throw new Error(`Task not found: ${taskId}`);
   const seen = new Set<string>();
+  const answers = CliAnswerDisplay.forAttachment(taskId, args.json === true, (payload, text) =>
+    writeEvent(args, payload, text),
+  );
   const printNewEvents = () => {
     const events = eventRepo.findRecentByTaskId(taskId, args.limit || 200);
     for (const event of events) {
+      if (event.taskId && event.taskId !== taskId) continue;
       const key =
         event.id || `${event.timestamp}:${event.type}:${JSON.stringify(event.payload || {})}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      writeEvent(args, { type: "task_event", taskId, event }, formatTaskEventLine(event));
+      if (seen.size > (args.limit || 200) * 2) seen.delete(seen.values().next().value!);
+      const data = payloadRecord(event.payload);
+      const kind =
+        typeof data.legacyType === "string" ? data.legacyType : event.legacyType || event.type;
+      const answer = answers.event(kind, data);
+      if (args.json || answer !== null)
+        writeEvent(
+          args,
+          { type: "task_event", taskId, event },
+          args.json ? "" : formatTaskEventLine(event, answer ?? undefined),
+        );
     }
   };
-  printNewEvents();
-  if (isTerminalTaskStatus(task.status))
-    return task.status === "failed" || task.status === "cancelled" ? 1 : 0;
-
-  return await new Promise((resolve) => {
-    const interval = setInterval(() => {
-      printNewEvents();
-      void taskRepo.findById(taskId).then(
-        (latest) => {
-          if (!latest || isTerminalTaskStatus(latest.status)) {
-            clearInterval(interval);
-            resolve(!latest || latest.status === "failed" || latest.status === "cancelled" ? 1 : 0);
-          }
-        },
-        () => undefined,
-      );
-    }, 1000);
-    const onSignal = () => {
-      clearInterval(interval);
-      resolve(130);
-    };
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
+  let interrupted = false;
+  const removeSignals = onFirstStopSignal(() => {
+    interrupted = true;
   });
+  try {
+    while (!interrupted) {
+      printNewEvents();
+      const task = await taskRepo.findById(taskId);
+      if (interrupted) break;
+      if (!task || task.id !== taskId) throw new Error(`Task not found: ${taskId}`);
+      const action = describeUserActionStop(task, { exitOnInput: args.exitOnInput === true });
+      const outcome = followedTaskOutcome(task, action ? String(action.payload.reason) : undefined);
+      if (outcome) {
+        printNewEvents();
+        answers.finishAttachment(action ? undefined : task.resultSummary, task.runId);
+        if (action) writeEvent(args, action.payload, action.text);
+        return printTaskOutcome(args, outcome);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return printTaskOutcome(args, clientStopOutcome(taskId, "client_interrupted"));
+  } finally {
+    removeSignals();
+  }
 }
 
 async function listStaleCliTasks(taskRepo: TaskRepository, args: DirectRunArgs): Promise<number> {
@@ -1770,7 +1967,6 @@ async function listStaleCliTasks(taskRepo: TaskRepository, args: DirectRunArgs):
 
 async function cleanupStaleCliTasks(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   args: DirectRunArgs,
 ): Promise<number> {
   if (!args.interruptedCli) {
@@ -1787,20 +1983,16 @@ async function cleanupStaleCliTasks(
     );
     return rows.length ? 1 : 0;
   }
+  const taskIds: string[] = [];
   for (const task of rows) {
-    await markTaskCancelled(
-      taskRepo,
-      eventRepo,
-      task,
-      "CLI task owner exited before completion",
-      130,
-    );
+    if (await markTaskCancelled(taskRepo, task, "CLI task owner exited before completion", 130))
+      taskIds.push(task.id);
   }
   writeEvent(
     args,
-    { type: "stale_cli_tasks_cleaned", taskIds: rows.map((task) => task.id) },
-    rows.length
-      ? `Cancelled ${rows.length} stale attached CLI task(s).`
+    { type: "stale_cli_tasks_cleaned", taskIds },
+    taskIds.length
+      ? `Cancelled ${taskIds.length} stale attached CLI task(s).`
       : "No stale attached CLI tasks found.",
   );
   return 0;
@@ -2737,51 +2929,46 @@ async function findStaleCliTasks(taskRepo: TaskRepository, limit: number): Promi
 
 async function markTaskCancelled(
   taskRepo: TaskRepository,
-  eventRepo: TaskEventRepository,
   task: Task,
   message: string,
   exitCode: number,
-): Promise<void> {
+): Promise<boolean> {
   const completedAt = Date.now();
   const cli = getCliOwnership(task);
-  await taskRepo.update(task.id, {
-    status: "cancelled",
-    completedAt,
-    lastRunDurationMs: Math.max(0, completedAt - (task.createdAt || completedAt)),
-    error: null,
-    terminalStatus: undefined,
-    failureClass: undefined,
-    ...(cli
-      ? {
-          agentConfig: {
-            ...task.agentConfig,
-            cli: {
-              ...cli,
-              endedAt: completedAt,
-              exitCode,
+  return taskRepo.transition(
+    task,
+    {
+      status: "cancelled",
+      completedAt,
+      lastRunDurationMs: Math.max(0, completedAt - (task.createdAt || completedAt)),
+      error: null,
+      terminalStatus: "failed",
+      outcomeReason: "cancelled",
+      failureClass: undefined,
+      ...(cli
+        ? {
+            agentConfig: {
+              ...task.agentConfig,
+              cli: {
+                ...cli,
+                endedAt: completedAt,
+                exitCode,
+              },
             },
-          },
-        }
-      : {}),
-  });
-  eventRepo.create({
-    taskId: task.id,
-    timestamp: completedAt,
-    type: "task_status",
-    legacyType: "task_status",
-    schemaVersion: 2,
-    status: "cancelled",
-    payload: { status: "cancelled", message },
-  });
-  eventRepo.create({
-    taskId: task.id,
-    timestamp: completedAt,
-    type: "task_cancelled",
-    legacyType: "task_cancelled",
-    schemaVersion: 2,
-    status: "cancelled",
-    payload: { message },
-  });
+          }
+        : {}),
+    },
+    {
+      id: randomUUID(),
+      taskId: task.id,
+      timestamp: completedAt,
+      type: "task_cancelled",
+      legacyType: "task_cancelled",
+      schemaVersion: 2,
+      status: "cancelled",
+      payload: { message, status: "cancelled", runId: task.runId },
+    },
+  );
 }
 
 function terminateCliOwner(task: Task): void {
@@ -2806,11 +2993,16 @@ function isPidAlive(pid: unknown): boolean {
   }
 }
 
+function cliTaskStatus(task: Task): string {
+  const outcome = classifyRunOutcome(task);
+  return outcome.kind === "active" ? task.status : outcome.label;
+}
+
 function formatCliTaskLine(task: Task): string {
   const cli = getCliOwnership(task);
   const mode = cli ? `cli:${cli.mode}` : "app";
   const updatedAt = formatDate(task.updatedAt || task.createdAt);
-  return `${task.id}  ${task.status}  ${mode}  updated=${updatedAt}  ${task.title}`;
+  return `${task.id}  ${cliTaskStatus(task)}  ${mode}  updated=${updatedAt}  ${task.title}`;
 }
 
 function requireSessionId(args: DirectRunArgs): string {
@@ -3358,9 +3550,17 @@ function sanitizeDays(raw: unknown): number | undefined {
   return Math.min(36500, Math.floor(value));
 }
 
-function sanitizeNonNegativeNumber(raw: unknown): number | undefined {
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) return undefined;
+// Like the time flags: a token or cost bound the user typed but we cannot read must stop the
+// command, not drop the bound and widen what `sessions prune` deletes.
+function requireNonNegativeNumber(flag: string, raw: unknown): number | undefined {
+  const text = requireFilterValue(flag, raw);
+  if (text === undefined) return undefined;
+  const value = Number(text.trim());
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use a number of 0 or more, such as 5000 or 0.5.`,
+    );
+  }
   return value;
 }
 
@@ -3384,6 +3584,39 @@ function parseDurationMs(raw: unknown): number | undefined {
     y: 365 * 24 * 60 * 60 * 1000,
   };
   return Math.floor(value * multipliers[unit]);
+}
+
+// A prune filter typed without a value (a trailing `--max-tokens`, or `--title ""`) must stop
+// the command like an unreadable one: dropping it would widen what `sessions prune` deletes.
+function requireFilterValue(flag: string, raw: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const value = String(raw);
+  if (!value.trim()) throw new Error(`Missing value for ${flag}.`);
+  return value;
+}
+
+// A time flag the user typed but we cannot parse must stop the command. Dropping it would
+// widen what `sessions prune` deletes.
+function requireDurationMs(flag: string, raw: unknown): number | undefined {
+  if (requireFilterValue(flag, raw) === undefined) return undefined;
+  const ms = parseDurationMs(raw);
+  if (ms === undefined) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use a positive duration such as 30m, 12h, 7d, 2w, 3mo or 1y.`,
+    );
+  }
+  return ms;
+}
+
+function requireTimestampMs(flag: string, raw: unknown): number | undefined {
+  if (requireFilterValue(flag, raw) === undefined) return undefined;
+  const ms = parseTimestampMs(raw);
+  if (ms === undefined) {
+    throw new Error(
+      `Invalid ${flag} value "${String(raw)}". Use an ISO date such as 2026-01-31 or a Unix time in milliseconds.`,
+    );
+  }
+  return ms;
 }
 
 function parseTimestampMs(raw: unknown): number | undefined {
@@ -3442,16 +3675,19 @@ function formatDoctor(payload: Record<string, unknown>): string {
   ].join("\n");
 }
 
-function formatTaskEventLine(event: {
-  timestamp?: number;
-  ts?: number;
-  type: string;
-  legacyType?: string;
-  payload?: unknown;
-}): string {
+function formatTaskEventLine(
+  event: {
+    timestamp?: number;
+    ts?: number;
+    type: string;
+    legacyType?: string;
+    payload?: unknown;
+  },
+  answer?: string,
+): string {
   const at = new Date(event.ts || event.timestamp || Date.now()).toISOString();
   const type = event.legacyType || event.type;
-  return `${at}  ${type}  ${summarizeEventPayload(event.payload)}`;
+  return `${at}  ${type}  ${answer ?? summarizeEventPayload(event.payload)}`;
 }
 
 function summarizeEventPayload(payload: unknown): string {
@@ -3479,6 +3715,12 @@ function summarizeEventPayload(payload: unknown): string {
 
 function truncate(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, Math.max(0, max - 1))}...` : value;
+}
+
+/** Both entry points exit explicitly. Drain large task histories and the final record first. */
+async function flushCliOutput(): Promise<void> {
+  if (process.stdout.destroyed || !process.stdout.writableLength) return;
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
 }
 
 function writeLine(args: DirectRunArgs, message: string): void {

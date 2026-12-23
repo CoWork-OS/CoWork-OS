@@ -13,7 +13,9 @@ export async function publishPhoneScreenshot(
   taskId: string,
   service: AndroidPhoneService,
   observation: AndroidPhoneObservation,
+  assertCurrent?: () => void,
 ) {
+  assertCurrent?.();
   const task = daemon.getTask(taskId);
   const workspace = task?.workspaceId && daemon.getWorkspaceById?.(task.workspaceId);
   if (!workspace) return observation;
@@ -33,6 +35,7 @@ export async function publishPhoneScreenshot(
     throw new Error("Invalid Android screenshot artifact");
   // Unique capture IDs and exclusive/no-follow creation cannot overwrite user files.
   try {
+    assertCurrent?.();
     const handle = await fs.open(
       destination,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -65,7 +68,9 @@ export async function publishPhoneScreenshot(
     size: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
+  assertCurrent?.();
   await daemon.registerArtifact(taskId, destination, "image/png");
+  assertCurrent?.();
   daemon.logEvent(taskId, "file_created", {
     path: destination,
     type: "image",

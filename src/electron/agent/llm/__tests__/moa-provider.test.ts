@@ -44,6 +44,46 @@ function makePreset(overrides: Partial<MoaPreset> = {}): MoaPreset {
 }
 
 describe("MoaProvider", () => {
+  it.each(["response", "error", "aggregator"])(
+    "stops the mixture before fallback when %s signals an explicit refusal",
+    async (kind) => {
+      const refused = makeProvider(
+        kind === "response"
+          ? vi.fn().mockResolvedValue({
+              content: [],
+              stopReason: "refusal",
+              providerStopReason: "SAFETY",
+            })
+          : vi
+              .fn()
+              .mockRejectedValue(
+                Object.assign(new Error("private provider echo"), { code: "content_filter" }),
+              ),
+      );
+      const allowed = makeProvider(vi.fn().mockResolvedValue(textResponse("allowed")));
+      const fallback = makeProvider(vi.fn().mockResolvedValue(textResponse("fallback")));
+      const provider = new MoaProvider({
+        presets: { "frontier-council": makePreset({ concurrency: 1 }) },
+        resolveSlot: (slot) => [
+          {
+            provider:
+              slot.modelKey === (kind === "aggregator" ? "aggregator" : "advisor-a")
+                ? refused
+                : allowed,
+            modelId: slot.modelKey,
+          },
+          { provider: fallback, modelId: "secondary" },
+        ],
+      });
+      await expect(provider.createMessage(makeRequest())).rejects.toMatchObject({
+        code: "model_refusal",
+        retryable: false,
+      });
+      expect(refused.createMessage).toHaveBeenCalledOnce();
+      expect(fallback.createMessage).not.toHaveBeenCalled();
+      expect(allowed.createMessage).toHaveBeenCalledTimes(kind === "aggregator" ? 2 : 0);
+    },
+  );
   it("runs references without tools and aggregator with original tools", async () => {
     const advisorA = makeProvider(
       vi.fn().mockResolvedValue(textResponse("advisor a", { inputTokens: 1, outputTokens: 2 })),
@@ -104,6 +144,57 @@ describe("MoaProvider", () => {
       cachedTokens: 0,
       cacheWriteTokens: 0,
     });
+  });
+
+  it("aborts active peers and stops queued references after a safety block", async () => {
+    const queue = makeProvider(vi.fn().mockResolvedValue(textResponse("queued")));
+    const blocked = makeProvider(
+      vi.fn().mockResolvedValue({
+        content: [],
+        stopReason: "refusal",
+        providerStopReason: "SAFETY",
+        providerBlock: "response",
+      }),
+    );
+    const pending = makeProvider(
+      vi.fn(
+        (request: LLMRequest) =>
+          new Promise<LLMResponse>((resolve) => {
+            request.signal!.addEventListener("abort", () => resolve(textResponse("aborted")));
+          }),
+      ),
+    );
+    const provider = new MoaProvider({
+      presets: {
+        "frontier-council": makePreset({
+          concurrency: 2,
+          referenceModels: [
+            ...makePreset().referenceModels,
+            { providerType: "openai", modelKey: "queued" },
+          ],
+        }),
+      },
+      resolveSlot: (slot) => ({
+        modelId: slot.modelKey,
+        provider:
+          slot.modelKey === "advisor-a" ? blocked : slot.modelKey === "advisor-b" ? pending : queue,
+      }),
+    });
+    await expect(provider.createMessage(makeRequest({ outputTokenCap: 55 }))).rejects.toMatchObject(
+      {
+        code: "model_refusal",
+        providerCode: "SAFETY",
+        providerBlock: "response",
+      },
+    );
+    expect(pending.createMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        signal: expect.objectContaining({ aborted: true }),
+        maxTokens: 55,
+        outputTokenCap: 55,
+      }),
+    );
+    expect(queue.createMessage).not.toHaveBeenCalled();
   });
 
   it("keeps tool-result turns intact by appending advisory as a new user message", async () => {

@@ -20,6 +20,8 @@ export interface PutComposerDraftAttachmentInput {
   workspaceId: string;
   name: string;
   mimeType?: string;
+  /** Already validated in the main process. Never accepted from an IPC payload. */
+  bytes?: Buffer;
   dataBase64?: string;
   sourcePath?: string;
 }
@@ -402,6 +404,7 @@ export class ComposerDraftAttachmentStore {
   }
 
   private async readInputBytes(input: PutComposerDraftAttachmentInput): Promise<Buffer> {
+    if (input.bytes) return input.bytes;
     if (input.dataBase64 && input.sourcePath) {
       throw new Error("Provide either attachment bytes or a source path, not both.");
     }

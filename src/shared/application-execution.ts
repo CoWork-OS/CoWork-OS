@@ -162,6 +162,8 @@ export interface ApplicationDecision {
 }
 export interface ApplicationOperation {
   id: string;
+  /** Bound by the host at admission. Older rows belong to the initial run only. */
+  taskRunId?: string;
   request: ApplicationOperationRequest;
   route: ApplicationRoute;
   revision: number;
@@ -191,6 +193,30 @@ export interface ApplicationOperation {
   createdAt: number;
   updatedAt: number;
 }
+
+export function applicationBelongsToRun(
+  operation: Pick<ApplicationOperation, "request" | "taskRunId">,
+  task: { id: string; workspaceId: string; runId?: string } | null | undefined,
+): boolean {
+  return (
+    !!task &&
+    task.id === operation.request.taskId &&
+    task.workspaceId === operation.request.workspaceId &&
+    (operation.taskRunId ?? operation.request.taskId) === (task.runId ?? task.id)
+  );
+}
+
+export function applicationRunIsActive(
+  task: { status: string; outcomeReason?: string; terminalStatus?: string } | null | undefined,
+): boolean {
+  return (
+    !!task &&
+    !["completed", "failed", "cancelled", "interrupted"].includes(task.status) &&
+    task.outcomeReason !== "cancelling" &&
+    task.terminalStatus !== "awaiting_verification"
+  );
+}
+
 export interface ApplicationAttempt {
   id: string;
   operationId: string;
@@ -234,6 +260,19 @@ export function projectApplicationOperation(
   now = Date.now(),
 ): ApplicationOperationProjection {
   const receipt = operation.result?.data?.receipt as { status?: string } | undefined;
+  // The projection also reads old and recovered database rows. A status string
+  // alone cannot establish that the verifier supplied a valid observation.
+  const verification =
+    operation.verification === "verified"
+      ? ApplicationVerificationSchema.safeParse(operation.verificationResult)
+      : undefined;
+  const verified =
+    verification?.success &&
+    verification.data.status === "verified" &&
+    verification.data.checkedAt <= now &&
+    verification.data.evidence.length > 0 &&
+    !verification.data.result?.unmetCriteria.length &&
+    ApplicationResultSchema.safeParse(operation.result).success;
   // Android action readback is historical evidence. Keep older persisted records
   // usable too; their former 60-second TTL cannot erase an observed input outcome.
   // A task's final/current screen still requires a new approved observation.
@@ -241,11 +280,10 @@ export function projectApplicationOperation(
     operation.route.id === "phone.android.v1" &&
     operation.request.capability === "phone.android.action" &&
     receipt?.status === "completed" &&
-    operation.verificationResult?.status === "verified" &&
-    Number.isFinite(operation.verificationResult.checkedAt);
+    verified;
   const fresh =
     historicalPhoneReadback ||
-    !operation.verificationResult?.expiresAt ||
+    operation.verificationResult?.expiresAt === undefined ||
     operation.verificationResult.expiresAt > now;
   const status: ApplicationOperationProjection["status"] = operation.supersededBy
     ? "superseded"
@@ -259,13 +297,14 @@ export function projectApplicationOperation(
             ? "failed"
             : operation.execution !== "completed" || operation.verification === "pending"
               ? "in_progress"
-              : operation.verification === "verified" &&
+              : verified &&
                   fresh &&
-                  operation.result &&
-                  operation.result.unmetCriteria.length === 0
+                  !operation.error &&
+                  operation.result?.unmetCriteria?.length === 0
                 ? "complete"
                 : operation.verification === "contradicted" ||
-                    !!operation.result?.unmetCriteria.length
+                    operation.verificationResult?.status === "contradicted" ||
+                    !!operation.result?.unmetCriteria?.length
                   ? "partial"
                   : "unverified";
   return {

@@ -1,3 +1,7 @@
+import type { AttemptResolution } from "../../shared/run-recovery";
+import { TimelineProjectionOutboxRepository } from "./TimelineProjectionOutboxRepository";
+import { sameRunState, type RunFence } from "./run-state-sql";
+import { ToolAttemptStore, UnresolvedEffectsError } from "./tool-attempt-sql";
 import { isAssistantApprovalInputRequest } from "../agent/assistant-approval";
 import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surface-state-sql";
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
@@ -19,9 +23,12 @@ import {
 } from "../agent/security/untrusted-content-source";
 import { APPROVAL_REQUEST_TIMEOUT_MS, approvalGrantUsable } from "../agent/approval-timeouts";
 import { assertBotFutureAdmission } from "../automation/BotWorkControlStore";
+import { AgentTeamRunStore } from "../agents/AgentTeamRunRepository";
 import {
   assertGraphTaskAdmission,
+  assertTeamTaskAdmission,
   linkGraphTaskAdmission,
+  linkTeamTaskAdmission,
   type GraphTaskAdmission,
 } from "../agent/orchestration/graph-task-admission";
 import {
@@ -32,6 +39,7 @@ import {
 import { assertSchedulerFence } from "../automation/scheduler-lease-store";
 import { commitDispatchReservation } from "../automation/dispatch-budget-store";
 import Database from "better-sqlite3";
+import { readSqliteRowsUntil } from "./sqlite-instrumentation";
 import { isBotWorkspaceId } from "../../shared/bot-containment";
 import {
   clearAnnotationUndo,
@@ -39,7 +47,9 @@ import {
   setAnnotationBaseRevision,
 } from "./annotation-results-sql";
 import { SecureSettingsRepository } from "./SecureSettingsRepository";
-import { type LibraryArtifact, listRecentArtifacts } from "./artifact-library-sql";
+import { listRecentArtifacts } from "./artifact-library-sql";
+import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
+import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
 import { v4 as uuidv4 } from "uuid";
 import { buildImportedMemoryFilterSql } from "./fts-utils";
 import { LIKE_ESCAPE_CLAUSE, likeContainsPattern, likeTermHitsSql } from "./fts-query";
@@ -546,8 +556,24 @@ export class TaskSessionMetadataStore {
     const unique = Array.from(new Set(sessionIds.map((id) => String(id || "").trim()))).filter(
       Boolean,
     );
+    if (!unique.length) return 0;
+    const timestamp = normalizeOptionalSessionMetadataNumber(archivedAt);
+    // Only the archive fields change. Preserve names and creation times in SQLite
+    // without fetching each metadata row before and after the write.
+    const archive = this.db.prepare(`
+      INSERT INTO task_session_metadata (session_id, name, archived_at, created_at, updated_at)
+      VALUES (?, NULL, ?, ?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        archived_at = excluded.archived_at,
+        updated_at = excluded.updated_at
+    `);
     this.db.transaction(() => {
-      for (const sessionId of unique) this.upsert(sessionId, { archivedAt });
+      for (const sessionId of unique) {
+        const now = Date.now();
+        if (archive.run(sessionId, timestamp, now, now).changes !== 1) {
+          throw new Error(`Failed to save session metadata: ${sessionId}`);
+        }
+      }
     })();
     return unique.length;
   }
@@ -681,6 +707,33 @@ function readTaskRow(
   return row;
 }
 
+type TaskAdmission =
+  | GraphTaskAdmission
+  | { teamRunId: string; teamItemId: string; graph?: GraphTaskAdmission };
+
+type SessionActivityTask = Pick<Task, "status" | "branchFromTaskId" | "agentConfig">;
+
+export type SessionSummaryTask = Pick<
+  Task,
+  | "id"
+  | "sessionId"
+  | "title"
+  | "status"
+  | "createdAt"
+  | "updatedAt"
+  | "workspaceId"
+  | "pinned"
+  | "source"
+  | "worktreePath"
+  | "agentConfig"
+  | "terminalStatus"
+  | "failureClass"
+  | "verificationVerdict"
+  | "outcomeReason"
+  | "providerStop"
+  | "parentTaskId"
+>;
+
 export class TaskStore {
   private static readonly UPDATE_FIELD_TO_COLUMN: Partial<Record<keyof Task, string>> = {
     prompt: "prompt",
@@ -708,6 +761,8 @@ export class TaskStore {
     strategyLock: "strategy_lock",
     budgetProfile: "budget_profile",
     terminalStatus: "terminal_status",
+    outcomeReason: "outcome_reason",
+    providerStop: "provider_stop",
     failureClass: "failure_class",
     verificationVerdict: "verification_verdict",
     verificationReport: "verification_report",
@@ -849,10 +904,10 @@ export class TaskStore {
 
   create(
     task: Omit<Task, "id" | "createdAt" | "updatedAt"> & { id?: string },
-    graphAdmission?: GraphTaskAdmission,
+    admission?: TaskAdmission,
   ): Task {
     if (
-      graphAdmission === undefined &&
+      admission === undefined &&
       task.assignedAgentRoleId === undefined &&
       task.agentConfig?.backgroundDispatchTicket === undefined &&
       task.agentConfig?.backgroundSchedulerFence === undefined &&
@@ -862,14 +917,23 @@ export class TaskStore {
       task.parentTaskId === undefined
     )
       return this.createInTransaction(task);
-    return this.db.transaction(() => this.createInTransaction(task, graphAdmission)).immediate();
+    return this.db.transaction(() => this.createInTransaction(task, admission)).immediate();
   }
 
   private createInTransaction(
     task: Omit<Task, "id" | "createdAt" | "updatedAt"> & { id?: string },
-    graphAdmission?: GraphTaskAdmission,
+    admission?: TaskAdmission,
   ): Task {
+    const team = admission && "teamRunId" in admission ? admission : undefined;
+    const graphAdmission = admission && "teamRunId" in admission ? admission.graph : admission;
     if (graphAdmission) assertGraphTaskAdmission(this.db, graphAdmission, task.workspaceId);
+    if (team)
+      assertTeamTaskAdmission(this.db, {
+        teamRunId: team.teamRunId,
+        teamItemId: team.teamItemId,
+        parentTaskId: task.parentTaskId ?? "",
+        workspaceId: task.workspaceId,
+      });
     const requestedId = task.id;
     if (
       requestedId !== undefined &&
@@ -894,6 +958,19 @@ export class TaskStore {
       updatedAt: Date.now(),
     };
 
+    // A user-supplied config or the parent's config cannot create a team assignment.
+    if (team || newTask.agentConfig?.teamWorkItemAdmission) {
+      newTask.agentConfig = { ...newTask.agentConfig };
+      if (team)
+        newTask.agentConfig.teamWorkItemAdmission = {
+          teamRunId: team.teamRunId,
+          teamItemId: team.teamItemId,
+        };
+      else delete newTask.agentConfig.teamWorkItemAdmission;
+    }
+    newTask.runId = newTask.id;
+    newTask.runRevision = 0;
+    delete newTask.outcomeReason;
     captureResponsibilityRun(this.db, newTask);
     assertBotFutureAdmission(this.db, newTask, !!graphAdmission);
     const responsibilitySignal = newTask.agentConfig?.responsibilitySignal;
@@ -920,11 +997,11 @@ export class TaskStore {
     }
 
     const stmt = this.db.prepare(`
-      INSERT INTO tasks (id, title, prompt, raw_prompt, user_prompt, status, workspace_id, created_at, updated_at, budget_tokens, budget_cost, success_criteria, max_attempts, current_attempt, parent_task_id, agent_type, agent_config, depth, result_summary, source, strategy_lock, budget_profile, terminal_status, failure_class, verification_verdict, verification_report, best_known_outcome, budget_usage, continuation_count, continuation_window, lifetime_turns_used, last_progress_score, auto_continue_block_reason, compaction_count, last_compaction_at, last_compaction_tokens_before, last_compaction_tokens_after, no_progress_streak, last_loop_fingerprint, risk_level, eval_case_id, eval_run_id, issue_id, heartbeat_run_id, company_id, goal_id, project_id, request_depth, billing_code, assigned_agent_role_id, worker_role, semantic_summary, target_node_id, prompt_provenance)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, title, prompt, raw_prompt, user_prompt, status, workspace_id, created_at, updated_at, budget_tokens, budget_cost, success_criteria, max_attempts, current_attempt, parent_task_id, agent_type, agent_config, depth, result_summary, source, strategy_lock, budget_profile, terminal_status, failure_class, verification_verdict, verification_report, best_known_outcome, budget_usage, continuation_count, continuation_window, lifetime_turns_used, last_progress_score, auto_continue_block_reason, compaction_count, last_compaction_at, last_compaction_tokens_before, last_compaction_tokens_after, no_progress_streak, last_loop_fingerprint, risk_level, eval_case_id, eval_run_id, issue_id, heartbeat_run_id, company_id, goal_id, project_id, request_depth, billing_code, assigned_agent_role_id, worker_role, semantic_summary, target_node_id, prompt_provenance, mentioned_agent_role_ids)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    stmt.run(
+    const inserted = stmt.run(
       newTask.id,
       newTask.title,
       newTask.prompt,
@@ -983,8 +1060,22 @@ export class TaskStore {
       newTask.semanticSummary || null,
       newTask.targetNodeId || null,
       newTask.promptProvenance ?? null,
+      newTask.mentionedAgentRoleIds?.length ? JSON.stringify(newTask.mentionedAgentRoleIds) : null,
     );
+    if (inserted.changes !== 1) throw new Error("Could not record the task.");
     if (graphAdmission) linkGraphTaskAdmission(this.db, graphAdmission, newTask.id);
+    if (team) {
+      if (!graphAdmission) {
+        linkTeamTaskAdmission(this.db, team.teamRunId, team.teamItemId, newTask.id);
+      }
+      assertTeamTaskAdmission(this.db, {
+        teamRunId: team.teamRunId,
+        teamItemId: team.teamItemId,
+        parentTaskId: newTask.parentTaskId ?? "",
+        workspaceId: newTask.workspaceId,
+        childTaskId: newTask.id,
+      });
+    }
     persistResponsibilityTaskRun(this.db, newTask);
     commitResponsibilitySignal(this.db, newTask, responsibilitySignal);
     if (backgroundDispatchTicket) {
@@ -1040,6 +1131,8 @@ export class TaskStore {
     "strategyLock",
     "budgetProfile",
     "terminalStatus",
+    "outcomeReason",
+    "providerStop",
     "failureClass",
     "verificationVerdict",
     "verificationReport",
@@ -1082,6 +1175,163 @@ export class TaskStore {
     "source",
   ]);
 
+  /** Recheck lifecycle and write evidence under the same SQLite write lock as the event. */
+  transition(
+    expected: RunFence,
+    updates: Partial<Task>,
+    event?: TaskEvent,
+    enqueueProjection = false,
+    resolution?: AttemptResolution,
+  ): boolean {
+    return !!this.transitionAndRead(expected, updates, event, enqueueProjection, resolution);
+  }
+
+  /** Return the exact committed snapshot, rather than performing a separate read
+   * which could already see a later turn from another host. */
+  transitionAndRead(
+    expected: RunFence,
+    updates: Partial<Task>,
+    event?: TaskEvent,
+    enqueueProjection = true,
+    resolution?: AttemptResolution,
+  ): { task: Task; event?: TaskEvent } | undefined {
+    const events = new TaskEventRepository(this.db);
+    const committed = this.db
+      .transaction(() => {
+        invalidateTaskRowReads(this.db);
+        const current = this.findById(expected.id);
+        if (!current || !sameRunState(current, expected)) return undefined;
+        if (
+          (current.status === "queued" || current.status === "pending") &&
+          (updates.status === "planning" || updates.status === "executing") &&
+          current.agentConfig?.teamWorkItemAdmission
+        ) {
+          assertTeamTaskAdmission(this.db, {
+            ...current.agentConfig.teamWorkItemAdmission,
+            parentTaskId: current.parentTaskId ?? "",
+            workspaceId: current.workspaceId,
+            childTaskId: current.id,
+          });
+        }
+        if (
+          isTerminalTaskStatus(current.status) &&
+          isTerminalTaskStatus(updates.status) &&
+          !(current.status === "completed" && current.terminalStatus === "awaiting_verification")
+        )
+          return undefined;
+        if (current.outcomeReason === "cancelling" && updates.status !== "cancelled")
+          return undefined;
+        if (
+          updates.currentAttempt !== undefined &&
+          updates.currentAttempt !== (current.currentAttempt ?? 1)
+        ) {
+          // Check under the same writer lock that rotates the run ID. A late
+          // dispatch must either win before this read or see a stale run ID.
+          new ToolAttemptStore(this.db).assertReplayable(current.id, current.runId ?? current.id);
+        }
+        if (updates.outcomeReason === "effects_reviewed") {
+          // A delayed receipt or recovered database can leave a review marker with no
+          // open changes. Checking the ledger and dismissing that marker are one decision.
+          if (
+            !event ||
+            !["tool_outcome_unknown", "ledger_unavailable"].includes(current.outcomeReason ?? "") ||
+            new ToolAttemptStore(this.db).openForTask(expected.id, 1).length
+          )
+            return undefined;
+        }
+        if (resolution) {
+          const ledger = new ToolAttemptStore(this.db);
+          if (
+            !event ||
+            !ledger.resolveAttempt(
+              expected.id,
+              resolution.attemptId,
+              resolution.operationId,
+              resolution.decision,
+              Date.now(),
+            )
+          )
+            return undefined;
+          updates = {
+            ...updates,
+            outcomeReason: ledger.openForTask(expected.id, 1).length
+              ? "tool_outcome_unknown"
+              : "effects_reviewed",
+          };
+        }
+        if (isTerminalTaskStatus(updates.status) || updates.status === "interrupted") {
+          const ledger = new ToolAttemptStore(this.db);
+          let open;
+          try {
+            open = ledger.openForTask(expected.id);
+            if (
+              open.length &&
+              (updates.status !== "completed" || updates.terminalStatus === "needs_user_action")
+            ) {
+              ledger.markStartedUnknown(expected.id, "run_stopped", Date.now());
+              open = ledger.openForTask(expected.id);
+            }
+          } catch {
+            open = null;
+          }
+          if (!open || open.length) {
+            if (updates.status === "completed" && updates.terminalStatus !== "needs_user_action") {
+              throw new UnresolvedEffectsError(open);
+            }
+            updates = {
+              ...updates,
+              outcomeReason: open ? "tool_outcome_unknown" : "ledger_unavailable",
+            };
+            if (event)
+              event = {
+                ...event,
+                payload: { ...event.payload, outcomeReason: updates.outcomeReason },
+              };
+          }
+        }
+        if (event && event.taskId !== current.id) throw new Error("Run event task mismatch.");
+        this.applyUpdate(expected.id, updates, false, !!event, true);
+        const saved = this.findById(expected.id)!;
+        if (
+          current.agentConfig?.collaborativeMode &&
+          !current.agentConfig.childAgentCollaborativeRun &&
+          (saved.status === "cancelled" || saved.status === "failed")
+        ) {
+          new AgentTeamRunStore(this.db).stopForRoot(
+            current.id,
+            current.runId ?? current.id,
+            saved.status,
+            saved.completedAt ?? Date.now(),
+          );
+        }
+        let stored: TaskEvent | undefined;
+        if (event) {
+          const prepared = TaskEventRepository.prepareForInsert({
+            ...event,
+            payload: {
+              ...event.payload,
+              runId: saved.runId ?? saved.id,
+              taskRunId: saved.runId ?? saved.id,
+              runRevision: saved.runRevision,
+              ...(saved.outcomeReason ? { outcomeReason: saved.outcomeReason } : {}),
+              ...(saved.providerStop ? { providerStop: saved.providerStop } : {}),
+            },
+          });
+          if (!events.insertPreparedIfAbsent(prepared))
+            throw new Error("Could not record the run event.");
+          stored = prepared.stored;
+          if (enqueueProjection)
+            new TimelineProjectionOutboxRepository(this.db).enqueue(stored.id, stored.taskId);
+        }
+        return { before: current, task: saved, event: stored };
+      })
+      .immediate();
+    if (!committed) return;
+    if (committed.event) events.afterInsert(committed.event);
+    UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(committed.before, committed.task);
+    return { task: committed.task, event: committed.event };
+  }
+
   update(id: string, updates: Partial<Task>): void {
     this.applyUpdate(id, updates, false);
   }
@@ -1090,13 +1340,27 @@ export class TaskStore {
    * `quiet` is for `addUntrustedSourceRead` alone: the same checked write, without marking
    * the task as edited (`updated_at`) and without reporting a task update to usage insights.
    */
-  private applyUpdate(id: string, updates: Partial<Task>, quiet: boolean): void {
+  private applyUpdate(
+    id: string,
+    updates: Partial<Task>,
+    quiet: boolean,
+    committingEvent = false,
+    transition = false,
+  ): void {
     const before = this.findById(id);
+    if (before?.outcomeReason === "cancelling" && updates.status && updates.status !== "cancelled")
+      return;
     const normalizedUpdates: Partial<Task> = { ...updates };
     // Untrusted sources stored with a task are add-only. They are added while the task runs,
     // so a config written from an older copy of the task (or one that clears the config) must
     // not drop them.
     if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "agentConfig")) {
+      const assignment = before?.agentConfig?.teamWorkItemAdmission;
+      if (assignment || normalizedUpdates.agentConfig?.teamWorkItemAdmission) {
+        normalizedUpdates.agentConfig = { ...normalizedUpdates.agentConfig };
+        if (assignment) normalizedUpdates.agentConfig.teamWorkItemAdmission = assignment;
+        else delete normalizedUpdates.agentConfig.teamWorkItemAdmission;
+      }
       const untrustedSources = mergeInitialUntrustedSources(
         before?.agentConfig,
         normalizedUpdates.agentConfig,
@@ -1109,6 +1373,14 @@ export class TaskStore {
       }
     }
     if (isActiveTaskStatus(normalizedUpdates.status)) {
+      if (!("outcomeReason" in normalizedUpdates)) normalizedUpdates.outcomeReason = undefined;
+      if (before && isTerminalTaskStatus(before.status)) {
+        if (!("providerStop" in normalizedUpdates)) normalizedUpdates.providerStop = undefined;
+        if (!("verificationVerdict" in normalizedUpdates))
+          normalizedUpdates.verificationVerdict = undefined;
+        if (!("verificationReport" in normalizedUpdates))
+          normalizedUpdates.verificationReport = undefined;
+      }
       if (!Object.prototype.hasOwnProperty.call(normalizedUpdates, "completedAt")) {
         normalizedUpdates.completedAt = undefined;
       }
@@ -1164,6 +1436,9 @@ export class TaskStore {
       }
     });
 
+    // Two review decisions can keep the same visible status. Invalidate the prior
+    // revision even then. The lifecycle trigger likewise assigns OLD.run_revision + 1.
+    if (committingEvent) fields.push("run_revision = run_revision + 1");
     if (fields.length === 0) {
       return; // No valid fields to update
     }
@@ -1175,9 +1450,11 @@ export class TaskStore {
     values.push(id);
 
     const stmt = this.db.prepare(`UPDATE tasks SET ${fields.join(", ")} WHERE id = ?`);
-    stmt.run(...values);
+    const changed = stmt.run(...values);
+    if (transition && changed.changes !== 1)
+      throw new Error("Could not record the run transition.");
     invalidateTaskRowReads(this.db);
-    if (quiet) return;
+    if (quiet || transition) return;
     const after = this.findById(id);
     UsageInsightsProjector.getIfInitialized()?.enqueueTaskUpdate(before, after);
   }
@@ -1275,6 +1552,20 @@ export class TaskStore {
           | undefined,
     );
     return row ? this.mapRowToTask(row) : undefined;
+  }
+
+  /** Same ordering and lifecycle normalization as findAll, without prompts or result bodies. */
+  findSessionSummaryTasks(): SessionSummaryTask[] {
+    const rows = this.db
+      .prepare(`
+      SELECT id, session_id, title, status, created_at, updated_at, completed_at, workspace_id,
+             is_pinned, source, worktree_path, agent_config, terminal_status, failure_class,
+             verification_verdict, outcome_reason, provider_stop, parent_task_id
+      FROM tasks
+      ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, id DESC
+    `)
+      .all();
+    return rows.map((row) => this.mapRowToTask(row));
   }
 
   findAll(
@@ -1459,6 +1750,11 @@ export class TaskStore {
     return rows.map((row) => this.mapRowToTask(row));
   }
 
+  /** See message-search-sql.ts. */
+  findTitlesByIds(workspaceId: string, ids: string[]): Array<{ id: string; title: string }> {
+    return findTaskTitlesByIds(this.db, workspaceId, ids);
+  }
+
   findSidebarSummaries(
     limit = 100,
     offset = 0,
@@ -1562,6 +1858,7 @@ export class TaskStore {
         strategy_lock,
         budget_profile,
         terminal_status,
+        outcome_reason, run_id, run_revision, provider_stop,
         failure_class,
         verification_verdict,
         continuation_count,
@@ -1742,6 +2039,38 @@ export class TaskStore {
     `)
       .all(normalizedSessionId, normalizedSessionId) as Any[];
     return rows.map((row) => this.mapRowToTask(row));
+  }
+
+  /** Recheck the whole lineage, including children absent from the sidebar, before bulk archive. */
+  findSessionActivityTasks(sessionIds: string[]): Map<string, SessionActivityTask[]> {
+    const ids = [...new Set(sessionIds.map((id) => id.trim()).filter(Boolean))];
+    const grouped = new Map<string, SessionActivityTask[]>();
+    // As in findBySessionId, an unassigned task belongs to its own session.
+    // Each id is bound twice, so use fewer than half of SQLite's 999 parameters.
+    for (let offset = 0; offset < ids.length; offset += 400) {
+      const batch = ids.slice(offset, offset + 400);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`
+        SELECT id, session_id, status, completed_at, terminal_status, branch_from_task_id, agent_config
+        FROM tasks
+        WHERE session_id IN (${placeholders})
+          OR (id IN (${placeholders}) AND (session_id IS NULL OR session_id = ''))
+      `)
+        .all(...batch, ...batch);
+      for (const row of rows) {
+        const task = this.mapRowToTask(row);
+        const id = task.sessionId || task.id;
+        const tasks = grouped.get(id) ?? [];
+        tasks.push({
+          status: task.status,
+          branchFromTaskId: task.branchFromTaskId,
+          agentConfig: task.agentConfig,
+        });
+        grouped.set(id, tasks);
+      }
+    }
+    return grouped;
   }
 
   countByWorkspace(workspaceId: string): number {
@@ -2228,6 +2557,10 @@ export class TaskStore {
       strategyLock: Number(row.strategy_lock) === 1,
       budgetProfile: row.budget_profile || undefined,
       terminalStatus: row.terminal_status || undefined,
+      outcomeReason: row.outcome_reason ?? undefined,
+      providerStop: row.provider_stop ?? undefined,
+      runId: row.run_id ?? row.id,
+      runRevision: row.run_revision ?? 0,
       failureClass: row.failure_class || undefined,
       verificationVerdict: row.verification_verdict || undefined,
       verificationReport: row.verification_report || undefined,
@@ -2368,6 +2701,10 @@ export class TaskStore {
       strategyLock: Number(row.strategy_lock) === 1,
       budgetProfile: row.budget_profile || undefined,
       terminalStatus: row.terminal_status || undefined,
+      outcomeReason: row.outcome_reason ?? undefined,
+      providerStop: row.provider_stop ?? undefined,
+      runId: row.run_id ?? row.id,
+      runRevision: row.run_revision ?? 0,
       failureClass: row.failure_class || undefined,
       verificationVerdict: row.verification_verdict || undefined,
       continuationCount:
@@ -2724,6 +3061,8 @@ const TASK_EVENT_INSERT_IF_ABSENT_SQL = `
   WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ?)
 `;
 
+export type SessionUsageEvent = Pick<TaskEvent, "taskId" | "type" | "legacyType" | "payload">;
+
 export class TaskEventRepository {
   /** Per connection: legacy events converted on read, written back after the read (DB4). */
   private static readonly deferredMigrations = new WeakMap<
@@ -2904,8 +3243,8 @@ export class TaskEventRepository {
       /** Give pending rows the extra columns the query computes. */
       shape?: (row: Any) => Any;
     },
+    pending = pendingTimelineTaskRows(this.db, taskId),
   ): Any[] {
-    const pending = pendingTimelineTaskRows(this.db, taskId);
     if (pending.length === 0) return committed;
     const committedIds = new Set(committed.map((row) => row.id));
     const extra = pending
@@ -2920,6 +3259,30 @@ export class TaskEventRepository {
     return options.limit ? merged.slice(0, options.limit) : merged;
   }
 
+  countByTaskId(taskId: string): number {
+    if (!taskId) return 0;
+    const pending = pendingTimelineTaskRows(this.db, taskId);
+    if (!pending.length) {
+      return (
+        this.db.prepare("SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?").get(taskId) as {
+          n: number;
+        }
+      ).n;
+    }
+    // Count both sources in one SQLite snapshot. A worker can commit a pending
+    // row while we're reading, in which case its committed copy wins.
+    const row = this.db
+      .prepare(`
+      SELECT (SELECT COUNT(*) FROM task_events WHERE task_id = ?)
+           + (SELECT COUNT(*) FROM json_each(?) AS pending
+              WHERE NOT EXISTS (
+                SELECT 1 FROM task_events WHERE id = pending.value AND task_id = ?
+              )) AS n
+    `)
+      .get(taskId, JSON.stringify(pending.map((event) => event.id)), taskId) as { n: number };
+    return row.n;
+  }
+
   findByTaskId(taskId: string): TaskEvent[] {
     const stmt = this.db.prepare(`
       SELECT * FROM task_events
@@ -2928,6 +3291,32 @@ export class TaskEventRepository {
     `);
     const rows = this.withPendingRows(taskId, stmt.all(taskId) as Any[], { direction: "asc" });
     return this.mapRowsToEvents(rows).events;
+  }
+
+  /** A progress snapshot can be derived from a recent plan and its successors.
+   * Keep the full overlay and sequence reconstruction for pending or legacy rows. */
+  findRecentProgressEvents(taskId: string): TaskEvent[] {
+    if (pendingTimelineTaskRows(this.db, taskId).length) return [];
+    // Keep the existence probe separate. Combining it with the ordered query
+    // can make SQLite sort the entire history before applying the limit.
+    const hasPlan = this.prepareTimelineRead(`
+        SELECT 1 FROM task_events
+        WHERE task_id = ? AND COALESCE(legacy_type, type) IN ('plan_created', 'plan_revised')
+        LIMIT 1
+      `).get(taskId);
+    if (!hasPlan) return [];
+    const rows = this.prepareTimelineRead(`
+        SELECT * FROM task_events WHERE task_id = ?
+        ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
+        LIMIT 128
+      `).all(taskId) as Any[];
+    if (
+      rows.some(
+        (row) => row.schema_version !== 2 || !isTimelineEventType(row.type) || !(row.seq > 0),
+      )
+    )
+      return [];
+    return this.mapRowsToEvents(rows.reverse(), { persistMigrations: false }).events;
   }
 
   findRecentByTaskId(taskId: string, maxEvents: number): TaskEvent[] {
@@ -2990,7 +3379,61 @@ export class TaskEventRepository {
       return (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0);
     });
 
-    return this.mapRowsToEvents(rows).events;
+    return this.mapRowsToEvents(rows, { persistMigrations: false }).events;
+  }
+
+  // Worker calls can construct a fresh repository for every page. Reuse
+  // compiled reads on the same connection, never rows or parameter values.
+  // Limit the variants from different byte caps and child/task counts.
+  private static readonly timelineReads = new WeakMap<
+    Database.Database,
+    Map<string, Database.Statement<unknown[], Any>>
+  >();
+
+  private prepareTimelineRead(sql: string): Database.Statement<unknown[], Any> {
+    let cache = TaskEventRepository.timelineReads.get(this.db);
+    if (!cache) {
+      cache = new Map();
+      TaskEventRepository.timelineReads.set(this.db, cache);
+    }
+    const cached = cache.get(sql);
+    if (cached && !cached.busy) return cached;
+    const statement = this.db.prepare<unknown[], Any>(sql);
+    if (cache.size >= 24) cache.delete(cache.keys().next().value!);
+    cache.set(sql, statement);
+    return statement;
+  }
+
+  // Each branch can seek directly to the newest event of its type. With IN and
+  // LIMIT, SQLite may walk the entire task timeline looking for a rare type.
+  // Merge the ordered streams in a single snapshot, applying the limit globally.
+  private typedRows(taskId: string, types: string[], limit: number | null): Any[] {
+    // Broad resume tails are cheaper to scan than to open a stream per type.
+    // Only cache the five small query shapes used by plan, file and chat reads.
+    if (types.length > 5) {
+      const direction = limit ? "DESC" : "ASC";
+      return this.db
+        .prepare(`
+          SELECT * FROM task_events
+          WHERE task_id = ? AND COALESCE(legacy_type, type) IN (${types.map(() => "?").join(", ")})
+          ORDER BY COALESCE(seq, timestamp) ${direction}, timestamp ${direction}, id ${direction}
+          ${limit ? "LIMIT ?" : ""}
+        `)
+        .all(taskId, ...types, ...(limit ? [limit] : [])) as Any[];
+    }
+    const branch = `
+      SELECT *, COALESCE(seq, timestamp) AS timeline_order FROM task_events
+      WHERE task_id = ? AND COALESCE(legacy_type, type) = ?
+    `;
+    const statement = this.prepareTimelineRead(`
+      ${types.map(() => branch).join(" UNION ALL ")}
+      ORDER BY timeline_order DESC, timestamp DESC, id DESC
+      LIMIT ?
+    `);
+    // SQLite treats a negative LIMIT as unbounded. Restore ascending order
+    // before overlaying pending rows for full reads.
+    const rows = statement.all(...types.flatMap((type) => [taskId, type]), limit || -1);
+    return limit ? rows : rows.reverse();
   }
 
   findByTaskIdAndTypes(taskId: string, types: string[], maxEvents?: number): TaskEvent[] {
@@ -3003,20 +3446,11 @@ export class TaskEventRepository {
       ),
     );
     if (!normalizedTaskId || normalizedTypes.length === 0) return [];
-    const placeholders = normalizedTypes.map(() => "?").join(", ");
     const safeLimit =
       typeof maxEvents === "number" && Number.isFinite(maxEvents) && maxEvents > 0
         ? Math.floor(maxEvents)
         : null;
-    const rows = this.db
-      .prepare(`
-        SELECT * FROM task_events
-        WHERE task_id = ?
-          AND COALESCE(legacy_type, type) IN (${placeholders})
-        ORDER BY COALESCE(seq, timestamp) ${safeLimit ? "DESC" : "ASC"}, timestamp ${safeLimit ? "DESC" : "ASC"}, id ${safeLimit ? "DESC" : "ASC"}
-        ${safeLimit ? "LIMIT ?" : ""}
-      `)
-      .all(normalizedTaskId, ...normalizedTypes, ...(safeLimit ? [safeLimit] : [])) as Any[];
+    const rows = this.typedRows(normalizedTaskId, normalizedTypes, safeLimit);
     const wanted = new Set(normalizedTypes);
     const merged = this.withPendingRows(normalizedTaskId, rows, {
       filter: (row) => wanted.has(TaskEventRepository.effectiveType(row)),
@@ -3024,7 +3458,9 @@ export class TaskEventRepository {
       ...(safeLimit ? { limit: safeLimit } : {}),
     });
     if (safeLimit) merged.reverse();
-    return this.mapRowsToEvents(merged).events;
+    // A type-filtered read cannot assign global sequence numbers to legacy
+    // events. Leave write-back to full histories and explicit migrations.
+    return this.mapRowsToEvents(merged, { persistMigrations: false }).events;
   }
 
   findLatestConversationSnapshot(taskId: string): TaskEvent | null {
@@ -3050,19 +3486,26 @@ export class TaskEventRepository {
       : null;
   }
 
+  // Resolve the physical ID and any alternate IDs before checking task scope.
+  // NOT INDEXED applies only to the outer rowid lookup. Otherwise SQLite can
+  // scan the entire task in timeline order to satisfy ORDER BY ... LIMIT 1.
+  private static readonly EVENT_ID_MATCH = `rowid IN (
+    SELECT rowid FROM task_events WHERE id = ?
+    UNION ALL
+    SELECT rowid FROM task_events WHERE event_id = ? AND event_id IS NOT id
+  )`;
+
   findEventCursorById(taskId: string, eventId: string): TaskTimelinePageCursor | null {
     const normalizedTaskId = typeof taskId === "string" ? taskId.trim() : "";
     const normalizedEventId = typeof eventId === "string" ? eventId.trim() : "";
     if (!normalizedTaskId || !normalizedEventId) return null;
-    const row = this.db
-      .prepare(`
+    const row = this.prepareTimelineRead(`
         SELECT id, COALESCE(seq, timestamp) AS timeline_order, timestamp
-        FROM task_events
-        WHERE task_id = ? AND (id = ? OR event_id = ?)
+        FROM task_events NOT INDEXED
+        WHERE task_id = ? AND ${TaskEventRepository.EVENT_ID_MATCH}
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
         LIMIT 1
-      `)
-      .get(normalizedTaskId, normalizedEventId, normalizedEventId) as
+      `).get(normalizedTaskId, normalizedEventId, normalizedEventId) as
       | { id?: string; timeline_order?: number; timestamp?: number }
       | undefined;
     if (!row?.id) {
@@ -3118,12 +3561,11 @@ export class TaskEventRepository {
       .prepare(`
         SELECT * FROM task_events
         WHERE task_id = ?
+          AND COALESCE(seq, timestamp) >= ?
           AND (
             COALESCE(seq, timestamp) > ?
-            OR (
-              COALESCE(seq, timestamp) = ?
-              AND (timestamp > ? OR (timestamp = ? AND id > ?))
-            )
+            OR timestamp > ?
+            OR (timestamp = ? AND id > ?)
           )
           AND COALESCE(legacy_type, type) IN (${placeholders})
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
@@ -3360,9 +3802,14 @@ export class TaskEventRepository {
 
   findTimelinePage(request: TaskTimelinePageRequest): TaskTimelinePageResult {
     const taskId = typeof request.taskId === "string" ? request.taskId.trim() : "";
-    if (!taskId) {
+    const seeking = request.aroundEventId !== undefined;
+    const anchor = request.aroundEventId
+      ? this.findEventCursorById(taskId, request.aroundEventId)
+      : null;
+    if (!taskId || (seeking && !anchor)) {
       return {
-        taskId: "",
+        taskId,
+        ...(seeking ? { resolvedAnchorId: null } : {}),
         events: [],
         hasMoreHistory: false,
         nextCursor: null,
@@ -3387,6 +3834,18 @@ export class TaskEventRepository {
       32 * 1024,
       TaskEventRepository.MAX_TIMELINE_PAGE_BYTE_LIMIT,
     );
+    if (anchor) {
+      const upper = findTimelineCursorAfter(this.db, taskId, anchor, Math.floor(safeLimit / 2));
+      const page = this.findTimelinePage({
+        taskId,
+        cursor: upper,
+        limit: safeLimit,
+        byteLimit,
+        singleEventByteLimit: request.singleEventByteLimit,
+        includePending: request.includePending,
+      });
+      return { ...page, resolvedAnchorId: anchor.id };
+    }
     const singleEventByteLimit = TaskEventRepository.normalizePositiveInteger(
       request.singleEventByteLimit,
       TaskEventRepository.DEFAULT_TIMELINE_SINGLE_EVENT_BYTE_LIMIT,
@@ -3432,9 +3891,12 @@ export class TaskEventRepository {
       "COALESCE((SELECT a.timestamp FROM task_events a WHERE a.id = ? AND a.task_id = ?), ?)";
     const cursorWhere =
       cursorOrder !== null && cursorTimestamp !== null && cursorId
-        ? `AND (COALESCE(seq, timestamp) < ${anchorOrder} OR (COALESCE(seq, timestamp) = ${anchorOrder} AND (timestamp < ${anchorTimestamp} OR (timestamp = ${anchorTimestamp} AND id < ?))))`
+        ? // The inclusive bound lets SQLite seek into the expression index before testing ties.
+          `AND (COALESCE(seq, timestamp) < ${anchorOrder} OR (COALESCE(seq, timestamp) = ${anchorOrder} AND (timestamp < ${anchorTimestamp} OR (timestamp = ${anchorTimestamp} AND id < ?))))
+           AND COALESCE(seq, timestamp) <= ${anchorOrder}`
         : cursorOrder !== null && cursorTimestamp !== null
-          ? "AND (COALESCE(seq, timestamp) < ? OR (COALESCE(seq, timestamp) = ? AND timestamp < ?))"
+          ? `AND (COALESCE(seq, timestamp) < ? OR (COALESCE(seq, timestamp) = ? AND timestamp < ?))
+             AND COALESCE(seq, timestamp) <= ?`
           : "";
     const anchoredOrderArgs = [cursorId, taskId, cursorOrder];
     const anchoredTimestampArgs = [cursorId, taskId, cursorTimestamp];
@@ -3446,20 +3908,23 @@ export class TaskEventRepository {
             ...anchoredTimestampArgs,
             ...anchoredTimestampArgs,
             cursorId,
+            ...anchoredOrderArgs,
           ]
         : cursorOrder !== null && cursorTimestamp !== null
-          ? [cursorOrder, cursorOrder, cursorTimestamp]
+          ? [cursorOrder, cursorOrder, cursorTimestamp, cursorOrder]
           : [];
-    const selectRows = (scopeWhere: string, scopeArgs: Any[]): Any[] =>
-      this.db
-        .prepare(`
+    const mergeChildren = additionalTaskIds.length > 0 && additionalTaskEventTypes.length > 0;
+    const pending =
+      !cursor && request.includePending !== false ? pendingTimelineTaskRows(this.db, taskId) : [];
+    const selectRows = (scopeWhere: string, scopeArgs: Any[], streams = 1): Any[] => {
+      const branch = `
         SELECT
           id,
           task_id,
           timestamp,
           type,
           CASE
-            WHEN LENGTH(CAST(COALESCE(payload, '') AS BLOB)) > ${singleEventByteLimit}
+            WHEN octet_length(payload) > ${singleEventByteLimit}
               THEN SUBSTR(COALESCE(payload, ''), 1, ${TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS})
             ELSE payload
           END AS payload,
@@ -3473,17 +3938,32 @@ export class TaskEventRepository {
           actor,
           legacy_type,
           COALESCE(seq, timestamp) AS timeline_order,
-          LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
+          COALESCE(octet_length(payload), 0) AS payload_bytes
         FROM task_events
         WHERE ${scopeWhere}
           ${cursorWhere}
-        ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
+      `;
+      const statement = this.prepareTimelineRead(`
+        ${Array(streams).fill(branch).join(" UNION ALL ")}
+        ORDER BY timeline_order DESC, timestamp DESC, id DESC
         LIMIT ?
-      `)
-        .all(...scopeArgs, ...cursorArgs, safeLimit + 1) as Any[];
+      `);
+      const args = [...scopeArgs, ...cursorArgs, safeLimit + 1];
+      // Merges must establish ordering and resolve duplicate IDs before applying the budget.
+      if (mergeChildren || pending.length || safeLimit * singleEventByteLimit <= byteLimit) {
+        return statement.all(...args);
+      }
+      // Keep the first row even if it exceeds the budget, plus one lookahead row for
+      // hasMoreHistory. Avoid reading large payloads for the rest of the SQL page.
+      let bytes = 0;
+      return readSqliteRowsUntil(statement, args, (row, count) => {
+        bytes += Math.min(row.payload_bytes, singleEventByteLimit);
+        return count > 1 && bytes > byteLimit;
+      });
+    };
 
     let rows: Any[];
-    if (additionalTaskIds.length > 0 && additionalTaskEventTypes.length > 0) {
+    if (mergeChildren) {
       rows = selectRows("task_id = ?", [taskId]);
       const typePlaceholders = additionalTaskEventTypes.map(() => "?").join(", ");
       for (
@@ -3496,12 +3976,29 @@ export class TaskEventRepository {
           index + TaskEventRepository.TIMELINE_ADDITIONAL_TASK_ID_CHUNK_SIZE,
         );
         const taskPlaceholders = chunk.map(() => "?").join(", ");
-        rows.push(
-          ...selectRows(
-            `task_id IN (${taskPlaceholders}) AND COALESCE(legacy_type, type) IN (${typePlaceholders})`,
-            [...chunk, ...additionalTaskEventTypes],
-          ),
-        );
+        // A single child's first page can otherwise scan the full timeline
+        // looking for rare outputs. Merge the five indexed file/artifact streams.
+        if (
+          chunk.length === 1 &&
+          !cursorWhere &&
+          additionalTaskEventTypes.length <= 5 &&
+          additionalTaskEventTypes.length > 1
+        ) {
+          rows.push(
+            ...selectRows(
+              "task_id = ? AND COALESCE(legacy_type, type) = ?",
+              additionalTaskEventTypes.flatMap((type) => [chunk[0], type]),
+              additionalTaskEventTypes.length,
+            ),
+          );
+        } else {
+          rows.push(
+            ...selectRows(
+              `task_id IN (${taskPlaceholders}) AND COALESCE(legacy_type, type) IN (${typePlaceholders})`,
+              [...chunk, ...additionalTaskEventTypes],
+            ),
+          );
+        }
       }
       const seen = new Set<string>();
       rows = rows
@@ -3525,26 +4022,31 @@ export class TaskEventRepository {
     } else {
       rows = selectRows("task_id = ?", [taskId]);
     }
-    if (!cursor && request.includePending !== false) {
+    if (pending.length > 0) {
       // The latest page includes accepted rows not committed yet (DB6): merged here rather
       // than committed on the host. Older pages sit behind their anchor, below any of them.
-      rows = this.withPendingRows(taskId, rows, {
-        direction: "desc",
-        limit: safeLimit + 1,
-        shape: (row) => {
-          const payload = String(row.payload ?? "");
-          const payloadBytes = Buffer.byteLength(payload, "utf8");
-          return {
-            ...row,
-            payload:
-              payloadBytes > singleEventByteLimit
-                ? payload.slice(0, TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS)
-                : payload,
-            timeline_order: TaskEventRepository.rowOrder(row),
-            payload_bytes: payloadBytes,
-          };
+      rows = this.withPendingRows(
+        taskId,
+        rows,
+        {
+          direction: "desc",
+          limit: safeLimit + 1,
+          shape: (row) => {
+            const payload = String(row.payload ?? "");
+            const payloadBytes = Buffer.byteLength(payload, "utf8");
+            return {
+              ...row,
+              payload:
+                payloadBytes > singleEventByteLimit
+                  ? payload.slice(0, TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS)
+                  : payload,
+              timeline_order: TaskEventRepository.rowOrder(row),
+              payload_bytes: payloadBytes,
+            };
+          },
         },
-      });
+        pending,
+      );
     }
 
     const metadataRowCount = rows.length;
@@ -3725,15 +4227,14 @@ export class TaskEventRepository {
         .map((row) => (typeof row.id === "string" ? row.id : ""))
         .filter((id) => id.length > 0),
     );
-    const row = this.db
-      .prepare(`
+    const row = this.prepareTimelineRead(`
         SELECT
           id,
           task_id,
           timestamp,
           type,
           CASE
-            WHEN LENGTH(CAST(COALESCE(payload, '') AS BLOB)) > ${singleEventByteLimit}
+            WHEN octet_length(payload) > ${singleEventByteLimit}
               THEN SUBSTR(COALESCE(payload, ''), 1, ${TaskEventRepository.TRUNCATED_PAYLOAD_PREVIEW_CHARS})
             ELSE payload
           END AS payload,
@@ -3747,14 +4248,13 @@ export class TaskEventRepository {
           actor,
           legacy_type,
           COALESCE(seq, timestamp) AS timeline_order,
-          LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
+          COALESCE(octet_length(payload), 0) AS payload_bytes
         FROM task_events
         WHERE task_id = ?
           AND COALESCE(legacy_type, type) IN (?)
         ORDER BY COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC
         LIMIT 1
-      `)
-      .get(taskId, effectiveType) as Any;
+      `).get(taskId, effectiveType) as Any;
     if (!row || selectedIds.has(String(row.id ?? ""))) return null;
     const payloadBytes = Number(row.payload_bytes) || 0;
     return payloadBytes > singleEventByteLimit
@@ -3792,15 +4292,13 @@ export class TaskEventRepository {
       ),
     );
     const selectScopedRow = (scopeWhere: string, scopeArgs: Any[]): Any =>
-      this.db
-        .prepare(`
-          SELECT *, LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes
-          FROM task_events
-          WHERE (id = ? OR event_id = ?)
-            AND ${scopeWhere}
+      this.prepareTimelineRead(`
+          SELECT *, COALESCE(octet_length(payload), 0) AS payload_bytes
+          FROM task_events NOT INDEXED
+          WHERE ${TaskEventRepository.EVENT_ID_MATCH}
+            ${scopeWhere ? `AND ${scopeWhere}` : ""}
           LIMIT 1
-        `)
-        .get(normalizedEventId, normalizedEventId, ...scopeArgs) as Any;
+        `).get(normalizedEventId, normalizedEventId, ...scopeArgs) as Any;
 
     let row: Any;
     if (normalizedTaskId) {
@@ -3824,15 +4322,11 @@ export class TaskEventRepository {
         }
       }
     } else {
-      row = this.db
-        .prepare(
-          "SELECT *, LENGTH(CAST(COALESCE(payload, '') AS BLOB)) AS payload_bytes FROM task_events WHERE id = ? OR event_id = ? LIMIT 1",
-        )
-        .get(normalizedEventId, normalizedEventId) as Any;
+      row = selectScopedRow("", []);
     }
     if (!row) return { event: null, payloadBytes: 0 };
     return {
-      event: this.mapRowsToEvents([row]).events[0] || null,
+      event: this.mapRowsToEvents([row], { persistMigrations: false }).events[0] || null,
       payloadBytes:
         typeof row.payload_bytes === "number" && Number.isFinite(row.payload_bytes)
           ? row.payload_bytes
@@ -3845,6 +4339,41 @@ export class TaskEventRepository {
     flushPendingTimelineEvent(this.db, id);
     const row = this.db.prepare("SELECT * FROM task_events WHERE id = ?").get(id) as Any;
     return row ? this.mapRowsToEvents([row], { persistMigrations: false }).events[0] : undefined;
+  }
+
+  /** Session totals count tool calls without transferring or parsing their input JSON.
+   * Legacy conversion and pending row deduplication still use the full event reader. */
+  findSessionUsageEvents(taskIds: string[]): SessionUsageEvent[] {
+    const ids = taskIds.map((id) => id.trim()).filter(Boolean);
+    const events: SessionUsageEvent[] = [];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const batch = ids.slice(offset, offset + 500);
+      const pending = batch.some((id) => pendingTimelineTaskRows(this.db, id).length > 0);
+      const rows = pending
+        ? null
+        : this.db
+            .prepare<unknown[], SessionUsageEvent & { version: number }>(`
+          SELECT task_id AS taskId, type, legacy_type AS legacyType, schema_version AS version,
+                 CASE WHEN legacy_type = 'llm_usage' THEN payload END AS payload
+          FROM task_events
+          WHERE task_id IN (${batch.map(() => "?").join(", ")})
+            AND (type IN ('llm_usage', 'tool_call') OR legacy_type IN ('llm_usage', 'tool_call'))
+          ORDER BY task_id ASC, COALESCE(seq, timestamp) ASC, timestamp ASC
+        `)
+            .all(...batch);
+      if (!rows || rows.some((row) => row.version !== 2 || !isTimelineEventType(row.type))) {
+        for (const event of this.findByTaskIds(batch, ["llm_usage", "tool_call"]))
+          events.push(event);
+        continue;
+      }
+      for (const row of rows) {
+        if (row.legacyType === "llm_usage") {
+          row.payload = safeJsonParse(row.payload, {}, "taskEvent.payload");
+        }
+        events.push(row);
+      }
+    }
+    return events;
   }
 
   findByTaskIds(taskIds: string[], types?: string[]): TaskEvent[] {
@@ -3901,7 +4430,7 @@ export class TaskEventRepository {
         direction: "asc",
       }),
     );
-    return this.mapRowsToEvents(merged).events;
+    return this.mapRowsToEvents(merged, { persistMigrations: normalizedTypes.length === 0 }).events;
   }
 
   updatePayloadById(eventId: string, payload: Record<string, unknown>): void {
@@ -4353,8 +4882,8 @@ export class ArtifactStore {
   }
 
   /** See artifact-library-sql.ts. */
-  findRecent(limit: number): LibraryArtifact[] {
-    return listRecentArtifacts(this.db, limit);
+  findRecent(limit: number, filter: LibraryArtifactFilter = {}): LibraryArtifact[] {
+    return listRecentArtifacts(this.db, limit, filter);
   }
 
   findById(id: string): Artifact | undefined {
@@ -4816,7 +5345,11 @@ export class ApprovalStore {
       revisionHash: string;
       status: "submitted" | "dismissed";
       answers?: Record<string, { optionLabel?: string; otherText?: string }>;
-      taskDisposition?: "resume" | "pause" | "fail";
+      taskTransition?: {
+        disposition: "resume" | "pause" | "fail";
+        expected: RunFence;
+        event: TaskEvent;
+      };
       failureMessage?: string;
     },
   ): boolean {
@@ -4846,6 +5379,21 @@ export class ApprovalStore {
       const now = Date.now();
       let serializedInputAnswers: string | null = null;
       if (linkedInputResolution) {
+        const change = linkedInputResolution.taskTransition;
+        if (change) {
+          invalidateTaskRowReads(this.db);
+          const current = new TaskStore(this.db).findById(linkedInputResolution.taskId);
+          if (
+            !current ||
+            !sameRunState(current, change.expected) ||
+            current.outcomeReason === "cancelling" ||
+            current.terminalStatus === "awaiting_verification" ||
+            current.status === "interrupted" ||
+            isTerminalTaskStatus(current.status)
+          )
+            return false;
+        }
+
         const linked = prepareApprovalInputLinkForResolution(this.db).get(
           linkedInputResolution.inputId,
         ) as Any;
@@ -4945,35 +5493,36 @@ export class ApprovalStore {
           linkedInputResolution.taskId,
         ).changes;
         if (inputUpdated !== 1) throw new Error("Linked restart input changed during resolution");
-        if (linkedInputResolution.taskDisposition) {
-          const disposition = linkedInputResolution.taskDisposition;
-          const tasks = new TaskStore(this.db);
-          const task = tasks.findById(linkedInputResolution.taskId);
-          if (!task || ["completed", "failed", "cancelled"].includes(task.status))
+        const change = linkedInputResolution.taskTransition;
+        if (change) {
+          // The approval, reply, run state and timeline entry either commit together
+          // or all stay pending. No delayed callback gets to edit a newer turn.
+          const updates: Partial<Task> =
+            change.disposition === "resume"
+              ? {
+                  status: "executing",
+                  completedAt: undefined,
+                  terminalStatus: undefined,
+                  failureClass: undefined,
+                  error: undefined,
+                }
+              : change.disposition === "pause"
+                ? {
+                    status: "paused",
+                    completedAt: undefined,
+                    terminalStatus: "needs_user_action",
+                    failureClass: undefined,
+                  }
+                : {
+                    status: "failed",
+                    completedAt: now,
+                    terminalStatus: "failed",
+                    failureClass: "tool_error",
+                    outcomeReason: "review_denied",
+                    error: linkedInputResolution.failureMessage || "Reviewed write was denied.",
+                  };
+          if (!new TaskStore(this.db).transition(change.expected, updates, change.event, true))
             throw new Error("Linked review task changed during resolution");
-          if (disposition === "resume")
-            tasks.update(linkedInputResolution.taskId, {
-              status: "executing",
-              completedAt: undefined,
-              terminalStatus: undefined,
-              failureClass: undefined,
-              error: undefined,
-            });
-          else if (disposition === "pause")
-            tasks.update(linkedInputResolution.taskId, {
-              status: "paused",
-              completedAt: undefined,
-              terminalStatus: "needs_user_action",
-              failureClass: undefined,
-            });
-          else
-            tasks.update(linkedInputResolution.taskId, {
-              status: "failed",
-              completedAt: now,
-              terminalStatus: "failed",
-              failureClass: "tool_error",
-              error: linkedInputResolution.failureMessage || "Reviewed write was denied.",
-            });
         }
       }
       if (won && status === "approved" && channelGuard)

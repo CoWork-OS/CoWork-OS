@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "child_process";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { hasMp4Header } from "./video-file";
 
 export interface LocalVideoSettings {
   /** Python interpreter of the environment that has mlx-video installed. */
@@ -166,6 +167,7 @@ interface LocalVideoJob {
   owner: Pick<LocalVideoJobOwner, "taskId" | "workspaceId">;
   status: "running" | "succeeded" | "failed" | "cancelled";
   outputPath: string;
+  outputIdentity?: string;
   startedAt: number;
   finishedAt?: number;
   error?: string;
@@ -177,6 +179,26 @@ interface LocalVideoJob {
 const jobs = new Map<string, LocalVideoJob>();
 
 type Spawn = typeof spawn;
+
+/** Match the local result at process exit and again at handoff without loading the entire clip. */
+function inspectLocalOutput(outputPath: string): string | undefined {
+  try {
+    if (!fs.lstatSync(outputPath).isFile()) return;
+    const fd = fs.openSync(outputPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isFile() || info.size < 12 || info.nlink !== 1) return;
+      const header = Buffer.alloc(12);
+      if (fs.readSync(fd, header, 0, header.length, 0) !== 12 || !hasMp4Header(header, info.size))
+        return;
+      return [info.dev, info.ino, info.size, info.ctimeMs, info.mtimeMs].join(":");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 function pruneFinishedJobs(now = Date.now()): void {
   for (const [jobId, job] of jobs) {
@@ -228,6 +250,9 @@ export function startLocalVideoJob(
       "The local video model is busy with another render. Wait for it to finish before starting another clip.",
     );
   }
+  if (fs.lstatSync(input.outputPath, { throwIfNoEntry: false })) {
+    throw new Error("The video output path already exists. Choose a new filename.");
+  }
   fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
   const jobId = `local-${randomUUID()}`;
   const job: LocalVideoJob = {
@@ -237,8 +262,6 @@ export function startLocalVideoJob(
     startedAt: Date.now(),
     stderrTail: "",
   };
-  jobs.set(jobId, job);
-
   // No shell: the prompt is a single argv entry and cannot be interpreted.
   const child = spawnImpl(input.config.pythonPath, buildLocalVideoArgs(input), {
     // mlx-video loads its tokenizer as "google/umt5-xxl"; running from the
@@ -248,6 +271,7 @@ export function startLocalVideoJob(
     env: buildLocalVideoEnvironment(),
     detached: true,
   });
+  jobs.set(jobId, job);
   job.child = child;
   child.stderr?.on("data", (chunk: Buffer) => {
     job.stderrTail = (job.stderrTail + chunk.toString()).slice(-STDERR_TAIL_CHARS);
@@ -268,8 +292,10 @@ export function startLocalVideoJob(
   child.on("exit", (code) => {
     job.child = undefined;
     if (job.status !== "running") return;
-    if (code === 0 && fs.existsSync(job.outputPath)) {
-      finish(job, "succeeded");
+    if (code === 0) {
+      job.outputIdentity = inspectLocalOutput(job.outputPath);
+      if (job.outputIdentity) finish(job, "succeeded");
+      else finish(job, "failed", "The local renderer did not produce an MP4 file.");
       return;
     }
     const tail = job.stderrTail.trim().split("\n").slice(-6).join("\n");
@@ -299,6 +325,14 @@ export function getLocalVideoJob(
     job.owner.workspaceId !== owner.workspaceId
   )
     return null;
+  if (job.status === "succeeded" && inspectLocalOutput(job.outputPath) !== job.outputIdentity) {
+    return {
+      status: "failed",
+      error: "The local video was removed or replaced before handoff.",
+      outputPath: job.outputPath,
+      elapsedSeconds: Math.floor((Date.now() - job.startedAt) / 1000),
+    };
+  }
   return {
     status: job.status,
     outputPath: job.outputPath,

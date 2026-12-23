@@ -7,6 +7,7 @@ import type {
 } from "../../shared/types";
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
+  MAX_APPROVAL_PREVIEW_LENGTH,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../shared/approval-draft-presentation";
 import {
@@ -35,8 +36,6 @@ const HIGH_IMPACT_APPROVAL_TYPES = new Set<ApprovalType>([
 
 /** Fits a business scope description (500) plus its id (200), so none is cut in practice. */
 const MAX_REVIEW_PERMISSION_LENGTH = 720;
-/** Long enough for any realistic script; the rest is reported as omitted, never hidden. */
-const MAX_APPROVAL_PREVIEW_LENGTH = 20_000;
 
 /**
  * The exact content an approval covers, kept line for line: a tool supplies it as

@@ -50,7 +50,7 @@ describe("buildWorkModel", () => {
       task("failed", { status: "failed" }),
       task("partial", { terminalStatus: "partial_success" }),
       task("cancelled", { status: "cancelled" }),
-      task("done"),
+      task("done", { terminalStatus: "ok" }),
     ]);
     const rows = model.groups[0].rows.map((row) => [row.title, row.status, row.statusLabel]);
     expect(rows).toEqual([
@@ -59,13 +59,14 @@ describe("buildWorkModel", () => {
       ["Session failed", "failed", "Failed"],
       ["Session partial", "partial", "Partly done"],
       ["Session cancelled", "cancelled", "Cancelled"],
-      ["Session done", "done", "Done"],
+      ["Session done", "done", "Completed"],
     ]);
     expect(model.counts).toEqual({
       all: 6,
       needs: 1,
       running: 1,
       done: 1,
+      review: 0,
       partial: 1,
       cancelled: 1,
       failed: 1,
@@ -74,7 +75,7 @@ describe("buildWorkModel", () => {
 
   it("filters completed, partially completed, and cancelled work separately", () => {
     const tasks = [
-      task("done"),
+      task("done", { terminalStatus: "ok" }),
       task("partial", { terminalStatus: "partial_success" }),
       task("cancelled", { status: "cancelled" }),
     ];
@@ -139,11 +140,12 @@ describe("buildWorkModel", () => {
     expect(model.groups.map((group) => group.label)).toEqual(["Acme launch", "No project"]);
   });
 
-  it("leaves out sub-agents, side chats and agent panel turns", () => {
+  it("leaves out sub-agents, side chats, agent panel turns and project run records", () => {
     const model = build([
       task("child", { parentTaskId: "root" }),
       task("side", { source: "side_chat" }),
       task("panel", { source: "managed_agent_panel" }),
+      task("run", { agentConfig: { workspaceProjectRun: { projectId: "p", runId: "run" } } }),
       task("root"),
     ]);
     expect(model.groups[0].rows.map((row) => row.task.id)).toEqual(["root"]);

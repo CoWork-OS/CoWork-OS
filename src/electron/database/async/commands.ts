@@ -10,7 +10,11 @@ import {
   backfillTaskRunDurationsChunk,
   CONTROL_PLANE_ORPHAN_REPAIRS,
   deleteOrphanTaskEventsChunk,
+  dropLegacyNonAsciiEmbeddingsRange,
+  LEGACY_EMBEDDING_TARGETS,
+  type LegacyEmbeddingTarget,
   MAX_MAINTENANCE_CHUNK,
+  recomputeDotlessIMarkdownEmbeddingsRange,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -302,6 +306,45 @@ export const DATABASE_COMMANDS = {
         db,
         requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
         requireIntegerInRange(args.limit, "limit", 1, MAX_MAINTENANCE_CHUNK),
+      );
+    },
+  },
+  "maintenance.dropLegacyNonAsciiEmbeddingsRange": {
+    kind: "write",
+    // The step skips itself when one of its tables is missing.
+    tables: [],
+    run(
+      db: Database.Database,
+      rawArgs: { target: LegacyEmbeddingTarget; afterRowid: number; span: number },
+    ): { deleted: number; nextRowid: number; done: boolean } {
+      const args = requireObject(rawArgs);
+      const target = LEGACY_EMBEDDING_TARGETS.find((known) => known === args.target);
+      if (!target) {
+        throw new InvalidCommandArgumentsError(
+          `target must be one of: ${LEGACY_EMBEDDING_TARGETS.join(", ")}`,
+        );
+      }
+      return dropLegacyNonAsciiEmbeddingsRange(
+        db,
+        target,
+        requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
+        requireIntegerInRange(args.span, "span", 1, MAX_MAINTENANCE_CHUNK),
+      );
+    },
+  },
+  "maintenance.recomputeDotlessIMarkdownEmbeddingsRange": {
+    kind: "write",
+    // The step skips itself when the markdown index table is missing.
+    tables: [],
+    run(
+      db: Database.Database,
+      rawArgs: { afterRowid: number; span: number },
+    ): { updated: number; nextRowid: number; done: boolean } {
+      const args = requireObject(rawArgs);
+      return recomputeDotlessIMarkdownEmbeddingsRange(
+        db,
+        requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
+        requireIntegerInRange(args.span, "span", 1, MAX_MAINTENANCE_CHUNK),
       );
     },
   },

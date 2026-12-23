@@ -375,7 +375,11 @@ describe("storage layer leaf repositories on the host and in the database worker
         pendingAfter: pendingAfter.length,
         approval: await approvals.findById(approval.id),
         artifacts: await artifacts.findByTaskId(task.id),
-        recentArtifacts: await artifacts.findRecent(10),
+        recentArtifacts: await artifacts.findRecent(10, {
+          workspaceId: workspace.id,
+          visibleTaskIds: [task.id],
+          query: "REPORT",
+        }),
         annotations: await annotations.list({ taskId: task.id }),
         rules: await rules.listByWorkspaceId(workspace.id),
         inputs: await inputs.findPendingByTaskId(task.id),
@@ -406,6 +410,7 @@ describe("storage layer leaf repositories on the host and in the database worker
     expect(result.pendingAfter).toBe(0);
     expect(result.approval.status).toBe("approved");
     expect(result.rules).toHaveLength(1);
+    expect(result.recentArtifacts).toHaveLength(1);
     expect(result.inputs).toHaveLength(1);
     expect(result.channel.config).toEqual({ botToken: "token-2" });
     expect(result.channel.status).toBe("connected");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "../../../../shared/types";
+import { stoppedRunCases } from "../../../../shared/__tests__/run-outcome-cases";
 import { getSidebarSessionRowHeight } from "../../../utils/sidebar-session-state";
 import {
   ACTIVITY_NEEDS_YOU_GROUP,
@@ -46,20 +47,35 @@ describe("groupSessionsByActivity", () => {
 });
 
 describe("sidebarResultSnippet", () => {
+  it.each(stoppedRunCases)(
+    "retains $label when showing a result claim",
+    ({ snapshot, kind, label }) => {
+      const snippet = sidebarResultSnippet({ ...snapshot, resultSummary: "I booked the flight." });
+      if (snapshot.status === "cancelled" || snapshot.status === "interrupted")
+        expect(snippet).toBeNull();
+      else
+        expect(snippet).toBe(
+          kind === "verified" ? "I booked the flight." : `${label} · I booked the flight.`,
+        );
+    },
+  );
+
   it("shows the first plain line of a finished session's result", () => {
     expect(
       sidebarResultSnippet({
         status: "completed",
         resultSummary: "## Summary\n\n- **Booked** the [Lisbon flight](https://x.test) for `May 3`",
       }),
-    ).toBe("Booked the Lisbon flight for May 3");
-    expect(sidebarResultSnippet({ status: "completed", resultSummary: "# Done" })).toBe("Done");
+    ).toBe("Unverified · Booked the Lisbon flight for May 3");
+    expect(
+      sidebarResultSnippet({ status: "completed", terminalStatus: "ok", resultSummary: "# Done" }),
+    ).toBe("Done");
     expect(
       sidebarResultSnippet({
         status: "failed",
         resultSummary: "\n\n> The *API key* was rejected\nmore",
       }),
-    ).toBe("The API key was rejected");
+    ).toBe("Failed · The API key was rejected");
   });
 
   it("skips code fences and falls back to other summaries", () => {
@@ -68,14 +84,14 @@ describe("sidebarResultSnippet", () => {
         status: "completed",
         resultSummary: "```bash\nnpm test\n```\nTests pass",
       }),
-    ).toBe("Tests pass");
+    ).toBe("Unverified · Tests pass");
     expect(
       sidebarResultSnippet({
         status: "completed",
         resultSummary: "  ",
         bestKnownOutcome: { resultSummary: "Draft saved" } as Task["bestKnownOutcome"],
       }),
-    ).toBe("Draft saved");
+    ).toBe("Unverified · Draft saved");
   });
 
   it("is empty for sessions that have not finished or have no result", () => {

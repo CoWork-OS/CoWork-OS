@@ -141,7 +141,8 @@ async function freePort() {
       detached: true,
       env: {
         PATH: process.env.PATH,
-        HOME: process.env.HOME,
+        HOME: dir,
+        COWORK_DISABLE_OS_KEYCHAIN: "1",
         TMPDIR: os.tmpdir(),
         LANG: "en_US.UTF-8",
         COWORK_USER_DATA_DIR: profile,
@@ -197,7 +198,8 @@ async function freePort() {
           ? {
               ...params,
               shellAccess: false,
-              budgetTokens: 5000,
+              // The task budget covers the system prompt and tool schemas on each turn too.
+              budgetTokens: 100_000,
               agentConfig: {
                 permissionMode: "bypass_permissions",
                 shellAccess: false,
@@ -240,9 +242,43 @@ async function freePort() {
     exists: fs.existsSync(output),
     exactContents: fs.existsSync(output) && fs.readFileSync(output, "utf8") === expected,
   };
+  const { classifyRunOutcome } = require(
+    path.join(runtimeRoot, "dist/daemon/shared/run-outcome.js"),
+  );
+  const { task } = await client.request(
+    "task.get",
+    { taskId: evidence.result.taskId },
+    Date.now() + 5000,
+  );
+  const verdict = classifyRunOutcome(task);
+  evidence.run = {
+    status: task.status,
+    terminalStatus: task.terminalStatus,
+    outcomeReason: task.outcomeReason,
+    runId: task.runId,
+    runRevision: task.runRevision,
+    kind: verdict.kind,
+    canAdvance: verdict.canAdvance,
+  };
+  const answered = evidence.requests.some((request) => request.call === "text");
   evidence.success = falseCompletion
-    ? Boolean(!evidence.result.ok && !evidence.artifact.exactContents && !writeSent && !readSent)
-    : Boolean(evidence.result.ok && evidence.artifact.exactContents && writeSent && readSent);
+    ? Boolean(
+        answered &&
+        !verdict.canAdvance &&
+        evidence.result.phase !== "wait" &&
+        !evidence.result.ok &&
+        !evidence.artifact.exists &&
+        !writeSent &&
+        !readSent,
+      )
+    : Boolean(
+        answered &&
+        verdict.canAdvance &&
+        evidence.result.ok &&
+        evidence.artifact.exactContents &&
+        writeSent &&
+        readSent,
+      );
   if (!evidence.success) process.exitCode = 1;
 })()
   .catch((error) => {
@@ -278,8 +314,54 @@ async function freePort() {
     if (
       running() ||
       interrupted ||
-      (!falseCompletion && !evidence.artifactAfterShutdown.exactContents)
+      (falseCompletion
+        ? evidence.artifactAfterShutdown.exists
+        : !evidence.artifactAfterShutdown.exactContents)
     ) {
+      evidence.success = false;
+      process.exitCode = 1;
+    }
+    // Check the stopped process's actual journal. The control-plane response alone
+    // cannot show a duplicate write, or an optimistic event lost on shutdown.
+    try {
+      const Database = require("better-sqlite3");
+      const db = new Database(path.join(profile, "cowork-os.db"), { readonly: true });
+      try {
+        const taskId = evidence.result.taskId;
+        const saved = db
+          .prepare(`SELECT status, terminal_status AS terminalStatus,
+          outcome_reason AS outcomeReason, coalesce(run_id,id) AS runId,
+          run_revision AS runRevision FROM tasks WHERE id=?`)
+          .get(taskId);
+        const attempts = db
+          .prepare(`SELECT tool_name AS tool, target, status,
+          run_id AS runId, operation_id AS operationId FROM tool_attempts WHERE task_id=?`)
+          .all(taskId);
+        evidence.journal = { saved, attempts };
+        const matching =
+          saved &&
+          saved.outcomeReason &&
+          Object.keys(saved).every((key) => saved[key] === evidence.run[key]);
+        const written =
+          attempts.length === 1 &&
+          attempts[0].tool === "write_file" &&
+          attempts[0].target === "native-probe.txt" &&
+          attempts[0].status === "completed" &&
+          attempts[0].runId === saved.runId &&
+          Boolean(attempts[0].operationId);
+        if (
+          !matching ||
+          !(falseCompletion
+            ? saved.status === "failed" && attempts.length === 0
+            : saved.outcomeReason === "requirements_met" && written)
+        ) {
+          throw new Error("Persisted task and mutation journal do not match the observed run.");
+        }
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      evidence.journalError = error.message;
       evidence.success = false;
       process.exitCode = 1;
     }

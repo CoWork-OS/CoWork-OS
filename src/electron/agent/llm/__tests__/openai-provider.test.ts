@@ -105,7 +105,7 @@ describe("OpenAIProvider structured errors", () => {
     }
   });
 
-  it.each(["gpt-5.5", "gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-5.5", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "round-trips a tool call and encrypted reasoning with %s",
     async (model) => {
       responsesCreateMock.mockResolvedValue({
@@ -371,6 +371,53 @@ describe("OpenAIProvider structured errors", () => {
       expect.any(Object),
       expect.objectContaining({ maxTokens: 260 + 2_048, reasoningEffort: "medium" }),
     );
+  });
+
+  it.each([
+    { status: "incomplete", expected: "max_tokens" },
+    { status: "failed", expected: "malformed" },
+    { status: "completed", itemStatus: "incomplete", expected: "malformed" },
+  ])(
+    "does not expose a function call from a non-final Responses result %#",
+    async ({ status, itemStatus, expected }) => {
+      responsesCreateMock.mockResolvedValue({
+        status,
+        output: [
+          {
+            type: "function_call",
+            status: itemStatus,
+            name: "write_file",
+            call_id: "write",
+            arguments: "{}",
+          },
+        ],
+      });
+      const provider = new OpenAIProvider({
+        type: "openai",
+        model: "gpt-5.5",
+        openaiApiKey: "sk-test",
+      });
+      const response = await provider.createMessage({ ...makeRequest(), model: "gpt-5.5" });
+      expect(response.stopReason).toBe(expected);
+      expect(response.content.some((block) => block.type === "tool_use")).toBe(false);
+    },
+  );
+
+  it("stops a structured error on a failed Responses envelope before tool use", async () => {
+    responsesCreateMock.mockResolvedValue({
+      status: "failed",
+      error: { code: "content_filter" },
+      output: [{ type: "function_call", name: "write_file", call_id: "write", arguments: "{}" }],
+    });
+    const provider = new OpenAIProvider({
+      type: "openai",
+      model: "gpt-5.5",
+      openaiApiKey: "sk-test",
+    });
+    await expect(
+      provider.createMessage({ ...makeRequest(), model: "gpt-5.5" }),
+    ).rejects.toMatchObject({ code: "model_refusal", retryable: false });
+    expect(responsesCreateMock).toHaveBeenCalledOnce();
   });
 
   it("reports content-filtered Responses output as a refusal", async () => {
@@ -1014,6 +1061,19 @@ describe("OpenAIProvider structured errors", () => {
     });
   });
 
+  it("preserves an OAuth provider's typed refusal before mapping the transport error", async () => {
+    completeMock.mockResolvedValue({
+      stopReason: "error",
+      code: "content_filter",
+      errorMessage: "fetch failed",
+      content: [],
+    });
+    await expect(
+      new OpenAIProvider(makeConfig()).createMessage(makeRequest()),
+    ).rejects.toMatchObject({ code: "model_refusal", retryable: false });
+    expect(completeMock).toHaveBeenCalledOnce();
+  });
+
   it("marks OAuth fetch transport failures as retryable", async () => {
     completeMock.mockResolvedValue({
       stopReason: "error",
@@ -1153,6 +1213,7 @@ describe("OpenAIProvider structured errors", () => {
   });
 
   it.each([
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6-astra",
@@ -1179,7 +1240,7 @@ describe("OpenAIProvider structured errors", () => {
         id: model,
         api: "openai-codex-responses",
         provider: "openai-codex",
-        ...(["gpt-6.1-sol", "gpt-6.1-terra"].includes(model)
+        ...(["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6.1-terra"].includes(model)
           ? { contextWindow: 1_050_000, maxTokens: 128_000 }
           : {}),
       }),
@@ -1559,8 +1620,9 @@ describe("OpenAIProvider structured errors", () => {
 
     const models = await provider.getAvailableModels();
 
-    expect(models.slice(0, 10).map((model) => model.id)).toEqual([
+    expect(models.slice(0, 11).map((model) => model.id)).toEqual([
       "gpt-6-astra",
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
       "gpt-6.1-sol",

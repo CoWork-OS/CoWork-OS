@@ -166,8 +166,16 @@ xcrun simctl launch booted com.example.app          # Launch app
 xcrun simctl screenshot booted screenshot.png       # Take screenshot
 xcrun simctl status_bar booted override --time 9:41 # Set status bar
 xcrun simctl shutdown all                           # Shutdown all sims
-xcrun simctl erase all                              # Factory reset all
+xcrun simctl erase <udid>                           # Factory reset one simulator (see below)
 ```
+
+Erasing a simulator deletes its installed apps, data, settings and keychain, and can't be undone. Before running `xcrun simctl erase`:
+
+1. Prefer one device: get its UDID from `xcrun simctl list devices` and erase only that one (it must be shut down first).
+2. Show the user the device names and UDIDs that will be erased and say their data will be lost.
+3. Run it only after an explicit yes.
+
+Use `xcrun simctl erase all` only when the user asks to reset every simulator. List all the devices it covers, including other projects' simulators, and confirm first.
 
 ## Code Signing
 

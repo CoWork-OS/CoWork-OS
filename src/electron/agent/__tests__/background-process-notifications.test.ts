@@ -282,6 +282,7 @@ describe("spawned agent completion delivery", () => {
             title: "Check the parser",
             parentTaskId: "task-1",
             status: "completed",
+            terminalStatus: "ok",
             resultSummary: "Parser handles all 12 fixtures.",
           } as Task,
         ],
@@ -368,6 +369,17 @@ describe("spawned agent completion delivery", () => {
     });
     expect(pendingBackgroundCompletionNotices(h.events)).toEqual([]);
   });
+
+  it.each([undefined, "partial_success", "needs_user_action"] as const)(
+    "does not present a child with %s as completed to its parent",
+    async (terminalStatus) => {
+      const h = agentHarness();
+      h.tasks.set("child-1", { ...h.tasks.get("child-1")!, terminalStatus });
+      await h.notify({ status: "completed" });
+      expect(h.daemon.sendMessage.mock.calls[0][1]).toContain("finished with status blocked");
+      expect(h.events.some((event) => event.type === "agent_completed")).toBe(false);
+    },
+  );
 
   it("adds a one-line error when the child failed", async () => {
     const h = agentHarness();

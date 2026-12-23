@@ -150,6 +150,8 @@ export interface ConversationHit {
   /** Clean text around the match (no JSON), at most ~600 characters. */
   snippet: string;
   eventId?: string;
+  /** Physical task_events.id for transcripts predating timeline event identifiers. */
+  taskEventId?: string;
   seq?: number;
   /** Fused relevance, higher is better; comparable only within one result list. */
   score: number;
@@ -456,7 +458,11 @@ export interface ConversationMigrationStart {
   events: MigrationPhaseState;
 }
 
-function cleanSnippet(text: string, terms: string[], max = SNIPPET_MAX_CHARS): string {
+export function conversationSearchSnippet(
+  text: string,
+  terms: string[],
+  max = SNIPPET_MAX_CHARS,
+): string {
   const compact = collapse(text);
   if (compact.length <= max) return compact;
   const folded = foldForMatch(compact);
@@ -532,10 +538,42 @@ export class ConversationIndexStore {
     if (terms.length === 0 || !args.workspaceId) return [];
     const primaryMode: FtsQueryMode = mode === "any" ? "any" : "all";
     const primary = this.searchLanes(args, primaryMode, terms, limit);
-    if (mode !== "auto" || terms.length < 2 || primary.length >= limit) return primary;
+    if (mode !== "auto" || terms.length < 2 || primary.length >= limit) {
+      return this.resolveTranscriptRows(primary);
+    }
     const relaxed = this.searchLanes(args, "any", terms, limit);
     const seen = new Set(primary.map((hit) => hit.id));
-    return [...primary, ...relaxed.filter((hit) => !seen.has(hit.id))].slice(0, limit);
+    return this.resolveTranscriptRows(
+      [...primary, ...relaxed.filter((hit) => !seen.has(hit.id))].slice(0, limit),
+    );
+  }
+
+  private resolveTranscriptRows(hits: ConversationHit[]): ConversationHit[] {
+    const unresolved = hits.filter((hit) => !hit.eventId && !hit.taskEventId && hit.seq != null);
+    if (!unresolved.length || !tableExists(this.db, "task_events")) return hits;
+    // A legacy span can retain its sequence after its underlying event has been
+    // removed. Require a unique event at that position with matching source metadata.
+    const rows = this.db
+      .prepare(`
+      SELECT hit.key AS position, MIN(e.id) AS id
+      FROM json_each(?) hit
+      JOIN task_events e ON e.task_id = hit.value ->> '$.taskId' AND e.seq = hit.value ->> '$.seq'
+      GROUP BY hit.key
+      HAVING COUNT(*) = 1 AND MIN(e.timestamp) = hit.value ->> '$.timestamp'
+        AND COALESCE(MIN(e.legacy_type), MIN(e.type)) = hit.value ->> '$.type'
+    `)
+      .all(
+        JSON.stringify(
+          unresolved.map(({ taskId, seq, timestamp, type }) => ({
+            taskId,
+            seq,
+            timestamp,
+            type,
+          })),
+        ),
+      ) as Array<{ position: number; id: string }>;
+    for (const row of rows) unresolved[row.position].taskEventId = row.id;
+    return hits;
   }
 
   /** The most recent indexed events of a task, oldest first. */
@@ -543,7 +581,7 @@ export class ConversationIndexStore {
     const limit = Math.min(Math.max(Math.floor(args.limit) || 20, 1), 200);
     const rows = this.db
       .prepare(
-        `SELECT id, workspace_id, task_id, event_id, seq, type, role, text, timestamp
+        `SELECT id, workspace_id, task_id, event_key, event_id, seq, type, role, text, timestamp
          FROM ${CONVERSATION_EVENTS_TABLE}
          WHERE workspace_id = ? AND task_id = ?
          ORDER BY timestamp DESC, id DESC
@@ -930,8 +968,11 @@ export class ConversationIndexStore {
       type,
       role: (String(row.role || "") as ConversationRole) || conversationRoleForType(type),
       timestamp: Number(row.timestamp || 0),
-      snippet: cleanSnippet(snippetText || String(row.text || ""), terms),
+      snippet: conversationSearchSnippet(snippetText || String(row.text || ""), terms),
       ...(eventId ? { eventId } : {}),
+      ...(typeof row.event_key === "string" && row.event_key.startsWith("i:")
+        ? { taskEventId: row.event_key.slice(2) }
+        : {}),
       ...(typeof seq === "number" ? { seq } : {}),
       dedupeKey: `${taskId}:${eventId ? `e:${eventId}` : `r:${row.id}`}`,
     };
@@ -948,7 +989,7 @@ export class ConversationIndexStore {
     try {
       const rows = this.db
         .prepare(
-          `SELECT e.id, e.workspace_id, e.task_id, e.event_id, e.seq, e.type, e.role, e.timestamp,
+          `SELECT e.id, e.workspace_id, e.task_id, e.event_key, e.event_id, e.seq, e.type, e.role, e.timestamp,
                   e.text,
                   snippet(${CONVERSATION_EVENTS_FTS}, 0, '', '', '…', 48) AS snip
            FROM ${CONVERSATION_EVENTS_FTS} f
@@ -998,7 +1039,7 @@ export class ConversationIndexStore {
         type: "summary",
         role: "assistant" as const,
         timestamp: Number(row.created_at || 0),
-        snippet: cleanSnippet(String(row.summary_text || ""), terms),
+        snippet: conversationSearchSnippet(String(row.summary_text || ""), terms),
         dedupeKey: `summary:${row.id}`,
       }));
     } catch {
@@ -1045,7 +1086,7 @@ export class ConversationIndexStore {
           type,
           role: conversationRoleForType(type),
           timestamp: Number(row.timestamp || 0),
-          snippet: cleanSnippet(text, terms),
+          snippet: conversationSearchSnippet(text, terms),
           ...(eventId ? { eventId } : {}),
           ...(typeof seq === "number" ? { seq } : {}),
           dedupeKey: `${rowTaskId}:${eventId ? `e:${eventId}` : `l:${row.id}`}`,

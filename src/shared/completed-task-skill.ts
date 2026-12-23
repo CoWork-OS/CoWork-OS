@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "./run-outcome";
 import type { Task } from "./types";
 
 export interface SkillDraftContent {
@@ -35,9 +36,8 @@ export interface ApproveCompletedTaskSkill {
 
 export function canSaveCompletedTaskAsSkill(task: Task): boolean {
   return (
-    task.status === "completed" &&
+    classifyRunOutcome(task).canAdvance &&
     Boolean(task.completedAt) &&
-    (!task.terminalStatus || task.terminalStatus === "ok") &&
     (!task.agentConfig?.goalMode ||
       ["completed", "cleared"].includes(task.agentConfig.goalMode.status))
   );

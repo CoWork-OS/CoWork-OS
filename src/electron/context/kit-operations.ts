@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { WORKSPACE_KIT_CONTRACTS } from "./kit-contracts";
 import { buildDefaultDesignSystemMarkdown } from "./design-system-template";
+import { GAME_BRIEF_FILE, buildDefaultGameBriefMarkdown } from "../../shared/game-brief";
 import { writeKitFileWithSnapshot, type KitRevisionPathGuard } from "./kit-revisions";
 import { getCronService, type CronJobCreate } from "../cron";
 import { BUILTIN_ACCESS_PROFILE_IDS } from "../../shared/access-profiles";
@@ -51,6 +52,25 @@ export const withKitFrontmatter = (relPath: string, content: string, updated: st
 
   return `${frontmatter}${normalized}`;
 };
+
+/**
+ * Content written when a missing top-level kit file is opened (`KIT_OPEN_FILE`). GAME.md
+ * is seeded only here, on request; `templatesForInit` never creates it.
+ */
+export function buildKitSeedContent(fileName: string, relPath: string, stamp: string): string {
+  if (fileName === "DESIGN.md") return buildDefaultDesignSystemMarkdown();
+  if (fileName === "USER.md") {
+    return withKitFrontmatter(
+      relPath,
+      `# USER\n\ntimezone: \ncommunication_style: direct, concise\ndefault_language: English\nprefers: actionable outputs, ready-to-use snippets\navoid: vague advice, unnecessary repetition\n`,
+      stamp,
+    );
+  }
+  if (fileName === GAME_BRIEF_FILE) {
+    return withKitFrontmatter(relPath, buildDefaultGameBriefMarkdown(), stamp);
+  }
+  return withKitFrontmatter(relPath, `# ${fileName.replace(".md", "")}\n\n`, stamp);
+}
 
 export const templatesForInit = (
   now: Date,

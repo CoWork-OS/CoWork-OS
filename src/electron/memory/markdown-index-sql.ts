@@ -1,12 +1,18 @@
 import crypto from "crypto";
+import { createCosineScorer, prepareEmbedding } from "./local-embedding";
+import { TopMatches } from "./top-matches";
+
 import type Database from "better-sqlite3";
 import {
   LIKE_ESCAPE_CLAUSE,
   foldSearchText,
+  foldSearchTextForFts,
   likeContainsPattern,
   quoteFtsTerm,
   splitSearchTokens,
 } from "../database/fts-query";
+
+export { cosineSimilarity } from "./local-embedding";
 
 /**
  * The markdown memory index as synchronous SQL: the store the memory domain's transaction
@@ -99,11 +105,12 @@ const SENSITIVE_REDACTION_PATTERNS: Array<{ pattern: RegExp; replacement: string
     replacement: "Bearer [REDACTED_TOKEN]",
   },
   {
-    pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+    pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g,
     replacement: "[REDACTED_GITHUB_TOKEN]",
   },
   {
-    pattern: /\bsk-[A-Za-z0-9]{16,}\b/g,
+    // Keys may hold hyphens and underscores: sk-ant-api03-…, sk-proj-…, sk-or-v1-….
+    pattern: /\bsk-[A-Za-z0-9_-]{16,}/g,
     replacement: "[REDACTED_API_KEY]",
   },
   {
@@ -175,6 +182,7 @@ type ParsedChunkRow = {
   endLine: number;
   text: string;
   embedding: number[];
+  squaredNorm: number;
   mtime: number;
   updatedAt: number;
 };
@@ -182,14 +190,27 @@ type ParsedChunkRow = {
 const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /**
- * Search tokens in any script (RECALL-9): lower-cased, Latin accents folded, split on
+ * Search tokens in any script (RECALL-9): lower-cased, Latin accents and dotless `ı`
+ * folded (`Iğdır`, `IĞDIR` and `ığdır` all give `igdir`), split on
  * anything but letters, digits, marks, `_` and `-`. ASCII text tokenizes exactly as the
  * earlier ASCII-only dialect did, so stored local embeddings stay comparable; non-Latin
  * words are kept instead of being stripped. A one-character token is kept only for
  * Chinese, Japanese and Korean, where one character can be a word.
  */
 export function tokenizeForMemorySearch(text: string): string[] {
-  return splitSearchTokens(foldSearchText(text), 1).filter(
+  return memorySearchTokens(foldSearchText(text));
+}
+
+/**
+ * Query tokens for the FTS index and the `LIKE` fallback over stored chunk text. Folded
+ * without the dotless `ı` fold, which neither of them applies to the stored text.
+ */
+function tokenizeForMarkdownFts(text: string): string[] {
+  return memorySearchTokens(foldSearchTextForFts(text));
+}
+
+function memorySearchTokens(folded: string): string[] {
+  return splitSearchTokens(folded, 1).filter(
     (token) => (token.length > 1 || CJK_CHARACTER.test(token)) && !STOP_WORDS.has(token),
   );
 }
@@ -199,7 +220,7 @@ export function tokenizeForMemorySearch(text: string): string[] {
  * The index's `unicode61` tokenizer folds case and diacritics, so folded tokens match.
  */
 export function buildMarkdownFtsQuery(raw: string): string | null {
-  const tokens = tokenizeForMemorySearch(raw).slice(0, 8);
+  const tokens = tokenizeForMarkdownFts(raw).slice(0, 8);
   if (tokens.length === 0) return null;
   return tokens.map((token) => quoteFtsTerm(token)).join(" AND ");
 }
@@ -312,29 +333,15 @@ export function createLocalEmbedding(text: string): number[] {
   return Array.from(vec);
 }
 
-export function cosineSimilarity(a: number[], b: number[]): number {
-  if (a.length === 0 || b.length === 0) return 0;
-  const dims = Math.min(a.length, b.length);
-  let dot = 0;
-  let aNorm = 0;
-  let bNorm = 0;
-
-  for (let i = 0; i < dims; i++) {
-    dot += a[i] * b[i];
-    aNorm += a[i] * a[i];
-    bNorm += b[i] * b[i];
-  }
-  if (aNorm === 0 || bNorm === 0) return 0;
-  return dot / Math.sqrt(aNorm * bNorm);
-}
-
 export function normalizeBm25Rank(rank: number): number {
   const safeRank = Number.isFinite(rank) ? Math.max(0, rank) : 999;
   return 1 / (1 + safeRank);
 }
 
 export function normalizeSnippet(text: string): string {
-  const compact = text.replace(/\s+/g, " ").trim();
+  // Redacted again on read: a chunk indexed under older patterns keeps its stored text until
+  // its file changes.
+  const compact = redactSensitiveMarkdownContent(text).replace(/\s+/g, " ").trim();
   if (compact.length <= MAX_SNIPPET_CHARS) return compact;
   return compact.slice(0, MAX_SNIPPET_CHARS - 3) + "...";
 }
@@ -749,7 +756,7 @@ export class MarkdownIndexStore {
     query: string,
     limit: number,
   ): KeywordCandidate[] {
-    const tokens = tokenizeForMemorySearch(query).slice(0, 8);
+    const tokens = tokenizeForMarkdownFts(query).slice(0, 8);
     const raw = query.trim();
     if (tokens.length === 0 && !raw) {
       return [];
@@ -808,21 +815,23 @@ export class MarkdownIndexStore {
 
     const rows = this.getParsedChunksForWorkspace(workspaceId);
 
-    return rows
-      .map((row) => {
-        const score = cosineSimilarity(queryEmbedding, row.embedding);
-        return {
-          id: row.id,
-          path: row.path,
-          startLine: row.startLine,
-          endLine: row.endLine,
-          snippet: normalizeSnippet(row.text),
-          vectorScore: Number.isFinite(score) ? Math.max(0, score) : 0,
-          createdAt: row.mtime,
-        };
-      })
-      .sort((a, b) => b.vectorScore - a.vectorScore)
-      .slice(0, limit);
+    const score = createCosineScorer(queryEmbedding);
+    const top = new TopMatches<ParsedChunkRow>(limit);
+    for (const row of rows) {
+      const similarity = score(row);
+      top.add(row, Number.isFinite(similarity) ? Math.max(0, similarity) : 0);
+    }
+
+    // Only the winning chunks need whitespace normalization and truncation.
+    return top.sorted().map(({ value: row, score: vectorScore }) => ({
+      id: row.id,
+      path: row.path,
+      startLine: row.startLine,
+      endLine: row.endLine,
+      snippet: normalizeSnippet(row.text),
+      vectorScore,
+      createdAt: row.mtime,
+    }));
   }
 
   private computeOverlapScore(query: string, relPath: string, snippet: string): number {
@@ -870,7 +879,7 @@ export class MarkdownIndexStore {
       startLine: row.start_line,
       endLine: row.end_line,
       text: row.text,
-      embedding: parseEmbedding(row.embedding),
+      ...prepareEmbedding(parseEmbedding(row.embedding)),
       mtime: row.mtime,
       updatedAt: row.updated_at,
     }));

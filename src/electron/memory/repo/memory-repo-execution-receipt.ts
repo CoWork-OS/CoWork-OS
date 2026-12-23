@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type {
   Task,
   TaskVerificationEvidenceBundle,
@@ -25,12 +26,12 @@ export interface MemoryExecutionReceipt {
 export function buildMemoryExecutionReceipt(input: {
   status: Task["status"];
   terminalStatus: Task["terminalStatus"];
+  failureClass?: Task["failureClass"];
   verificationVerdict?: VerificationVerdict;
   evidenceBundle?: TaskVerificationEvidenceBundle;
 }): MemoryExecutionReceipt | undefined {
   if (
-    input.status !== "completed" ||
-    input.terminalStatus !== "ok" ||
+    !classifyRunOutcome(input).canAdvance ||
     (input.verificationVerdict !== undefined && input.verificationVerdict !== "PASS")
   )
     return undefined;

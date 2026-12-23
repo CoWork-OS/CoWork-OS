@@ -82,6 +82,46 @@ describe("DocumentEditorSessionService", () => {
     expect(session.sourceTaskId).toBe("task-1");
   });
 
+  it("opens the selected Library PDF and preserves its source when a newer sibling exists", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-doc-editor-"));
+    tempDirs.push(dir);
+    const original = path.join(dir, "report.pdf");
+    fs.writeFileSync(original, "selected");
+    fs.writeFileSync(path.join(dir, "report-v2.pdf"), "newer");
+    const source = {
+      artifact: {
+        id: "original",
+        taskId: "source",
+        path: original,
+        size: 8,
+        sha256: "",
+        createdAt: 0,
+        mimeType: "application/pdf",
+      },
+      workspace: makeWorkspace(dir),
+      includeRelatedVersions: true,
+    };
+    const service = new DocumentEditorSessionService(
+      {} as Any,
+      { findById: vi.fn() } as Any,
+      { findLatestByPath: vi.fn() } as Any,
+      {} as Any,
+    );
+    const session = await service.openSession(original, dir, source);
+    expect(session.currentPath).toBe(fs.realpathSync(original));
+    expect(session.sourceTaskId).toBe("source");
+    expect(session.pdfDataBase64).toBe(Buffer.from("selected").toString("base64"));
+    expect(session.versions.map((v) => [v.fileName, v.isCurrent])).toEqual([
+      ["report.pdf", true],
+      ["report-v2.pdf", false],
+    ]);
+    const guest = await service.openSession(original, dir, {
+      ...source,
+      includeRelatedVersions: false,
+    });
+    expect(guest.versions.map((v) => v.fileName)).toEqual(["report.pdf"]);
+  });
+
   it("still opens a PDF whose review summary hits a parse limit", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-doc-editor-"));
     tempDirs.push(dir);

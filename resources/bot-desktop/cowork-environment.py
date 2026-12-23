@@ -64,8 +64,11 @@ timed_out = False
 while sel.get_map() or p.poll() is None:
     if stopping or pathlib.Path(c['cancel']).exists() or time.monotonic() >= deadline:
         timed_out = time.monotonic() >= deadline
+        # The kill repeats on later passes while a pipe is still open. By then the group may
+        # hold only zombies, which macOS answers with EPERM; that must not end the monitor
+        # before it publishes the exit receipt.
         try: os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError: pass
+        except (ProcessLookupError, PermissionError): pass
     events = sel.select(.05) if sel.get_map() else []
     if not sel.get_map(): time.sleep(.05)
     for key, _ in events:

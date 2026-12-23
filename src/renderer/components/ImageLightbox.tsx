@@ -1,5 +1,5 @@
 import { isTopModal, useModalDialog } from "./ModalDialog";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -30,6 +30,7 @@ import {
 } from "../../shared/image-versions";
 
 type ImageLightboxProps = {
+  fileActions?: ReactNode;
   /** Image source. When empty the lightbox shows a loading state. */
   src?: string;
   fileName?: string;
@@ -94,6 +95,7 @@ export function resolveFocusTrapIndex(
  * (Esc close, +/- zoom, 0 reset).
  */
 export function ImageLightbox({
+  fileActions,
   src,
   fileName,
   alt,
@@ -415,6 +417,7 @@ export function ImageLightbox({
             </span>
           )}
         </div>
+        {fileActions}
         <div className="image-lightbox-actions">
           {comments && displaySrc && (
             <button

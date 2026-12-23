@@ -1,3 +1,4 @@
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -28,7 +29,16 @@ import {
 import "./BotCollaborationHeader.css";
 
 export interface BotCollaborationHeaderProps {
-  task: Pick<Task, "status" | "error" | "resultSummary" | "terminalStatus">;
+  task: Pick<
+    Task,
+    | "status"
+    | "error"
+    | "resultSummary"
+    | "terminalStatus"
+    | "failureClass"
+    | "verificationVerdict"
+    | "outcomeReason"
+  >;
   botName: string;
   /** The bot's icon value; a mascot icon shows the character instead of the generic mark. */
   botIcon?: string;
@@ -117,7 +127,9 @@ export function BotCollaborationHeader({
     if (projection.state === "completed" || projection.state === "ready") return null;
   }
   const stateLabel =
-    projection.state === "working" && !hasTeamContext ? "Working" : projection.stateLabel;
+    projection.state === "working" && !hasTeamContext && canRespondToTaskRequest(task)
+      ? "Working"
+      : projection.stateLabel;
 
   return (
     <section

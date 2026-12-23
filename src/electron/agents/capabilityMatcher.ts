@@ -1,6 +1,7 @@
-import type { AgentRole, AgentCapability } from "../../shared/types";
+import type { AgentConfig, AgentRole, AgentCapability } from "../../shared/types";
 import { LLMProviderFactory } from "../agent/llm/provider-factory";
-import type { LLMProvider } from "../agent/llm/types";
+import { normalizeAnthropicModelKey, type LLMProvider, type LLMResponse } from "../agent/llm/types";
+import { LLMRefusalError, throwIfProviderBlocked } from "../agent/llm/provider-error-classifier";
 import { recordLlmCallError, recordLlmCallSuccess } from "../agent/llm/usage-telemetry";
 import { createConfiguredJevProvider } from "../agent/jev";
 import {
@@ -133,7 +134,8 @@ async function selectViaJev(
         jevSettings.toolReviewMode === "active");
     if (!teamSelectionEnabled) return null;
     resolved = createConfiguredJevProvider(settings);
-  } catch {
+  } catch (error) {
+    throwIfProviderBlocked(error);
     return null;
   }
   if (!resolved) return null;
@@ -174,7 +176,7 @@ async function selectViaJev(
         model: resolved.model,
         questions: buildJevQuestions(candidates),
       },
-      { purpose: "team-selection", timeoutMs: 1_000, maxRetries: 0 },
+      { purpose: "team-selection", timeoutMs: 1_000, maxRetries: 0, propagateProviderBlock: true },
     );
     if (serviceResult.status !== "success" || !serviceResult.response) return null;
     const response = serviceResult.response;
@@ -209,9 +211,70 @@ async function selectViaJev(
     if (boundedIds.length < 2 || !boundedIds.includes(leaderAnswer.choice)) return null;
     return { memberIds: boundedIds, leaderId: leaderAnswer.choice, model: resolved.model };
   } catch (error) {
-    console.error("[capabilityMatcher] Jev selection failed, falling back:", error);
+    throwIfProviderBlocked(error);
     return null;
   }
+}
+
+/** Selection and planning must not send a pinned task to a replacement provider or model. */
+export function resolveTeamModel(
+  agentConfig?: AgentConfig,
+): { provider: LLMProvider; modelId: string } | null {
+  try {
+    if (!agentConfig) {
+      return {
+        provider: LLMProviderFactory.createProvider(),
+        modelId: LLMProviderFactory.getSelectedModel(),
+      };
+    }
+    const selected = LLMProviderFactory.resolveTaskModelSelection(
+      agentConfig,
+      agentConfig.modelPinned
+        ? undefined
+        : { allowProviderOverride: true, allowModelOverride: true },
+    );
+    const key = agentConfig.modelKey?.trim();
+    const requested =
+      key && selected.providerType === "anthropic" ? normalizeAnthropicModelKey(key) : key;
+    if (
+      !selected.providerType ||
+      !selected.modelId ||
+      (agentConfig.providerType && selected.providerType !== agentConfig.providerType) ||
+      (agentConfig.modelPinned && (!requested || selected.modelSource !== "explicit_override")) ||
+      (requested && selected.modelKey !== requested)
+    )
+      return null;
+    return {
+      provider: LLMProviderFactory.createProvider({
+        type: selected.providerType,
+        model: selected.modelId,
+      }),
+      modelId: selected.modelId,
+    };
+  } catch (error) {
+    throwIfProviderBlocked(error);
+    return null;
+  }
+}
+
+/** Ignore partial planning output even if the remaining text happens to be valid JSON. */
+export function teamResponseText(response: LLMResponse): string {
+  if (response.stopReason === "refusal") {
+    throw new LLMRefusalError(undefined, response.providerStopReason, response.providerBlock);
+  }
+  if (
+    response.stopReason &&
+    response.stopReason !== "end_turn" &&
+    response.stopReason !== "stop_sequence"
+  )
+    return "";
+  return (response.content ?? [])
+    .filter(
+      (block): block is { type: "text"; text: string } =>
+        block.type === "text" && typeof block.text === "string",
+    )
+    .map((block) => block.text)
+    .join("");
 }
 
 /**
@@ -226,15 +289,11 @@ async function selectViaLLM(
   prompt: string,
   activeRoles: AgentRole[],
   maxAgents?: number,
+  agentConfig?: AgentConfig,
 ): Promise<LLMTeamSelection | null> {
-  let provider: LLMProvider;
-  let model: string;
-  try {
-    provider = LLMProviderFactory.createProvider();
-    model = LLMProviderFactory.getSelectedModel();
-  } catch {
-    return null;
-  }
+  const resolved = resolveTeamModel(agentConfig);
+  if (!resolved) return null;
+  const { provider, modelId: model } = resolved;
 
   const agentDescriptions = activeRoles
     .map(
@@ -272,6 +331,7 @@ async function selectViaLLM(
       system: systemPrompt,
       messages: [{ role: "user", content: userMessage }],
     });
+    const text = teamResponseText(response);
     recordLlmCallSuccess(
       {
         sourceKind: "capability_matcher",
@@ -281,12 +341,6 @@ async function selectViaLLM(
       },
       response.usage,
     );
-
-    // Extract text from response
-    const text = response.content
-      .filter((c): c is { type: "text"; text: string } => c.type === "text")
-      .map((c) => c.text)
-      .join("");
 
     // Parse JSON — strip markdown fences if present
     const cleaned = text
@@ -299,7 +353,7 @@ async function selectViaLLM(
     // Validate: memberIds must be an array of known IDs
     const roleIdSet = new Set(activeRoles.map((r) => r.id));
     if (!Array.isArray(parsed.memberIds) || parsed.memberIds.length < 2) return null;
-    const validMembers = parsed.memberIds.filter((id) => roleIdSet.has(id));
+    const validMembers = [...new Set(parsed.memberIds.filter((id) => roleIdSet.has(id)))];
     if (validMembers.length < 2) return null;
 
     const leaderId =
@@ -312,6 +366,7 @@ async function selectViaLLM(
 
     return { memberIds: validMembers, leaderId, model };
   } catch (err) {
+    throwIfProviderBlocked(err);
     recordLlmCallError(
       {
         sourceKind: "capability_matcher",
@@ -321,7 +376,6 @@ async function selectViaLLM(
       },
       err,
     );
-    console.error("[capabilityMatcher] LLM selection failed, falling back:", err);
     return null;
   }
 }
@@ -406,6 +460,7 @@ export async function selectAgentsForTask(
   allRoles: AgentRole[],
   maxAgents?: number,
   telemetryContext?: JevDecisionTelemetryContext,
+  agentConfig?: AgentConfig,
 ): Promise<AgentSelectionResult> {
   const active = allRoles.filter((r) => r.isActive);
   if (active.length === 0) {
@@ -456,7 +511,7 @@ export async function selectAgentsForTask(
   }
 
   // Try the existing chat-model selection next.
-  const llmResult = await selectViaLLM(prompt, active, maxAgents);
+  const llmResult = await selectViaLLM(prompt, active, maxAgents, agentConfig);
 
   if (llmResult) {
     const roleMap = new Map(active.map((r) => [r.id, r]));
@@ -465,7 +520,7 @@ export async function selectAgentsForTask(
       memberIds = memberIds.slice(0, maxAgents);
     }
     const members = memberIds.map((id) => roleMap.get(id)).filter((r): r is AgentRole => r != null);
-    const leader = roleMap.get(llmResult.leaderId) || members[0];
+    const leader = members.find((member) => member.id === llmResult.leaderId) ?? members[0];
     if (members.length >= 2) {
       return {
         members,

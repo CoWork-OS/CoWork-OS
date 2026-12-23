@@ -66,6 +66,8 @@ export interface ToolPolicyContext {
   taskIntent?: string;
   shellEnabled?: boolean;
   humanInputPolicy?: HumanInputPolicy;
+  /** Set only for a project worker explicitly configured to ask for required decisions. */
+  workspaceProjectInput?: boolean;
   /** True only for a persistent bot conversation, never a generic task. */
   botConversation?: boolean;
   /** The bot's "Works on" setting for this task; unset outside bot work. */
@@ -841,7 +843,13 @@ function applyModeGate(
   }
   if (toolName === "request_user_input") {
     if (mode === "plan" || mode === "debug") return null;
-    return `Tool "${toolName}" is only available in plan or debug mode. Switch mode to plan or debug to request structured user input.`;
+    if (
+      mode === "execute" &&
+      ctx.workspaceProjectInput === true &&
+      ctx.humanInputPolicy === "structured_plan"
+    )
+      return null;
+    return `Tool "${toolName}" is only available in plan or debug mode, or on an interactive project task.`;
   }
   if (SESSION_CHECKLIST_TOOLS.has(toolName)) {
     if (mode === "execute" || mode === "verified" || mode === "debug") return null;

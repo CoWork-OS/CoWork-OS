@@ -16,6 +16,7 @@ function conversation(id: string, updatedAt: number, overrides: Record<string, u
     title: `Conversation ${id}`,
     prompt: "Start chatting with Research Desk.",
     status: "completed",
+    terminalStatus: "ok",
     workspaceId: "workspace-a",
     assignedAgentRoleId: roleId,
     agentConfig: { botConversation: true },
@@ -71,7 +72,7 @@ describe("BotConversationHistory", () => {
       }),
     ).toBe("Waiting on a teammate");
     expect(getBotConversationHistoryStatusLabel({ status: "cancelled", error: null })).toBe(
-      "Unavailable — reopen to retry",
+      "Cancelled",
     );
     expect(
       getBotConversationHistoryStatusLabel({
@@ -79,7 +80,7 @@ describe("BotConversationHistory", () => {
         error: null,
         resultSummary: "The partial result is available.",
       }),
-    ).toBe("Completed");
+    ).toBe("Cancelled");
     expect(
       getBotConversationHistoryStatusLabel(
         { status: "completed", error: null },
@@ -88,7 +89,7 @@ describe("BotConversationHistory", () => {
           activityLabel: "Waiting for Forge to reply",
         },
       ),
-    ).toBe("Waiting for Forge to reply");
+    ).toBe("Unverified");
   });
 
   it("renders current, archived, and unrelated conversations in one bot screen", () => {

@@ -26,7 +26,7 @@ import {
 } from "./application-operation-store";
 
 export interface ApplicationExecutionHooks {
-  changed?(operation: ApplicationOperation): void;
+  changed?(operation: ApplicationOperation): void | Promise<void>;
   warning?(error: unknown): void;
 }
 
@@ -54,9 +54,9 @@ export class ApplicationExecutionService {
   private now(): number {
     return this.options.now?.() ?? Date.now();
   }
-  private notify(operation: ApplicationOperation): ApplicationOperation {
+  private async notify(operation: ApplicationOperation): Promise<ApplicationOperation> {
     try {
-      this.hooks.changed?.(operation);
+      await this.hooks.changed?.(operation);
     } catch (error) {
       this.hooks.warning?.(error);
     }
@@ -67,7 +67,10 @@ export class ApplicationExecutionService {
     if (!operation) throw new Error("Application operation not found");
     return operation;
   }
-  async create(input: ApplicationOperationRequest): Promise<ApplicationOperation> {
+  async create(
+    input: ApplicationOperationRequest,
+    expectedTaskRunId?: string,
+  ): Promise<ApplicationOperation> {
     const request = ApplicationOperationRequestSchema.parse(input);
     if (this.cancelledTasks.has(request.taskId))
       throw new ApplicationNotDispatchedError("Application task was cancelled");
@@ -79,10 +82,15 @@ export class ApplicationExecutionService {
     if (request.constraints.maxCost !== undefined && !request.constraints.currency)
       throw new Error("Application cost budget requires a currency");
     const adapter = this.catalog.resolve(request);
-    let operation = await this.repository.create(request, adapter.route, this.now());
+    let operation = await this.repository.create(
+      request,
+      adapter.route,
+      this.now(),
+      expectedTaskRunId,
+    );
     if (this.cancelledTasks.has(request.taskId))
       operation = await this.repository.requestCancel(operation.id, this.now());
-    if (request.supersedes) this.notify(await this.get(request.supersedes));
+    if (request.supersedes) await this.notify(await this.get(request.supersedes));
     return this.notify(operation);
   }
   async prepare(id: string): Promise<ApplicationOperation> {
@@ -132,7 +140,7 @@ export class ApplicationExecutionService {
     if (this.cancelledTasks.has(current.request.taskId)) return current;
     let operation = await this.repository.requestExecute(id, this.now());
     if (operation.execution === "completed")
-      return operation.verification === "pending" ? this.verify(id) : operation;
+      return operation.verification === "pending" ? this.verifyExecuted(id) : operation;
     if (!["planned", "prepared"].includes(operation.execution)) return operation;
     const adapter = this.catalog.forOperation(operation);
     if (
@@ -147,8 +155,19 @@ export class ApplicationExecutionService {
       this.outcome(context, await adapter.execute(context), false),
     );
     return operation.execution === "completed" && operation.verification === "pending"
-      ? this.verify(id)
+      ? this.verifyExecuted(id)
       : operation;
+  }
+  private async verifyExecuted(id: string): Promise<ApplicationOperation> {
+    try {
+      return await this.verify(id);
+    } catch (cause) {
+      // The action already finished. Storage loss before verification cannot
+      // turn this into a rejected action that callers are free to repeat.
+      throw new Error("Application outcome unknown. The verification receipt is missing.", {
+        cause,
+      });
+    }
   }
   async reconcile(id: string): Promise<ApplicationOperation> {
     const operation = await this.get(id);
@@ -197,7 +216,7 @@ export class ApplicationExecutionService {
     });
   }
   async cancel(id: string): Promise<ApplicationOperation> {
-    let operation = this.notify(await this.repository.requestCancel(id, this.now()));
+    let operation = await this.notify(await this.repository.requestCancel(id, this.now()));
     this.active
       .get(id)
       ?.abort(new Error("Application cancellation requested; reconcile outstanding effects"));
@@ -227,7 +246,7 @@ export class ApplicationExecutionService {
   async cancelForTask(taskId: string): Promise<void> {
     this.cancelledTasks.add(taskId);
     for (const operation of await this.repository.list(taskId, 500)) {
-      this.notify(await this.repository.requestCancel(operation.id, this.now()));
+      await this.notify(await this.repository.requestCancel(operation.id, this.now()));
       this.active
         .get(operation.id)
         ?.abort(new Error("Task cancelled; reconcile outstanding application effects"));
@@ -426,6 +445,8 @@ export class ApplicationExecutionService {
     }
     const controller = new AbortController();
     this.active.set(operation.id, controller);
+    let executing = false;
+    let nestedCallReturned = false;
     const context: ApplicationAdapterContext = {
       operation: snapshotToolInput(claim.operation),
       attemptId: claim.attempt.id,
@@ -433,7 +454,13 @@ export class ApplicationExecutionService {
       generation: claim.generation,
       phase,
       signal: controller.signal,
-      tools: this.tools,
+      tools: {
+        call: async (name, input, host) => {
+          const result = await this.tools.call(name, input, host);
+          if (executing) nestedCallReturned = true;
+          return result;
+        },
+      },
     };
     const timeoutMs = Math.max(
       1_000,
@@ -478,6 +505,29 @@ export class ApplicationExecutionService {
     });
     try {
       const action = async () => {
+        const checkDispatch = async () => {
+          if (phase !== "prepare" && phase !== "execute" && phase !== "cancel") return;
+          if (
+            (phase !== "cancel" && this.cancelledTasks.has(operation.request.taskId)) ||
+            !(await this.repository.authorizesToolAttempt(
+              operation.request.taskId,
+              {
+                operationId: operation.id,
+                attemptId: claim.attempt.id,
+                generation: claim.generation,
+                phase,
+              },
+              this.now(),
+              false,
+            ))
+          ) {
+            throw new ApplicationNotDispatchedError(
+              "The original application run is no longer active",
+            );
+          }
+          controller.signal.throwIfAborted();
+        };
+        await checkDispatch();
         const readiness = await adapter.readiness(context);
         if (!readiness.ready)
           throw new ApplicationNotDispatchedError(
@@ -485,45 +535,59 @@ export class ApplicationExecutionService {
           );
         controller.signal.throwIfAborted();
         if (phase === "execute" && adapter.authorize) {
+          await checkDispatch();
           await adapter.authorize(context);
           controller.signal.throwIfAborted();
           effectPhaseStarted = true;
           startDeadline();
         }
+        await checkDispatch();
+        executing = phase === "execute";
         return callback(context);
       };
       const update = await Promise.race([action(), aborted]);
       const next = await this.repository.finish(claim, update, this.now());
-      return this.notify(next ?? (await this.get(operation.id)));
+      return await this.notify(next ?? (await this.get(operation.id)));
     } catch (error) {
       const summary = error instanceof Error ? error.message : String(error);
-      const safeFailure = error instanceof ApplicationNotDispatchedError || !effectPhaseStarted;
-      const current = await this.get(operation.id);
-      const update: ApplicationOperationUpdate =
-        phase === "verify"
-          ? {
-              execution: "completed",
-              verification: "unavailable",
-              verificationResult: {
-                status: "unavailable",
-                summary,
-                checkedAt: this.now(),
-                evidence: [],
-              },
-            }
-          : {
-              execution:
-                safeFailure && ["prepare", "execute"].includes(phase)
-                  ? "failed"
-                  : current.execution === "completed"
-                    ? "completed"
-                    : "unknown",
-              error: summary,
-              notDispatched: phase === "execute" && safeFailure,
-              nextPollAt: this.now() + (this.options.pollMs ?? 5_000),
-            };
-      const next = await this.repository.finish(claim, update, this.now());
-      return this.notify(next ?? (await this.get(operation.id)));
+      // A refused read-back is not proof that the preceding create/edit never ran.
+      const safeFailure =
+        (error instanceof ApplicationNotDispatchedError && !nestedCallReturned) ||
+        !effectPhaseStarted ||
+        (phase === "prepare" && operation.route.preparationEffect === "read");
+      try {
+        const current = await this.get(operation.id);
+        const update: ApplicationOperationUpdate =
+          phase === "verify"
+            ? {
+                execution: "completed",
+                verification: "unavailable",
+                verificationResult: {
+                  status: "unavailable",
+                  summary,
+                  checkedAt: this.now(),
+                  evidence: [],
+                },
+              }
+            : {
+                execution:
+                  safeFailure && ["prepare", "execute"].includes(phase)
+                    ? "failed"
+                    : current.execution === "completed"
+                      ? "completed"
+                      : "unknown",
+                error: summary,
+                notDispatched: phase === "execute" && safeFailure,
+                nextPollAt: this.now() + (this.options.pollMs ?? 5_000),
+              };
+        const next = await this.repository.finish(claim, update, this.now());
+        return await this.notify(next ?? (await this.get(operation.id)));
+      } catch (cause) {
+        if (safeFailure) throw cause;
+        throw new Error("Application outcome unknown. The final receipt could not be saved.", {
+          cause,
+        });
+      }
     } finally {
       clearTimeout(timeout);
       clearInterval(heartbeat);
@@ -542,7 +606,7 @@ export class ApplicationExecutionService {
     if (this.stopped) return;
     const expired = await this.repository.recoverExpired(this.now());
     for (const operation of await this.repository.recoverable(this.now())) {
-      if (expired > 0) this.notify(operation);
+      if (expired > 0) await this.notify(operation);
       if (
         this.stopped ||
         this.active.has(operation.id) ||

@@ -1,28 +1,5 @@
+import type { ComposerAgentMention } from "../../shared/composer-drafts";
 import type { AgentRole } from "../../shared/types";
-
-const normalizeMentionToken = (value: string): string =>
-  value.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-const buildAgentMentionIndex = (roles: AgentRole[]) => {
-  const index = new Map<string, AgentRole>();
-  roles.forEach((role) => {
-    const baseTokens = [
-      role.name,
-      role.displayName,
-      role.name.replace(/[_-]+/g, ""),
-      role.displayName.replace(/\s+/g, ""),
-      role.displayName.replace(/\s+/g, "_"),
-      role.displayName.replace(/\s+/g, "-"),
-    ];
-    baseTokens.forEach((token) => {
-      const normalized = normalizeMentionToken(token);
-      if (normalized) {
-        index.set(normalized, role);
-      }
-    });
-  });
-  return index;
-};
 
 const CAPABILITY_KEYWORDS: Record<string, string[]> = {
   code: [
@@ -131,53 +108,44 @@ const selectBestAgentsForTask = (text: string, roles: AgentRole[], maxAgents = M
   return roles.slice(0, Math.min(maxAgents, roles.length));
 };
 
-export const extractMentionedRoles = (text: string, roles: AgentRole[]) => {
-  const normalizedText = text.toLowerCase();
-  const useSmartSelection =
-    /\B@everybody\b/.test(normalizedText) ||
-    /\B@all\b/.test(normalizedText) ||
-    /\B@everyone\b/.test(normalizedText);
-
-  const index = buildAgentMentionIndex(roles);
-  const matches = new Map<string, AgentRole>();
-
-  const regex = /@([a-zA-Z0-9][a-zA-Z0-9 _-]{0,50})/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const raw = match[1].replace(/[.,:;!?)]*$/, "").trim();
-    const token = normalizeMentionToken(raw);
-    const role = index.get(token);
-    if (role) {
-      matches.set(role.id, role);
+/**
+ * Role IDs are an explicit composer choice. A title, plan, attachment, or arbitrary
+ * @name in the prompt cannot choose who runs. Only the Everybody chip opts into ranking.
+ */
+export function resolveSelectedAgentRoleIds(
+  prompt: string,
+  selections: readonly ComposerAgentMention[],
+  roles: readonly AgentRole[],
+): string[] {
+  if (!selections.length) return [];
+  const active = roles.filter((role) => role.isActive);
+  const selected = new Set<string>();
+  let autoSelect = false;
+  for (const selection of selections) {
+    if (!prompt.includes(`@${selection.label}`)) {
+      throw new Error("An agent selection changed. Choose it again before sending.");
     }
-  }
-
-  if (matches.size > 0) {
-    if (useSmartSelection) {
-      const merged = new Map<string, AgentRole>();
-      matches.forEach((role) => merged.set(role.id, role));
-      const selected = selectBestAgentsForTask(text, roles, MAX_AUTO_AGENTS);
-      selected.forEach((role) => {
-        if (merged.size < MAX_AUTO_AGENTS) {
-          merged.set(role.id, role);
-        }
-      });
-      return Array.from(merged.values()).slice(0, MAX_AUTO_AGENTS);
+    if (
+      selection.source === "everyone" &&
+      selection.id === "everyone" &&
+      selection.label === "everybody"
+    ) {
+      autoSelect = true;
+      continue;
     }
-    return Array.from(matches.values());
-  }
-
-  const normalizedWithAt = text.toLowerCase().replace(/[^a-z0-9@]/g, "");
-
-  index.forEach((role, token) => {
-    if (normalizedWithAt.includes(`@${token}`)) {
-      matches.set(role.id, role);
+    const role = active.find((candidate) => candidate.id === selection.id);
+    if (selection.source !== "agent" || !role || role.displayName !== selection.label) {
+      throw new Error("A selected agent changed or is unavailable. Remove it or choose it again.");
     }
-  });
-
-  if (useSmartSelection) {
-    return selectBestAgentsForTask(text, roles, MAX_AUTO_AGENTS);
+    selected.add(role.id);
   }
-
-  return Array.from(matches.values());
-};
+  if (autoSelect) {
+    for (const role of selectBestAgentsForTask(prompt, active)) {
+      if (selected.size >= MAX_AUTO_AGENTS) break;
+      selected.add(role.id);
+    }
+    if (selected.size === 0)
+      throw new Error("No active agents are available. Remove Everybody to continue.");
+  }
+  return Array.from(selected);
+}

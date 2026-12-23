@@ -1,3 +1,4 @@
+import { salesforceOrigin } from "../../../shared/salesforce";
 import http from "http";
 import { randomBytes, createHash } from "crypto";
 import { URL } from "url";
@@ -164,6 +165,7 @@ async function startOAuthCallbackServer(timeoutMs = DEFAULT_TIMEOUT_MS): Promise
   redirectUri: string;
   state: string;
   waitForCode: () => Promise<{ code: string; state: string }>;
+  close: () => void;
 }> {
   const state = base64Url(randomBytes(16));
 
@@ -202,19 +204,29 @@ async function startOAuthCallbackServer(timeoutMs = DEFAULT_TIMEOUT_MS): Promise
       const code = url.searchParams.get("code");
       const returnedState = url.searchParams.get("state");
       const error = url.searchParams.get("error");
-      const errorDescription = url.searchParams.get("error_description");
 
-      res.writeHead(200, { "Content-Type": "text/html" });
+      const valid = !error && code && returnedState === state;
+      res.writeHead(valid ? 200 : 400, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      });
       res.end(`<!DOCTYPE html><html><body style="font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', system-ui, sans-serif; padding: 24px;">
-        <h2>Authorization complete</h2>
-        <p>You can close this window and return to CoWork OS.</p>
+        <h2>${valid ? "Sign-in response received" : "Sign-in failed"}</h2>
+        <p>Return to CoWork OS to check the connection. You can close this window.</p>
       </body></html>`);
 
       clearTimeout(timeout);
       server.close();
 
       if (error) {
-        rejectCode(new Error(errorDescription || error));
+        rejectCode(
+          new Error(
+            error === "access_denied"
+              ? "Authorization declined."
+              : "Authorization failed. Try signing in again.",
+          ),
+        );
         return;
       }
 
@@ -254,25 +266,34 @@ async function startOAuthCallbackServer(timeoutMs = DEFAULT_TIMEOUT_MS): Promise
         redirectUri,
         state,
         waitForCode: () => codePromise,
+        close: () => {
+          clearTimeout(timeout);
+          if (server.listening) server.close();
+        },
       });
     });
   });
 }
 
-async function startSalesforceOAuth(request: ConnectorOAuthRequest): Promise<ConnectorOAuthResult> {
-  const loginUrl = request.loginUrl || "https://login.salesforce.com";
+export async function startSalesforceOAuth(
+  request: ConnectorOAuthRequest,
+  openUrl: (url: string) => Promise<void> = openExternalUrl,
+): Promise<ConnectorOAuthResult> {
+  const loginUrl = salesforceOrigin(request.loginUrl || "https://login.salesforce.com");
 
   if (!request.clientId) {
     throw new Error("Salesforce OAuth requires a client ID");
-  }
-  if (!request.clientSecret) {
-    throw new Error("Salesforce OAuth requires a client secret");
   }
 
   const scope =
     request.scopes && request.scopes.length > 0 ? request.scopes.join(" ") : "api refresh_token";
 
-  const { redirectUri, waitForCode, state } = await startOAuthCallbackServer();
+  // Keep the verifier local to this authorization attempt, including on retries.
+  const verifier = createCodeVerifier();
+  const { waitForCode, state, close } = await startOAuthCallbackServer();
+  // Salesforce allows HTTP for localhost but rejects numeric loopback in new client apps.
+  // Keep the listener bound to IPv4 loopback only.
+  const redirectUri = `http://localhost:${OAUTH_CALLBACK_PORT}/oauth/callback`;
 
   const authUrl = new URL(`${loginUrl.replace(/\/$/, "")}/services/oauth2/authorize`);
   authUrl.searchParams.set("response_type", "code");
@@ -281,28 +302,44 @@ async function startSalesforceOAuth(request: ConnectorOAuthRequest): Promise<Con
   authUrl.searchParams.set("scope", scope);
   authUrl.searchParams.set("state", state);
 
-  await openExternalUrl(authUrl.toString());
+  authUrl.searchParams.set("code_challenge", createCodeChallenge(verifier));
+  authUrl.searchParams.set("code_challenge_method", "S256");
 
-  const { code } = await waitForCode();
+  const [{ code }] = await Promise.all([waitForCode(), openUrl(authUrl.toString())]).finally(close);
 
   const tokenUrl = `${loginUrl.replace(/\/$/, "")}/services/oauth2/token`;
   const params = new URLSearchParams({
     grant_type: "authorization_code",
+    code_verifier: verifier,
     code,
     client_id: request.clientId,
-    client_secret: request.clientSecret,
     redirect_uri: redirectUri,
   });
+  if (request.clientSecret) params.set("client_secret", request.clientSecret);
 
   const tokenResponse = await fetch(tokenUrl, {
+    redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: params.toString(),
   });
 
   if (!tokenResponse.ok) {
-    const text = await tokenResponse.text();
-    throw new Error(`Salesforce OAuth failed: ${sanitizeOAuthError(text)}`);
+    // A provider error can echo form values. Never forward the exchange body to the renderer.
+    const failure: unknown = await tokenResponse.json().catch(() => null);
+    const reason =
+      failure !== null &&
+      typeof failure === "object" &&
+      "error" in failure &&
+      typeof failure.error === "string" &&
+      /^(invalid_grant|invalid_client|invalid_scope|invalid_request|unauthorized_client|access_denied)$/.test(
+        failure.error,
+      )
+        ? " (" + failure.error + ")"
+        : "";
+    throw new Error(
+      `Salesforce OAuth failed with HTTP ${tokenResponse.status}${reason}. Check the client settings and authorize again.`,
+    );
   }
 
   const tokenData = (await tokenResponse.json()) as {
@@ -319,7 +356,7 @@ async function startSalesforceOAuth(request: ConnectorOAuthRequest): Promise<Con
     provider: "salesforce",
     accessToken: tokenData.access_token,
     refreshToken: tokenData.refresh_token,
-    instanceUrl: tokenData.instance_url,
+    instanceUrl: salesforceOrigin(tokenData.instance_url || ""),
     tokenType: tokenData.token_type,
   };
 }

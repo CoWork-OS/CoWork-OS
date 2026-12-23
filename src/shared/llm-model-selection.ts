@@ -3,7 +3,7 @@ import {
   getAnthropicReasoningEffortOptions,
   isFable52Model,
 } from "./anthropic-model-capabilities";
-import { isGpt62Model } from "./llm-provider-catalog";
+import { isGpt63Astra, isGpt6FixedEffortModel } from "./llm-provider-catalog";
 import type { LLMModelInfo, LLMProviderType, LLMReasoningEffort } from "./types";
 
 export const LLM_REASONING_EFFORT_OPTIONS: Array<{
@@ -77,8 +77,17 @@ export function getLlmModelReasoningEfforts(
   }
 
   if (
-    isGpt62Model(modelKey) &&
-    ["openai", "azure", "openrouter", "opencode"].includes(providerType)
+    (isGpt6FixedEffortModel(modelKey) &&
+      ["openai", "azure", "openrouter", "opencode"].includes(providerType)) ||
+    (isGpt63Astra(modelKey) &&
+      [
+        "openai-compatible",
+        "vercel-ai-gateway",
+        "google-vertex",
+        "github-copilot",
+        "nano-gpt",
+        "pi",
+      ].includes(providerType))
   ) {
     return GPT_6_ASTRA_API_REASONING_EFFORTS;
   }

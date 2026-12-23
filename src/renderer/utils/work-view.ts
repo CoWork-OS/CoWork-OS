@@ -1,3 +1,5 @@
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import {
   attentionActorForTask,
   attentionOriginForTask,
@@ -23,7 +25,14 @@ import { getSidebarSessionTitle, isSidebarRecentWorkspace } from "../components/
  * same rules and queue as the Today stack and the sidebar, so the three agree.
  */
 
-export type WorkStatus = "needs" | "running" | "done" | "partial" | "cancelled" | "failed";
+export type WorkStatus =
+  | "needs"
+  | "running"
+  | "done"
+  | "review"
+  | "partial"
+  | "cancelled"
+  | "failed";
 export type WorkStatusFilter = "all" | WorkStatus;
 export type WorkOriginFilter = "any" | AttentionOrigin["kind"];
 
@@ -88,31 +97,47 @@ export interface WorkModel {
 
 const NO_PROJECT = "none";
 
-/** Sessions that belong to another surface: sub-agents, side chats and agent panel turns. */
+/**
+ * Sessions that belong to another surface: sub-agents, side chats, agent panel turns and the
+ * record of a project run, which is followed on the project's page.
+ */
 function isWorkSession(task: Task): boolean {
-  if (task.parentTaskId) return false;
+  if (task.parentTaskId || task.agentConfig?.workspaceProjectRun) return false;
   return task.source !== "managed_agent_panel" && task.source !== "side_chat";
 }
 
 function statusOf(task: Task, decision: AttentionItem | undefined): Omit<WorkRun, "task" | "at"> {
+  const outcome = classifyRunOutcome({ ...task, status: deriveCanonicalTaskStatus(task) });
+  const statusLabel = outcome.label;
+  switch (outcome.kind) {
+    case "verified":
+      return { status: "done", statusLabel };
+    case "partial":
+      return { status: "partial", statusLabel };
+    case "needs_action":
+    case "legacy":
+      return { status: "review", statusLabel };
+    case "cancelled":
+      return { status: "cancelled", statusLabel };
+    case "failed":
+    case "verification_failed":
+      return { status: "failed", statusLabel };
+    case "interrupted":
+      return { status: "needs", statusLabel };
+  }
   if (decision) return { status: "needs", statusLabel: decision.state };
   const activity = classifyTaskActivity(task);
   if (activity?.category === "needs-you") return { status: "needs", statusLabel: activity.label };
   if (activity?.category === "running") return { status: "running", statusLabel: activity.label };
   if (activity?.label === "Queued") return { status: "running", statusLabel: "Queued" };
-  const canonical = deriveCanonicalTaskStatus(task);
-  if (canonical === "failed") return { status: "failed", statusLabel: "Failed" };
-  if (canonical === "cancelled") return { status: "cancelled", statusLabel: "Cancelled" };
-  if (task.terminalStatus === "partial_success") {
-    return { status: "partial", statusLabel: "Partly done" };
-  }
-  return { status: "done", statusLabel: "Done" };
+  return { status: "review", statusLabel: "Idle" };
 }
 
 const STATUS_ORDER: Record<WorkStatus, number> = {
   needs: 0,
   running: 1,
   failed: 2,
+  review: 3,
   done: 3,
   partial: 3,
   cancelled: 3,
@@ -180,6 +205,9 @@ export function buildWorkModel(input: {
     const projectId = projects.has(task.workspaceId) ? task.workspaceId : NO_PROJECT;
     const title = getSidebarSessionTitle({ task, displayTitle: undefined });
     const key = `${task.workspaceId || NO_PROJECT}:${normalizeTitle(title)}`;
+    if (!canRespondToTaskRequest(task)) {
+      decisions.delete(task.id);
+    }
     const run: WorkRun = { task, at: runAt(task), ...statusOf(task, decisions.get(task.id)) };
     const entry = runsByKey.get(key);
     if (entry) entry.runs.push(run);
@@ -225,6 +253,7 @@ export function buildWorkModel(input: {
     all: visible.length,
     needs: 0,
     running: 0,
+    review: 0,
     done: 0,
     partial: 0,
     cancelled: 0,

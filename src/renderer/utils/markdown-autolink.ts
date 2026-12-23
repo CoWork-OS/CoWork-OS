@@ -135,10 +135,14 @@ function transformOutsideProtectedMarkdown(
   text: string,
   transform: (unprotected: string) => string,
 ): string {
+  if (!/[`~<[]/.test(text)) return transform(text);
   const spans: string[] = [];
+  let plainStart = 0;
   let output = "";
   let index = 0;
   const protect = (end: number) => {
+    output += text.slice(plainStart, index);
+    plainStart = end;
     spans.push(text.slice(index, end));
     output += `${PLACEHOLDER_OPEN}${spans.length - 1}${PLACEHOLDER_CLOSE}`;
     index = end;
@@ -160,7 +164,6 @@ function transformOutsideProtectedMarkdown(
       }
     }
     if (char === "\\") {
-      output += text.slice(index, index + 2);
       index += 2;
       continue;
     }
@@ -172,7 +175,6 @@ function transformOutsideProtectedMarkdown(
       }
       let runEnd = index;
       while (text[runEnd] === "`") runEnd += 1;
-      output += text.slice(index, runEnd);
       index = runEnd;
       continue;
     }
@@ -190,18 +192,18 @@ function transformOutsideProtectedMarkdown(
         continue;
       }
     }
-    output += char;
     index += 1;
   }
 
   if (spans.length === 0) return transform(text);
-  return transform(output).replace(
+  return transform(output + text.slice(plainStart)).replace(
     PLACEHOLDER_REGEX,
     (match, spanIndex: string) => spans[Number(spanIndex)] ?? match,
   );
 }
 
 export function autolinkBareDomains(text: string): string {
+  if (!/\.[a-z]{2,}/i.test(text) && !text.includes(PLACEHOLDER_OPEN)) return text;
   return transformOutsideProtectedMarkdown(text, (segment) =>
     segment.replace(BARE_DOMAIN_REGEX, (_match, domain) => {
       if (!shouldAutolinkBareDomain(domain)) return _match;
@@ -211,6 +213,8 @@ export function autolinkBareDomains(text: string): string {
 }
 
 export function autolinkBareUrls(text: string): string {
+  if ((!text.includes("/") || !/\.[a-z]{2,}\//i.test(text)) && !text.includes(PLACEHOLDER_OPEN))
+    return text;
   return transformOutsideProtectedMarkdown(text, (segment) =>
     segment.replace(BARE_URL_REGEX, (_match, url: string) => {
       if (looksLikeFileName(url.split("/")[0] || "")) return _match;
@@ -220,6 +224,7 @@ export function autolinkBareUrls(text: string): string {
 }
 
 export function autolinkUrlsInBrackets(text: string): string {
+  if (!text.includes("[") && !text.includes(PLACEHOLDER_OPEN)) return text;
   return transformOutsideProtectedMarkdown(text, (segment) =>
     segment.replace(
       BRACKETED_URL_REGEX,

@@ -51,7 +51,11 @@ See [Workflow Intelligence](workflow-intelligence.md), [Dreaming](dreaming.md), 
 
 ## Latest Release
 
-**`0.5.60`** is a major feature release: the memory folder becomes where CoWork keeps what it knows (with dreaming, sync across machines and read-only team memory), the Bots page adds scheduled responsibilities and a work view, the sidebar becomes an icon rail with a session panel, database work moves off the main thread, and web previews run in a sandboxed origin. It also adds WhatsApp Business and Twilio SMS channels, GPT-6 models, the oMLX provider and a broad security hardening pass. First start runs one-time migrations, and Personal Health and Mobile Companions are removed; read the upgrade notes first. Electron 44 and the macOS 13 Ventura minimum remain in force. macOS 12 Monterey users should remain on `0.5.51`. Start with [Release Notes 0.5.60](release-notes-0.5.60.md), then [Features](features.md), [Getting Started](getting-started.md), and the [Changelog](../CHANGELOG.md).
+**`0.5.66`** lets one long step run to the end with `cowork run --no-step-limit`. See [Release Notes 0.5.66](release-notes-0.5.66.md).
+
+**`0.5.65`** adds workspace projects, checks on saved files, linked memory, live sessions on macOS, verified connector updates with an emergency pause, and a standalone Linux command line. Start with [Release Notes 0.5.65](release-notes-0.5.65.md) and read its upgrade notes first.
+
+**`0.5.60`** was a major feature release: the memory folder becomes where CoWork keeps what it knows (with dreaming, sync across machines and read-only team memory), the Bots page adds scheduled responsibilities and a work view, the sidebar becomes an icon rail with a session panel, database work moves off the main thread, and web previews run in a sandboxed origin. It also adds WhatsApp Business and Twilio SMS channels, GPT-6 models, the oMLX provider and a broad security hardening pass. First start runs one-time migrations, and Personal Health and Mobile Companions are removed; read the upgrade notes first. Electron 44 and the macOS 13 Ventura minimum remain in force. macOS 12 Monterey users should remain on `0.5.51`. Start with [Release Notes 0.5.60](release-notes-0.5.60.md), then [Features](features.md), [Getting Started](getting-started.md), and the [Changelog](../CHANGELOG.md).
 
 The larger recent feature expansion landed in `0.5.45`: Agent Builder, finance/legal packs, channel specialization, Google Workspace Tasks/Slides, mailbox compose/send upgrades, runtime network/sandbox policy controls, Dreaming memory curation, and `/multitask` lane fan-out. See [Release Notes 0.5.45](release-notes-0.5.45.md), [Managed Agents](managed-agents.md), [Claude-for-Legal Workflows](claude-for-legal.md), [Multitask Command](multitask.md), and [Dreaming](dreaming.md).
 
@@ -93,6 +97,8 @@ An optional **Calm** visual style (Settings > Appearance) next to Modern and Ter
   <img src="../resources/branding/images/cowork-os-20.webp" alt="Library" width="345">
   <br><em>Grouped notifications next to the session panel, and the Library of everything your tasks produced.</em>
 </p>
+
+In the desktop **Library → Artifacts**, search by filename in the current workspace or across your accessible local workspaces. Each result names the workspace and task that produced it. **Open source task** returns to the conversation. **Use in new task** attaches the saved output to an unsent draft and keeps any text or files already there.
 
 ### Agent Runtime
 
@@ -207,7 +213,7 @@ Devices (under **More** on the left icon rail; in **Team** in the Calm style) tu
 
 Open **Automations** in the main sidebar to use Automation Studio. It provides Discover, Library, Builder, and Activity views for template-, prompt-, or blank-started flows; typed variables; explicit Yes/No branches; Google account and scope review; dry runs; immutable activation versions; per-step approvals; signed webhooks; cancellation; restart recovery; and retained run evidence. Saving a draft never changes the version that is live, and external writes or data exports remain approval-gated according to the flow policy. [Automation Studio guide](automation-studio.md)
 
-The wider automation model keeps a hard boundary: **Workflow Intelligence** is the always-on cognitive loop, structured Studio flows are the main visual multi-step workflow product, and prompt-based `Routines` remain available in **Settings > Automations**. `Scheduled Tasks`, `Webhooks`, and `Event Triggers` serve as advanced or compiled backends. Task view can also turn the current task into a routine with `Add automation...`, preserving its title, ID, and `cowork://tasks/<taskId>` deeplink while continuing the same thread by default. [Core Automation](core-automation.md) | [Task Automations](task-automations.md)
+**Workflow Intelligence** runs in the background, **Automation Studio** builds visual multi-step workflows, and **Settings > Automations** manages prompt-based routines. Scheduled Tasks, Webhooks and Event Triggers power these workflows. From a task's menu, **Create routine...** carries its instructions and source link into a routine. Choose a schedule to preview the next date, time, timezone and runner status before saving. [Core Automation](core-automation.md) | [Task Automations](task-automations.md)
 
 ### Live Canvas & Build Mode
 
@@ -256,6 +262,7 @@ Advanced web scraping powered by [Scrapling](https://github.com/D4Vinci/Scraplin
 
 - **Cloud Storage/Productivity**: 6 integrations, including Notion, Box, OneDrive, Google Workspace, Dropbox, and SharePoint
 - **MCP Connectors**: pre-built enterprise integrations for CRM, support, productivity, analytics, payments, and local creative tools (Salesforce, Jira, HubSpot, Zendesk, Stripe, Tavily, Grafana, Metabase, Socket, Rhino, Blender, ComfyUI, and more), with connector notifications available as trigger inputs for automations
+- **Task connectors** lets you choose which configured MCP servers a new desktop task can use before you send its first message. Choices stay with the draft and apply to the task and its children. The picker shows each server's connection status and whether policy blocks it.
 - **Background app work**: CoWork works in other apps in the background, without taking your screen, pointer, keyboard or clipboard. It uses the app's API or MCP server first, then the app's own scripting (background Photoshop), then one exact window through `native_app` on macOS, and checks every result against a fresh readback. See [Working with apps in the background](background-app-work.md).
 - **Remote MCP servers with OAuth**: connect OAuth 2.1 MCP servers such as Workday Agent-Ready Tools, signing in as a person or with an agent key for headless runs, and register the Workday agent's tools from inside CoWork. See [Remote MCP OAuth](remote-mcp-oauth.md).
 - **Composer mentions**: type `@` in the message box to choose configured integrations. Google Workspace appears as service-specific options: Gmail, Google Drive, Google Calendar, Google Docs, Google Sheets, Google Slides, Google Tasks, and Google Chat when native or MCP-backed tools are available. The Google Calendar chip can include both `calendar_action` and `google-workspace.calendar_*` tools for scheduling, availability, and event CRUD. Mentions render as icon+name chips and are passed as soft routing hints, not permission grants. [Learn more](composer-mentions.md)

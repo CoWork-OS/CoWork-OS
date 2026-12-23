@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import {
   ExecutionEnvironmentSelectionSchema,
   environmentControlKey,
@@ -11,10 +12,6 @@ import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
-import {
-  collaborativeExecutionLanes,
-  isCollaborativeExecutionTask,
-} from "../agents/collaborative-execution";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
 import { composerFollowUpProvenance } from "../agent/follow-up-provenance";
@@ -37,9 +34,9 @@ import { BotWorkControlService } from "../automation/BotWorkControlService";
 import { BotResponsibilityService } from "../automation/BotResponsibilityService";
 import { BotWorkQueryService } from "../agents/BotWorkQueryService";
 import {
+  buildKitSeedContent,
   createKitProject,
   getLocalDateStamp,
-  withKitFrontmatter,
   templatesForInit,
   writeTemplate,
   ensureDir,
@@ -58,6 +55,7 @@ import {
   BotMessageRepository,
   TaskEventReplayRepository,
   TaskRepository,
+  WorkspaceProjectRepository,
   WorkspaceRepository,
 } from "../database/repository-facades";
 import { PullRequestStatusReader } from "../git/pull-request-status";
@@ -131,9 +129,15 @@ import { promises as dns } from "dns";
 import mime from "mime-types";
 import { z } from "zod";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { isPathInside, relativePathEscapes } from "../utils/path-containment";
 import { resolveImageOcrChars, runOcrFromImagePath, shouldRunImageOcr } from "./image-viewer-ocr";
 import { parseUsageInsightsDateRange } from "../../shared/usageInsightsDates";
-import { resolveRealPathWithinWorkspace } from "./viewer-path-security";
+import { isResolvedPathInsideRoot, resolveRealPathWithinWorkspace } from "./viewer-path-security";
+import { readArtifactForDraft } from "../file-hub/read-artifact-for-draft";
+import {
+  resolveArtifactPreview,
+  resolveArtifactPreviewRead,
+} from "../file-hub/resolve-artifact-preview";
 import { buildWebPagePreviewFromPath } from "../utils/web-preview";
 import {
   PptxPreviewService,
@@ -289,13 +293,7 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
-import { extractMentionedRoles } from "../agents/mentions";
-
-import { AgentTeamOrchestrator } from "../agents/AgentTeamOrchestrator";
-import { MultitaskLanePlanner } from "../agents/MultitaskLanePlanner";
-import { buildSubagentDisplayName } from "../agents/subagent-display-names";
-import { selectAgentsForTask } from "../agents/capabilityMatcher";
-import { createDecisionService } from "../agent/decisions";
+import { resolveSelectedAgentRoleIds } from "../agents/mentions";
 
 import {
   SessionMembershipService,
@@ -401,11 +399,7 @@ import {
   OpenAISiwcOAuth,
   revokeStoredSiwcSession,
 } from "../agent/llm/openai-siwc-oauth";
-import {
-  createConfiguredJevProvider,
-  isJevActiveHarnessEnabled,
-  testJevProvider,
-} from "../agent/jev";
+import { testJevProvider } from "../agent/jev";
 import { SearchProviderFactory, SearchSettings, SearchProviderType } from "../agent/search";
 import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
@@ -438,6 +432,7 @@ import { removeWorkspacePermissionManifestRule } from "../security/workspace-per
 import {
   validateInput,
   CronJobCreateSchema,
+  CronScheduleSchema,
   CronJobIdSchema,
   CronJobPatchSchema,
   CronListOptionsSchema,
@@ -453,6 +448,7 @@ import {
   TaskMessageSchema,
   EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
+  TaskRecoverySchema,
   FileImportSchema,
   FileImportDataSchema,
   DocumentEditorOpenSessionSchema,
@@ -548,8 +544,21 @@ import {
   normalizeGoogleAccountEmail,
   upsertGoogleWorkspaceAccount,
 } from "../../shared/google-workspace";
+import { FileHubService } from "../file-hub/FileHubService";
+import { setupFileHubHandlers } from "./file-hub-handlers";
+import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
+import { admitFirstTask } from "./first-task-admission";
+import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
+import { setupLiveSessionHandlers } from "./live-session-handlers";
+import { LiveSessionSettingsManager } from "../live-session/settings/live-session-settings-manager";
+import { pickBotExampleFile, setupBotExamplesHandlers } from "./bot-examples-handlers";
+import { getBotExamplesStore } from "../agents/bot-examples-store";
+import { defaultBotExampleExtractors, importBotExampleFile } from "../agents/bot-example-import";
+import { getTasteManager } from "../settings/taste-manager";
+import { describeAndStoreTaste } from "../settings/taste-describe";
 import { createTaskReadHandler } from "./task-read-authorization";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import { buildVideoPreviewTranscodeArgs } from "./video-preview-transcode";
@@ -560,8 +569,11 @@ import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { getAwarenessService } from "../awareness/AwarenessService";
 import { CustomSkill, SkillsConfig } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
-import { parseSpawnAgentCount } from "../../shared/spawn-intent-detection";
-import { MCPSettingsManager } from "../mcp/settings";
+import { setupPilotReportHandlers } from "./pilot-report-handlers";
+import { setupConnectorPauseHandlers } from "./connector-pause-handlers";
+import { MCPSettingsManager, maskSalesforceEnv, restoreSalesforceEnv } from "../mcp/settings";
+import { authorizeSalesforce } from "../mcp/oauth/salesforce-setup";
+import { SalesforceSetupSchema } from "../utils/validation";
 import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
@@ -691,6 +703,17 @@ import { configuredImageSearch } from "../answer-surfaces/web-image-search";
 import { AnswerImageService } from "../answer-surfaces/AnswerImageService";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
 import { setupMemoryRepoHandlers } from "./memory-repo-handlers";
+import { setupLinkedMemoryHandlers } from "./linked-memory-handlers";
+import { setupMemoryHostHandlers } from "./memory-host-handlers";
+import { getMemoryHostTokenStore } from "../settings/memory-host-tokens";
+import { createMemoryHostEndpoint } from "../mcp/host/memory-host-endpoint";
+import { contextAwarenessAllowsHistory } from "../memory/outbound-memory";
+import { getLinkedMemorySecretStore } from "../settings/linked-memory-secrets";
+import { LinkedMemoryRegistry } from "../memory/linked/LinkedMemoryRegistry";
+import { linkedMemoryCheckoutRoot, removeLinkedGitCheckout } from "../memory/linked/linked-git";
+import { mcpLinkedServerViews } from "../memory/linked/linked-mcp-bridge";
+import { notionConnected } from "../memory/linked/NotionLinkedSource";
+import { LinkedMemorySettingsManager } from "../settings/linked-memory-settings";
 import { setupAgentImportHandlers } from "./agent-import-handlers";
 import { setupStorageHandlers } from "./storage-handlers";
 import { setupPactHandlers } from "./pact-handlers";
@@ -707,7 +730,6 @@ import {
   readWorkspaceKitState,
   ensureBootstrapLifecycleState,
 } from "../context/kit-status";
-import { buildDefaultDesignSystemMarkdown } from "../context/design-system-template";
 import { writeKitFileWithSnapshot } from "../context/kit-revisions";
 import { RelationshipMemoryService } from "../memory/RelationshipMemoryService";
 import { AdaptiveStyleEngine } from "../memory/AdaptiveStyleEngine";
@@ -732,6 +754,7 @@ import { listImageVersions } from "../file-hub/image-versions";
 
 type FileViewerRequestOptions = {
   workspacePath?: string;
+  artifactId?: string;
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
@@ -1293,6 +1316,7 @@ rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.li
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
+rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_WRAP_UP, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_FORK_SESSION, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_UPDATE_WORKSPACE, RATE_LIMIT_CONFIGS.limited);
@@ -1436,15 +1460,6 @@ function readMailboxIpcId(
   return value;
 }
 
-function looksLikeCodeMultitaskRequest(text: string): boolean {
-  const codeCue = new RegExp(
-    "\\b(code|repo|repository|bug|fix|implement|refactor|test|build|lint|" +
-      "typescript|javascript|react|electron|api|database|migration)\\b",
-    "i",
-  );
-  return codeCue.test(text);
-}
-
 async function resolveWorkspaceContainedCwd(workspacePath: string, cwd?: string): Promise<string> {
   const workspaceRealPath = await fs.realpath(workspacePath);
   const candidate =
@@ -1455,7 +1470,7 @@ async function resolveWorkspaceContainedCwd(workspacePath: string, cwd?: string)
         : path.resolve(workspaceRealPath, cwd);
   const candidateRealPath = await fs.realpath(candidate);
   const relative = path.relative(workspaceRealPath, candidateRealPath);
-  if (relative && (relative.startsWith("..") || path.isAbsolute(relative))) {
+  if (relativePathEscapes(relative)) {
     throw new Error("Terminal cwd must stay within the workspace.");
   }
   return candidateRealPath;
@@ -1496,65 +1511,6 @@ async function approveTerminalCommand(params: {
   );
   if (!approved) {
     throw new Error("User denied command execution");
-  }
-}
-
-async function planMultitaskLanes(prompt: string, laneCount: number) {
-  try {
-    const settings = LLMProviderFactory.loadSettings();
-    if (settings.jev && isJevActiveHarnessEnabled(settings.jev)) {
-      let resolution: ReturnType<typeof createConfiguredJevProvider> = null;
-      try {
-        resolution = createConfiguredJevProvider(settings);
-      } catch (error) {
-        logger.warn(
-          "[TASK_CREATE] Active Jev lane planning unavailable, using deterministic lanes:",
-          error,
-        );
-      }
-      const decisionService = resolution
-        ? createDecisionService(resolution.provider, {
-            model: resolution.model,
-            providerType: resolution.providerType,
-            telemetryContext: { sourceKind: "multitask-lane-planning" },
-            timeoutMs: Math.min(settings.jev?.timeoutMs ?? 1_500, 1_500),
-            maxRetries: 0,
-            maxCalls: 1,
-            maxConcurrent: 1,
-            cache: { enabled: true, ttlMs: 5_000, maxEntries: 4 },
-          })
-        : undefined;
-      return await MultitaskLanePlanner.plan(prompt, {
-        requestedLaneCount: laneCount,
-        ...(resolution
-          ? {
-              decisionProvider: resolution.provider,
-              decisionModel: resolution.model,
-              decisionService,
-            }
-          : {}),
-      });
-    }
-  } catch (error) {
-    logger.warn("[TASK_CREATE] Jev harness settings unavailable for lane planning:", error);
-  }
-
-  try {
-    const selection = LLMProviderFactory.resolveTaskModelSelection(undefined, {
-      forceProfile: "cheap",
-    });
-    const provider = LLMProviderFactory.createProvider({
-      type: selection.providerType,
-      model: selection.modelId,
-    });
-    return await MultitaskLanePlanner.plan(prompt, {
-      requestedLaneCount: laneCount,
-      provider,
-      modelId: selection.modelId,
-    });
-  } catch (error) {
-    logger.warn("[TASK_CREATE] Multitask lane LLM planning unavailable, using fallback:", error);
-    return await MultitaskLanePlanner.plan(prompt, { requestedLaneCount: laneCount });
   }
 }
 
@@ -1964,7 +1920,7 @@ export async function setupIpcHandlers(
       const taskId = validateInput(UUIDSchema, request?.taskId, "task ID");
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
-      if (!task || task.status !== "completed") return null;
+      if (!task || !classifyRunOutcome(task).canAdvance) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -1999,7 +1955,8 @@ export async function setupIpcHandlers(
           );
           if (
             signal.aborted ||
-            queuedTask?.status !== "completed" ||
+            !queuedTask ||
+            !classifyRunOutcome(queuedTask).canAdvance ||
             predictionRevision(queuedEvents) !== request.revision
           )
             return null;
@@ -2024,7 +1981,8 @@ export async function setupIpcHandlers(
         ["user_message", "assistant_message", "task_completed"],
         20,
       );
-      return current?.status === "completed" &&
+      return current &&
+        classifyRunOutcome(current).canAdvance &&
         predictionRevision(latestEvents) === request.revision
         ? prediction
         : null;
@@ -2150,19 +2108,6 @@ export async function setupIpcHandlers(
   const agentTemplateService = new AgentTemplateService();
   const agentBuilderService = new AgentBuilderService();
   const imageGenProfileService = new ImageGenProfileService();
-  const emitTaskStatusEvent = (
-    taskId: string,
-    status: Task["status"],
-    extraPayload?: Record<string, unknown>,
-  ): void => {
-    getMainWindow()?.webContents.send(IPC_CHANNELS.TASK_EVENT, {
-      taskId,
-      type: "task_status",
-      timestamp: Date.now(),
-      payload: { status, ...extraPayload },
-    });
-  };
-
   const scheduleTaskTitleGeneration = (
     task: Task,
     prompt: string,
@@ -2210,54 +2155,66 @@ export async function setupIpcHandlers(
     });
   };
 
-  const teamOrchestrator = new AgentTeamOrchestrator({
-    getDatabase: () => db,
-    getTaskById: (taskId: string) => agentDaemon.getTaskById(taskId),
-    createChildTask: (params) => agentDaemon.createChildTask(params as Any),
-    cancelTask: (taskId: string) => agentDaemon.cancelTask(taskId),
-    wrapUpTask: (taskId: string) => agentDaemon.wrapUpTask(taskId),
-    carryUntrustedSources: (fromTaskId, toTaskId) =>
-      agentDaemon.carryUntrustedSources(fromTaskId, toTaskId),
-    createOrchestrationGraphRun: (params) => agentDaemon.createOrchestrationGraphRun(params as Any),
-    appendOrchestrationGraphNodes: (params) =>
-      agentDaemon.appendOrchestrationGraphNodes(params as Any),
-    findOrchestrationGraphByTeamRunId: (teamRunId: string) =>
-      agentDaemon.findOrchestrationGraphByTeamRunId(teamRunId),
-    listRootUserUpdates: (rootTaskId: string) => agentDaemon.listUserFollowUpMessages(rootTaskId),
-    completeRootTask: async (taskId, status, summary, metadata) => {
-      if (status === "failed") {
-        agentDaemon.failTask(taskId, metadata?.failureReason || summary, {
-          resultSummary: summary,
-        });
-        return;
-      }
-      await agentDaemon.completeTask(taskId, summary, metadata);
-    },
-  });
-  agentDaemon.setTeamOrchestrator(teamOrchestrator);
+  const teamOrchestrator = agentDaemon.getOrCreateTeamOrchestrator();
 
   // Seed default agent roles if none exist
   await agentRoleRepo.seedDefaults();
+  const isLocalOwner = (event: IpcMainInvokeEvent) =>
+    principalForEvent(event) === sessionMembershipService.getLocalPrincipal().principalId;
+  const listVisibleTasks = async (event: IpcMainInvokeEvent, workspaceId?: string) => {
+    const principalId = principalForEvent(event);
+    if (principalId === sessionMembershipService.getLocalPrincipal().principalId) return undefined;
+    const { tasks } = await principalCapabilities.filterAndPaginateTasks(
+      (limit, offset) =>
+        workspaceId
+          ? taskRepo.findByWorkspace(workspaceId, limit, offset)
+          : taskRepo.findAll(limit, offset),
+      "view",
+      principalId,
+      Number.MAX_SAFE_INTEGER,
+      0,
+    );
+    return tasks;
+  };
+  setupFileHubHandlers(
+    new FileHubService(
+      {
+        getWorkspacePath: (id) => {
+          try {
+            const selected = id ? workspaceStore.findById(id) : null;
+            if (selected) return selected.path;
+            const workspaces = workspaceStore.findAll();
+            return (
+              (workspaces.find((ws) => !ws.isTemp && !isTempWorkspaceId(ws.id)) ?? workspaces[0])
+                ?.path ?? ""
+            );
+          } catch {
+            return "";
+          }
+        },
+        findWorkspacePath: (id) => {
+          try {
+            return workspaceStore.findById(id)?.path ?? null;
+          } catch {
+            return null;
+          }
+        },
+        getArtifacts: ({ limit, ...filter }) => artifactRepo.findRecent(limit, filter),
+        getConnectedSources: () => [],
+      },
+      db,
+    ),
+    {
+      isLocalOwner,
+      visibleTaskIds: async (event, workspaceId) =>
+        (await listVisibleTasks(event, workspaceId))?.map((task) => task.id),
+    },
+  );
   setupTaskTraceHandlers({
     taskTraceRepo,
     authorizeTaskView: (event, taskId) =>
       principalCapabilities.authorizeTaskRead(taskId, principalForEvent(event)),
-    listVisibleTasks: async (event, request) => {
-      const principalId = principalForEvent(event);
-      if (principalId === sessionMembershipService.getLocalPrincipal().principalId)
-        return undefined;
-      const { tasks } = await principalCapabilities.filterAndPaginateTasks(
-        (limit, offset) =>
-          request.workspaceId
-            ? taskRepo.findByWorkspace(request.workspaceId, limit, offset)
-            : taskRepo.findAll(limit, offset),
-        "view",
-        principalId,
-        Number.MAX_SAFE_INTEGER,
-        0,
-      );
-      return tasks;
-    },
+    listVisibleTasks: (event, request) => listVisibleTasks(event, request.workspaceId),
     filterVisibleTaskIds: (event, ids) =>
       principalForEvent(event) === sessionMembershipService.getLocalPrincipal().principalId
         ? Promise.resolve(ids)
@@ -2322,9 +2279,7 @@ export async function setupIpcHandlers(
     const normalizedWorkspace = await resolveRegisteredWorkspaceRoot(workspacePath);
     if (!normalizedWorkspace) return false;
     const normalizedFile = path.resolve(normalizedWorkspace, filePath);
-    const relative = path.relative(normalizedWorkspace, normalizedFile);
-    // If relative path starts with '..' or is absolute, it's outside workspace
-    return !relative.startsWith("..") && !path.isAbsolute(relative);
+    return isPathInside(normalizedWorkspace, normalizedFile);
   };
 
   const normalizePotentialPath = (rawPath: string): string => {
@@ -2369,6 +2324,9 @@ export async function setupIpcHandlers(
     if (path.isAbsolute(normalizedInput)) {
       addCandidate(normalizedInput);
       if (hasWorkspace) {
+        // A known absolute path identifies one file. If it disappeared while open,
+        // never refresh its editor with a different file that shares its name.
+        if (isResolvedPathInsideRoot(normalizedInput, normalizedWorkspace)) return candidates;
         if (basename && basename !== "." && basename !== "..") {
           addCandidate(path.join(normalizedWorkspace, basename));
           addCandidate(path.join(normalizedWorkspace, ".cowork", basename));
@@ -2394,15 +2352,10 @@ export async function setupIpcHandlers(
     if (hasWorkspace) {
       addCandidate(path.join(normalizedWorkspace, normalizedInput));
 
-      if (!hasParentTraversal) {
+      // Only a bare filename needs legacy discovery. Keep a supplied folder intact.
+      if (!hasParentTraversal && basename === normalizedRelativeInput) {
         addCandidate(path.join(normalizedWorkspace, ".cowork", normalizedRelativeInput));
         addCandidate(path.join(normalizedWorkspace, "artifacts", normalizedRelativeInput));
-
-        if (basename && basename !== normalizedRelativeInput) {
-          addCandidate(path.join(normalizedWorkspace, basename));
-          addCandidate(path.join(normalizedWorkspace, ".cowork", basename));
-          addCandidate(path.join(normalizedWorkspace, "artifacts", basename));
-        }
       }
     } else {
       addCandidate(normalizedInput);
@@ -2414,7 +2367,7 @@ export async function setupIpcHandlers(
   const resolveExistingPathForViewer = async (
     filePath: string,
     workspacePath?: string,
-    options?: { requireWorkspaceContainment?: boolean },
+    options?: { requireWorkspaceContainment?: boolean; exactPath?: boolean },
   ): Promise<{
     resolvedPath: string | null;
     realPath: string | null;
@@ -2429,7 +2382,8 @@ export async function setupIpcHandlers(
         : "";
     let sawOutOfWorkspaceCandidate = false;
 
-    for (const candidate of candidates) {
+    // Saving must always target the actual opened file, even for a bare filename.
+    for (const candidate of options?.exactPath ? candidates.slice(0, 1) : candidates) {
       if (requireWorkspaceContainment && workspaceRoot) {
         if (!(await isPathWithinWorkspace(candidate, workspaceRoot))) {
           sawOutOfWorkspaceCandidate = true;
@@ -2788,22 +2742,45 @@ export async function setupIpcHandlers(
     return true;
   });
 
+  const getLibraryPreview = async (event: IpcMainInvokeEvent, id: unknown, filePath: string) => {
+    const artifact = await principalCapabilities.authorizeArtifact(
+      requireString(id, "artifactId"),
+      "view",
+      principalForEvent(event),
+    );
+    const workspace = agentDaemon.getEffectiveWorkspaceForTask(artifact.taskId);
+    if (!workspace) throw new Error("The source workspace is unavailable.");
+    const paths = await resolveArtifactPreview(artifact, workspace, filePath);
+    return { ...paths, artifact, workspace };
+  };
+
   // File handlers - open files and show in Finder
-  ipcMain.handle(IPC_CHANNELS.FILE_OPEN, async (_, filePath: string, workspacePath?: string) => {
-    // Security: require workspacePath and validate path is within it
-    if (!workspacePath) {
-      throw new Error("Workspace path is required for file operations");
-    }
+  ipcMain.handle(
+    IPC_CHANNELS.FILE_OPEN,
+    async (event, filePath: string, workspacePath?: string, artifactId?: string) => {
+      if (artifactId !== undefined) {
+        const { realPath } = await getLibraryPreview(event, artifactId, filePath);
+        return shell.openPath(realPath);
+      }
+      // Security: require workspacePath and validate path is within it
+      if (!workspacePath) {
+        throw new Error("Workspace path is required for file operations");
+      }
 
-    const { resolvedPath, realPath } = await resolveExistingPathForViewer(filePath, workspacePath, {
-      requireWorkspaceContainment: true,
-    });
-    if (!resolvedPath) {
-      return "File not found";
-    }
+      const { resolvedPath, realPath } = await resolveExistingPathForViewer(
+        filePath,
+        workspacePath,
+        {
+          requireWorkspaceContainment: true,
+        },
+      );
+      if (!resolvedPath) {
+        return "File not found";
+      }
 
-    return shell.openPath(realPath || resolvedPath);
-  });
+      return shell.openPath(realPath || resolvedPath);
+    },
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.FILE_OPEN_WITH_APP,
@@ -2852,7 +2829,12 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.FILE_SHOW_IN_FINDER,
-    async (_, filePath: string, workspacePath?: string) => {
+    async (event, filePath: string, workspacePath?: string, artifactId?: string) => {
+      if (artifactId !== undefined) {
+        const { realPath } = await getLibraryPreview(event, artifactId, filePath);
+        shell.showItemInFolder(realPath);
+        return;
+      }
       // Security: require workspacePath and validate path is within it
       if (!workspacePath) {
         throw new Error("Workspace path is required for file operations");
@@ -3025,10 +3007,10 @@ export async function setupIpcHandlers(
   // File viewer handler - read file content for in-app preview
   ipcMain.handle(
     IPC_CHANNELS.FILE_READ_FOR_VIEWER,
-    async (_, data: { filePath: string } & FileViewerRequestOptions) => {
+    async (event, data: { filePath: string } & FileViewerRequestOptions) => {
       const {
         filePath,
-        workspacePath,
+        artifactId,
         enableImageOcr,
         imageOcrMaxChars,
         includeImageContent = true,
@@ -3036,17 +3018,18 @@ export async function setupIpcHandlers(
         presentationRenderMode = "full",
       } = data;
 
+      const scoped =
+        artifactId !== undefined ? await getLibraryPreview(event, artifactId, filePath) : null;
+      const workspacePath = scoped?.workspace.path ?? data.workspacePath;
       if (!workspacePath || !workspacePath.trim()) {
         throw new Error("Workspace path is required for file preview operations");
       }
 
-      const { resolvedPath, realPath, attemptedPaths } = await resolveExistingPathForViewer(
-        filePath,
-        workspacePath,
-        {
+      const { resolvedPath, realPath, attemptedPaths } =
+        scoped ??
+        (await resolveExistingPathForViewer(filePath, workspacePath, {
           requireWorkspaceContainment: true,
-        },
-      );
+        }));
       if (!resolvedPath) {
         const attempted =
           attemptedPaths.length > 0 ? ` (tried ${attemptedPaths.length} location(s))` : "";
@@ -3435,7 +3418,16 @@ export async function setupIpcHandlers(
           }
 
           case "html": {
-            webPreview = await buildWebPagePreviewFromPath(fileReadPath, workspacePath);
+            webPreview = await buildWebPagePreviewFromPath(
+              fileReadPath,
+              workspacePath,
+              scoped
+                ? {
+                    authorizeReadPath: (candidate) =>
+                      resolveArtifactPreviewRead(scoped.workspace, candidate),
+                  }
+                : undefined,
+            );
             htmlContent = webPreview.htmlContent;
             // Served from cowork-preview:// so the page's own scripts can run.
             if (webPreview.canPreview && htmlContent) {
@@ -3651,6 +3643,7 @@ export async function setupIpcHandlers(
         workspacePath,
         {
           requireWorkspaceContainment: true,
+          exactPath: true,
         },
       );
       if (!resolvedPath) {
@@ -3721,7 +3714,7 @@ export async function setupIpcHandlers(
       const { resolvedPath, realPath, attemptedPaths } = await resolveExistingPathForViewer(
         filePath,
         workspacePath,
-        { requireWorkspaceContainment: true },
+        { requireWorkspaceContainment: true, exactPath: true },
       );
       if (!resolvedPath) {
         const attempted =
@@ -3996,12 +3989,20 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION, async (_, data) => {
+  ipcMain.handle(IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION, async (event, data) => {
     const validated = validateInput(
       DocumentEditorOpenSessionSchema,
       data,
       "document editor open session",
     );
+    if (validated.artifactId !== undefined) {
+      const scoped = await getLibraryPreview(event, validated.artifactId, validated.filePath);
+      return documentEditorSessionService.openSession(scoped.realPath, scoped.workspace.path, {
+        artifact: scoped.artifact,
+        workspace: scoped.workspace,
+        includeRelatedVersions: isLocalOwner(event),
+      });
+    }
     return documentEditorSessionService.openSession(validated.filePath, validated.workspacePath);
   });
 
@@ -5039,19 +5040,42 @@ export async function setupIpcHandlers(
         }
       : undefined;
 
-    const task = await taskRepo.create({
+    const mentionedAgentRoleIds = validated.agentMentions?.length
+      ? resolveSelectedAgentRoleIds(
+          prompt,
+          validated.agentMentions,
+          await agentRoleRepo.findAll(false),
+        )
+      : [];
+    const taskInput: Omit<Task, "id" | "createdAt" | "updatedAt"> = {
       title,
       prompt,
-      status: "pending",
+      // Collaborative setup is prepared from the durable queue, including after a crash.
+      status: normalizedAgentConfig?.collaborativeMode ? "queued" : "pending",
       workspaceId,
       budgetTokens,
       budgetCost,
       agentConfig: normalizedAgentConfig,
       assignedAgentRoleId,
+      ...(mentionedAgentRoleIds.length ? { mentionedAgentRoleIds } : {}),
       // The owner typed this prompt into the desktop composer, so it may expose the admin-lane
       // tools (Task.promptProvenance). Set here, never read from the renderer's payload.
       ...USER_TYPED_TASK_PROMPT,
-    });
+    };
+    if (validated.submissionId && !(await workspaceRepo.findById(workspaceId))) {
+      throw new Error("The first task's workspace is no longer available.");
+    }
+    const submission = validated.submissionId
+      ? await admitFirstTask(
+          taskRepo,
+          validated.submissionId,
+          taskInput,
+          LLMProviderFactory.getConfigStatus(),
+        )
+      : { task: await taskRepo.create(taskInput), created: true };
+    // A reply may be lost after the durable insert. The original owner alone starts side effects.
+    if (!submission.created) return submission.task;
+    const task = submission.task;
 
     if (generateTitle && !normalizedAgentConfig?.botConversation) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
@@ -5071,197 +5095,6 @@ export async function setupIpcHandlers(
       }
     }
 
-    // Capture mentioned agent roles for deferred dispatch (after main plan is created)
-    try {
-      const activeRoles = (await agentRoleRepo.findAll(false)).filter((role) => role.isActive);
-      const mentionedRoles = extractMentionedRoles(`${title}\n${prompt}`, activeRoles);
-      const mentionedAgentRoleIds = mentionedRoles.map((role) => role.id);
-      if (mentionedAgentRoleIds.length > 0) {
-        await taskRepo.update(task.id, { mentionedAgentRoleIds });
-      }
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      logger.error("Failed to record mentioned agents:", error);
-      // Notify user of dispatch failure via activity feed
-      const errorActivity = await activityRepo.create({
-        workspaceId: task.workspaceId,
-        taskId: task.id,
-        actorType: "system",
-        activityType: "error",
-        title: "Agent mention capture failed",
-        description: `Failed to record mentioned agents for deferred dispatch: ${errorMessage}`,
-      });
-      getMainWindow()?.webContents.send(IPC_CHANNELS.ACTIVITY_EVENT, {
-        type: "created",
-        activity: errorActivity,
-      });
-    }
-
-    // Auto-collaborative mode: return task immediately, set up team in background
-    if (normalizedAgentConfig?.collaborativeMode) {
-      await taskRepo.update(task.id, { status: "executing" });
-      task.status = "executing";
-      task.updatedAt = Date.now();
-      emitTaskStatusEvent(task.id, "executing");
-
-      // Run the collaborative setup asynchronously so the UI gets the task instantly
-      void (async () => {
-        try {
-          const activeRoles = await agentRoleRepo.findAll(false);
-          const fullText = `${title}\n${prompt}`;
-          const requestedCount = parseSpawnAgentCount(fullText);
-          const isMultitask = normalizedAgentConfig?.multitaskMode === true;
-          const multitaskLaneCount =
-            typeof normalizedAgentConfig?.multitaskLaneCount === "number"
-              ? normalizedAgentConfig.multitaskLaneCount
-              : undefined;
-          const selection = await selectAgentsForTask(
-            fullText,
-            activeRoles,
-            isMultitask ? multitaskLaneCount : (requestedCount ?? undefined),
-            {
-              workspaceId: task.workspaceId,
-              taskId: task.id,
-              sourceKind: "team-selection",
-            },
-          );
-          const { members, leader } = selection;
-          const selectedAgentNames = members.map((member) => member.displayName).join(", ");
-          const selectionMessage =
-            selection.source === "jev"
-              ? `Jev selected ${members.length} agents for this team: ${selectedAgentNames}.`
-              : selection.source === "chat_model"
-                ? `Chat-model fallback selected ${members.length} agents after Jev was unavailable or declined the task: ${selectedAgentNames}.`
-                : selection.source === "keyword_active"
-                  ? `Active Jev harness used deterministic capability matching after Jev was unavailable or declined the task: ${selectedAgentNames}.`
-                  : `Keyword fallback selected ${members.length} agents after Jev and chat-model selection were unavailable: ${selectedAgentNames}.`;
-          agentDaemon.logEvent(task.id, "timeline_step_updated", {
-            stepId: "collaboration:team-selection",
-            status: "completed",
-            actor: "system",
-            legacyType: "progress_update",
-            message: selectionMessage,
-            selectionSource: selection.source,
-            selectionModel: selection.decisionModel,
-            selectedAgentCount: members.length,
-            selectedAgentRoleIds: members.map((member) => member.id),
-            leaderAgentRoleId: leader.id,
-          });
-
-          if (isMultitask && looksLikeCodeMultitaskRequest(fullText)) {
-            const workspace = await workspaceRepo.findById(workspaceId);
-            if (workspace) {
-              const canUseWorktree = await agentDaemon
-                .getWorktreeManager()
-                .shouldUseWorktree(workspace.path, workspace.isTemp, false);
-              if (!canUseWorktree) {
-                agentDaemon.logEvent(task.id, "log", {
-                  message:
-                    "Multitask code work is running without git worktree isolation. Enable Git Worktree Isolation for safer parallel edits.",
-                });
-              }
-            }
-          }
-
-          // Create ephemeral team
-          const team = await teamRepo.create({
-            workspaceId,
-            name: `${isMultitask ? "Multitask" : "Collab"}-${Date.now()}`,
-            description: `${isMultitask ? "Multitask" : "Auto-collaborative"} team for: ${title}`,
-            leadAgentRoleId: leader.id,
-            maxParallelAgents: isMultitask
-              ? Math.max(2, Math.min(8, multitaskLaneCount || members.length))
-              : members.length,
-          });
-
-          // Add members
-          for (let i = 0; i < members.length; i++) {
-            await teamMemberRepo.add({
-              teamId: team.id,
-              agentRoleId: members[i].id,
-              memberOrder: (i + 1) * 10,
-              isRequired: true,
-            });
-          }
-
-          // Create collaborative run
-          const run = await teamRunRepo.create({
-            teamId: team.id,
-            rootTaskId: task.id,
-            status: "running",
-            collaborativeMode: true,
-          });
-
-          if (isMultitask) {
-            const lanes = await planMultitaskLanes(prompt, multitaskLaneCount || members.length);
-            for (let i = 0; i < lanes.length; i++) {
-              const owner = members[i % members.length];
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                title: lanes[i].title,
-                description: lanes[i].description,
-                ownerAgentRoleId: owner?.id,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-            }
-          } else if (isCollaborativeExecutionTask(task)) {
-            const reviewer = members.find((member) => member.id !== leader.id) || leader;
-            for (const [i, lane] of collaborativeExecutionLanes(leader.id, reviewer.id).entries()) {
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                ...lane,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-            }
-          } else {
-            // One item per agent — each gets the full prompt (Grok model).
-            // Exclude "Synthesis" role from initial items — it is created only after all
-            // sub-agents complete, in the synthesis phase.
-            let subagentIndex = 0;
-            for (let i = 0; i < members.length; i++) {
-              const m = members[i];
-              if (m.displayName === "Synthesis") continue;
-              await teamItemRepo.create({
-                teamRunId: run.id,
-                title: buildSubagentDisplayName({
-                  role: m,
-                  workerRole: "researcher",
-                  index: subagentIndex,
-                }),
-                description: prompt,
-                ownerAgentRoleId: m.id,
-                status: "todo",
-                sortOrder: (i + 1) * 10,
-              });
-              subagentIndex += 1;
-            }
-          }
-
-          // Emit for UI — this triggers the collaborative thoughts panel to appear
-          emitTeamEvent({
-            type: "team_run_created",
-            timestamp: Date.now(),
-            run,
-          });
-
-          // Kick off the orchestrator (spawns child tasks for each item)
-          void teamOrchestrator.tickRun(run.id, "auto_collaborative");
-        } catch (error: Any) {
-          logger.error("[TASK_CREATE] Auto-collaborative setup failed:", error);
-          // Fall back to normal execution
-          try {
-            await agentDaemon.startTask(task, validatedImages);
-          } catch (startError: Any) {
-            agentDaemon.failTask(task.id, startError.message || "Failed to start task");
-          }
-        }
-      })();
-
-      return task;
-    }
-
     // Bot conversations are created as dormant chat identities. The first
     // user message starts the executor, so opening a bot never creates an
     // unsolicited assistant reply or an execution-step timeline.
@@ -5269,11 +5102,26 @@ export async function setupIpcHandlers(
       return task;
     }
 
-    // Start task execution in agent daemon
+    // A team may need asynchronous role selection and lane planning. Its queued
+    // request is already durable and the daemon alone publishes the runnable team.
+    if (normalizedAgentConfig?.collaborativeMode) {
+      void agentDaemon.startTask(task, validatedImages).catch((error: unknown) => {
+        agentDaemon.failTask(
+          task.id,
+          error instanceof Error ? error.message : "Failed to start team",
+          {
+            expectedRunId: task.runId ?? task.id,
+          },
+        );
+      });
+      return task;
+    }
     try {
       await agentDaemon.startTask(task, validatedImages);
     } catch (error: Any) {
-      agentDaemon.failTask(task.id, error.message || "Failed to start task");
+      agentDaemon.failTask(task.id, error.message || "Failed to start task", {
+        expectedRunId: task.runId ?? task.id,
+      });
       throw new Error(
         error.message || "Failed to start task. Please check your LLM provider settings.",
       );
@@ -5418,12 +5266,45 @@ export async function setupIpcHandlers(
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_ATTACHMENT_PUT, async (_, request: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_ATTACHMENT_PUT, async (event, request: unknown) => {
     const value = (request && typeof request === "object" ? request : {}) as Partial<
       import("../../shared/composer-drafts").ComposerDraftAttachmentPutRequest
     >;
     const owner = validateComposerDraftOwner(value);
     await assertComposerDraftOwner(owner);
+    if (value.artifactId !== undefined) {
+      if (
+        owner.scope !== "local" ||
+        owner.surface !== "main" ||
+        owner.taskId ||
+        value.dataBase64 !== undefined ||
+        value.sourcePath !== undefined ||
+        value.copyFrom !== undefined ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      ) {
+        throw new Error(
+          "Library attachments require a local new-task draft and a single artifact ID.",
+        );
+      }
+      const artifact = await principalCapabilities.authorizeArtifact(
+        requireString(value.artifactId, "artifactId"),
+        "view",
+        principalForEvent(event),
+      );
+      const destination = await workspaceRepo.findById(owner.workspaceId);
+      if (!destination?.permissions.write) {
+        throw new Error(
+          "Choose a workspace that allows file imports to use this output in a new task.",
+        );
+      }
+      const source = agentDaemon.getEffectiveWorkspaceForTask(artifact.taskId);
+      if (!source) throw new Error("The source workspace is unavailable.");
+      return composerDraftAttachmentStore.put({
+        draftKey: owner.draftKey,
+        workspaceId: owner.workspaceId,
+        ...readArtifactForDraft(artifact, source),
+      });
+    }
     const usage = await composerDraftAttachmentStore.getDraftUsage(
       owner.draftKey,
       owner.workspaceId,
@@ -5867,7 +5748,6 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated, "manage");
     // Pause daemon first - if it fails, exception propagates and status won't be updated
     await agentDaemon.pauseTask(validated);
-    await taskRepo.update(validated, { status: "paused" });
     await sessionMembershipService.recordTaskAction(
       validated,
       "manage",
@@ -5876,6 +5756,25 @@ export async function setupIpcHandlers(
       undefined,
       authorization.actor.principalId,
     );
+  });
+
+  ipcMain.handle(IPC_CHANNELS.TASK_RECOVER_RUN, async (event, data: unknown) => {
+    checkRateLimit(IPC_CHANNELS.TASK_RECOVER_RUN);
+    const input = validateInput(TaskRecoverySchema, data, "run recovery");
+    const authorization = await authorizeTaskForEvent(event, input.taskId, "manage");
+    const actor = authorization.actor.principalId;
+    const result = await agentDaemon.recoverTaskRun(input, actor);
+    await sessionMembershipService.recordTaskAction(
+      input.taskId,
+      "manage",
+      "task_recovery_" + input.action,
+      input.action === "resolve" ? input.attemptId : input.runId,
+      input.action === "resolve"
+        ? { decision: input.decision, operationId: input.operationId }
+        : undefined,
+      actor,
+    );
+    return result;
   });
 
   ipcMain.handle(IPC_CHANNELS.TASK_RESUME, async (event, id: string) => {
@@ -6394,6 +6293,13 @@ export async function setupIpcHandlers(
         : [];
       const page = taskEventRepo.findTimelinePage({
         taskId,
+        // An anchor that is not a short string matches nothing, so the page reports it missing.
+        aroundEventId:
+          request?.aroundEventId === undefined
+            ? undefined
+            : typeof request.aroundEventId === "string" && request.aroundEventId.length <= 256
+              ? request.aroundEventId
+              : "",
         cursor: request?.cursor ?? null,
         limit: request?.limit,
         byteLimit: request?.byteLimit,
@@ -6572,7 +6478,7 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.UNIFIED_RECALL_QUERY,
-    async (_, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
+    async (event, query: UnifiedRecallQuery): Promise<UnifiedRecallResponse> => {
       const workspaceId =
         typeof query?.workspaceId === "string" && query.workspaceId.trim().length > 0
           ? query.workspaceId.trim()
@@ -6584,10 +6490,17 @@ export async function setupIpcHandlers(
           eventRepo: taskEventRepo,
           activityRepo,
           workspaceRepo,
+          visibleConversationTasks: async (id, taskIds) =>
+            principalCapabilities.filterTasks(
+              await taskRepo.findTitlesByIds(id, taskIds),
+              "view",
+              principalForEvent(event),
+            ),
         },
         {
           query: typeof query?.query === "string" ? query.query : "",
           limit: typeof query?.limit === "number" ? query.limit : undefined,
+          conversationOnly: query?.conversationOnly === true,
           sourceTypes: Array.isArray(query?.sourceTypes) ? query.sourceTypes : undefined,
           workspaceId,
           workspacePath: workspace?.path,
@@ -10237,6 +10150,11 @@ export async function setupIpcHandlers(
     if (!success) {
       throw new Error("Agent role not found or cannot be deleted");
     }
+    try {
+      getBotExamplesStore().remove(validated);
+    } catch (error) {
+      console.warn("[AgentRoles] Could not remove the deleted bot's examples:", error);
+    }
     return true;
   });
 
@@ -10949,6 +10867,12 @@ export async function setupIpcHandlers(
   );
 
   // Usage Insights
+  setupPilotReportHandlers({
+    db,
+    getMainWindow,
+    findWorkspace: async (id) => workspaceRepo.findById(id),
+    checkRateLimit,
+  });
   ipcMain.handle(
     IPC_CHANNELS.USAGE_INSIGHTS_GET,
     async (_, workspaceId: string, periodDays?: number, rawRange?: unknown) => {
@@ -11401,6 +11325,25 @@ export async function setupIpcHandlers(
       throw new Error("Mission Board workflows require the main desktop window.");
     }
   };
+  setupWorkspaceProjectHandlers({
+    service: new WorkspaceProjectService(new WorkspaceProjectRepository(db), {
+      getEffectiveWorkspaceForTask: (taskId) => agentDaemon.getEffectiveWorkspaceForTask(taskId),
+      adoptWorkspaceProjectRun: (runId, created) =>
+        agentDaemon.adoptWorkspaceProjectRun(runId, created),
+      cancelTask: (taskId) => agentDaemon.cancelTask(taskId),
+    }),
+    requireLocalWindow: (event) => {
+      const mainWindow = getMainWindow();
+      if (
+        !mainWindow ||
+        BrowserWindow.fromWebContents(event.sender) !== mainWindow ||
+        event.senderFrame !== event.sender.mainFrame ||
+        principalForEvent(event) !== sessionMembershipService.getLocalPrincipal().principalId
+      ) {
+        throw new Error("Projects require the main desktop window.");
+      }
+    },
+  });
   ipcMain.handle(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW, async (event, input: unknown) => {
     checkRateLimit(IPC_CHANNELS.MISSION_BOARD_CREATE_WORKFLOW);
     requireLocalMissionBoard(event);
@@ -11649,6 +11592,13 @@ export async function setupIpcHandlers(
   });
 
   // MCP handlers
+  setupConnectorPauseHandlers({
+    db,
+    checkRateLimit,
+    getMainWindow,
+    findWorkspace: async (id) => workspaceRepo.findById(id),
+    attempts: (taskId) => agentDaemon.getToolAttemptRepository().listForTask(taskId),
+  });
   setupMCPHandlers();
 
   // Local AI (MLX-LM / hf-agents / llama.cpp) handlers
@@ -11805,14 +11755,9 @@ export async function setupIpcHandlers(
     getTaskState: async (taskId): Promise<TodayPrepState | null> => {
       const task = await taskRepo.findById(taskId);
       if (!task) return null;
-      if (task.status === "completed") return "ready";
-      if (
-        task.status === "failed" ||
-        task.status === "cancelled" ||
-        task.status === "interrupted"
-      ) {
-        return "failed";
-      }
+      const outcome = classifyRunOutcome(task);
+      if (outcome.canAdvance) return "ready";
+      if (outcome.exitCode !== null) return "failed";
       return "running";
     },
     isSurfaceOn: () => AppearanceManager.loadSettings().todayFeedEnabled === true,
@@ -11900,6 +11845,40 @@ export async function setupIpcHandlers(
   });
   setupTodayPrepHandlers({ prep: todayPrep, assertTrustedSender: assertTrustedMailboxSender });
 
+  // Taste profile: interests, looks and saved references that design work follows.
+  setupTasteHandlers({
+    taste: getTasteManager(),
+    pickImages: pickTasteImages,
+    describe: describeAndStoreTaste,
+    notifyChanged: () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.TASTE_CHANGED);
+      }
+    },
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("The taste profile is restricted to the main app window");
+      }
+    },
+  });
+
+  // Bot reference examples: finished work a bot's tasks should match.
+  setupBotExamplesHandlers({
+    store: getBotExamplesStore(),
+    roleExists: async (roleId) => Boolean(await agentRoleRepo.findById(roleId)),
+    pickFile: pickBotExampleFile,
+    importFile: (filePath) => importBotExampleFile(filePath, defaultBotExampleExtractors),
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("Bot examples are restricted to the main app window");
+      }
+    },
+  });
+
   // Memory Hub "Review": automatic commitment expiries with undo.
   setupMemoryReviewHandlers({
     service: memoryReviewService,
@@ -11966,12 +11945,12 @@ export async function setupIpcHandlers(
         throw new AnswerDataError(`File not found: ${filePath}`);
       });
       const relative = path.relative(root, readPath);
-      if (relative.startsWith("..") || path.isAbsolute(relative) || hasHiddenSegment(relative)) {
+      if (relativePathEscapes(relative) || hasHiddenSegment(relative)) {
         throw new AnswerDataError("Data files must be in the workspace, outside hidden folders");
       }
       const userData = await fs.realpath(getUserDataDir()).catch(() => getUserDataDir());
       const fromUserData = path.relative(userData, readPath);
-      if (!fromUserData.startsWith("..") && !path.isAbsolute(fromUserData)) {
+      if (!relativePathEscapes(fromUserData)) {
         throw new AnswerDataError("CoWork's own data cannot be used as answer data");
       }
       if (evaluateWorkspaceFilesystemAccess(workspace, readPath, "read").decision !== "allow") {
@@ -12049,6 +12028,56 @@ export async function setupIpcHandlers(
           : await dialog.showOpenDialog(options);
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
+  });
+
+  // Linked memory: notes kept elsewhere, searched read-only. A new source's file or folder is
+  // chosen in a native picker here, never sent by the renderer; a Git source is cloned into
+  // the profile's linked-memory folder, which Remove deletes again.
+  setupLinkedMemoryHandlers({
+    registry: () => LinkedMemoryRegistry.get(),
+    loadSettings: () => LinkedMemorySettingsManager.load(),
+    saveSettings: (settings) => LinkedMemorySettingsManager.save(settings),
+    pickPath: async (kind) => {
+      const options: Electron.OpenDialogOptions =
+        kind === "markdown_file"
+          ? {
+              properties: ["openFile"],
+              title: "Link a Markdown file",
+              buttonLabel: "Link",
+              filters: [{ name: "Markdown or text", extensions: ["md", "markdown", "txt"] }],
+            }
+          : {
+              properties: ["openDirectory"],
+              title: kind === "obsidian" ? "Link an Obsidian vault" : "Link a folder of notes",
+              buttonLabel: "Link",
+            };
+      const owner = BrowserWindow.getFocusedWindow() ?? getMainWindow();
+      const result =
+        owner && !owner.isDestroyed()
+          ? await dialog.showOpenDialog(owner, options)
+          : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    openPath: (target) => shell.openPath(target),
+    revealPath: (target) => shell.showItemInFolder(target),
+    removeGitCheckout: (sourceId) => removeLinkedGitCheckout(linkedMemoryCheckoutRoot(), sourceId),
+    pathContext: () => ({ memoryRepoRoot: MemoryRepoService.get()?.root ?? null }),
+    memoryFolderReady: () => MemoryRepoService.get()?.isReady() === true,
+    // Remote sources reuse the Notion integration and the configured MCP servers.
+    notionConnected: () => notionConnected(NotionSettingsManager.loadSettings()),
+    mcpServers: () => mcpLinkedServerViews(),
+    // Supermemory and Letta API keys: encrypted, apart from the settings, never returned.
+    secrets: () => getLinkedMemorySecretStore(),
+  });
+
+  // Memory for other agents: client tokens of the loopback memory endpoint (read-only memory
+  // over MCP). Tokens are stored hashed; the endpoint runs only while one exists.
+  setupMemoryHostHandlers({
+    store: () => getMemoryHostTokenStore(),
+    endpoint: createMemoryHostEndpoint({ db: () => db, store: () => getMemoryHostTokenStore() }),
+    workspaceExists: async (workspaceId) =>
+      !isTempWorkspaceId(workspaceId) && Boolean(await workspaceRepo.findById(workspaceId)),
+    historyAvailable: () => contextAwarenessAllowsHistory(getAwarenessService().getConfig()),
   });
 
   // Import a Hermes or OpenClaw home (Settings > Import, onboarding). The home folder is
@@ -12262,6 +12291,7 @@ function setupMCPHandlers(): void {
     for (const server of validated.servers || []) {
       const previous = previousServers.get(server.id);
       assertMcpServerEnableAllowed(previous, server);
+      if (server.env) server.env = restoreSalesforceEnv(server.env, previous?.env);
       // The Workday admin connection is edited only through its own handlers; the
       // renderer sees its secret masked, so a whole-settings save keeps the stored one.
       const workdayAdmin = previous?.workdayAdmin;
@@ -12282,7 +12312,9 @@ function setupMCPHandlers(): void {
     const validated = validateInput(MCPServerConfigSchema, serverConfig, "MCP server config");
     const { id: _id, ...configWithoutId } = validated;
     assertMcpServerEnableAllowed(undefined, { ...configWithoutId, id: "" } as MCPServerConfig);
-    return MCPSettingsManager.addServer(configWithoutId as Omit<MCPServerConfig, "id">);
+    return maskSalesforceEnv(
+      MCPSettingsManager.addServer(configWithoutId as Omit<MCPServerConfig, "id">),
+    );
   });
 
   // Update a server
@@ -12322,7 +12354,7 @@ function setupMCPHandlers(): void {
         // Not running yet: the catalog is built with the setting when servers connect.
       }
     }
-    return updated ? { ...updated, reviewedReadOnlyRoute: undefined } : null;
+    return updated ? { ...maskSalesforceEnv(updated), reviewedReadOnlyRoute: undefined } : null;
   });
 
   // Remove a server
@@ -12358,6 +12390,10 @@ function setupMCPHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.MCP_GET_STATUS, async () => {
     return MCPClientManager.getInstance().getStatus();
   });
+
+  ipcMain.handle(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES, () =>
+    MCPClientManager.getInstance().getConnectorChoices(),
+  );
 
   // Get status of a single server
   ipcMain.handle(IPC_CHANNELS.MCP_GET_SERVER_STATUS, async (_, serverId: string) => {
@@ -12407,11 +12443,16 @@ function setupMCPHandlers(): void {
     return MCPRegistryManager.searchServers(validatedOptions);
   });
 
-  ipcMain.handle(IPC_CHANNELS.MCP_REGISTRY_INSTALL, async (_, entryId: string) => {
-    checkRateLimit(IPC_CHANNELS.MCP_REGISTRY_INSTALL);
-    const validatedId = validateInput(StringIdSchema, entryId, "registry entry ID");
-    return MCPRegistryManager.installServer(validatedId);
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.MCP_REGISTRY_INSTALL,
+    async (_, entryId: string, salesforceOrg?: string) => {
+      checkRateLimit(IPC_CHANNELS.MCP_REGISTRY_INSTALL);
+      const validatedId = validateInput(StringIdSchema, entryId, "registry entry ID");
+      if (salesforceOrg === undefined) return MCPRegistryManager.installServer(validatedId);
+      const label = validateInput(StringIdSchema, salesforceOrg, "Salesforce org label").trim();
+      return MCPRegistryManager.installServer(validatedId, undefined, undefined, label);
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.MCP_REGISTRY_UNINSTALL, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
@@ -12432,7 +12473,7 @@ function setupMCPHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.MCP_REGISTRY_UPDATE_SERVER, async (_, serverId: string) => {
     const validatedId = validateInput(UUIDSchema, serverId, "server ID");
-    return MCPRegistryManager.updateServer(validatedId);
+    return maskSalesforceEnv(await MCPRegistryManager.updateServer(validatedId));
   });
 
   // MCP Connector OAuth (Salesforce/Jira)
@@ -12441,6 +12482,16 @@ function setupMCPHandlers(): void {
     const validated = validateInput(MCPConnectorOAuthSchema, payload, "connector oauth");
     // Admin policy connectors.blocked: do not collect tokens for a blocked provider.
     assertMcpServerNotBlocked({ id: "", name: validated.provider, registryId: validated.provider });
+    if (validated.provider === "salesforce") {
+      const setup = validateInput(SalesforceSetupSchema, payload, "Salesforce setup");
+      return authorizeSalesforce(setup, () =>
+        assertMcpServerNotBlocked({
+          id: setup.serverId,
+          name: "Salesforce",
+          registryId: "salesforce",
+        }),
+      );
+    }
     return startConnectorOAuth(validated);
   });
 
@@ -12828,6 +12879,24 @@ function setupMCPHandlers(): void {
     return trayManager.writeMeetingNotes(artifactId);
   });
 
+  // Live session: settings, readiness, choices, start and stop, from the main window only.
+  setupLiveSessionHandlers({
+    settings: LiveSessionSettingsManager,
+    getHost: async () => (await import("../tray")).trayManager.getLiveSessionHost(),
+    applySettings: async () => (await import("../tray")).trayManager.applyLiveSessionSettings(),
+    shortcutStatus: async () =>
+      (await import("../tray")).trayManager.getLiveSessionShortcutStatus(),
+    options: async () =>
+      (await import("../live-session/settings/live-session-options")).loadLiveSessionOptions(),
+    assertTrustedSender: (event) => {
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      const mainWindow = getMainWindow();
+      if (!senderWindow || !mainWindow || senderWindow !== mainWindow) {
+        throw new Error("Live session is restricted to the main app window");
+      }
+    },
+  });
+
   ipcMain.handle(IPC_CHANNELS.TRAY_SAVE_SETTINGS, async (_, settings) => {
     const { trayManager } = await import("../tray");
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
@@ -12874,6 +12943,19 @@ function setupCronHandlers(): void {
       };
     }
     return service.status();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, (_, rawSchedule: unknown) => {
+    const schedule = validateInput(CronScheduleSchema, rawSchedule, "schedule preview");
+    const service = getCronService();
+    if (service) return service.previewSchedule(schedule);
+    return {
+      status: "unavailable",
+      schedule,
+      nextRunAtMs: null,
+      timeZone: null,
+      scheduler: null,
+    };
   });
 
   // List all jobs
@@ -13772,23 +13854,7 @@ function setupKitHandlers(workspaceRepo: WorkspaceRepository, agentDaemon: Agent
       pathGuard(absPath, "write");
       await fs.mkdir(path.dirname(absPath), { recursive: true });
       const stamp = getLocalDateStamp(new Date());
-      let defaultContent = withKitFrontmatter(
-        relPath,
-        `# ${fileName.replace(".md", "")}\n\n`,
-        stamp,
-      );
-
-      if (fileName === "DESIGN.md") {
-        defaultContent = buildDefaultDesignSystemMarkdown();
-      }
-
-      if (fileName === "USER.md") {
-        defaultContent = withKitFrontmatter(
-          relPath,
-          `# USER\n\ntimezone: \ncommunication_style: direct, concise\ndefault_language: English\nprefers: actionable outputs, ready-to-use snippets\navoid: vague advice, unnecessary repetition\n`,
-          stamp,
-        );
-      }
+      const defaultContent = buildKitSeedContent(fileName, relPath, stamp);
 
       writeKitFileWithSnapshot(
         absPath,

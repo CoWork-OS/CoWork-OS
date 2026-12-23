@@ -261,6 +261,26 @@ describe("computeNextRunAtMs", () => {
   });
 
   describe("cron timezones", () => {
+    it("finds a rare calendar day in the neighbouring UTC year and rejects an impossible date", () => {
+      const now = Date.parse("2025-02-01T00:00:00Z");
+      expect(
+        computeNextRunAtMs({ kind: "cron", expr: "0 0 1 1 *", tz: "Pacific/Kiritimati" }, now),
+      ).toBe(Date.parse("2025-12-31T10:00:00Z"));
+      expect(
+        computeNextRunAtMs({ kind: "cron", expr: "0 9 31 2 *", tz: "America/New_York" }, now),
+      ).toBeUndefined();
+      expect(
+        computeNextRunAtMs({ kind: "cron", expr: "0 9 31 2 1", tz: "America/New_York" }, now),
+      ).toBe(Date.parse("2025-02-03T14:00:00Z"));
+    });
+
+    it("retains the second occurrence of a folded minute across a half-hour DST change", () => {
+      const now = Date.parse("2025-04-05T14:50:00Z");
+      expect(
+        computeNextRunAtMs({ kind: "cron", expr: "45 1 * * *", tz: "Australia/Lord_Howe" }, now),
+      ).toBe(Date.parse("2025-04-05T15:15:00Z"));
+    });
+
     it("evaluates the cron expression in its configured IANA timezone", () => {
       const now = new Date("2025-01-15T06:30:00.000Z").getTime();
       const schedule: CronSchedule = {

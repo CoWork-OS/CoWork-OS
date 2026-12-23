@@ -1,3 +1,4 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import {
   GEMINI_NEON_MODEL,
   isGeminiNeonModel,
@@ -459,6 +460,7 @@ export class AnthropicCompatibleProvider implements LLMProvider {
       ? planAnthropicThinking({
           model: args.model,
           maxTokens: args.request.maxTokens,
+          outputTokenCap: args.request.outputTokenCap,
           effort: foundryEffort,
         })
       : { maxTokens: args.request.maxTokens };
@@ -503,6 +505,7 @@ export class AnthropicCompatibleProvider implements LLMProvider {
 
     if (!response.ok) {
       const errorData = (await response.json().catch(() => ({}))) as Any;
+      throwIfProviderBlocked(errorData);
       const providerMessage = extractProviderErrorMessage(errorData);
       if (
         replay.usesTurnContext &&
@@ -609,6 +612,14 @@ export class AnthropicCompatibleProvider implements LLMProvider {
       pendingContext: ReturnType<typeof prepareAnthropicConversation>["pendingContext"];
     },
   ): LLMResponse {
+    if (response.stop_reason === "refusal") {
+      return {
+        content: [],
+        stopReason: "refusal",
+        providerStopReason: "refusal",
+        usage: extractAnthropicUsage(response.usage),
+      };
+    }
     const content: LLMContent[] = (response.content || [])
       .filter((block: Any) => block.type === "text" || block.type === "tool_use")
       .map((block: Any) => {

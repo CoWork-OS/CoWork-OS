@@ -8,13 +8,13 @@ import { getCustomSkillLoader } from "../agent/custom-skill-loader";
 import { isPackAllowed, isPackRequired, loadPoliciesStrict } from "../admin/policies";
 import { getPluginPackToggleService } from "../extensions/plugin-pack-toggle-service";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { isPathStrictlyInside } from "../utils/path-containment";
 
 // Packs created in the Plugin Store or installed from a URL live in the user's extensions
 // folder; bundled and organization packs do not, and cannot be uninstalled.
 function isUserInstalledPackPath(packPath: string | undefined): boolean {
   if (!packPath) return false;
-  const relative = path.relative(path.join(getUserDataDir(), "extensions"), packPath);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathStrictlyInside(path.join(getUserDataDir(), "extensions"), packPath);
 }
 
 /**

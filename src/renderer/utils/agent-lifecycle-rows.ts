@@ -8,6 +8,7 @@
  * between them.
  */
 
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type { Task, TaskEvent } from "../../shared/types";
 import type { BaseTimelineItem } from "./task-event-derived";
 import { getEffectiveTaskEventType } from "./task-event-compat";
@@ -40,16 +41,26 @@ export function resolveAgentDisplayName(title: string, fallback = "Agent"): stri
   return `${name.slice(0, MAX_AGENT_NAME_LENGTH).trimEnd()}…`;
 }
 
-type LifecycleTask = Pick<Task, "id" | "status" | "createdAt" | "updatedAt" | "completedAt">;
+type LifecycleTask = Pick<
+  Task,
+  | "id"
+  | "status"
+  | "createdAt"
+  | "updatedAt"
+  | "completedAt"
+  | "terminalStatus"
+  | "outcomeReason"
+  | "failureClass"
+  | "verificationVerdict"
+>;
 
-const TERMINAL_STATE: Partial<Record<Task["status"], AgentRosterState>> = {
-  completed: "finished",
-  failed: "failed",
-  cancelled: "stopped",
-};
-
-export function getAgentTerminalRosterState(status: Task["status"]): AgentRosterState | null {
-  return TERMINAL_STATE[status] ?? null;
+export function getAgentTerminalRosterState(task: RunSnapshot): AgentRosterState | null {
+  const outcome = classifyRunOutcome(task);
+  if (outcome.exitCode === null) return null;
+  if (outcome.successful) return "finished";
+  if (outcome.kind === "failed" || outcome.kind === "verification_failed") return "failed";
+  if (outcome.kind === "cancelled" || outcome.kind === "interrupted") return "stopped";
+  return "review";
 }
 
 function groupBursts<T extends { id: string; ts: number; state: AgentRosterState }>(
@@ -95,7 +106,7 @@ export function buildAgentLifecycleRows(
 
   const ends = tasks
     .flatMap((task) => {
-      const state = getAgentTerminalRosterState(task.status);
+      const state = getAgentTerminalRosterState(task);
       if (!state) return [];
       // An end row never sits above its own start row, even with skewed clocks.
       const endedAt = Math.max(
@@ -114,37 +125,30 @@ export function buildAgentLifecycleRows(
 
 export type AgentStatusTone = "running" | "queued" | "paused" | "done" | "failed";
 
-const RUNNING_STATUSES = new Set<Task["status"]>(["planning", "executing", "interrupted"]);
-
-export function isAgentTaskRunning(status: Task["status"]): boolean {
-  return RUNNING_STATUSES.has(status);
-}
-
-/** Short status chip for one agent: tone drives color, label is the text. */
-export function describeAgentStatus(status: Task["status"]): {
+/** Short status chip for one agent. A lifecycle alone cannot award a green check. */
+export function describeAgentStatus(task: RunSnapshot): {
   tone: AgentStatusTone;
   label: string;
 } {
-  switch (status) {
-    case "planning":
-    case "executing":
-    case "interrupted":
-      return { tone: "running", label: "Working" };
-    case "pending":
-    case "queued":
-      return { tone: "queued", label: "Queued" };
-    case "paused":
-      return { tone: "paused", label: "Paused" };
-    case "blocked":
-      return { tone: "paused", label: "Blocked" };
-    case "completed":
-      return { tone: "done", label: "Done" };
-    case "cancelled":
-      return { tone: "failed", label: "Stopped" };
-    case "failed":
-    default:
-      return { tone: "failed", label: "Failed" };
-  }
+  const outcome = classifyRunOutcome(task);
+  const label = outcome.label;
+  if (outcome.successful) return { tone: "done", label };
+  if (
+    outcome.kind === "failed" ||
+    outcome.kind === "verification_failed" ||
+    outcome.kind === "cancelled"
+  )
+    return { tone: "failed", label };
+  if (outcome.kind === "active")
+    return task.status === "pending" || task.status === "queued"
+      ? { tone: "queued", label: "Queued" }
+      : { tone: "running", label: "Working" };
+  if (
+    outcome.kind === "waiting" &&
+    (task.terminalStatus === "awaiting_verification" || task.outcomeReason === "cancelling")
+  )
+    return { tone: "running", label };
+  return { tone: "paused", label };
 }
 
 /** Parent events that a lifecycle row already says, per child agent. */
@@ -201,9 +205,7 @@ export function withoutCoveredAgentLifecycleEvents(
 }
 
 /** The face an agent's mascot wears for its task status. */
-export function getAgentGlyphState(status: Task["status"]): "idle" | "working" | "done" | "failed" {
-  if (isAgentTaskRunning(status)) return "working";
-  if (status === "completed") return "done";
-  if (status === "failed" || status === "cancelled") return "failed";
-  return "idle";
+export function getAgentGlyphState(task: RunSnapshot): "idle" | "working" | "done" | "failed" {
+  const tone = describeAgentStatus(task).tone;
+  return tone === "done" || tone === "failed" ? tone : tone === "running" ? "working" : "idle";
 }

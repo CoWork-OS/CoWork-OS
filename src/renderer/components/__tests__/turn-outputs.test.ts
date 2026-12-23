@@ -4,17 +4,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import type { TaskEvent } from "../../../shared/types";
 import {
+  buildArtifactEventCoverage,
   buildWrittenFileResolver,
   collectTurnOutputSummaries,
   collectWrittenFilePaths,
   getFinishedTurnAutoOpen,
-  isArtifactEventCoveredByFileWrite,
   isScratchOutputPath,
   pickTurnOutputToAutoOpen,
   stepTurnAutoOpenWatch,
   type TurnOutputSummary,
 } from "../MainContent/turn-outputs";
-import { TurnOutputsRow, describeTurnOutputs } from "../MainContent/TurnOutputsRow";
+import { FileChecks, TurnOutputsRow, describeTurnOutputs } from "../MainContent/TurnOutputsRow";
 import { renderEventTitle } from "../MainContent/timeline-event-rendering";
 import { buildMarkdownComponents } from "../markdown-components";
 
@@ -26,7 +26,161 @@ function makeEvent(
   return { id, taskId: "task-1", timestamp: 0, type, payload } as TaskEvent;
 }
 
+describe("saved revision disclosures", () => {
+  const review = {
+    version: 1,
+    path: "reports/order.csv",
+    kind: "csv",
+    sha256: "b".repeat(64),
+    scope: "Line totals checked",
+    findings: [],
+    resolved: { sha256: "a".repeat(64), findings: [{ code: "csvMath", at: "Row 2" }] },
+  } as const;
+  const collect = (events: TaskEvent[]) =>
+    collectTurnOutputSummaries(events, { isTaskWorking: false, workspacePath: "/work" });
+  function base(report: unknown = review) {
+    return [
+      makeEvent("first", "user_message"),
+      makeEvent("csv", "file_created", { path: "/work/reports/order.csv" }),
+      makeEvent("other", "file_created", { path: "other/order.csv" }),
+      makeEvent("done", "task_completed", { artifactReviews: [report] }),
+    ];
+  }
+  it("binds only the written revision and renders the correction in past tense", () => {
+    const [turn] = collect(base());
+    expect(turn.files[0].review).toEqual(review);
+    expect(turn.files[1].review).toBeUndefined();
+    const row = renderToStaticMarkup(
+      React.createElement(TurnOutputsRow, {
+        files: turn.files,
+        workspacePath: "/work",
+        onOpenFile: () => {},
+      }),
+    );
+    expect(row).toContain("Rechecked");
+    expect(row).toContain('aria-expanded="false"');
+    expect(row).not.toContain("Line totals checked");
+    const detail = renderToStaticMarkup(
+      React.createElement(FileChecks, {
+        reviews: [turn.files[0].review!],
+        fileCount: 2,
+        id: "details",
+      }),
+    );
+    expect(detail).toContain("Checks available for 1 of 2 files");
+    expect(detail).toContain("Row 2 · The total now matches");
+    expect(detail).not.toContain("disagrees");
+    expect(detail).toContain("bbbbbbbb");
+  });
+  it("uses the last host digest even if a duplicate display artifact arrives before completion", () => {
+    const events = base();
+    events.splice(
+      3,
+      0,
+      makeEvent("later", "file_modified", { path: review.path, sha256: "c".repeat(64) }),
+      makeEvent("mirror", "artifact_created", { path: review.path }),
+    );
+    expect(collect(events)[0].files[0].review).toBeUndefined();
+    events[3].payload.sha256 = review.sha256;
+    expect(collect(events)[0].files[0].review).toEqual(review);
+  });
+  it("rejects completion from another run even if a project wrote identical bytes", () => {
+    const events = base();
+    events[1].payload.projectWrite = { sha256: review.sha256, taskRunId: "current" };
+    events[3].payload.taskRunId = "previous";
+    expect(collect(events)[0].files[0].review).toBeUndefined();
+    events[3].payload.taskRunId = "current";
+    expect(collect(events)[0].files[0].review).toEqual(review);
+  });
+  it("cannot revive a check by delivering completion after deletion or a move", () => {
+    for (const late of [
+      makeEvent("removed", "file_deleted", { path: review.path }),
+      makeEvent("moved", "file_modified", { from: review.path, to: "elsewhere.csv" }),
+    ]) {
+      const events = base();
+      events.splice(3, 0, late);
+      expect(collect(events)[0].files.every((file) => !file.review)).toBe(true);
+    }
+  });
+  it.each([{ part: "change", complete: true }, { complete: false }, { complete: true }])(
+    "drops stale review after a later undo %o without removing a sibling",
+    (undo) => {
+      const events = base();
+      events[3].payload.artifactReviews.push({ ...review, path: "other/order.csv" });
+      events.push(
+        makeEvent("second", "user_message"),
+        makeEvent("new", "file_modified", { path: review.path }),
+        makeEvent("undo", "turn_changes_undone", {
+          turnKey: "first",
+          files: ["/work/" + review.path],
+          ...undo,
+        }),
+      );
+      const [first, second] = collect(events);
+      expect(first.files[0].review).toBeUndefined();
+      expect(first.files[1].review?.path).toBe("other/order.csv");
+      expect(second.files[0].review).toBeUndefined();
+    },
+  );
+  it.each(["file_deleted", "file_modified", "file_created"] as const)(
+    "does not carry a check past %s",
+    (type) => {
+      expect(
+        collect([...base(), makeEvent("later", type, { path: "./" + review.path })])[0].files[0]
+          .review,
+      ).toBeUndefined();
+    },
+  );
+  it("ignores malformed and ambiguous records and never borrows a different turn's checks", () => {
+    for (const bad of [
+      null,
+      { ...review, version: 2 },
+      { ...review, sha256: "bad" },
+      { ...review, findings: [{ code: "toString" }] },
+      { ...review, resolved: { ...review.resolved, sha256: review.sha256 } },
+      { ...review, limit: "sample" },
+      { ...review, path: "order.csv" },
+    ])
+      expect(collect(base(bad))[0].files[0].review).toBeUndefined();
+    const turns = collect([
+      ...base(),
+      makeEvent("other-turn", "user_message"),
+      makeEvent("again", "file_modified", { path: review.path }),
+    ]);
+    expect(turns[0].files[0].review).toBeDefined();
+    expect(turns[1].files[0].review).toBeUndefined();
+  });
+});
+
 describe("collectTurnOutputSummaries", () => {
+  it("merges workspace aliases without merging another folder's output or undo", () => {
+    const events = [
+      makeEvent("prompt", "user_message"),
+      makeEvent("new", "file_created", { path: "out/report.docx" }),
+      makeEvent("alias", "file_modified", { path: "/work/out/report.docx" }),
+      makeEvent("other", "file_created", { path: "/other/out/report.docx" }),
+    ];
+    const options = { isTaskWorking: false, workspacePath: "/work" };
+    expect(collectWrittenFilePaths(events, "/work")).toEqual([
+      "out/report.docx",
+      "/other/out/report.docx",
+    ]);
+    expect(collectTurnOutputSummaries(events, options)[0].files).toEqual([
+      { path: "out/report.docx", action: "created" },
+      { path: "/other/out/report.docx", action: "created" },
+    ]);
+    events.push(
+      makeEvent("undo", "turn_changes_undone", {
+        turnKey: "prompt",
+        files: ["/work/out/report.docx"],
+        part: "file",
+      }),
+    );
+    expect(collectTurnOutputSummaries(events, options)[0].files).toEqual([
+      { path: "/other/out/report.docx", action: "created" },
+    ]);
+  });
+
   it("gives each finished turn one summary of the files it created", () => {
     const events = [
       makeEvent("prompt", "user_message", { message: "Make a report" }),
@@ -294,17 +448,53 @@ describe("buildWrittenFileResolver", () => {
     expect(resolve("missing.docx")).toBeNull();
     expect(resolve("npm run build")).toBeNull();
   });
+
+  it("allows spaces in a known filename and normalizes Windows separators", () => {
+    const path = "C:\\work\\Q2 report\\April sales.csv";
+    const lookup = buildWrittenFileResolver([path]);
+    expect(lookup("April sales.csv")).toBe(path);
+    expect(lookup("Q2 report/April sales.csv")).toBe(path);
+    expect(lookup("April\nsales.csv")).toBeNull();
+    expect(lookup("See April sales.csv")).toBeNull();
+  });
+
+  it("does not guess between duplicate basenames, case variants or matching folder suffixes", () => {
+    const lookup = buildWrittenFileResolver([
+      "notes.md",
+      "/one/Q2/notes.md",
+      "/two/Q2/notes.md",
+      "/draft.md",
+      "/DRAFT.md",
+    ]);
+    expect(lookup("notes.md")).toBeNull();
+    expect(lookup("Q2/notes.md")).toBeNull();
+    expect(lookup("/one/Q2/notes.md")).toBe("/one/Q2/notes.md");
+    expect(lookup("/draft.md")).toBeNull();
+  });
 });
 
-describe("isArtifactEventCoveredByFileWrite", () => {
+describe("buildArtifactEventCoverage", () => {
   it("hides an emitted artifact whose file write is already in the stream", () => {
     const write = makeEvent("write", "file_created", { path: "/work/report.md" });
     const artifact = makeEvent("artifact", "timeline_artifact_emitted", { path: "report.md" });
     const lone = makeEvent("lone", "artifact_created", { path: "deck.pptx" });
 
-    expect(isArtifactEventCoveredByFileWrite(artifact, [write, artifact])).toBe(true);
-    expect(isArtifactEventCoveredByFileWrite(lone, [write, lone])).toBe(false);
-    expect(isArtifactEventCoveredByFileWrite(write, [write, artifact])).toBe(false);
+    const covered = buildArtifactEventCoverage([write, artifact, lone]);
+    expect(covered(artifact)).toBe(true);
+    expect(covered(lone)).toBe(false);
+    expect(covered(write)).toBe(false);
+  });
+
+  it("distinguishes different directories while matching relative paths and rename targets", () => {
+    const covered = buildArtifactEventCoverage([
+      makeEvent("write", "file_created", { path: "/work/docs/report.md" }),
+      makeEvent("rename", "file_modified", { to: "other\\report.md" }),
+    ]);
+    const artifact = (path: string) => makeEvent("a", "artifact_created", { path });
+    expect(covered(artifact("./docs/report.md"))).toBe(true);
+    expect(covered(artifact("/work/other/report.md"))).toBe(true);
+    expect(covered(artifact("archive/report.md"))).toBe(false);
+    expect(covered(artifact("/another/docs/report.md"))).toBe(false);
   });
 
   it("does not treat a canonical modification as a redundant artifact", () => {
@@ -313,7 +503,7 @@ describe("isArtifactEventCoveredByFileWrite", () => {
       path: "report.md",
     });
     const earlierWrite = makeEvent("write", "file_created", { path: "report.md" });
-    expect(isArtifactEventCoveredByFileWrite(edit, [earlierWrite, edit])).toBe(false);
+    expect(buildArtifactEventCoverage([earlierWrite, edit])(edit)).toBe(false);
     const title = renderToStaticMarkup(
       React.createElement(React.Fragment, null, renderEventTitle(edit)),
     );
@@ -342,7 +532,24 @@ describe("TurnOutputsRow", () => {
     expect(markup).toContain("c.pptx");
     expect(markup).not.toContain("d.md");
     expect(markup).toContain("+1 more");
-    expect(markup).toContain("View all");
+    expect(markup).toContain('class="turn-outputs-more" aria-expanded="false"');
+    expect(markup).toContain("Session files");
+  });
+
+  it("distinguishes a visible file from a same-name output behind the disclosure", () => {
+    const files = ["March/Notes.md", "data.csv", "report.docx", "April/Notes.md"].map((path) => ({
+      path,
+      action: "created" as const,
+    }));
+    const markup = renderToStaticMarkup(
+      React.createElement(TurnOutputsRow, {
+        files,
+        workspacePath: "/work",
+        onOpenFile: () => undefined,
+      }),
+    );
+    expect(markup).toContain(">March/Notes.md<");
+    expect(markup).not.toContain("April/Notes.md");
   });
 
   it("describes edit-only turns as updates", () => {

@@ -48,6 +48,7 @@ export const CONTROL_PLANE_WRITES = [
   "attachTaskRows",
   "recordRunEvent",
   "syncRunForTask",
+  "syncRemoteShadow",
 ] as const;
 
 type Method = (typeof CONTROL_PLANE_READS)[number] | (typeof CONTROL_PLANE_WRITES)[number];

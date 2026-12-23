@@ -1243,15 +1243,6 @@ html.visual-calm
   color: var(--calm-warning-text);
 }
 
-/* Notices wrap to a second line rather than truncating mid-word. */
-html.visual-calm .calm-sidebar .sidebar-notice-label {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  line-height: 1.3;
-}
-
 /* ---------- Library / Build views ---------- */
 
 /* The main-content card rule (`.app .app-layout > .main-content`) sets
@@ -2609,19 +2600,6 @@ html.visual-calm .dp-device-card {
 html.visual-calm .dp-task-card:hover,
 html.visual-calm .dp-device-card:hover {
   border-color: var(--calm-border-strong);
-}
-
-/* ---------- Composer model picker ----------
-   The model picker lives in the message box, as in the modern theme. Calm
-   renders the welcome composer's left action group in every density, so in
-   Focused density hide that copy and keep the right-hand label, matching
-   modern. */
-html.visual-calm.density-focused
-  .calm-main
-  .welcome-input-footer
-  .input-left-actions
-  .model-dropdown-container {
-  display: none;
 }
 
 /* Build's composer bottom-aligns its children; keep the model picker on the

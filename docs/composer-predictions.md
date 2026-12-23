@@ -4,7 +4,7 @@ After a task completes, the empty message composer can suggest a complete next m
 
 Suggestions aim for one brief sentence of 3–8 words and are limited to 120 characters. The composer shows only the suggested text, without a keyboard hint.
 
-When the first usable prediction appears, the left sidebar shows **New: Composer predictions** with a one-time tooltip explaining acceptance and the setting. **Open settings** goes directly to Appearance. Close the tooltip with **Got it**, Escape, or an outside click; dismiss the notice with its X to hide it permanently. Availability, seen state, and dismissal persist locally across reloads.
+When the first usable prediction appears, the left sidebar's notice deck gets a **Composer predictions** card explaining Tab acceptance and the setting. **Open settings** goes directly to Appearance; dismiss the card with its X to hide it permanently. Availability, seen state, and dismissal persist locally across reloads.
 
 - Press **Tab** to accept, then edit or send normally. Accepting never sends a message.
 - Press **Escape** to dismiss, or start typing your own message. A dismissed prediction stays dismissed for that response while the composer remains mounted.

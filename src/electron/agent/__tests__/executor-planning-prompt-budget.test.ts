@@ -5,6 +5,8 @@ import path from "node:path";
 
 import { TaskExecutor } from "../executor";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
+import { QueryOrchestrator } from "../orchestration/QueryOrchestrator";
+import { GAME_BRIEF_SECTION_TOKENS } from "../content/prompt-budgets";
 
 vi.mock("electron", () => ({
   app: {
@@ -147,6 +149,56 @@ describe("planning prompt budget", () => {
         ),
       ).toBe(true);
     } finally {
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+    }
+  });
+
+  it("adds the game brief once, its budget and the game planning hints only for a game task", async () => {
+    const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-planning-game-"));
+    const planResponse = {
+      content: [
+        {
+          type: "text",
+          text: '{"description":"Plan","steps":[{"id":"1","description":"Make the jump playable"}]}',
+        },
+      ],
+    };
+    try {
+      fs.mkdirSync(path.join(workspacePath, ".cowork"));
+      fs.writeFileSync(path.join(workspacePath, "project.godot"), "[application]\n");
+      fs.writeFileSync(
+        path.join(workspacePath, ".cowork/GAME.md"),
+        "# Game brief\n\n## The game\n- Engine: Godot 4.3\n\n## Core loop\n- Key choice: cliff or bridge\n",
+      );
+      const spy = vi.spyOn(QueryOrchestrator.prototype, "buildExecutionPrompt");
+      const run = async (title: string, domain: string) => {
+        const executor = createPlanExecutor(planResponse);
+        executor.workspace.path = workspacePath;
+        executor.task.title = title;
+        executor.task.prompt = executor.task.rawPrompt = `${title}.`;
+        executor.task.agentConfig = { taskDomain: domain };
+        executor.resolveMemoryInjectionForPrompt = async () => resolveMemoryInjection({});
+        executor.canReadWorkspacePath = () => true;
+        await executor.createPlan();
+        return {
+          system: String(executor.createMessageWithTimeout.mock.calls[0][0].system),
+          params: spy.mock.calls[spy.mock.calls.length - 1]![0] as Any,
+        };
+      };
+      const game = await run("Fix the jump in my game", "code");
+      const plain = await run("Write the quarterly report", "writing");
+      expect(game.system.split("### Game brief (")).toHaveLength(2);
+      expect(game.system).toContain("GAME TASK PLANNING:");
+      expect(game.system).toContain("two recorded takes from the same start");
+      expect(plain.system).not.toContain("### Game brief (");
+      expect(plain.system).not.toContain("GAME TASK PLANNING:");
+      expect(game.params.gameBriefContext).toBeTruthy();
+      expect(plain.params.gameBriefContext).toBeUndefined();
+      expect(game.params.totalBudgetTokens - plain.params.totalBudgetTokens).toBe(
+        GAME_BRIEF_SECTION_TOKENS,
+      );
+    } finally {
+      vi.restoreAllMocks();
       fs.rmSync(workspacePath, { recursive: true, force: true });
     }
   });

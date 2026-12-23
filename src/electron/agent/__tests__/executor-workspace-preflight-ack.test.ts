@@ -1069,9 +1069,7 @@ End with a final section titled "Verification Evidence".`,
     fakeThis.reliabilityWorkspaceAliasRewriteV5Enabled = true;
     fakeThis.workspacePathAliasPolicy = "rewrite_and_retry";
     fakeThis.executeToolWithHeartbeat = vi.fn(async (_tool: string, input: Any) => ({
-      success: true,
-      files: [],
-      path: input.path,
+      result: { success: true, files: [], path: input.path },
     }));
 
     const recovered = await (TaskExecutor as Any).prototype.tryWorkspaceBoundaryRecovery.call(
@@ -1100,8 +1098,7 @@ End with a final section titled "Verification Evidence".`,
     fakeThis.reliabilityAliasRecoveryRetryV5Enabled = true;
     fakeThis.workspacePathAliasPolicy = "rewrite_and_retry";
     fakeThis.executeToolWithHeartbeat = vi.fn(async (_tool: string, input: Any) => ({
-      success: true,
-      path: input.path,
+      result: { success: true, path: input.path },
     }));
 
     const recovered = await (TaskExecutor as Any).prototype.tryWorkspaceBoundaryRecovery.call(
@@ -1326,8 +1323,7 @@ End with a final section titled "Verification Evidence".`,
     fakeThis.task = { id: "task-v6" };
     fakeThis.emitEvent = vi.fn();
     fakeThis.executeToolWithHeartbeat = vi.fn(async (_tool: string, input: Any) => ({
-      success: true,
-      path: input.path,
+      result: { success: true, path: input.path },
     }));
     fakeThis.reliabilityTaskRootPinningV6Enabled = true;
     fakeThis.reliabilityPathDriftRewriteV6Enabled = true;

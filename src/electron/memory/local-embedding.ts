@@ -1,3 +1,5 @@
+import { foldSearchText, splitSearchTokens } from "../database/fts-query";
+
 const VECTOR_DIMS = 256;
 
 const STOP_WORDS = new Set([
@@ -64,13 +66,26 @@ const STOP_WORDS = new Set([
   "yes",
 ]);
 
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/**
+ * Tokens for the local embedding, in any script: lower-cased, Latin accents folded
+ * (`Öğrenci` → `ogrenci`), dotless `ı` folded to `i` (`ığdır` and `IĞDIR` → `igdir`),
+ * split on anything but letters, digits, marks, `_` and `-`.
+ * The same dialect as `tokenizeForMemorySearch` in the markdown index. A one-character
+ * token is kept only for Chinese, Japanese and Korean, where one character can be a word.
+ *
+ * ASCII text tokenizes exactly as the earlier ASCII-only version did, so its embeddings
+ * are unchanged. That version deleted every other character, which cut Turkish, German
+ * or French words into fragments (`öğrenci` → `renci`) and dropped non-Latin text
+ * entirely. Embeddings it wrote for such text, and those written before `ı` was folded,
+ * are dropped once by post-startup maintenance (`dropLegacyNonAsciiEmbeddingsRange`) and
+ * recomputed by the backfills.
+ */
 export function tokenizeForLocalEmbedding(text: string): string[] {
-  return (text || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_\s-]/g, " ")
-    .split(/\s+/)
-    .map((token) => token.trim())
-    .filter((token) => token.length > 1 && !STOP_WORDS.has(token));
+  return splitSearchTokens(foldSearchText(text), 1).filter(
+    (token) => (token.length > 1 || CJK_CHARACTER.test(token)) && !STOP_WORDS.has(token),
+  );
 }
 
 function hashToken(token: string, seed: number): number {
@@ -137,4 +152,42 @@ export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): nu
   }
   if (aNorm === 0 || bNorm === 0) return 0;
   return dot / Math.sqrt(aNorm * bNorm);
+}
+
+/** Store the norm alongside the cache's immutable vector, after any Float32 rounding. */
+export function prepareEmbedding<T extends ArrayLike<number>>(embedding: T) {
+  let squaredNorm = 0;
+  for (let i = 0; i < embedding.length; i++) squaredNorm += embedding[i] * embedding[i];
+  return { embedding, squaredNorm };
+}
+
+/** Queries usually touch only a few of the 256 dimensions. Keep their original
+ * order so skipping the zero products preserves the dense calculation's score. */
+export function createCosineScorer(query: number[]) {
+  const { squaredNorm: queryNorm } = prepareEmbedding(query);
+  const indices: number[] = [];
+  for (let i = 0; i < query.length; i++) {
+    if (query[i] !== 0) indices.push(i);
+  }
+  // Indirect loads only pay off for sparse queries. Long prompts touch most
+  // dimensions and are faster to scan sequentially.
+  const sparse = indices.length <= query.length / 4;
+  return ({ embedding, squaredNorm }: { embedding: ArrayLike<number>; squaredNorm?: number }) => {
+    // Older vectors of different lengths use norms over the shared prefix only.
+    if (
+      embedding.length !== query.length ||
+      squaredNorm === undefined ||
+      !Number.isFinite(squaredNorm)
+    ) {
+      return cosineSimilarity(query, embedding);
+    }
+    if (!queryNorm || !squaredNorm) return 0;
+    let dot = 0;
+    if (sparse) {
+      for (const i of indices) dot += query[i] * embedding[i];
+    } else {
+      for (let i = 0; i < query.length; i++) dot += query[i] * embedding[i];
+    }
+    return dot / Math.sqrt(queryNorm * squaredNorm);
+  };
 }

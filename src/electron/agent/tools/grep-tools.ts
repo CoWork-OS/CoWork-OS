@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import {
@@ -228,6 +229,16 @@ export class GrepTools {
       const files = found.files;
       const matches: GrepMatch[] = [];
 
+      // Preserve totals and the regex deadline even after the visible prefix fills.
+      // Later matches no longer need to materialize potentially overlapping context.
+      let matchCount = 0;
+      let outputBytes = 2; // JSON array brackets
+      const recordMatch = (match: GrepMatch) => {
+        if (outputBytes > MAX_GREP_OUTPUT_BYTES) return;
+        outputBytes += serializedBytes(match) + (matches.length ? 1 : 0);
+        if (outputBytes <= MAX_GREP_OUTPUT_BYTES) matches.push(match);
+        else if (!matches.length) matches.push(...this.clipFirstMatch(match, outputBytes));
+      };
       let totalMatches = 0;
       let truncated = false;
       let truncationReason: string | undefined;
@@ -242,11 +253,9 @@ export class GrepTools {
 
         try {
           const content = fs.readFileSync(file, "utf-8");
-          const lines = content.split("\n");
           // Files outside the workspace (the memory folder) are reported by absolute path.
           const fromWorkspace = path.relative(this.workspace.path, file);
-          const relativePath =
-            fromWorkspace.startsWith("..") || path.isAbsolute(fromWorkspace) ? file : fromWorkspace;
+          const relativePath = relativePathEscapes(fromWorkspace) ? file : fromWorkspace;
 
           if (outputMode === "count") {
             // Count matches in file
@@ -258,7 +267,8 @@ export class GrepTools {
             );
             if (fileMatches > 0) {
               totalMatches += fileMatches;
-              matches.push({
+              matchCount++;
+              recordMatch({
                 file: relativePath,
                 count: fileMatches,
               });
@@ -267,8 +277,9 @@ export class GrepTools {
             // Just check if file has matches
             if ((await evaluator.evaluate(regex.source, regex.flags, [content], "test")).length) {
               totalMatches++;
-              matches.push({ file: relativePath });
-              if (matches.length >= maxResults) {
+              matchCount++;
+              recordMatch({ file: relativePath });
+              if (matchCount >= maxResults) {
                 truncated = true;
               }
             }
@@ -277,50 +288,40 @@ export class GrepTools {
             const indices = await evaluator.evaluate(
               regex.source,
               regex.flags,
-              lines,
-              "test",
-              Math.max(1, maxResults - matches.length),
+              [content],
+              "lines",
+              Math.max(1, maxResults - matchCount),
             );
-            for (const i of indices) {
-              {
-                totalMatches++;
-
-                const match: {
-                  file: string;
-                  line: number;
-                  content: string;
-                  context?: { before: string[]; after: string[] };
-                } = {
+            if (!indices.length) continue;
+            totalMatches += indices.length;
+            matchCount += indices.length;
+            if (outputBytes <= MAX_GREP_OUTPUT_BYTES) {
+              const lines = content.split("\n");
+              for (const i of indices) {
+                if (outputBytes > MAX_GREP_OUTPUT_BYTES) break;
+                const match: GrepMatch = {
                   file: relativePath,
                   line: i + 1,
                   content: lines[i].trim(),
                 };
-
-                // Add context lines if requested
                 if (contextLines > 0) {
                   const beforeStart = Math.max(0, i - contextLines);
                   const afterEnd = Math.min(lines.length - 1, i + contextLines);
-
                   match.context = {
                     before: lines.slice(beforeStart, i).map((l) => l.trim()),
                     after: lines.slice(i + 1, afterEnd + 1).map((l) => l.trim()),
                   };
                 }
-
-                matches.push(match);
-
-                if (matches.length >= maxResults) {
-                  truncated = true;
-                  break;
-                }
+                recordMatch(match);
               }
             }
+            if (matchCount >= maxResults) truncated = true;
           }
         } catch (error) {
           if (error instanceof RegexDeadlineError) {
             const progress = `after searching ${fileIndex} of ${files.length} files`;
             // Matches found before the time budget ran out stay useful; only an empty search fails.
-            if (matches.length === 0) {
+            if (matchCount === 0) {
               throw new RegexDeadlineError(
                 `${error.message} ${progress} (no matches so far). Narrow path or glob, or simplify the pattern.`,
               );
@@ -333,18 +334,17 @@ export class GrepTools {
         }
       }
 
-      if (matches.length === 0 && found.gitIgnoredSkipped > 0) {
+      if (matchCount === 0 && found.gitIgnoredSkipped > 0) {
         const note = `${found.gitIgnoredSkipped} files or directories ignored by .gitignore were not searched; pass one as path to search it.`;
         warning = warning ? `${warning} ${note}` : note;
       }
 
-      const budgeted = this.applyOutputBudget(matches);
-      truncated ||= budgeted.truncated;
+      truncated ||= outputBytes > MAX_GREP_OUTPUT_BYTES;
       this.daemon.logEvent(this.taskId, "tool_result", {
         tool: "grep",
         result: {
           pattern,
-          matchCount: matches.length,
+          matchCount,
           totalMatches,
           filesSearched: files.length,
           truncated,
@@ -355,7 +355,7 @@ export class GrepTools {
       return {
         success: true,
         pattern,
-        matches: budgeted.matches,
+        matches,
         totalMatches,
         filesSearched: files.length,
         truncated,
@@ -387,50 +387,39 @@ export class GrepTools {
     return new BoundedRegex();
   }
 
-  private applyOutputBudget(matches: GrepMatch[]): { matches: GrepMatch[]; truncated: boolean } {
-    let bytes = 2; // JSON array brackets
-    for (const [index, match] of matches.entries()) {
-      bytes += serializedBytes(match) + (index === 0 ? 0 : 1);
-      if (bytes <= MAX_GREP_OUTPUT_BYTES) continue;
-      if (index > 0) return { matches: matches.slice(0, index), truncated: true };
-
-      // The first result cannot fit by itself. Keep the matched line ahead of context.
-      const first = { ...match };
-      if (match.context) {
-        const { before, after } = match.context;
-        let start = 0;
-        let end = after.length;
-        while (bytes > MAX_GREP_OUTPUT_BYTES && (start < before.length || end > 0)) {
-          if (before.length - start > end) {
-            bytes -= serializedBytes(before[start]) + (before.length - start > 1 ? 1 : 0);
-            start++;
-          } else {
-            bytes -= serializedBytes(after[end - 1]) + (end > 1 ? 1 : 0);
-            end--;
-          }
+  private clipFirstMatch(match: GrepMatch, bytes: number): GrepMatch[] {
+    // The first result cannot fit by itself. Keep the matched line ahead of context.
+    const first = { ...match };
+    if (match.context) {
+      const { before, after } = match.context;
+      let start = 0;
+      let end = after.length;
+      while (bytes > MAX_GREP_OUTPUT_BYTES && (start < before.length || end > 0)) {
+        if (before.length - start > end) {
+          bytes -= serializedBytes(before[start]) + (before.length - start > 1 ? 1 : 0);
+          start++;
+        } else {
+          bytes -= serializedBytes(after[end - 1]) + (end > 1 ? 1 : 0);
+          end--;
         }
-        first.context = { before: before.slice(start), after: after.slice(0, end) };
       }
-      if (bytes > MAX_GREP_OUTPUT_BYTES && first.content !== undefined) {
-        const content = first.content;
-        const marker = "\n[... truncated grep match ...]";
-        first.content = marker;
-        let available = MAX_GREP_OUTPUT_BYTES - serializedBytes([first]);
-        let end = 0;
-        for (const character of content) {
-          const cost = serializedBytes(character) - 2; // outer quotes
-          if (cost > available) break;
-          available -= cost;
-          end += character.length;
-        }
-        first.content = content.slice(0, end) + marker;
-      }
-      return {
-        matches: serializedBytes([first]) <= MAX_GREP_OUTPUT_BYTES ? [first] : [],
-        truncated: true,
-      };
+      first.context = { before: before.slice(start), after: after.slice(0, end) };
     }
-    return { matches, truncated: false };
+    if (bytes > MAX_GREP_OUTPUT_BYTES && first.content !== undefined) {
+      const content = first.content;
+      const marker = "\n[... truncated grep match ...]";
+      first.content = marker;
+      let available = MAX_GREP_OUTPUT_BYTES - serializedBytes([first]);
+      let end = 0;
+      for (const character of content) {
+        const cost = serializedBytes(character) - 2; // outer quotes
+        if (cost > available) break;
+        available -= cost;
+        end += character.length;
+      }
+      first.content = content.slice(0, end) + marker;
+    }
+    return serializedBytes([first]) <= MAX_GREP_OUTPUT_BYTES ? [first] : [];
   }
 
   private async isDeniedByProjectAccess(

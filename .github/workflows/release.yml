@@ -442,7 +442,13 @@ jobs:
       - name: Smoke test Linux server tarball
         run: npm run package:linux:server:smoke
 
-      - name: Verify expected Linux server artifacts exist
+      - name: Package Linux CLI tarball
+        run: npm run package:linux:cli
+
+      - name: Smoke test Linux CLI tarball
+        run: npm run package:linux:cli:smoke
+
+      - name: Verify expected Linux artifacts exist
         shell: bash
         run: |
           set -euo pipefail
@@ -457,11 +463,16 @@ jobs:
             echo "Expected exactly one Linux server checksum in release/." >&2
             exit 1
           fi
-          (cd release && sha256sum --check "$(basename "${server_checksums[0]}")")
-          printf 'Linux server artifacts:\n'
-          printf '  %s\n' "${server_artifacts[@]}" "${server_checksums[@]}"
+          cli_artifacts=(release/cowork-os-cli-linux-x64-v*.tar.gz)
+          if [ "${#cli_artifacts[@]}" -ne 1 ]; then
+            echo "Expected exactly one Linux CLI tarball in release/." >&2
+            exit 1
+          fi
+          (cd release && sha256sum --check "$(basename "${server_checksums[0]}")" "$(basename "${cli_artifacts[0]}").sha256")
+          printf 'Linux artifacts:\n'
+          printf '  %s\n' "${server_artifacts[@]}" "${server_checksums[@]}" "${cli_artifacts[@]}"
 
-      - name: Upload Linux server release artifacts
+      - name: Upload Linux release artifacts
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -469,7 +480,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           release_tag="${{ steps.release_metadata.outputs.release_tag }}"
-          artifacts=(release/cowork-os-server-linux-x64-v*.tar.gz release/cowork-os-server-linux-x64-v*.tar.gz.sha256)
+          artifacts=(release/cowork-os-{server,cli}-linux-x64-v*.tar.gz release/cowork-os-{server,cli}-linux-x64-v*.tar.gz.sha256)
           if [ "${#artifacts[@]}" -eq 0 ]; then
             echo "No Linux server release artifacts found to upload." >&2
             exit 1

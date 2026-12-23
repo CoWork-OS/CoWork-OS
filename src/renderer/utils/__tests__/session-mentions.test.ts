@@ -24,6 +24,9 @@ describe("session mentions", () => {
     t("c", "Sub-agent step", 60, { parentTaskId: "a" }),
     t("d", "Bot chat", 70, { agentConfig: { botConversation: true } as Task["agentConfig"] }),
     t("e", "Login page redesign", 20),
+    t("f", "Launch packet", 75, {
+      agentConfig: { workspaceProjectRun: { projectId: "p", runId: "f" } },
+    }),
     t("current", "This one", 80),
   ];
 

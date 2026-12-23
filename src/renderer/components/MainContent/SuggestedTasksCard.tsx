@@ -106,7 +106,7 @@ function describeStartedStatus(status: TaskStatus | undefined): { label: string;
 export function ConnectedSuggestedTasksCard({ proposalIds }: { proposalIds: string[] }) {
   const context = useContext(SuggestedTasksContext);
   if (!context || !context.state.available) return null;
-  const { state, optionsContext, onOpenTask } = context;
+  const { state, optionsContext, onOpenTask, doHereAvailable = true } = context;
   const proposals = proposalIds
     .map((id) => state.proposals.get(id))
     .filter((proposal): proposal is TaskProposal => Boolean(proposal));
@@ -118,7 +118,7 @@ export function ConnectedSuggestedTasksCard({ proposalIds }: { proposalIds: stri
       optionsContext={optionsContext}
       onStart={(id, options) => void state.start(id, options)}
       onStartAll={(ids) => void state.startAll(ids)}
-      onDoHere={(id) => void state.doHere(id)}
+      onDoHere={doHereAvailable ? (id) => void state.doHere(id) : undefined}
       onDismiss={(id) => void state.dismiss(id)}
       onOpenTask={onOpenTask}
     />
@@ -132,7 +132,8 @@ interface SuggestedTasksCardProps {
   optionsContext: SuggestedTaskOptionsContext;
   onStart: (proposalId: string, options?: TaskProposalStartOptions) => void;
   onStartAll: (proposalIds: string[]) => void;
-  onDoHere: (proposalId: string) => void;
+  /** Left out where the task takes no follow-ups; the card then has no "Do it here". */
+  onDoHere?: (proposalId: string) => void;
   onDismiss: (proposalId: string) => void;
   onOpenTask?: (taskId: string) => void;
 }
@@ -222,7 +223,7 @@ export function SuggestedTasksCard({
                 setOptionsOpenFor(null);
                 onStart(proposal.id, optionsById[proposal.id]);
               }}
-              onDoHere={() => onDoHere(proposal.id)}
+              onDoHere={onDoHere ? () => onDoHere(proposal.id) : undefined}
               onDismiss={() => onDismiss(proposal.id)}
             />
           ),
@@ -260,7 +261,7 @@ function PendingRow({
   onOptionsChange: (options: TaskProposalStartOptions) => void;
   optionsContext: SuggestedTaskOptionsContext;
   onStart: () => void;
-  onDoHere: () => void;
+  onDoHere?: () => void;
   onDismiss: () => void;
 }) {
   const optionsButtonRef = useRef<HTMLButtonElement>(null);
@@ -324,14 +325,16 @@ function PendingRow({
           )}
         </div>
         <div className="suggested-task-primary-actions">
-          <button
-            type="button"
-            className="suggested-task-do-here"
-            disabled={isBusy}
-            onClick={onDoHere}
-          >
-            {busy === "here" ? "Sending…" : "Do it here"}
-          </button>
+          {onDoHere && (
+            <button
+              type="button"
+              className="suggested-task-do-here"
+              disabled={isBusy}
+              onClick={onDoHere}
+            >
+              {busy === "here" ? "Sending…" : "Do it here"}
+            </button>
+          )}
           <button
             type="button"
             className="suggested-task-start"

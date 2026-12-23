@@ -1,3 +1,4 @@
+import { normalizeWorkspacePathKey } from "./artifact-revisions";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -520,25 +521,7 @@ function normalizeCompletionTextForComparison(value: string): string {
   );
 }
 
-function getCompletionComparableTexts(event: TaskEvent): Set<string> {
-  if (getEffectiveTaskEventType(event) !== "task_completed") return new Set();
-  const payload = asObject(event.payload);
-  const resultSummary =
-    typeof payload.resultSummary === "string" ? payload.resultSummary.trim() : "";
-  const fullSummary = getCompletionSummaryText(event);
-  const comparableSummaries = [resultSummary, fullSummary];
-
-  return new Set(
-    comparableSummaries
-      .map(normalizeCompletionTextForComparison)
-      .filter((value) => value.length > 0),
-  );
-}
-
-function getCompletionDeduplicationKey(event: TaskEvent): string {
-  if (getEffectiveTaskEventType(event) !== "task_completed") return "";
-
-  const summary = normalizeCompletionTextForComparison(getCompletionSummaryText(event));
+function getCompletionDeduplicationKey(event: TaskEvent, summary: string): string {
   if (!summary) return "";
 
   const payload = asObject(event.payload);
@@ -570,12 +553,35 @@ function getCompletionRetentionScore(event: TaskEvent, eventIndex: number): numb
   return (hasOutputSummary ? 1_000_000 : 0) + (hasTerminalStatus ? 1_000 : 0) + eventIndex;
 }
 
-function getDuplicateCompletionEventIndexes(filteredEvents: TaskEvent[]): Set<number> {
+function indexCompletions(filteredEvents: TaskEvent[]) {
   const retainedByKey = new Map<string, { index: number; score: number }>();
   const suppressedIndexes = new Set<number>();
+  const latestByTask = new Map<string, Map<string, number>>();
+  const normalizedSummaries = new Map<string, string>();
+  const normalizeSummary = (text: string) => {
+    const cached = normalizedSummaries.get(text);
+    if (cached !== undefined) return cached;
+    const normalized = normalizeCompletionTextForComparison(text);
+    normalizedSummaries.set(text, normalized);
+    return normalized;
+  };
 
   filteredEvents.forEach((event, index) => {
-    const key = getCompletionDeduplicationKey(event);
+    if (getEffectiveTaskEventType(event) !== "task_completed") return;
+    const result = asObject(event.payload).resultSummary;
+    const summary = normalizeSummary(getCompletionSummaryText(event));
+    // Both the raw answer and the version with verification details can match an
+    // assistant bubble. Only a completion at or after the bubble can replace it.
+    const texts = latestByTask.get(event.taskId) ?? new Map<string, number>();
+    for (const text of [
+      summary,
+      typeof result === "string" ? normalizeSummary(result.trim()) : "",
+    ]) {
+      if (text) texts.set(text, Math.max(event.timestamp, texts.get(text) ?? -Infinity));
+    }
+    if (texts.size) latestByTask.set(event.taskId, texts);
+
+    const key = getCompletionDeduplicationKey(event, summary);
     if (!key) return;
 
     const score = getCompletionRetentionScore(event, index);
@@ -593,7 +599,18 @@ function getDuplicateCompletionEventIndexes(filteredEvents: TaskEvent[]): Set<nu
     }
   });
 
-  return suppressedIndexes;
+  function coversAssistant(event: TaskEvent): boolean {
+    const texts = latestByTask.get(event.taskId);
+    if (!texts || getEffectiveTaskEventType(event) !== "assistant_message") return false;
+    const message = asObject(event.payload).message;
+    if (typeof message !== "string") return false;
+    const trimmed = message.trim();
+    const normalized =
+      normalizedSummaries.get(trimmed) ?? normalizeCompletionTextForComparison(trimmed);
+    const latest = texts.get(normalized);
+    return latest !== undefined && event.timestamp <= latest;
+  }
+  return { suppressedIndexes, coversAssistant };
 }
 
 function deriveChecklistState(events: TaskEvent[]): SessionChecklistState | null {
@@ -655,16 +672,6 @@ function deriveChecklistState(events: TaskEvent[]): SessionChecklistState | null
   }
 
   return null;
-}
-
-function normalizeWorkspacePathKey(workspacePath: string | undefined, candidate: string): string {
-  const normalized = candidate.replace(/\\/g, "/");
-  if (!workspacePath) return normalized;
-  const base = workspacePath.replace(/\\/g, "/").replace(/\/$/, "");
-  if (normalized.startsWith(`${base}/`)) {
-    return normalized.slice(base.length + 1);
-  }
-  return normalized;
 }
 
 function deriveOutputSummary(
@@ -1036,21 +1043,9 @@ function isFinishedRunBookkeeping(events: TaskEvent[]): boolean {
 
 function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[] {
   const eventItems: BaseTimelineItem[] = [];
-  const duplicateCompletionEventIndexes = getDuplicateCompletionEventIndexes(filteredEvents);
+  const completions = indexCompletions(filteredEvents);
   let currentBlock: TaskEvent[] = [];
   let currentBlockIndices: number[] = [];
-  const completionSummariesByTask = new Map<
-    string,
-    Array<{ comparableTexts: Set<string>; timestamp: number }>
-  >();
-
-  for (const event of filteredEvents) {
-    const comparableTexts = getCompletionComparableTexts(event);
-    if (comparableTexts.size === 0) continue;
-    const summaries = completionSummariesByTask.get(event.taskId) || [];
-    summaries.push({ comparableTexts, timestamp: event.timestamp });
-    completionSummariesByTask.set(event.taskId, summaries);
-  }
 
   const flushBlock = () => {
     if (currentBlock.length === 0) return;
@@ -1113,25 +1108,10 @@ function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[
   };
 
   for (let index = 0; index < filteredEvents.length; index += 1) {
-    if (duplicateCompletionEventIndexes.has(index)) continue;
+    if (completions.suppressedIndexes.has(index)) continue;
     const event = filteredEvents[index];
     if (isBoundaryEvent(event)) {
-      if (getEffectiveTaskEventType(event) === "assistant_message") {
-        const payload = asObject(event.payload);
-        const message = typeof payload.message === "string" ? payload.message.trim() : "";
-        const comparableMessage = normalizeCompletionTextForComparison(message);
-        const completions = completionSummariesByTask.get(event.taskId) || [];
-        if (
-          comparableMessage &&
-          completions.some(
-            (completion) =>
-              event.timestamp <= completion.timestamp &&
-              completion.comparableTexts.has(comparableMessage),
-          )
-        ) {
-          continue;
-        }
-      }
+      if (completions.coversAssistant(event)) continue;
       flushBlock();
       eventItems.push({
         kind: "event",

@@ -1,3 +1,6 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { describeAgentStatus } from "../utils/agent-lifecycle-rows";
 import { hasHostMethod } from "../host/browser-capabilities";
 import {
   Fragment,
@@ -39,6 +42,7 @@ import {
   type ToolUsage,
 } from "../utils/task-event-derived";
 import { openPreviewableFileInSidebar } from "../utils/open-file-in-panel";
+import { artifactTabLabels } from "../utils/artifact-tabs";
 import { useFileActionMenu } from "./FileActionMenu";
 import {
   getProgressSectionMaterialSignature,
@@ -394,31 +398,18 @@ function formatCost(value: number, costKnown = true): string {
 }
 
 function getCollaborativeAgentStatusKind(task: Task): CollaborativeAgentStatusKind {
-  if (task.terminalStatus === "failed" || task.status === "failed" || task.status === "cancelled") {
-    return "failed";
+  switch (describeAgentStatus(task).tone) {
+    case "done":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "paused":
+      return "warning";
+    case "running":
+      return "running";
+    case "queued":
+      return "pending";
   }
-  if (
-    task.terminalStatus === "partial_success" ||
-    task.terminalStatus === "needs_user_action" ||
-    task.terminalStatus === "awaiting_approval" ||
-    task.terminalStatus === "awaiting_verification" ||
-    task.terminalStatus === "resume_available"
-  ) {
-    return "warning";
-  }
-  if (task.status === "completed") return "completed";
-  if (task.status === "executing" || task.status === "planning" || task.status === "interrupted") {
-    return "running";
-  }
-  return "pending";
-}
-
-function getCollaborativeAgentStatusLabel(kind: CollaborativeAgentStatusKind, task: Task): string {
-  if (kind === "completed") return "Done";
-  if (kind === "failed") return task.status === "cancelled" ? "Cancelled" : "Failed";
-  if (kind === "warning") return "Needs review";
-  if (kind === "running") return "Running";
-  return "Pending";
 }
 
 function getLatestUsageTotals(events: TaskEvent[]): CollaborativeAgentUsage {
@@ -652,7 +643,7 @@ function getCollaborativeAgentTotals(
       return {
         task,
         statusKind,
-        statusLabel: recovered ? "Retried" : getCollaborativeAgentStatusLabel(statusKind, task),
+        statusLabel: recovered ? "Retried" : describeAgentStatus(task).label,
         recovered,
         eventCount: taskEvents.length,
         toolCallCount: taskEvents.filter(
@@ -803,11 +794,13 @@ function getTaskEventActivityText(event: TaskEvent | null): string | null {
 // Clickable file path component - opens file viewer on click, file actions on right-click
 function ClickableFilePath({
   path,
+  label,
   workspacePath,
   className = "",
   onOpenViewer,
 }: {
   path: string;
+  label?: string;
   workspacePath?: string;
   className?: string;
   onOpenViewer?: (path: string) => void;
@@ -837,18 +830,19 @@ function ClickableFilePath({
     }
   };
 
-  const fileName = path.split("/").pop() || path;
+  const fileName = label ?? (path.split(/[\\/]/).pop() || path);
 
   return (
     <>
-      <span
+      <button
+        type="button"
         className={`clickable-file-path ${className}`}
         onClick={handleClick}
         onContextMenu={(e) => openFileActionMenu(e, path)}
         title={`${path}\n\nClick to open • Right-click for more options`}
       >
         {fileName}
-      </span>
+      </button>
       {menu}
     </>
   );
@@ -973,8 +967,8 @@ const ProgressSectionContent = memo(
   function ProgressSectionContent({
     expanded,
     planSteps,
-    taskStatus,
-    taskTerminalStatus,
+    taskOutcomeLabel,
+    taskOutcomeTone,
     hasActiveChildren,
     emptyHintText,
     fallbackActivityText,
@@ -984,7 +978,8 @@ const ProgressSectionContent = memo(
     expanded: boolean;
     planSteps: PlanStep[];
     taskStatus?: Task["status"];
-    taskTerminalStatus?: Task["terminalStatus"];
+    taskOutcomeLabel?: string;
+    taskOutcomeTone?: string;
     hasActiveChildren: boolean;
     emptyHintText: string;
     fallbackActivityText: string | null;
@@ -1022,35 +1017,9 @@ const ProgressSectionContent = memo(
           </div>
         ) : (
           <div className="cli-empty-state">
-            <div
-              className={`cli-status-badge ${taskStatus === "executing" || (taskStatus === "completed" && hasActiveChildren) ? "active" : taskStatus === "paused" ? "paused" : taskStatus === "blocked" ? "blocked" : taskStatus === "completed" ? "completed" : ""}`}
-            >
-              <span className="terminal-only">
-                {taskStatus === "executing" || (taskStatus === "completed" && hasActiveChildren)
-                  ? "◉ WORKING..."
-                  : taskStatus === "paused"
-                    ? "⏸ WAITING"
-                    : taskStatus === "blocked"
-                      ? "! NEEDS YOUR GO-AHEAD"
-                      : taskStatus === "completed"
-                        ? taskTerminalStatus === "needs_user_action"
-                          ? "⚠ ACTION REQUIRED"
-                          : "✓ ALL DONE"
-                        : "○ READY"}
-              </span>
-              <span className="modern-only">
-                {taskStatus === "executing" || (taskStatus === "completed" && hasActiveChildren)
-                  ? "Working..."
-                  : taskStatus === "paused"
-                    ? "Waiting for your cue"
-                    : taskStatus === "blocked"
-                      ? "Needs your go-ahead"
-                      : taskStatus === "completed"
-                        ? taskTerminalStatus === "needs_user_action"
-                          ? "Completed - action required"
-                          : "All done"
-                        : "Ready"}
-              </span>
+            <div className={`cli-status-badge ${taskOutcomeTone || ""}`}>
+              <span className="terminal-only">{(taskOutcomeLabel || "Ready").toUpperCase()}</span>
+              <span className="modern-only">{taskOutcomeLabel || "Ready"}</span>
             </div>
             <p className="cli-hint">
               <span className="terminal-only">{fallbackActivityText || emptyHintText}</span>
@@ -1070,7 +1039,8 @@ const ProgressSectionContent = memo(
     prev.expanded === next.expanded &&
     getPlanStepsSignature(prev.planSteps) === getPlanStepsSignature(next.planSteps) &&
     prev.taskStatus === next.taskStatus &&
-    prev.taskTerminalStatus === next.taskTerminalStatus &&
+    prev.taskOutcomeLabel === next.taskOutcomeLabel &&
+    prev.taskOutcomeTone === next.taskOutcomeTone &&
     prev.hasActiveChildren === next.hasActiveChildren &&
     prev.emptyHintText === next.emptyHintText &&
     prev.fallbackActivityText === next.fallbackActivityText &&
@@ -1082,7 +1052,8 @@ const ProgressSection = memo(
     expanded,
     planSteps,
     taskStatus,
-    taskTerminalStatus,
+    taskOutcomeLabel,
+    taskOutcomeTone,
     hasActiveChildren,
     progressTitleText,
     emptyHintText,
@@ -1094,7 +1065,8 @@ const ProgressSection = memo(
     expanded: boolean;
     planSteps: PlanStep[];
     taskStatus?: Task["status"];
-    taskTerminalStatus?: Task["terminalStatus"];
+    taskOutcomeLabel?: string;
+    taskOutcomeTone?: string;
     hasActiveChildren: boolean;
     progressTitleText: string;
     emptyHintText: string;
@@ -1127,7 +1099,8 @@ const ProgressSection = memo(
           expanded={expanded}
           planSteps={planSteps}
           taskStatus={taskStatus}
-          taskTerminalStatus={taskTerminalStatus}
+          taskOutcomeLabel={taskOutcomeLabel}
+          taskOutcomeTone={taskOutcomeTone}
           hasActiveChildren={hasActiveChildren}
           emptyHintText={emptyHintText}
           fallbackActivityText={fallbackActivityText}
@@ -1142,7 +1115,8 @@ const ProgressSection = memo(
       expanded: prev.expanded,
       planSteps: prev.planSteps,
       taskStatus: prev.taskStatus,
-      taskTerminalStatus: prev.taskTerminalStatus,
+      taskOutcomeLabel: prev.taskOutcomeLabel,
+      taskOutcomeTone: prev.taskOutcomeTone,
       hasActiveChildren: prev.hasActiveChildren,
       emptyHintText: prev.emptyHintText,
     }) ===
@@ -1150,10 +1124,12 @@ const ProgressSection = memo(
         expanded: next.expanded,
         planSteps: next.planSteps,
         taskStatus: next.taskStatus,
-        taskTerminalStatus: next.taskTerminalStatus,
+        taskOutcomeLabel: next.taskOutcomeLabel,
+        taskOutcomeTone: next.taskOutcomeTone,
         hasActiveChildren: next.hasActiveChildren,
         emptyHintText: next.emptyHintText,
       }) &&
+    prev.fallbackActivityText === next.fallbackActivityText &&
     prev.progressTitleText === next.progressTitleText &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
@@ -1273,6 +1249,7 @@ const FolderSection = memo(
       workspacePath: workspace?.path,
       onOpenInPanel: onOpenFile,
     });
+    const fileLabels = useMemo(() => artifactTabLabels(files), [files]);
     if (!visible) return null;
     recordRendererRender("RightPanel.section", "folder", rendererPerfLoggingEnabled);
     const fileCount = files.length || outputSummary?.outputCount || 0;
@@ -1331,6 +1308,7 @@ const FolderSection = memo(
                     </span>
                     <ClickableFilePath
                       path={file.path}
+                      label={fileLabels.get(file.path)}
                       workspacePath={workspace?.path}
                       className="cli-file-name"
                       onOpenViewer={onOpenFile}
@@ -1338,7 +1316,7 @@ const FolderSection = memo(
                     <button
                       type="button"
                       className="cli-file-more"
-                      aria-label={`More actions for ${file.path.split("/").pop() || file.path}`}
+                      aria-label={`More actions for ${fileLabels.get(file.path) ?? file.path}`}
                       title="Open with another app, show in Finder…"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1968,7 +1946,9 @@ function RightPanelComponent({
     }
   }, [sharedTaskEventUi?.taskStatusStrip.visible]);
   const showSessionRecovery =
-    task?.status === "paused" || task?.status === "interrupted" || task?.status === "blocked";
+    (task?.status === "paused" || task?.status === "blocked") &&
+    task.terminalStatus !== "awaiting_verification" &&
+    classifyRunOutcome(task).nextAction !== "reconcile";
   const [expandedSections, setExpandedSections] = useState({
     progress: true,
     checklist: true,
@@ -2062,13 +2042,27 @@ function RightPanelComponent({
   const showExecutionSummary =
     !consolidatedTaskStatusVisible &&
     (task?.agentConfig?.executionMode !== "chat" || planSteps.length > 0);
+  const outcome = task && classifyRunOutcome(task);
+  const badge = task && describeAgentStatus(task);
+  const childWorking = outcome?.successful && hasActiveChildren;
+  const taskOutcomeLabel = childWorking || badge?.label === "Working" ? "Working..." : badge?.label;
+  const taskOutcomeTone =
+    childWorking || badge?.tone === "running"
+      ? "active"
+      : badge?.tone === "done"
+        ? "completed"
+        : badge?.tone === "failed"
+          ? "blocked"
+          : badge?.tone;
+  const guidance = task && outcome ? describeOutcomeFollowUp(task, outcome) : "";
   const progressMaterialSignature = useMemo(
     () =>
       getProgressSectionMaterialSignature({
         expanded: expandedSections.progress,
         planSteps,
         taskStatus: task?.status,
-        taskTerminalStatus: task?.terminalStatus,
+        taskOutcomeLabel,
+        taskOutcomeTone,
         hasActiveChildren,
         emptyHintText: progressEmptyHintText,
       }),
@@ -2076,7 +2070,8 @@ function RightPanelComponent({
       expandedSections.progress,
       planSteps,
       task?.status,
-      task?.terminalStatus,
+      taskOutcomeLabel,
+      taskOutcomeTone,
       hasActiveChildren,
       progressEmptyHintText,
     ],
@@ -2705,16 +2700,13 @@ function RightPanelComponent({
     }
   };
 
-  const preservedOutputsTooltip =
-    "Completed with preserved outputs. CoWork kept the files and summary it produced, even though some checks or steps did not fully finish.";
-
   return (
     <div className="right-panel cli-panel">
       {header}
       {onSelectTask ? (
         <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
       ) : null}
-      {showSessionRecovery && task?.status !== "interrupted" ? (
+      {showSessionRecovery ? (
         <SessionProgressCard
           task={task}
           onSelectTask={onSelectTask}
@@ -2736,11 +2728,12 @@ function RightPanelComponent({
           expanded={expandedSections.progress}
           planSteps={stableProgressPlanSteps}
           taskStatus={task?.status}
-          taskTerminalStatus={task?.terminalStatus}
+          taskOutcomeLabel={taskOutcomeLabel}
+          taskOutcomeTone={taskOutcomeTone}
           hasActiveChildren={hasActiveChildren}
           progressTitleText={progressTitleText}
           emptyHintText={progressEmptyHintText}
-          fallbackActivityText={fallbackProgressText}
+          fallbackActivityText={guidance || fallbackProgressText}
           toggleSection={() => toggleSection("progress")}
           rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
           getStatusIndicator={getStatusIndicator}
@@ -2823,18 +2816,16 @@ function RightPanelComponent({
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
       />
 
-      {task?.status === "completed" &&
+      {outcome &&
+        outcome.exitCode !== null &&
+        !outcome.successful &&
         !hasActiveChildren &&
-        task?.terminalStatus === "partial_success" && (
-          <div className="right-panel-preserved-line" title={preservedOutputsTooltip}>
-            Completed with preserved outputs
+        outputSummary &&
+        outputSummary.outputCount > 0 && (
+          <div className="right-panel-preserved-line" title={guidance || undefined}>
+            {outcome.label} · Outputs available
           </div>
         )}
-      {task?.status === "failed" && outputSummary && outputSummary.outputCount > 0 && (
-        <div className="right-panel-preserved-line" title={preservedOutputsTooltip}>
-          Output created, final verification failed
-        </div>
-      )}
 
       {/* Below the other sections, in the panel's free space. */}
       {task ? (

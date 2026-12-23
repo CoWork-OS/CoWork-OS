@@ -146,6 +146,9 @@ jobs:
       - name: Run TypeScript type check
         run: npm run type-check
 
+      - name: Check agent instructions
+        run: npm run check:agent-rules
+
   # npm test is skills:check, then the node:test suites, then vitest. The first two
   # are quick and need no native setup, so they run here; vitest runs in the
   # sharded test job below.
@@ -221,10 +224,23 @@ jobs:
       - name: Install Chromium system dependencies
         timeout-minutes: 9
         run: |
-          # Retry on Ubuntu's archive if the runner's Azure mirror stalls.
+          # A download that stops sending data gives up and moves to the next mirror, and apt
+          # waits for the dpkg lock instead of failing while another apt process finishes.
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'DPkg::Lock::Timeout "60";' \
+            | sudo tee /etc/apt/apt.conf.d/99ci-install-deps > /dev/null
+          # Retry on Ubuntu's main archive if the runner's cloud mirror (Azure or EC2) stalls.
           if ! timeout --verbose --kill-after=10s 180s npx playwright install-deps chromium; then
+            # timeout stops npx but not the apt-get it started as root, which keeps the apt
+            # and dpkg locks and fails the retry at once. Stop it and wait for the locks.
+            sudo pkill -x apt-get || true
+            for _ in $(seq 1 30); do
+              sudo fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock > /dev/null 2>&1 || break
+              sleep 2
+            done
+            # Finish anything the stopped install left half configured.
+            sudo dpkg --configure -a || true
             if [ -f /etc/apt/apt-mirrors.txt ]; then
-              sudo sed -i 's|://azure\.archive\.ubuntu\.com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
+              sudo sed -i -E 's|://[a-z0-9.-]+\.archive\.ubuntu\.com/|://archive.ubuntu.com/|g' /etc/apt/apt-mirrors.txt
             fi
             timeout --verbose --kill-after=10s 240s npx playwright install-deps chromium
           fi
@@ -304,8 +320,9 @@ jobs:
     # Decides whether Tests (macOS) runs, on a cheap Linux runner. Pushes to main and
     # manual runs always run it. Pull requests run it only when they touch what the
     # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
-    # dev servers, background shell processes, macOS app workers) or the test setup.
-    # #878 changed that code with the job skipped and broke six tests on main.
+    # dev servers, background shell processes, macOS app workers), the connector pause
+    # journal, whose lock waits depend on timers macOS can delay, or the test setup.
+    # #878 and #1153 changed such code with the job skipped and broke tests on main.
     name: Tests (macOS) scope
     runs-on: ubuntu-latest
     outputs:
@@ -329,6 +346,9 @@ jobs:
               - 'src/electron/admin/policies.ts'
               - 'src/shared/shell-network.ts'
               - 'src/electron/applications/**'
+              - 'src/electron/mcp/connector-pause*.ts'
+              - 'src/electron/mcp/__tests__/connector-pause*.test.ts'
+              - 'src/electron/mcp/__tests__/affected-records.test.ts'
               - 'src/electron/utils/document-generators/latex-compiler.ts'
               - 'tests/security/**'
               - 'vitest.config.mts'

@@ -64,6 +64,14 @@ export interface CommandMenuSettingsEntry {
   terms: readonly string[];
 }
 
+export interface CommandMenuMessageTarget {
+  workspaceId: string;
+  taskId: string;
+  eventId?: string;
+  query: string;
+  snippet: string;
+}
+
 export type CommandMenuItem =
   | {
       kind: "action";
@@ -84,7 +92,25 @@ export type CommandMenuItem =
       root: string;
     }
   | { kind: "setting"; id: string; title: string; subtitle?: string; tab: string }
-  | { kind: "message"; id: string; title: string; subtitle?: string; taskId: string }
+  | {
+      kind: "message-group";
+      id: string;
+      title: string;
+      subtitle?: string;
+      taskId: string;
+      expanded: boolean;
+      count: number;
+    }
+  | {
+      kind: "message";
+      id: string;
+      title: string;
+      subtitle: string;
+      taskId: string;
+      eventId?: string;
+      grouped: boolean;
+      detail: string;
+    }
   | {
       kind: "shortcut";
       id: string;
@@ -225,31 +251,36 @@ export function buildSessionItems(
   const recentFirst = tasks
     .filter((task) => task.agentConfig?.temporary !== true)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-  return rankByScore(
-    recentFirst.map((task) => ({
-      item: {
-        kind: "session" as const,
-        id: `session:${task.id}`,
-        title: task.title?.trim() || "Untitled session",
-        subtitle: sessionSubtitle(task),
-        taskId: task.id,
-      },
-      score: commandMenuMatchScore(
-        task.title ?? "",
-        [
-          task.sidebarPromptPreview,
-          (task.prompt ?? "").slice(0, MAX_SEARCHED_PROMPT_LENGTH),
-          task.resultSummary,
-          task.semanticSummary,
-          task.id,
-        ]
-          .filter(Boolean)
-          .join(" "),
-        query,
-      ),
-    })),
-    limit,
-  );
+  // The unfiltered menu only shows recent sessions. In either mode, format
+  // potentially long subtitles only for the rows that will be displayed.
+  const selected = normalizeCommandMenuQuery(query)
+    ? rankByScore(
+        recentFirst.map((task) => ({
+          item: task,
+          score: commandMenuMatchScore(
+            task.title ?? "",
+            [
+              task.sidebarPromptPreview,
+              (task.prompt ?? "").slice(0, MAX_SEARCHED_PROMPT_LENGTH),
+              task.resultSummary,
+              task.semanticSummary,
+              task.id,
+            ]
+              .filter(Boolean)
+              .join(" "),
+            query,
+          ),
+        })),
+        limit,
+      )
+    : recentFirst.slice(0, limit);
+  return selected.map((task) => ({
+    kind: "session",
+    id: `session:${task.id}`,
+    title: task.title?.trim() || "Untitled session",
+    subtitle: sessionSubtitle(task),
+    taskId: task.id,
+  }));
 }
 
 /**
@@ -310,44 +341,84 @@ export function buildFileItems(
   });
 }
 
-/**
- * Message search also returns activity-feed rows ("Model routing updated"), which match on
- * a session's title rather than on anything said. Only hits from the conversation index
- * carry a conversation id.
- */
+/** Activity and other recall sources have no conversation-index identity. */
 function isConversationHit(result: UnifiedRecallResult): boolean {
   return typeof result.metadata?.conversationId === "string";
 }
 
-/**
- * One row per session, keeping its best-ranked hit. Hits without a session are dropped.
- * The row is titled with the session's name when that session is loaded; the search itself
- * only knows what kind of message matched.
- */
+const messageDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 export function buildMessageItems(
   results: readonly UnifiedRecallResult[],
   limit: number,
   sessionTitles: ReadonlyMap<string, string> = new Map(),
+  expandedByTask: ReadonlyMap<string, boolean> = new Map(),
+  initiallyExpanded = true,
 ): CommandMenuItem[] {
-  const bestByTask = new Map<string, UnifiedRecallResult>();
-  for (const result of results) {
+  const groups = new Map<string, UnifiedRecallResult[]>();
+  const seen = new Set<string>();
+  for (const result of [...results].sort((a, b) => b.rank - a.rank || b.timestamp - a.timestamp)) {
     if (!result.taskId || !isConversationHit(result)) continue;
-    const current = bestByTask.get(result.taskId);
-    if (!current || result.rank < current.rank) bestByTask.set(result.taskId, result);
+    const identity = JSON.stringify([
+      result.taskId,
+      result.metadata?.eventId ? "event" : "index",
+      result.metadata?.eventId || result.metadata?.conversationId,
+    ]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const group = groups.get(result.taskId);
+    if (group) group.push(result);
+    else groups.set(result.taskId, [result]);
   }
-  return [...bestByTask.values()]
-    .sort((a, b) => a.rank - b.rank || b.timestamp - a.timestamp)
-    .slice(0, limit)
-    .map((result) => {
-      const taskId = result.taskId as string;
-      return {
-        kind: "message" as const,
-        id: `message:${taskId}`,
-        title: sessionTitles.get(taskId)?.trim() || result.title?.trim() || "Session",
-        subtitle: shorten(result.snippet.replace(/[*_`>#]+/g, " ")) || undefined,
+  const items: CommandMenuItem[] = [];
+  for (const [taskId, hits] of [...groups].slice(0, limit)) {
+    const indexedTitle = hits[0].metadata?.sessionTitle;
+    const title =
+      sessionTitles.get(taskId)?.trim() ||
+      (typeof indexedTitle === "string" && indexedTitle.trim()) ||
+      "Untitled session";
+    const grouped = hits.length > 1;
+    if (grouped) {
+      const expanded = expandedByTask.get(taskId) ?? initiallyExpanded;
+      items.push({
+        kind: "message-group",
+        id: `message-group:${taskId}`,
+        title,
         taskId,
-      };
-    });
+        expanded,
+        count: hits.length,
+        subtitle: expanded ? undefined : hits[0].snippet,
+      });
+      if (!expanded) continue;
+    }
+    for (const hit of hits) {
+      const metadata = hit.metadata;
+      const eventId = typeof metadata?.eventId === "string" ? metadata.eventId : undefined;
+      const role =
+        metadata?.eventType === "summary"
+          ? "Summary"
+          : metadata?.role === "user"
+            ? "You"
+            : metadata?.role === "assistant"
+              ? "Assistant"
+              : metadata?.role === "tool"
+                ? "Tool"
+                : hit.title || "Message";
+      const timestamp = new Date(hit.timestamp);
+      const date = Number.isFinite(timestamp.getTime()) ? messageDate.format(timestamp) : "";
+      items.push({
+        kind: "message",
+        id: `message:${taskId}:${metadata?.conversationId}`,
+        title: grouped ? role : title,
+        subtitle: hit.snippet,
+        detail: grouped ? date : [role, date].filter(Boolean).join(" · "),
+        taskId,
+        eventId,
+        grouped,
+      });
+    }
+  }
+  return items;
 }
 
 export interface CommandMenuSources {
@@ -357,6 +428,7 @@ export interface CommandMenuSources {
   tasks: readonly SessionTask[];
   settings: readonly CommandMenuSettingsEntry[];
   messages: readonly UnifiedRecallResult[];
+  expandedMessageGroups?: ReadonlyMap<string, boolean>;
   shortcuts?: readonly CommandMenuShortcutSpec[];
   files?: WorkspaceFileSearchResult | null;
 }
@@ -420,6 +492,8 @@ export function buildCommandMenuSections(sources: CommandMenuSources): CommandMe
         sources.messages,
         limitFor("messages"),
         new Map(sources.tasks.map((task) => [task.id, task.title ?? ""])),
+        sources.expandedMessageGroups,
+        scope === "messages",
       ),
     });
   }

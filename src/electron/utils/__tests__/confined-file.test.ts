@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { readConfinedFileSync, writeConfinedFileSync } from "../confined-file";
+import {
+  ConfinedFileTooLargeError,
+  readConfinedFileSync,
+  writeConfinedFileSync,
+} from "../confined-file";
 import {
   pinProjectRoot,
   projectPath,
@@ -66,4 +70,22 @@ it("creates ordinary directories and safely replaces ordinary files", () => {
   writeProjectOutput(root, path.join(root, "outputs/result.png"), Buffer.from("second"));
   expect(fs.readFileSync(path.join(root, "outputs/result.png"), "utf8")).toBe("second");
   expect(() => writeConfinedFileSync(root, "../escape.md", "bad")).toThrow(/outside/);
+});
+it("refuses files over maxBytes without returning their content", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "confined-max-"));
+  dirs.push(root);
+  fs.writeFileSync(path.join(root, "big.md"), "x".repeat(2048));
+  fs.writeFileSync(path.join(root, "small.md"), "small");
+  let thrown: unknown;
+  try {
+    readConfinedFileSync(root, "big.md", { maxBytes: 1024 });
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(ConfinedFileTooLargeError);
+  expect((thrown as ConfinedFileTooLargeError).sizeBytes).toBe(2048);
+  expect((thrown as ConfinedFileTooLargeError).maxBytes).toBe(1024);
+  expect(readConfinedFileSync(root, "small.md", { maxBytes: 1024 })).toBe("small");
+  expect(readConfinedFileSync(root, "big.md", { maxBytes: 2048 })).toHaveLength(2048);
+  expect(readConfinedFileSync(root, "big.md")).toHaveLength(2048);
 });

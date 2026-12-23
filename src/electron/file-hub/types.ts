@@ -3,36 +3,29 @@
  */
 
 import type { Artifact } from "../../shared/types";
+import type { FileHubSource, LibraryArtifactRequest, UnifiedFile } from "../../shared/file-hub";
 
-export const FILE_HUB_SOURCES = [
-  "local",
-  "artifacts",
-  "google_drive",
-  "onedrive",
-  "dropbox",
-  "box",
-  "sharepoint",
-] as const;
+export { FILE_HUB_SOURCES } from "../../shared/file-hub";
+export type {
+  FileHubSource,
+  LibraryArtifactCursor,
+  LibraryArtifactFile,
+  LibraryArtifactPage,
+  LibraryArtifactRequest,
+  UnifiedFile,
+} from "../../shared/file-hub";
 
-export type FileHubSource = (typeof FILE_HUB_SOURCES)[number];
+/** Resolved on the host from the caller's session memberships, never from IPC input. */
+export type LibraryArtifactFilter = Omit<LibraryArtifactRequest, "limit"> & {
+  visibleTaskIds?: string[];
+};
 
-export interface UnifiedFile {
-  id: string;
-  name: string;
-  path: string;
-  source: FileHubSource;
-  mimeType: string;
-  size: number;
-  modifiedAt: number;
-  provider?: string;
-  isDirectory?: boolean;
-  thumbnailUrl?: string;
-  /**
-   * Source-specific details. Local entries carry `workspacePath`: the workspace root they
-   * were listed under, which the file viewer needs to open them.
-   */
-  metadata?: Record<string, unknown>;
-}
+export type LibraryArtifact = Artifact & {
+  workspaceId: string;
+  workspaceName: string;
+  workspacePath: string;
+  taskTitle: string;
+};
 
 export interface FileHubSearchResult {
   file: UnifiedFile;
@@ -65,7 +58,7 @@ export interface FileHubServiceDeps {
    * finds nothing without it.
    */
   findWorkspacePath?: (workspaceId: string) => string | null;
-  getArtifacts: (query: { limit: number }) => Promise<Array<Artifact & { workspacePath?: string }>>;
+  getArtifacts: (request: LibraryArtifactFilter & { limit: number }) => Promise<LibraryArtifact[]>;
   /** Check which cloud connectors are configured */
   getConnectedSources: () => FileHubSource[];
   log?: (...args: unknown[]) => void;

@@ -88,6 +88,143 @@ describe("CronService", () => {
     vi.useRealTimers();
   });
 
+  describe("schedule preview", () => {
+    it("pins the observed calendar zone across DST and a change of runner before save", async () => {
+      const friday = Date.parse("2025-03-07T23:00:00Z");
+      vi.stubEnv("TZ", "America/New_York");
+      try {
+        service = createService({ runnerKind: "desktop", nowMs: () => friday });
+        await service.start();
+        const preview = service.previewSchedule({ kind: "cron", expr: "0 9 * * 1-5" });
+        expect(preview).toMatchObject({
+          status: "scheduled",
+          nextRunAtMs: Date.parse("2025-03-10T13:00:00Z"),
+          schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "America/New_York" },
+          scheduler: { state: "running", runnerKind: "desktop", observedAtMs: friday },
+        });
+        await service.stop();
+        vi.stubEnv("TZ", "Europe/Lisbon");
+        service = createService({ runnerKind: "daemon", nowMs: () => friday + 60_000 });
+        await service.start();
+        const saved = await service.add({
+          name: "Morning brief",
+          workspaceId: "ws-1",
+          taskPrompt: "Summarize updates",
+          enabled: true,
+          schedule: preview.schedule,
+        });
+        expect(saved).toMatchObject({
+          ok: true,
+          job: { state: { nextRunAtMs: preview.nextRunAtMs } },
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("preserves the interval anchor through a delayed save and leaves the store untouched during preview", async () => {
+      let now = 1_000_000;
+      service = createService({ nowMs: () => now });
+      await service.start();
+      vi.mocked(saveCronStore).mockClear();
+      const preview = service.previewSchedule({ kind: "every", everyMs: 1_800_000 });
+      expect(preview).toMatchObject({
+        status: "scheduled",
+        schedule: { kind: "every", anchorMs: now },
+        nextRunAtMs: 2_800_000,
+      });
+      expect(await service.list()).toEqual([]);
+      expect(events).toEqual([]);
+      expect(saveCronStore).not.toHaveBeenCalled();
+      now += 60_000;
+      const saved = await service.add({
+        name: "Brief",
+        workspaceId: "ws-1",
+        taskPrompt: "Report",
+        enabled: true,
+        schedule: preview.schedule,
+      });
+      expect(saved).toMatchObject({
+        ok: true,
+        job: { state: { nextRunAtMs: preview.nextRunAtMs } },
+      });
+    });
+
+    it("distinguishes an inactive runner from a schedule that cannot run", () => {
+      service = createService({ runnerKind: "daemon" });
+      expect(service.previewSchedule({ kind: "every", everyMs: 5000 })).toMatchObject({
+        status: "unavailable",
+        nextRunAtMs: 1_005_000,
+        scheduler: { runnerKind: "daemon", state: "not_started" },
+      });
+      expect(service.previewSchedule({ kind: "cron", expr: "*/15oops * * * *" })).toMatchObject({
+        status: "invalid",
+        nextRunAtMs: null,
+        error: expect.stringContaining("five-field"),
+      });
+      expect(service.previewSchedule({ kind: "at", atMs: 500 })).toMatchObject({
+        status: "invalid",
+        nextRunAtMs: null,
+        error: expect.stringContaining("future"),
+      });
+      expect(loadCronStore).not.toHaveBeenCalled();
+      expect(saveCronStore).not.toHaveBeenCalled();
+    });
+
+    it("refuses a stale or stopped preview before registering a job", async () => {
+      let now = 1_000_000;
+      service = createService({ nowMs: () => now });
+      await service.start();
+      const preview = service.previewSchedule({ kind: "every", everyMs: 60_000 });
+      const input = {
+        enabled: true,
+        name: "Brief",
+        workspaceId: "ws-1",
+        taskPrompt: "Summarize",
+        schedule: preview.schedule,
+      };
+      vi.mocked(saveCronStore).mockClear();
+      now += 60_001;
+      await expect(service.add(input, preview.nextRunAtMs!)).resolves.toMatchObject({
+        ok: false,
+        error: expect.stringContaining("next run changed"),
+      });
+      const later = service.previewSchedule(input.schedule);
+      await service.stop();
+      await expect(service.add(input, later.nextRunAtMs!)).resolves.toMatchObject({
+        ok: false,
+        error: expect.stringContaining("stopped"),
+      });
+      expect(await service.list()).toEqual([]);
+      expect(saveCronStore).not.toHaveBeenCalled();
+    });
+
+    it("keeps the saved store intact if the runner stops during registration", async () => {
+      service = createService({
+        resolveWorkspaceContext: async () => {
+          await service.stop();
+          return null;
+        },
+      });
+      await service.start();
+      const preview = service.previewSchedule({ kind: "every", everyMs: 60_000 });
+      vi.mocked(saveCronStore).mockClear();
+      const result = await service.add(
+        {
+          name: "Brief",
+          enabled: true,
+          workspaceId: "ws-1",
+          taskPrompt: "Summarize",
+          schedule: preview.schedule,
+        },
+        preview.nextRunAtMs!,
+      );
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining("expired") });
+      expect(await service.list()).toEqual([]);
+      expect(saveCronStore).not.toHaveBeenCalled();
+    });
+  });
+
   describe("start/stop lifecycle", () => {
     it("should start service and load jobs", async () => {
       service = createService();
@@ -218,7 +355,11 @@ describe("CronService", () => {
       const finder = vi.fn().mockResolvedValue({ id: "committed-task", status });
       service = createService({
         findTaskForRun: finder,
-        getTaskStatus: async () => ({ status, resultSummary: "Durable result" }),
+        getTaskStatus: async () => ({
+          status,
+          terminalStatus: status === "completed" ? "ok" : undefined,
+          resultSummary: "Durable result",
+        }),
       });
       await service.start();
       const job = await service.get("job-crash");
@@ -235,6 +376,51 @@ describe("CronService", () => {
       expect(mockCreateTask).not.toHaveBeenCalled();
       expect(saveCronStore).toHaveBeenCalled();
     });
+
+    it.each(["blocked", "completed"])(
+      "holds a %s verification lease across restart without resubmitting",
+      async (status) => {
+        vi.useFakeTimers();
+        vi.mocked(loadCronStore).mockResolvedValue({
+          version: 1,
+          jobs: [
+            {
+              id: "job-review",
+              name: "Review",
+              enabled: true,
+              createdAtMs: 1,
+              updatedAtMs: 1,
+              workspaceId: "ws",
+              taskPrompt: "Review",
+              schedule: { kind: "every", everyMs: 60_000 },
+              state: {
+                runningAtMs: 900_000,
+                runningRunMode: "new_task",
+                lastTaskId: "verifying",
+                runHistory: [],
+              },
+            },
+          ],
+        });
+        const getTaskStatus = vi
+          .fn()
+          .mockResolvedValue({ status, terminalStatus: "awaiting_verification" });
+        service = createService({ getTaskStatus });
+        await service.start();
+        expect(await service.run("job-review", "force")).toMatchObject({
+          ran: false,
+          reason: "already-running",
+        });
+        expect((await service.getRunHistory("job-review"))?.entries).toHaveLength(0);
+        expect(mockCreateTask).not.toHaveBeenCalled();
+        getTaskStatus.mockResolvedValue({ status: "completed", terminalStatus: "partial_success" });
+        await service.run("job-review", "due");
+        expect((await service.getRunHistory("job-review"))?.entries).toMatchObject([
+          { status: "partial_success", taskId: "verifying" },
+        ]);
+        expect(mockCreateTask).not.toHaveBeenCalled();
+      },
+    );
 
     it("does not adopt a matching interrupted task as a live run", async () => {
       (loadCronStore as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1212,7 +1398,7 @@ describe("CronService", () => {
       service = createService({
         nowMs: () => 1000000,
         deliverToChannel,
-        getTaskStatus: async () => ({ status: "completed" }),
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
         getTaskResultText: async () => "OK",
       });
       await service.start();
@@ -1261,7 +1447,7 @@ describe("CronService", () => {
       await service.run("job-1", "force");
       const history = await service.getRunHistory("job-1");
       expect(history?.entries[0]?.status).toBe("partial_success");
-      expect(history?.successfulRuns).toBe(1);
+      expect(history?.successfulRuns).toBe(0);
       expect(history?.failedRuns).toBe(0);
     });
 
@@ -1547,7 +1733,9 @@ describe("CronService", () => {
     });
 
     it("should emit started and finished events", async () => {
-      service = createService();
+      service = createService({
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
+      });
       await service.start();
 
       await service.add({
@@ -1747,7 +1935,10 @@ describe("CronService", () => {
 
   describe("run history", () => {
     it("should track run history", async () => {
-      service = createService({ nowMs: () => 1000000 });
+      service = createService({
+        nowMs: () => 1000000,
+        getTaskStatus: async () => ({ status: "completed", terminalStatus: "ok" }),
+      });
       await service.start();
 
       await service.add({

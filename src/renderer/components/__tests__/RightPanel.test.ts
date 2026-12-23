@@ -110,6 +110,7 @@ describe("RightPanel checklist rendering", () => {
             parentTaskId: "task-1",
             agentType: "sub",
             status: "completed",
+            terminalStatus: "ok",
             title: "Synthesis",
             prompt: "Synthesize",
             createdAt: 2000,
@@ -154,7 +155,7 @@ describe("RightPanel checklist rendering", () => {
     expect(markup).toContain("1.9K");
     expect(markup).toContain("$0.015");
     expect(markup).toContain("Bug and Regression Risk Review");
-    expect(markup).toContain("Needs review");
+    expect(markup).toContain("Partly done");
     expect(markup).toContain('title="Open this agent"');
   });
 
@@ -176,6 +177,7 @@ describe("RightPanel checklist rendering", () => {
             parentTaskId: "task-1",
             agentType: "sub",
             status: "completed",
+            terminalStatus: "ok",
             title: "Market research",
             prompt: "Research",
             createdAt: 1000,
@@ -560,7 +562,7 @@ describe("RightPanel checklist rendering", () => {
       expanded: true,
       planSteps,
       taskStatus: "executing",
-      taskTerminalStatus: undefined,
+      taskOutcomeLabel: "Working",
       hasActiveChildren: false,
       emptyHintText: "Standing by.",
     });
@@ -568,7 +570,7 @@ describe("RightPanel checklist rendering", () => {
       expanded: true,
       planSteps: [...planSteps] as Any,
       taskStatus: "executing",
-      taskTerminalStatus: undefined,
+      taskOutcomeLabel: "Working",
       hasActiveChildren: false,
       emptyHintText: "Standing by.",
     });

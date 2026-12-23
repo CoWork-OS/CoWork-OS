@@ -1,3 +1,5 @@
+import { connectorsOffField } from "../../shared/connectors-off";
+import { salesforceMorningReview } from "./salesforce-task";
 import type { LucideIcon } from "lucide-react";
 import { BookOpen, Bug, ListTodo, MessageCircle, ShieldAlert, Sparkles } from "lucide-react";
 import type { Task, Workspace } from "../../shared/types";
@@ -21,6 +23,7 @@ export type TaskAutomationSchedule =
 export type TaskRoutineTriggerPreset = TaskAutomationSchedulePreset | "manual";
 
 export interface TaskRoutineCreatePayload {
+  expectedNextRunAtMs?: number;
   name: string;
   description: string;
   enabled: boolean;
@@ -30,6 +33,7 @@ export interface TaskRoutineCreatePayload {
     kind: "workspace" | "worktree";
   };
   contextBindings: {
+    connectorsOff?: string[];
     metadata: Record<string, string>;
   };
   connectorPolicy: {
@@ -55,6 +59,7 @@ export interface TaskRoutineCreatePayload {
 }
 
 export interface TaskAutomationTemplate {
+  summary?: string;
   id: string;
   name: string;
   prompt: string;
@@ -88,6 +93,15 @@ export const TASK_AUTOMATION_TEMPLATES: TaskAutomationTemplate[] = [
     icon: ShieldAlert,
   },
   {
+    id: "salesforce-review",
+    summary:
+      "Salesforce morning review of escalations, overdue tasks and deals missing a next step.",
+    name: "Salesforce morning review",
+    prompt: salesforceMorningReview,
+    schedulePreset: "weekdays",
+    icon: ListTodo,
+  },
+  {
     id: "weekly-update",
     name: "Weekly update",
     prompt:
@@ -117,12 +131,11 @@ export function buildTaskAutomationSchedule(
   preset: TaskAutomationSchedulePreset,
   customCron: string,
 ): TaskAutomationSchedule | null {
-  const anchorMs = Date.now();
   switch (preset) {
     case "every30m":
-      return { kind: "every", everyMs: 30 * 60 * 1000, anchorMs };
+      return { kind: "every", everyMs: 30 * 60 * 1000 };
     case "hourly":
-      return { kind: "every", everyMs: 60 * 60 * 1000, anchorMs };
+      return { kind: "every", everyMs: 60 * 60 * 1000 };
     case "daily":
       return { kind: "cron", expr: "0 9 * * *" };
     case "weekdays":
@@ -156,6 +169,7 @@ export function buildTaskRoutineCreate({
   targetMode = "new_task",
   triggerPreset,
   schedule,
+  expectedNextRunAtMs,
   deeplink,
 }: BuildTaskRoutineCreateParams): TaskRoutineCreatePayload {
   const workspaceId = task.workspaceId || workspace?.id || "";
@@ -170,6 +184,9 @@ export function buildTaskRoutineCreate({
 
   return {
     name: name.trim(),
+    ...(triggerPreset !== "manual" && schedule && expectedNextRunAtMs !== undefined
+      ? { expectedNextRunAtMs }
+      : {}),
     description: `Created from task ${task.id}${deeplink ? ` (${deeplink})` : ""}`,
     enabled: true,
     workspaceId,
@@ -178,6 +195,7 @@ export function buildTaskRoutineCreate({
       kind: runMode === "worktree" ? "worktree" : "workspace",
     },
     contextBindings: {
+      ...connectorsOffField(task.agentConfig?.connectorsOff),
       metadata: {
         source: "task_session",
         sourceTaskId: task.id,
@@ -228,6 +246,7 @@ export interface BuildTaskRoutineCreateParams {
   targetMode?: TaskAutomationTargetMode;
   triggerPreset: TaskRoutineTriggerPreset;
   schedule: TaskAutomationSchedule | null;
+  expectedNextRunAtMs?: number;
   deeplink: string;
 }
 

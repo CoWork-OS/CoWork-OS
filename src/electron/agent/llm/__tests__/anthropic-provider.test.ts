@@ -74,6 +74,7 @@ describe("AnthropicProvider", () => {
 
     expect(anthropicConstructorMock).toHaveBeenCalledWith({
       apiKey: "sk-ant-api-test",
+      fetch: expect.any(Function),
     });
   });
 
@@ -135,6 +136,7 @@ describe("AnthropicProvider", () => {
 
     expect(anthropicConstructorMock).toHaveBeenCalledWith({
       apiKey: null,
+      fetch: expect.any(Function),
       authToken: "sk-ant-oat01-subscription-token",
       defaultHeaders: {
         "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",

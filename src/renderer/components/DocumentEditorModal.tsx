@@ -1,5 +1,8 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { getEffectiveTaskEventType } from "../utils/task-event-compat";
 import { ModalDialog } from "./ModalDialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type {
   DocumentEditSelection,
@@ -11,10 +14,13 @@ import type {
 } from "../../shared/types";
 import { DOCXDocumentSurface } from "./DOCXDocumentSurface";
 import { PDFDocumentSurface } from "./PDFDocumentSurface";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 
 type DocumentEditorModalProps = {
   filePath: string;
+  artifactId?: string;
   workspacePath?: string;
+  initialFileActions?: (showingOriginal: boolean) => ReactNode;
   onClose: () => void;
 };
 
@@ -24,30 +30,32 @@ type TaskFeedItem = {
 };
 
 function summarizeTaskEvent(event: TaskEvent): TaskFeedItem | null {
-  if (event.type === "log") {
+  const type = getEffectiveTaskEventType(event);
+  if (type === "log") {
     const msg = String((event.payload as Any)?.message || "").trim();
     if (!msg) return null;
     return { text: msg, kind: "log" };
   }
-  if (event.type === "tool_call") {
+  if (type === "tool_call") {
     const tool = String((event.payload as Any)?.tool || "unknown");
     return { text: `Using ${tool}`, kind: "tool" };
   }
-  if (event.type === "file_created" || event.type === "artifact_created") {
+  if (type === "file_created" || type === "artifact_created") {
     const path = String((event.payload as Any)?.path || "");
     const name = path.split("/").pop() || path;
     return { text: `Created ${name}`, kind: "output" };
   }
-  if (event.type === "task_status") {
-    const status = String((event.payload as Any)?.status || "");
+  if (type === "task_status" || type === "task_completed") {
+    const status = type === "task_completed" ? "completed" : String(event.payload?.status || "");
     if (!status) return null;
-    const label: Record<string, string> = {
-      running: "Task started",
-      completed: "Edit applied successfully",
-      failed: "Edit failed",
-      cancelled: "Task cancelled",
+    const snapshot = { ...event.payload, status };
+    const outcome = classifyRunOutcome(snapshot);
+    return {
+      text: outcome.successful
+        ? "Edit applied successfully"
+        : [outcome.label, describeOutcomeFollowUp(snapshot, outcome)].filter(Boolean).join(" · "),
+      kind: "status",
     };
-    return { text: label[status] ?? `Status: ${status}`, kind: "status" };
   }
   return null;
 }
@@ -62,7 +70,9 @@ function isDocxSelection(selection: DocumentEditSelection | null): selection is 
 
 export function DocumentEditorModal({
   filePath,
+  artifactId,
   workspacePath,
+  initialFileActions,
   onClose,
 }: DocumentEditorModalProps) {
   const [session, setSession] = useState<DocumentEditorSession | null>(null);
@@ -71,24 +81,34 @@ export function DocumentEditorModal({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [taskEvents, setTaskEvents] = useState<TaskEvent[]>([]);
   const taskFeedRef = useRef<HTMLDivElement | null>(null);
   const taskWatchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const taskWatchPathRef = useRef<string | null>(null);
+  const [originalResolvedPath, setOriginalResolvedPath] = useState<string>();
 
   const loadSession = async (targetPath = filePath) => {
     setLoading(true);
     setError(null);
+    setOpenError(null);
     try {
+      const registeredArtifactId =
+        artifactId &&
+        (targetPath === filePath || targetPath === originalResolvedPath
+          ? artifactId
+          : session?.versions.find((version) => version.path === targetPath)?.artifactId);
       const result = await window.electronAPI.openDocumentEditorSession({
         filePath: targetPath,
         workspacePath,
+        ...(registeredArtifactId ? { artifactId: registeredArtifactId } : {}),
       });
+      if (targetPath === filePath && initialFileActions) setOriginalResolvedPath(result.filePath);
       setSession(result);
       setSelection(null);
     } catch (loadError: unknown) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to open document editor");
+      setError(ipcErrorMessage(loadError) || "Failed to open document editor");
     } finally {
       setLoading(false);
     }
@@ -96,23 +116,12 @@ export function DocumentEditorModal({
 
   useEffect(() => {
     void loadSession();
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, artifactId]);
 
   useEffect(() => {
     if (!activeTask?.id || !window.electronAPI?.onTaskEvent) return;
-    const unsubscribe = window.electronAPI.onTaskEvent(async (event: TaskEvent) => {
-      if (event.taskId !== activeTask.id) return;
-      setTaskEvents((prev) => [...prev, event]);
-      if (
-        event.type === "task_status" &&
-        ["completed", "failed", "cancelled"].includes(String((event.payload as Any)?.status || ""))
-      ) {
-        const latestTask = await window.electronAPI.getTask(activeTask.id);
-        setActiveTask(latestTask as Task);
-        if ((latestTask as Task)?.status === "completed") {
-          await loadSession(session?.currentPath || filePath);
-        }
-      }
+    const unsubscribe = window.electronAPI.onTaskEvent((event: TaskEvent) => {
+      if (event.taskId === activeTask.id) setTaskEvents((prev) => [...prev, event]);
     });
     return unsubscribe;
   }, [activeTask?.id, filePath, session?.currentPath]);
@@ -132,22 +141,27 @@ export function DocumentEditorModal({
 
     const watchPath = taskWatchPathRef.current || session?.currentPath || filePath;
     let settled = false;
+    let reading = false;
 
     const pollTask = async () => {
-      if (settled) return;
+      if (settled || reading) return;
+      reading = true;
       try {
         const latestTask = (await window.electronAPI.getTask(activeTask.id)) as Task | null;
-        if (!latestTask) return;
+        if (settled || !latestTask) return;
         setActiveTask(latestTask);
-        if (["completed", "failed", "cancelled"].includes(latestTask.status)) {
+        const outcome = classifyRunOutcome(latestTask);
+        if (outcome.exitCode !== null) {
           settled = true;
           stopWatching();
-          if (latestTask.status === "completed") {
+          if (outcome.successful || outcome.kind === "partial") {
             await loadSession(watchPath);
           }
         }
       } catch {
-        // Keep polling; task status may not be visible yet.
+        // Keep polling while the task is being created.
+      } finally {
+        reading = false;
       }
     };
 
@@ -157,6 +171,7 @@ export function DocumentEditorModal({
     }, 500);
 
     return () => {
+      settled = true;
       stopWatching();
     };
   }, [activeTask?.id, filePath, session?.currentPath]);
@@ -175,6 +190,7 @@ export function DocumentEditorModal({
     if (el) el.scrollTop = el.scrollHeight;
   }, [taskFeed]);
 
+  const outcome = activeTask && classifyRunOutcome(activeTask);
   const canSubmit =
     session !== null &&
     selection !== null &&
@@ -203,6 +219,28 @@ export function DocumentEditorModal({
     }
   };
 
+  const showingOriginal =
+    !!session && !loading && !error && session.currentPath === originalResolvedPath;
+  const actionPath = artifactId
+    ? !loading && !error
+      ? session?.currentPath
+      : undefined
+    : session?.currentPath || filePath;
+  const openExternally = async () => {
+    if (!actionPath) return;
+    try {
+      const currentVersionId = showingOriginal
+        ? artifactId
+        : session?.versions.find((version) => version.path === actionPath)?.artifactId;
+      const message =
+        artifactId && currentVersionId
+          ? await window.electronAPI.openFile(actionPath, workspacePath, currentVersionId)
+          : await window.electronAPI.openFile(actionPath, workspacePath);
+      setOpenError(message || null);
+    } catch (reason) {
+      setOpenError(ipcErrorMessage(reason) || "Could not open this document.");
+    }
+  };
   return createPortal(
     <div className="file-viewer-overlay" onClick={onClose}>
       <ModalDialog
@@ -225,9 +263,8 @@ export function DocumentEditorModal({
           <div className="document-editor-header-actions">
             <button
               className="file-viewer-action-btn"
-              onClick={() =>
-                void window.electronAPI.openFile(session?.currentPath || filePath, workspacePath)
-              }
+              onClick={() => void openExternally()}
+              disabled={!actionPath}
               title="Open in external app"
             >
               Open
@@ -238,6 +275,12 @@ export function DocumentEditorModal({
           </div>
         </div>
 
+        {initialFileActions?.(showingOriginal)}
+        {openError && (
+          <p className="file-viewer-action-error" role="alert">
+            {openError}
+          </p>
+        )}
         <div className="document-editor-body">
           <div className="document-editor-main">
             {loading ? (
@@ -359,18 +402,20 @@ export function DocumentEditorModal({
                   <div className="document-editor-task-header">
                     <span className="document-editor-task-name">{activeTask.title}</span>
                     <span
-                      className={`document-editor-task-badge document-editor-task-badge--${activeTask.status}`}
+                      className={`document-editor-task-badge document-editor-task-badge--${outcome?.successful ? "completed" : outcome?.exitCode === null ? "executing" : "paused"}`}
                     >
                       {(activeTask.status === "executing" || activeTask.status === "planning") && (
                         <span className="document-editor-spinner" />
                       )}
-                      {activeTask.status}
+                      {outcome?.label}
                     </span>
                   </div>
                   <div className="document-editor-task-feed" ref={taskFeedRef}>
                     {taskFeed.length === 0 ? (
                       <div className="document-editor-task-item document-editor-task-item--status">
-                        Waiting for updates…
+                        {outcome && outcome.exitCode !== null
+                          ? describeOutcomeFollowUp(activeTask, outcome) || outcome.label
+                          : "Waiting for updates…"}
                       </div>
                     ) : (
                       taskFeed.map((item, index) => (

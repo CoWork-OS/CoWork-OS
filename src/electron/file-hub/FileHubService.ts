@@ -13,6 +13,9 @@ import {
   FileHubSearchResult,
   FileHubListOptions,
   FileHubServiceDeps,
+  LibraryArtifactFile,
+  LibraryArtifactPage,
+  LibraryArtifactRequest,
 } from "./types";
 import type { WorkspaceFileSearchResult } from "../../shared/workspace-file-search";
 import { WorkspaceFileIndex } from "./workspace-file-search";
@@ -69,12 +72,12 @@ export class FileHubService {
 
   // ── List files ──────────────────────────────────────────────────
 
-  async listFiles(options: FileHubListOptions): Promise<UnifiedFile[]> {
+  async listFiles(options: FileHubListOptions, visibleTaskIds?: string[]): Promise<UnifiedFile[]> {
     switch (options.source) {
       case "local":
         return this.listLocalFiles(options);
       case "artifacts":
-        return this.listArtifacts(options);
+        return this.listArtifacts(options, visibleTaskIds);
       default:
         // Cloud sources return empty until connector tools are wired
         return [];
@@ -160,18 +163,48 @@ export class FileHubService {
     }
   }
 
-  private async listArtifacts(options: FileHubListOptions): Promise<UnifiedFile[]> {
-    const artifacts = await this.deps.getArtifacts({ limit: options.limit || 50 });
+  private async listArtifacts(
+    { query, workspaceId, cursor, limit = 50 }: LibraryArtifactRequest,
+    visibleTaskIds?: string[],
+  ): Promise<LibraryArtifactFile[]> {
+    const artifacts = await this.deps.getArtifacts({
+      query,
+      workspaceId,
+      cursor,
+      limit,
+      visibleTaskIds,
+    });
     return artifacts.map((a) => ({
       id: `artifact:${a.id}`,
       name: path.basename(a.path || "artifact"),
       path: a.path,
-      source: "artifacts" as FileHubSource,
+      source: "artifacts",
       mimeType: a.mimeType || "application/octet-stream",
       size: a.size || 0,
       modifiedAt: a.createdAt,
-      metadata: { taskId: a.taskId, workspacePath: a.workspacePath },
+      metadata: {
+        artifactId: a.id,
+        taskId: a.taskId,
+        taskTitle: a.taskTitle,
+        workspaceId: a.workspaceId,
+        workspaceName: a.workspaceName,
+        workspacePath: a.workspacePath,
+      },
     }));
+  }
+
+  async listLibraryArtifacts(
+    request: LibraryArtifactRequest,
+    visibleTaskIds?: string[],
+  ): Promise<LibraryArtifactPage> {
+    const limit = request.limit ?? 50;
+    const files = await this.listArtifacts({ ...request, limit: limit + 1 }, visibleTaskIds);
+    if (files.length <= limit) return { files, nextCursor: null };
+    const last = files[limit - 1];
+    return {
+      files: files.slice(0, limit),
+      nextCursor: { createdAt: last.modifiedAt, id: last.metadata.artifactId },
+    };
   }
 
   // ── Search ──────────────────────────────────────────────────────
@@ -180,16 +213,17 @@ export class FileHubService {
     query: string,
     sources?: FileHubSource[],
     workspaceId?: string,
+    visibleTaskIds?: string[],
   ): Promise<FileHubSearchResult[]> {
     const results: FileHubSearchResult[] = [];
     const targetSources = sources || ["local", "artifacts"];
 
     for (const source of targetSources) {
-      const files = await this.listFiles({
-        source: source as FileHubSource,
-        limit: 200,
-        workspaceId,
-      });
+      // Mixed Library search spans artifact workspaces. The workspace id scopes local files.
+      const files =
+        source === "artifacts"
+          ? await this.listArtifacts({ query, limit: 200 }, visibleTaskIds)
+          : await this.listFiles({ source, limit: 200, workspaceId });
       const lowerQuery = query.toLowerCase();
 
       for (const file of files) {

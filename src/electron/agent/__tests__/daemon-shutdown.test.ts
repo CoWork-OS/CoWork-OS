@@ -129,6 +129,7 @@ describe("daemon shutdown persistence", () => {
     (method) => {
       const cached = { status: "active", lastAccessed: 0 };
       const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
+        logEvent: vi.fn(),
         activeTasks: new Map([["task", cached]]),
         taskRepo: { findById: () => ({ id: "task", status: "executing" }), update: vi.fn() },
         clearRetryState: vi.fn(),
@@ -257,6 +258,7 @@ describe("daemon shutdown persistence", () => {
     });
     const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
       shutdownRequested: false,
+      attemptStore: { hasUncheckpointedEffect: vi.fn(() => false) },
       shouldStartAsQueuedContinuation: vi.fn().mockReturnValue(false),
       applyAgentRoleOverrides: vi.fn((task: Any) => ({ task, changed: false })),
       maybeCaptureMentionedAgentRoleIds: vi.fn(),
@@ -295,6 +297,7 @@ describe("daemon shutdown persistence", () => {
       removeAllListeners: vi.fn(),
     });
     const task = { id: "delayed", title: "Delayed", status: "queued" } as Any;
+    daemon.taskRepo = { findById: vi.fn(() => task) };
 
     const starter = AgentDaemon.prototype.startTaskImmediate.call(daemon, task);
     await vi.waitFor(() => expect(daemon.admittedStartOperations?.size).toBe(1));
@@ -303,6 +306,7 @@ describe("daemon shutdown persistence", () => {
 
     await starter;
     await shutdown;
+    expect(daemon.attemptStore.hasUncheckpointedEffect).toHaveBeenCalledWith("delayed", "delayed");
     expect(daemon.activeTasks.size).toBe(0);
     expect(daemon.finishQueueSlot).toHaveBeenCalledWith("delayed");
   });

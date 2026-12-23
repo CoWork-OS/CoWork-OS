@@ -1544,6 +1544,11 @@ describeWithSqlite("MailboxService", () => {
     const done = await service.updateCommitmentState(commitmentId, "done");
     expect(done?.state).toBe("done");
     expect(taskRepo.findById(accepted?.followUpTaskId || "")?.status).toBe("completed");
+    await service.updateCommitmentState(commitmentId, "dismissed");
+    expect(taskRepo.findById(accepted!.followUpTaskId!)).toMatchObject({
+      status: "completed",
+      runRevision: 1,
+    });
 
     const dismissedCommitmentId = randomUUID();
     db.prepare(
@@ -1571,6 +1576,40 @@ describeWithSqlite("MailboxService", () => {
     expect(dismissedAccepted?.followUpTaskId).toBeTruthy();
     await service.updateCommitmentState(dismissedCommitmentId, "dismissed");
     expect(taskRepo.findById(dismissedAccepted?.followUpTaskId || "")?.status).toBe("cancelled");
+    await service.updateCommitmentState(dismissedCommitmentId, "done");
+    expect(taskRepo.findById(dismissedAccepted!.followUpTaskId!)).toMatchObject({
+      status: "cancelled",
+      runRevision: 1,
+    });
+  });
+
+  it("leaves a started or interrupted reminder under the task run's control", async () => {
+    const commitmentId = randomUUID();
+    db.prepare(`INSERT INTO mailbox_commitments
+      (id, thread_id, title, state, metadata_json, created_at, updated_at)
+      VALUES (?, 'gmail-thread:alpha', 'Review plan', 'suggested', '{}', ?, ?)`).run(
+      commitmentId,
+      now,
+      now,
+    );
+    const { TaskStore } = await import("../../database/repositories");
+    const tasks = new TaskStore(db);
+    const accepted = await service.updateCommitmentState(commitmentId, "accepted");
+    const id = accepted!.followUpTaskId!;
+    expect(tasks.transition(tasks.findById(id)!, { status: "executing" })).toBe(true);
+    await service.updateCommitmentState(commitmentId, "dismissed");
+    expect(tasks.findById(id)?.status).toBe("executing");
+    expect(
+      tasks.transition(tasks.findById(id)!, {
+        status: "interrupted",
+        outcomeReason: "tool_outcome_unknown",
+      }),
+    ).toBe(true);
+    await service.updateCommitmentState(commitmentId, "done");
+    expect(tasks.findById(id)).toMatchObject({
+      status: "interrupted",
+      outcomeReason: "tool_outcome_unknown",
+    });
   });
 
   it("sorts threads by recency or priority when requested", async () => {

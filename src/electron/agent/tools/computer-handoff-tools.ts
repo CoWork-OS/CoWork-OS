@@ -102,9 +102,9 @@ export class ComputerHandoffTools {
     } catch (error) {
       // Only "another question is already waiting" keeps the request on the rail; a cancelled or
       // failed task withdraws it.
-      if (
-        !(error instanceof Error && /already has a pending structured input/.test(error.message))
-      ) {
+      if (!(
+        error instanceof Error && /already has a pending structured input/.test(error.message)
+      )) {
         view.clearTakeoverRequest(this.taskId);
         throw error;
       }

@@ -6,6 +6,7 @@
  * steps/output should be shown in the main view, not in a separate window.
  */
 
+import { classifyRunOutcome } from "./run-outcome";
 import type { Task } from "./types";
 
 export const SYNTHESIS_TASK_TITLE = "Synthesis";
@@ -33,12 +34,12 @@ export function getLatestSynthesisChildTask(tasks: Task[]): Task | undefined {
 
 /**
  * Synthesis attempts that failed but were replaced by a later attempt that
- * completed. They stay visible as history but no longer count as failures.
+ * was verified. They stay visible as history but no longer count as failures.
  */
 export function getRecoveredSynthesisTaskIds(tasks: Task[]): Set<string> {
   const recovered = new Set<string>();
   const latest = getLatestSynthesisChildTask(tasks);
-  if (!latest || latest.status !== "completed") return recovered;
+  if (!latest || !classifyRunOutcome(latest).successful) return recovered;
   for (const task of tasks) {
     if (
       task.id !== latest.id &&

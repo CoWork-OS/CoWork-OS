@@ -2,6 +2,23 @@ import { describe, expect, it } from "vitest";
 import { buildToolResultEnvelope } from "../tool-result-envelope";
 
 describe("buildToolResultEnvelope", () => {
+  it("only attributes saved local files to an asynchronous video job", () => {
+    const observed = (result: Record<string, unknown>) =>
+      buildToolResultEnvelope({
+        toolUseId: "video",
+        toolName: "get_video_generation_job",
+        status: "success",
+        result,
+      }).evidence;
+    expect(observed({ pending: true, filename: "guess.mp4", outputPaths: ["guess.mp4"] })).toEqual(
+      [],
+    );
+    expect(observed({ remoteOutputs: ["gs://bucket/clip.mp4"] })).toEqual([]);
+    expect(observed({ outputPaths: ["clip.mp4", "second.mp4"] })).toMatchObject([
+      { type: "artifact", value: "clip.mp4" },
+      { type: "artifact", value: "second.mp4" },
+    ]);
+  });
   it("derives file and policy evidence from structured results", () => {
     const envelope = buildToolResultEnvelope({
       toolUseId: "tool-1",

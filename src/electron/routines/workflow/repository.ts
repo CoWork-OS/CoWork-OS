@@ -293,11 +293,20 @@ export class RoutineWorkflowStore {
         "status" | "context" | "output" | "error" | "startedAt" | "finishedAt"
       >
     >,
+    expectedStatus?: RoutineWorkflowRunRecord["status"],
   ): RoutineWorkflowRunRecord | null {
+    if (expectedStatus) {
+      return this.db
+        .transaction(() => {
+          const run = this.getRun(id);
+          return run?.status === expectedStatus ? this.updateRun(id, patch) : run;
+        })
+        .immediate();
+    }
     const existing = this.getRun(id);
     if (!existing) return null;
     const updated = { ...existing, ...patch, updatedAt: this.now() };
-    this.db
+    const saved = this.db
       .prepare(
         `UPDATE routine_workflow_runs
          SET status = ?, context_json = ?, output_json = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?
@@ -313,7 +322,7 @@ export class RoutineWorkflowStore {
         updated.updatedAt,
         id,
       );
-    return updated;
+    return saved.changes === 1 ? updated : null;
   }
 
   findRunByIdempotencyKey(
@@ -332,6 +341,7 @@ export class RoutineWorkflowStore {
     runId: string,
     routineId: string,
     nodes: Array<{ id: string; operation: string }>,
+    starter?: { nodeId: string; trigger: Record<string, unknown>; startedAt: number },
   ): void {
     const now = this.now();
     const insert = this.db.prepare(
@@ -340,10 +350,32 @@ export class RoutineWorkflowStore {
         error, approval_id, started_at, finished_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'pending', 0, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
     );
-    this.db.transaction(() => {
-      for (const node of nodes)
-        insert.run(randomUUID(), runId, routineId, node.id, node.operation, now, now);
-    })();
+    this.db
+      .transaction(() => {
+        if (starter && this.getRun(runId)?.status !== "queued") return;
+        for (const node of nodes)
+          insert.run(randomUUID(), runId, routineId, node.id, node.operation, now, now);
+        if (!starter) return;
+        const step = this.findStep(runId, starter.nodeId);
+        if (!step || !["completed", "pending"].includes(step.status)) {
+          throw new Error("Workflow starter is unavailable.");
+        }
+        if (step.status === "pending") {
+          const initialized = this.updateStep(step.id, {
+            status: "completed",
+            attemptCount: 1,
+            input: starter.trigger,
+            output: { ...starter.trigger, __port: "success" },
+            startedAt: starter.startedAt,
+            finishedAt: starter.startedAt,
+          });
+          if (!initialized) throw new Error("Could not initialize the workflow starter.");
+        }
+        if (!this.updateRun(runId, { status: "running", startedAt: starter.startedAt })) {
+          throw new Error("Could not start the workflow run.");
+        }
+      })
+      .immediate();
   }
 
   listSteps(runId: string): RoutineWorkflowStepRecord[] {
@@ -382,11 +414,47 @@ export class RoutineWorkflowStore {
         | "finishedAt"
       >
     >,
+    guard?: {
+      expected: Pick<
+        RoutineWorkflowStepRecord,
+        "runId" | "status" | "attemptCount" | "approvalId" | "reviewDigest"
+      >;
+      runStatus?: RoutineWorkflowRunRecord["status"];
+      runPatch?: Partial<
+        Pick<RoutineWorkflowRunRecord, "context" | "status" | "error" | "finishedAt">
+      >;
+    },
   ): RoutineWorkflowStepRecord | null {
+    // A work item may have been cancelled, approved again or claimed in another
+    // process while the caller resolved inputs. Save its receipt and context together.
+    if (guard) {
+      return this.db
+        .transaction(() => {
+          const { expected } = guard;
+          const run = this.getRun(expected.runId);
+          const step = this.getStep(id);
+          if (
+            run?.status !== (guard.runStatus ?? "running") ||
+            step?.runId !== run.id ||
+            step.status !== expected.status ||
+            step.attemptCount !== expected.attemptCount ||
+            step.approvalId !== expected.approvalId ||
+            step.reviewDigest !== expected.reviewDigest
+          ) {
+            return null;
+          }
+          const updated = this.updateStep(id, patch);
+          if (!updated || (guard.runPatch && !this.updateRun(run.id, guard.runPatch))) {
+            throw new Error("Workflow receipt could not be saved.");
+          }
+          return updated;
+        })
+        .immediate();
+    }
     const existing = this.getStep(id);
     if (!existing) return null;
     const updated = { ...existing, ...patch, updatedAt: this.now() };
-    this.db
+    const saved = this.db
       .prepare(
         `UPDATE routine_run_steps
          SET status = ?, attempt_count = ?, input_json = ?, output_json = ?, error = ?, approval_id = ?,
@@ -406,7 +474,7 @@ export class RoutineWorkflowStore {
         updated.updatedAt,
         id,
       );
-    return updated;
+    return saved.changes === 1 ? updated : null;
   }
 
   recordApproval(input: {

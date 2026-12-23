@@ -207,6 +207,8 @@ html.visual-calm .work-view-status {
   white-space: nowrap;
 }
 
+html.visual-calm .work-view-status.status-partial,
+html.visual-calm .work-view-status.status-review,
 html.visual-calm .work-view-status.status-needs {
   background: var(--calm-warning-bg);
   color: var(--calm-warning-text);

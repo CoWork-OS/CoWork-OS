@@ -3,6 +3,7 @@ import type {
   ComposerDraftAttachmentPutRequest,
   ComposerDraftAttachmentReleaseRequest,
   ComposerDraftAttachmentResolveRequest,
+  ComposerDraftGetRequest,
 } from "../../shared/composer-drafts";
 import type { Workspace } from "../../shared/types";
 import { createBrowserFileBridge } from "./browser-file-bridge";
@@ -23,7 +24,7 @@ const writableWorkspace: Workspace = {
   permissions: { read: true, write: true, delete: false, network: false, shell: false },
 };
 
-const owner: Omit<ComposerDraftAttachmentPutRequest, "name"> = {
+const owner: ComposerDraftGetRequest = {
   draftKey: "local:workspace-1:main:new",
   scope: "local",
   workspaceId: writableWorkspace.id,

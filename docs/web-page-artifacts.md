@@ -108,6 +108,8 @@ The existing `htmlContent` field remains available for compatibility with older 
 
 After writing or editing a page, the agent can call `preview_web_page` with a workspace path. It renders the page offline in the same sandboxed preview, can run clicks and typing first, and returns a screenshot, the page's visible text and any console errors. Because the preview has no network access, CDN scripts and remote fetches do not load, so generated apps should be self-contained. Use the [Browser Workbench](browser-workbench.md) for live websites instead.
 
+For games and other keyboard-driven pages it also accepts `key` actions (an arrow key, Space, Enter, Escape, Shift, Control, Alt, Tab, a letter or a digit, held for `hold_ms`, 0 to 3000 ms, default 80) and `state` actions, which record what `window.__coworkGame.state()` returns at that point. When a key action ran, the result is marked `coverage: partial`: the keys are scripted events in a hidden preview, sound is not heard and timing is not the target device. On a game task, a preview counts as a played take only when a `state` action after the input returned the game's state (and it changed, if the take also read it before the input). See [Game brief](game-brief.md#playing-a-build).
+
 ## Fullscreen Follow-Up Flow
 
 Fullscreen web mode uses the same follow-up model as the spreadsheet, document, and presentation artifact workbenches.

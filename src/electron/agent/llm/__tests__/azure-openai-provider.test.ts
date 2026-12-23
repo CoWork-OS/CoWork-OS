@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { AzureOpenAIProvider } from "../azure-openai-provider";
 import type { LLMRequest } from "../types";
+import { expectProtectedStop, responsesStreamStops } from "./responses-stream-stop-cases";
 
 const mockFetch = vi.fn();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,6 +59,26 @@ function createStreamingResponse(chunks: string[]) {
 }
 
 describe("AzureOpenAIProvider", () => {
+  it.each(responsesStreamStops)(
+    "stops a Responses stream on $kind without retry or tool output",
+    async ({ events }) => {
+      const onStreamProgress = vi.fn();
+      mockFetch.mockResolvedValueOnce(
+        createStreamingResponse(events.map((event) => "data: " + JSON.stringify(event) + "\n\n")),
+      );
+      await expectProtectedStop(
+        new AzureOpenAIProvider(baseConfig).createMessage({
+          model: "gpt-6-sol",
+          maxTokens: 512,
+          messages: [],
+          onStreamProgress,
+        }),
+      );
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(JSON.stringify(onStreamProgress.mock.calls)).not.toContain("private refusal");
+    },
+  );
+
   it.each([
     [429, { message: "rate limited" }],
     [500, { message: "upstream failure" }],
@@ -162,7 +183,7 @@ describe("AzureOpenAIProvider", () => {
     },
   );
 
-  it.each(["gpt-6.2-astra", "gpt-6.2-sol"])(
+  it.each(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"])(
     "uses Responses for a %s deployment's tool round trip",
     async (model) => {
       mockFetch
@@ -553,6 +574,35 @@ describe("AzureOpenAIProvider", () => {
     const [, options] = mockFetch.mock.calls[0];
     const body = JSON.parse(options.body);
     expect(body.stream).toBe(true);
+  });
+
+  it("handles split UTF-8, split CRLF, multiple data lines and an unterminated SSE tail", async () => {
+    const text = "é🐙" + "a".repeat(8192);
+    const bytes = new TextEncoder().encode(
+      'data: {"choices":[\r\ndata: {"delta":{"content":"' +
+        text +
+        '"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}',
+    );
+    const body = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length;) {
+          const end = i + (i < 100 ? 1 : 63);
+          controller.enqueue(bytes.subarray(i, end));
+          i = end;
+        }
+        controller.close();
+      },
+    });
+    mockFetch.mockResolvedValue(new Response(body));
+    const response = await new AzureOpenAIProvider(baseConfig).createMessage({
+      model: "gpt-4o",
+      maxTokens: 4096,
+      system: "test",
+      messages: [{ role: "user", content: "hi" }],
+      onStreamProgress: vi.fn(),
+    });
+    expect(response.content).toEqual([{ type: "text", text: text + "!" }]);
+    expect(body.locked).toBe(false);
   });
 
   it("parses streamed chat-completions tool calls into tool_use blocks", async () => {

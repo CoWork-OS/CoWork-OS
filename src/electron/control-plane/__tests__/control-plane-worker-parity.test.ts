@@ -10,6 +10,9 @@ import { DatabaseManager } from "../../database/schema";
 import { setStatementClient } from "../../database/statements/statement-route";
 import { ControlPlaneCoreService } from "../ControlPlaneCoreService";
 import { StrategicPlannerService } from "../StrategicPlannerService";
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import type { TaskEvent } from "../../../shared/types";
+import { readRemoteTaskEvent, upsertRemoteShadowTask } from "../remote-task-shadow";
 
 // The control plane on both backends (async SQLite migration plan, DB6): the same
 // workload through the host connection and through the database worker returns the same
@@ -100,6 +103,116 @@ describe("control plane on the host and in the database worker", () => {
     });
     return { db, workspace, calls: () => workerCalls };
   }
+
+  it.each(["host", "worker"] as const)(
+    "mirrors only the owning device's authoritative run on %s",
+    async (backend) => {
+      const { db, workspace, calls } = await profile(backend);
+      const tasks = new TaskStore(db);
+      const nodeId = "remote-gateway:device-a";
+      const local = tasks.create({
+        workspaceId: workspace.id,
+        prompt: "Keep",
+        title: "Local",
+        status: "cancelled",
+      });
+      const remote = {
+        ...local,
+        id: "remote-task",
+        runId: "first",
+        runRevision: 7,
+        status: "executing" as const,
+        title: "Remote",
+        updatedAt: 100,
+      };
+      const save = (next: Partial<typeof local>, node = nodeId) =>
+        upsertRemoteShadowTask(db, workspace.id, node, { ...remote, ...next });
+      expect(await save({ id: local.id, status: "completed", terminalStatus: "ok" })).toBe(
+        "unrelated",
+      );
+      expect(tasks.findById(local.id)).toMatchObject({ status: "cancelled", title: "Local" });
+      expect(await save({})).toBe("stored");
+      expect(await save({ runRevision: 12 }, "remote-gateway:other")).toBe("unrelated");
+      const event: TaskEvent = {
+        id: "step",
+        schemaVersion: 2,
+        timestamp: 101,
+        taskId: remote.id,
+        type: "timeline_step_finished",
+        status: "completed",
+        payload: { status: "completed", legacyType: "step_completed" },
+      };
+      const fetch = vi.fn(async () => ({
+        ...remote,
+        status: "completed" as const,
+        terminalStatus: "ok" as const,
+        outcomeReason: "tool_outcome_unknown",
+        runRevision: 11,
+        updatedAt: 102,
+      }));
+      expect(
+        await readRemoteTaskEvent(db, nodeId, { ...event, taskId: local.id }, fetch),
+      ).toBeUndefined();
+      expect(await readRemoteTaskEvent(db, nodeId, event, fetch)).toEqual(event);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(tasks.findById(remote.id)).toMatchObject({ status: "executing", runRevision: 7 });
+      const completion = {
+        ...event,
+        payload: { legacyType: "task_completed", terminalStatus: "ok" },
+      };
+      expect(await readRemoteTaskEvent(db, nodeId, completion, fetch)).toMatchObject({
+        payload: { outcomeReason: "tool_outcome_unknown", runRevision: 11 },
+      });
+      expect(fetch).toHaveBeenCalledWith(remote.id);
+      const stored = tasks.findById(remote.id)!;
+      expect(stored).toMatchObject({ status: "completed", runId: "first", runRevision: 11 });
+      expect(classifyRunOutcome(stored)).toMatchObject({
+        canAdvance: false,
+        nextAction: "reconcile",
+      });
+      expect(await save({ runRevision: 9, updatedAt: 500 })).toBe("stale");
+      expect(
+        await save({
+          status: "completed",
+          terminalStatus: "ok",
+          runRevision: 11,
+          updatedAt: 500,
+        }),
+      ).toBe("stale");
+      expect(tasks.findById(remote.id)?.outcomeReason).toBe("tool_outcome_unknown");
+      expect(await save({ runId: "other", runRevision: 11, updatedAt: 600 })).toBe("stale");
+      expect(await save({ runRevision: undefined, updatedAt: 700 })).toBe("stale");
+      expect(await save({ runId: "second", runRevision: 20, updatedAt: 200 })).toBe("stored");
+      expect(await readRemoteTaskEvent(db, nodeId, completion, fetch)).toBeUndefined();
+      expect(tasks.findById(remote.id)).toMatchObject({
+        status: "executing",
+        runId: "second",
+        runRevision: 20,
+      });
+      expect(tasks.findById(remote.id)?.outcomeReason).toBeUndefined();
+      const current = { ...remote, runId: "second", runRevision: 20, updatedAt: 200 };
+      expect(await readRemoteTaskEvent(db, nodeId, completion, async () => current)).toMatchObject({
+        type: "task_status",
+        payload: { status: "executing", runId: "second", runRevision: 20 },
+      });
+      expect(
+        await save({
+          status: "completed",
+          terminalStatus: "ok",
+          runId: "second",
+          runRevision: 21,
+          updatedAt: 205,
+          verificationVerdict: "FAIL",
+          failureClass: "required_verification",
+        }),
+      ).toBe("stored");
+      expect(classifyRunOutcome(tasks.findById(remote.id)!)).toMatchObject({
+        canAdvance: false,
+        kind: "verification_failed",
+      });
+      expect(calls() > 0).toBe(backend === "worker");
+    },
+  );
 
   async function runWorkload(backend: "host" | "worker") {
     const { db, workspace, calls } = await profile(backend);

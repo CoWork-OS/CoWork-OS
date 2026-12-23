@@ -1,4 +1,10 @@
 import type { AgentDaemon } from "../agent/daemon";
+import {
+  applicationBelongsToRun,
+  applicationRunIsActive,
+} from "../../shared/application-execution";
+import { normalizeToolOutcome } from "../agent/runtime/tool-outcome";
+import { resolveToolEffect } from "../agent/runtime/tool-effect";
 import type {
   ApplicationAdapterContext,
   ApplicationToolGateway,
@@ -41,10 +47,35 @@ export function createDaemonApplicationExecution(
     new ApplicationOperationRepository(daemon.getDatabase()),
     tools,
     {
-      changed: (operation) => {
+      changed: async (operation) => {
         const projection = service.projection(operation);
+        if (["complete", "failed", "cancelled"].includes(projection.status)) {
+          // Read the saved operation under the same lock as the original tool attempt.
+          // A lost receipt leaves that attempt open for inspection, never for replay.
+          try {
+            await daemon
+              .getToolAttemptRepository()
+              .settleApplication(operation.request.taskId, operation.id);
+          } catch {
+            console.warn("[application-execution] Application receipt could not be recorded.");
+          }
+        }
+        // A late receipt belongs in the durable operation history. It cannot
+        // contribute evidence, create a wait or resume a different task run.
+        const latest = await service.get(operation.id);
+        const task = daemon.getTask(operation.request.taskId);
+        if (
+          latest.revision !== operation.revision ||
+          !applicationBelongsToRun(operation, task) ||
+          !applicationRunIsActive(task) ||
+          service.isTaskCancellationRequested(operation.request.taskId)
+        )
+          return;
+        const runId = operation.taskRunId ?? operation.request.taskId;
         daemon.logEvent(operation.request.taskId, "application_operation", {
           ...projection,
+          runId,
+          taskRunId: runId,
           execution: operation.execution,
           cancellation: operation.cancellation,
           revision: operation.revision,
@@ -79,12 +110,12 @@ export function createDaemonApplicationExecution(
             sourceType: "tool_output",
             sourceRef: `application:${operation.id}`,
             status:
-              operation.verification === "verified"
+              projection.status === "complete"
                 ? "supporting"
                 : operation.verification === "contradicted"
                   ? "contradicting"
                   : "neutral",
-            confidence: operation.verification === "verified" ? 1 : 0,
+            confidence: projection.status === "complete" ? 1 : 0,
             // A qualified verifier read the result back; "unavailable" means nobody checked.
             basis: operation.verification === "unavailable" ? "unknown" : "observed",
             capturedAt: operation.verificationResult.checkedAt,
@@ -94,7 +125,7 @@ export function createDaemonApplicationExecution(
           });
         if (!pending && !service.isTaskCancellationRequested(operation.request.taskId))
           void daemon
-            .resumeAfterApplicationOperations(operation.request.taskId)
+            .resumeAfterApplicationOperations(operation.request.taskId, runId)
             .catch((error) =>
               console.warn(
                 "[application-execution] Could not resume the waiting task",
@@ -165,6 +196,19 @@ export function createDaemonApplicationExecution(
         input.arguments as Record<string, unknown>,
         context,
       );
+      const name = input.name as string;
+      const verdict = normalizeToolOutcome(output, undefined, {
+        toolName: name,
+        effect: resolveToolEffect(name, { input: input.arguments }),
+        aborted: context.signal.aborted,
+      });
+      if (!verdict.success) {
+        return {
+          status:
+            verdict.status === "unknown" || verdict.status === "cancelled" ? "unknown" : "failed",
+          summary: verdict.reason ?? "The original tool did not confirm the requested operation.",
+        };
+      }
       return {
         status: "completed",
         result: {

@@ -9,6 +9,7 @@ import {
   buildSidebarVirtualRows,
   compareTasksByPinAndRecency,
   countHiddenFailedSessions,
+  createTaskTreeSearch,
   filterTaskTreeBySearch,
   flattenVisibleTaskRows,
   getSidebarDateGroup,
@@ -381,6 +382,22 @@ describe("getSidebarSessionTitle", () => {
 });
 
 describe("filterTaskTreeBySearch", () => {
+  it("searches children lazily and refreshes the same ID in a new tree", () => {
+    const child = { task: createTask({ id: "child", title: "Budget" }), children: [] };
+    const task = createTask({ id: "root", title: "Release", sidebarPromptPreview: "Old preview" });
+    const tree = [{ task, children: [child] }];
+    const search = createTaskTreeSearch(tree);
+    expect(search("   ")).toBe(tree);
+    expect(search("release")[0]).toBe(tree[0]);
+    expect(search("budget")[0].children).toEqual([child]);
+    expect(search("old preview")).toHaveLength(1);
+    const fresh = createTaskTreeSearch([
+      { task: { ...task, sidebarPromptPreview: "Updated preview" }, children: [] },
+    ]);
+    expect(fresh("old preview")).toEqual([]);
+    expect(fresh("updated preview")).toHaveLength(1);
+  });
+
   it("matches a root session by title, prompt, or id", () => {
     const tree: TaskTreeNode[] = [
       {
@@ -461,6 +478,21 @@ describe("shouldShowTaskInSidebarSessions", () => {
 
   it("keeps local tasks visible in the sidebar", () => {
     expect(shouldShowTaskInSidebarSessions(createTask({}))).toBe(true);
+  });
+
+  it("lists a project run's tasks but not the run's own record", () => {
+    expect(
+      shouldShowTaskInSidebarSessions(
+        createTask({ agentConfig: { workspaceProjectRun: { projectId: "p", runId: "r" } } }),
+      ),
+    ).toBe(false);
+    expect(
+      shouldShowTaskInSidebarSessions(
+        createTask({
+          agentConfig: { workspaceProjectTask: { projectId: "p", runId: "r", key: "brief" } },
+        }),
+      ),
+    ).toBe(true);
   });
 });
 

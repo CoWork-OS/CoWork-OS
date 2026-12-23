@@ -8,6 +8,7 @@ import { credentialFingerprint, recordOAuthRefresh } from "../../../security/oau
  */
 
 import { EventEmitter } from "events";
+import { Utf8LineBuffer } from "../../../utils/utf8-line-buffer";
 import {
   MCPTransport,
   MCPTransportRequestOptions,
@@ -50,11 +51,18 @@ function parseJsonBody(body: string): Any[] {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
+function parseSseData(data: string): Any {
+  if (!data || data === "[DONE]") return undefined;
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw new Error("Invalid JSON in MCP Streamable HTTP event stream");
+  }
+}
+
 function parseSseBody(body: string): Any[] {
   const messages: Any[] = [];
-  const blocks = body.split(/\r?\n\r?\n/);
-
-  for (const block of blocks) {
+  for (const block of body.split(/\r?\n\r?\n/)) {
     const data = block
       .split(/\r?\n/)
       .filter((line) => line.startsWith("data:"))
@@ -62,13 +70,8 @@ function parseSseBody(body: string): Any[] {
       .join("\n")
       .trim();
 
-    if (!data || data === "[DONE]") continue;
-
-    try {
-      messages.push(JSON.parse(data));
-    } catch {
-      throw new Error("Invalid JSON in MCP Streamable HTTP event stream");
-    }
+    const parsed = parseSseData(data);
+    if (parsed !== undefined) messages.push(parsed);
   }
 
   return messages;
@@ -300,6 +303,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
         body: JSON.stringify(message),
       },
       options.signal,
+      options.dispatch,
     );
 
     if (!this.connected || generation !== this.connectionGeneration) {
@@ -610,6 +614,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     input: string,
     init: RequestInit & { method: string },
     signal?: AbortSignal,
+    dispatch?: MCPTransportRequestOptions["dispatch"],
   ): Promise<Response> {
     const controller = new AbortController();
     this.activeAbortControllers.add(controller);
@@ -621,11 +626,13 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     let response: Response | undefined;
     try {
       if (signal?.aborted) throw new Error("MCP tool call cancelled");
-      response = await fetch(input, {
-        ...init,
-        redirect: "manual",
-        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
-      });
+      const send = () =>
+        fetch(input, {
+          ...init,
+          redirect: "manual",
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        });
+      response = await (dispatch ? dispatch(send) : send());
       this.responseReleases.set(response, () => {
         clearTimeout(timeout);
         this.activeAbortControllers.delete(controller);
@@ -663,31 +670,35 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
     }
 
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    const lines = new Utf8LineBuffer();
+    const data: string[] = [];
     const messages: Any[] = [];
+    const flush = () => {
+      if (!data.length) return true;
+      const parsed = parseSseData(data.join("\n").trim());
+      data.length = 0;
+      if (parsed === undefined) return true;
+      messages.push(parsed);
+      return !(requestId !== undefined && isResponse(parsed) && parsed.id === requestId);
+    };
+    const consumeLine = (line: string) => {
+      if (!line) return flush();
+      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      return true;
+    };
     try {
       while (true) {
         const { value, done } = await reader.read();
-        buffer += decoder.decode(value, { stream: !done });
-        const blocks = buffer.split(/\r?\n\r?\n/);
-        buffer = blocks.pop() || "";
-        for (const block of blocks) {
-          for (const parsed of parseSseBody(block)) {
-            messages.push(parsed);
-            // Once the matching response arrives, cancel the open stream. This
-            // resolves the RPC without waiting for an SSE server to close it.
-            if (requestId !== undefined && isResponse(parsed) && parsed.id === requestId) {
-              await reader.cancel();
-              return { text: "", messages, contentType };
-            }
-          }
+        if (!lines.push(value, consumeLine, done)) {
+          // A matching response completes the RPC even if the server stays open.
+          await reader.cancel();
+          break;
         }
-        if (done) break;
+        if (done) {
+          flush();
+          break;
+        }
       }
-      // Some fetch implementations deliver the final event in the decoder
-      // buffer alongside `done`, without another separator iteration.
-      messages.push(...parseSseBody(buffer));
     } finally {
       reader.releaseLock();
     }

@@ -1,8 +1,9 @@
 import {
-  cosineSimilarity,
+  createCosineScorer,
   createLocalEmbedding,
   tokenizeForLocalEmbedding,
 } from "./local-embedding";
+import { TopMatches } from "./top-matches";
 
 /**
  * The hybrid (BM25 + local embedding) memory ranking, as a pure function so the host
@@ -29,7 +30,9 @@ export interface HybridCandidateRow {
   taskId?: string | null;
 }
 
-export type EmbeddingEntries = Iterable<[string, { embedding: ArrayLike<number> }]>;
+export type EmbeddingEntries = Iterable<
+  [string, { embedding: ArrayLike<number>; squaredNorm?: number }]
+>;
 
 export function hybridSemanticK(limit: number): number {
   return Math.min(Math.max(limit * 3, 30), 120);
@@ -118,23 +121,29 @@ export function planHybridMemories<T extends { id: string; relevanceScore?: numb
   for (const r of lexicalLocal) candidateIds.add(r.id);
   for (const r of lexicalImportedGlobal) candidateIds.add(r.id);
 
-  // Semantic candidate set: scan local, then imported-global embeddings; the top K join the
-  // candidates. Every scanned score is kept, so a lexical match outside the top K still
-  // gets its own semantic score instead of 0.
+  // Keep scores for every lexical hit, even outside the semantic top K. All
+  // other rows can only reach the ranking stage by making the top K.
   const semanticK = hybridSemanticK(limit);
-  const semanticCandidates: Array<{ id: string; score: number }> = [];
+  const semanticCandidates = new TopMatches<string>(semanticK);
+  const similarity = createCosineScorer(queryEmbedding);
   const semanticScoreById = new Map<string, number>();
   for (const source of [params.workspaceEmbeddings, params.importedEmbeddings]) {
     if (!source) continue;
     for (const [memoryId, entry] of source) {
-      const score = cosineSimilarity(queryEmbedding, entry.embedding);
+      const score = similarity(entry);
       if (!Number.isFinite(score) || score <= 0) continue;
-      semanticCandidates.push({ id: memoryId, score });
-      semanticScoreById.set(memoryId, Math.max(score, semanticScoreById.get(memoryId) ?? 0));
+      semanticCandidates.add(memoryId, score);
+      if (candidateIds.has(memoryId)) {
+        semanticScoreById.set(memoryId, Math.max(score, semanticScoreById.get(memoryId) ?? 0));
+      }
     }
   }
-  semanticCandidates.sort((a, b) => b.score - a.score);
-  for (const cand of semanticCandidates.slice(0, semanticK)) candidateIds.add(cand.id);
+  // Preserve duplicate slots across the two sources. The first occurrence
+  // in descending order supplies that ID's best score.
+  for (const { value: id, score } of semanticCandidates.sorted()) {
+    candidateIds.add(id);
+    if (!semanticScoreById.has(id)) semanticScoreById.set(id, score);
+  }
 
   const lexicalRankLocal = new Map<string, number>();
   lexicalLocal.forEach((r, idx) => lexicalRankLocal.set(r.id, idx));

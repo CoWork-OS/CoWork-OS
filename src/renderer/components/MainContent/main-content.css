@@ -611,8 +611,9 @@
 
 .task-automation-modal-body {
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
   gap: 14px;
   padding: 10px 28px 18px;
 }
@@ -638,8 +639,9 @@
 }
 
 .task-automation-prompt-input {
+  flex: 1 1 200px;
   width: 100%;
-  min-height: 260px;
+  min-height: 96px;
   resize: none;
   border: 0;
   outline: none;
@@ -671,6 +673,50 @@
   background: rgba(239, 68, 68, 0.12);
   color: #fca5a5;
   font-size: 13px;
+}
+
+.task-automation-preview {
+  display: grid;
+  gap: 5px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.task-automation-preview h3,
+.task-automation-preview p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.task-automation-preview h3 {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.task-automation-preview p {
+  color: var(--color-text-secondary);
+}
+
+.task-automation-preview-time {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.task-automation-preview-time time {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.task-automation-preview button {
+  justify-self: start;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
 }
 
 .task-automation-created-response {
@@ -3111,7 +3157,7 @@
 
 .chat-status {
   font-size: 12px;
-  color: var(--color-success);
+  color: var(--color-text-secondary);
   font-weight: 500;
 }
 
@@ -5721,6 +5767,7 @@ button.collab-timeline-thought-agent:hover {
 
 .turn-outputs-files {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
@@ -5731,7 +5778,7 @@ button.collab-timeline-thought-agent:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 260px;
+  max-width: min(260px, 100%);
   padding: 3px 8px;
   border: 1px solid var(--color-border-subtle);
   border-radius: 7px;
@@ -5765,11 +5812,12 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-muted);
 }
 
+.turn-outputs-more,
 .turn-outputs-view-all {
-  padding: 0;
+  padding: 3px 2px;
   border: 0;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   cursor: pointer;
   font: inherit;
   text-decoration: underline;
@@ -5777,8 +5825,14 @@ button.collab-timeline-thought-agent:hover {
   text-underline-offset: 2px;
 }
 
+.turn-outputs-more:hover,
 .turn-outputs-view-all:hover {
   color: var(--color-text);
+}
+
+.turn-outputs :is(.turn-outputs-file, .turn-outputs-more, .turn-outputs-view-all):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 .turn-outputs-lines {
@@ -5814,6 +5868,74 @@ button.collab-timeline-thought-agent:hover {
 .turn-outputs-undo[aria-expanded="true"] {
   background: var(--color-bg-hover);
   color: var(--color-text);
+}
+
+.turn-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 5px;
+}
+.turn-check-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.turn-check-toggle:hover,
+.turn-check-toggle:focus-visible,
+.turn-check-toggle[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-bg-hover);
+}
+.turn-check-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.turn-check-toggle[data-attention="true"] {
+  color: var(--calm-warning-text, #f8b575);
+}
+.theme-light .turn-check-toggle[data-attention="true"] {
+  color: var(--calm-warning-text, #97510b);
+}
+.turn-file-checks {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.turn-file-checks section + section {
+  margin-top: 12px;
+}
+.turn-file-checks strong {
+  color: var(--color-text);
+  font-weight: 550;
+}
+.turn-file-checks p {
+  margin: 0;
+}
+.turn-check-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.turn-check-heading span {
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+.turn-file-checks .turn-check-finding,
+.turn-check-resolved {
+  margin-top: 6px;
 }
 
 .turn-outputs-undone {
@@ -13065,18 +13187,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .action-block-minimal-label.current {
-  background-image: linear-gradient(
-    105deg,
-    var(--color-text-muted) 28%,
-    var(--color-text-secondary) 48%,
-    var(--color-text-muted) 68%
-  );
-  background-size: 220% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: action-block-current-label-shimmer 2.1s ease-in-out infinite;
+  /* The work sweep itself is shared with other live text in styles/index.css. */
+  color: var(--color-text-secondary);
 }
 
 /* A summary row reads as one quiet line: the label brightens and the chevron appears only
@@ -13153,15 +13265,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-secondary);
   -webkit-text-fill-color: currentColor;
   animation: none;
-}
-
-@keyframes action-block-current-label-shimmer {
-  from {
-    background-position: 180% 0;
-  }
-  to {
-    background-position: -20% 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -14307,7 +14410,7 @@ button.live-plan-subagents:focus-visible {
   font-size: 12px;
 }
 .task-automation-bot-note {
-  margin: 12px 24px 0;
+  margin: 0;
   color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -14902,6 +15005,29 @@ button.live-plan-subagents:focus-visible {
   padding-right: 230px;
 }
 
+.task-status-strip-shell:has(.task-status-strip-stop) .task-status-strip {
+  padding-right: 100px;
+}
+
+.task-status-strip-shell:has(.task-status-strip-stop) .task-status-strip-actions {
+  right: 8px;
+}
+
+.task-status-strip-stop {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: 500 12px/16px var(--font-ui);
+  cursor: pointer;
+}
+
+.task-status-strip-stop:is(:hover, :focus-visible) {
+  color: color-mix(in srgb, var(--color-error) 70%, var(--color-text));
+  background: var(--color-bg-hover);
+}
+
 .task-status-strip-actions {
   position: absolute;
   right: 38px;
@@ -15346,7 +15472,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .chat-message.assistant-message .chat-bubble-content.markdown-content .clickable-file-path {
   display: inline;
-  color: var(--color-accent);
+  color: color-mix(in srgb, var(--color-accent) 52%, var(--color-text));
   font-weight: 500;
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -15795,4 +15921,127 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .input-status-temporary.active {
   color: var(--color-warning);
+}
+
+.main-content .main-body [data-transcript-search-hit] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+[data-transcript-search-hit] .user-bubble {
+  max-height: none !important;
+}
+
+[data-transcript-search-hit] :is(.user-bubble-fade, .user-bubble-expand-btn) {
+  display: none;
+}
+
+::highlight(cowork-search-passage) {
+  color: #201807;
+  background-color: #ffd675;
+}
+
+.transcript-search-excerpt {
+  color: var(--color-text-primary);
+  padding: 8px 12px;
+}
+
+.transcript-search-excerpt > span {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-transform: capitalize;
+}
+
+.transcript-search-excerpt > p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The status strip owns progress. The adjacent banner carries a decision or a next step. */
+.main-content .main-footer .task-status-banner {
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.main-footer .task-status-banner-content {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.main-footer .task-status-banner-actions {
+  max-width: 100%;
+}
+html.visual-oblivion .main-footer .task-status-banner-paused {
+  background: color-mix(in srgb, var(--color-warning) 6%, var(--color-bg-primary));
+  border-color: color-mix(in srgb, var(--color-warning) 27%, var(--color-border-subtle));
+  margin: 4px 4px 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+html.visual-oblivion .main-footer .task-status-banner-paused .task-status-banner-content {
+  font: 400 13px/1.45 var(--font-ui);
+  gap: 2px;
+}
+html.visual-oblivion .main-footer .task-status-banner-paused .task-status-banner-stop-btn {
+  color: var(--color-text-secondary);
+  background: transparent;
+  border-color: var(--color-border);
+}
+html.visual-oblivion
+  .main-footer
+  .task-status-banner-paused
+  .task-status-banner-stop-btn:is(:hover, :focus-visible) {
+  color: color-mix(in srgb, var(--color-error) 70%, var(--color-text));
+  border-color: currentColor;
+}
+.composer-follow-up-hold {
+  padding: 0 14px 10px;
+  color: var(--color-text-secondary);
+  font: 450 13px/1.45 var(--font-ui);
+}
+.artifact-follow-up-hold {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+  background: var(--color-bg-primary);
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
+  font: 450 14px/1.5 var(--font-ui);
+}
+.artifact-follow-up-hold button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.artifact-follow-up-hold button:hover {
+  background: var(--color-bg-hover);
+}
+@container (max-width: 540px) {
+  .chat-message.assistant-message .markdown-content .markdown-table-wrapper :is(td, th) {
+    padding: 8px 6px;
+    min-width: 5em;
+    font-variant-numeric: tabular-nums;
+  }
+  .turn-outputs {
+    gap: 6px;
+  }
+  .turn-outputs-files {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .turn-outputs-view-all {
+    margin-left: auto;
+  }
+  .turn-undo-confirm {
+    order: 2;
+  }
 }

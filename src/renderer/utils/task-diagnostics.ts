@@ -124,15 +124,18 @@ export function hasTaskDiagnostics(task: Task | null | undefined): boolean {
   return task.status === "failed" || Boolean(task.error) || Boolean(task.failureClass);
 }
 
+/** The system's name only: Chromium reports the same frozen macOS and Windows version everywhere. */
 function osLabel(): string {
   if (typeof navigator === "undefined") return "unknown";
   const ua = navigator.userAgent;
-  const mac = /Mac OS X ([\d_]+)/.exec(ua);
-  if (mac) return `macOS ${mac[1].replace(/_/g, ".")}`;
-  const windows = /Windows NT ([\d.]+)/.exec(ua);
-  if (windows) return `Windows NT ${windows[1]}`;
+  if (/Mac OS X/.test(ua)) return "macOS";
+  if (/Windows NT/.test(ua)) return "Windows";
   if (/Linux/.test(ua)) return "Linux";
   return navigator.platform || "unknown";
+}
+
+function versionLabel(app: DiagnosticsAppInfo): string {
+  return `${app.version ?? "unknown"}${app.isDev ? " (development build)" : ""}`;
 }
 
 export function buildTaskDiagnostics(
@@ -148,12 +151,7 @@ export function buildTaskDiagnostics(
   };
 
   lines.push("## App");
-  add(
-    "Version",
-    `${app.version ?? "unknown"}${app.isDev ? " (development build)" : ""}${
-      app.gitCommit ? ` @ ${app.gitCommit.slice(0, 9)}` : ""
-    }`,
-  );
+  add("Version", `${versionLabel(app)}${app.gitCommit ? ` @ ${app.gitCommit.slice(0, 9)}` : ""}`);
   add("System", osLabel());
 
   lines.push("", "## Session");
@@ -197,19 +195,49 @@ export function buildTaskDiagnostics(
 }
 
 /**
- * The new-issue page with a title and an outline. The diagnostics themselves are not put in
- * the link: the dialog copies them to the clipboard for the reader to check and paste.
+ * Keeps only the short codes the app sets itself, such as "provider_quota", so a value that
+ * turns out to hold free text never reaches a link.
  */
-export function buildIssueReportUrl(task: Task): string {
-  const title = `Session failed: ${task.failureClass ?? task.terminalStatus ?? task.status}`;
+function fixedCodes(...values: (string | null | undefined)[]): string[] {
+  return values.filter(
+    (value): value is string =>
+      typeof value === "string" && value.length <= 40 && /^[a-z]+(?:_[a-z]+)*$/.test(value),
+  );
+}
+
+/**
+ * The new-issue page with a title, an outline, and the version, system and status codes, so a
+ * report sent without pasting still says something. The diagnostics themselves (error text,
+ * model, session ID) are not put in the link: the dialog copies them to the clipboard for the
+ * reader to check and paste.
+ */
+export function buildIssueReportUrl(task: Task, app: DiagnosticsAppInfo = {}): string {
+  const [failureClass] = fixedCodes(task.failureClass);
+  let title = "Session failed";
+  if (failureClass && failureClass !== "unknown") title += `: ${failureClass}`;
+  else if (app.version) title += ` (CoWork OS ${app.version})`;
+
+  const details: [label: string, value: string][] = [
+    ["Version", versionLabel(app)],
+    ["System", osLabel()],
+    ["Status", [...new Set(fixedCodes(task.status, task.terminalStatus))].join(", ")],
+    ["Failure class", failureClass ?? ""],
+    ["Recovery class", fixedCodes(task.recoveryClass).join(", ")],
+    ["Failure areas", fixedCodes(...(task.failureDomains ?? [])).join(", ")],
+    ["Stop reasons", fixedCodes(...(task.stopReasons ?? [])).join(", ")],
+  ];
   const body = [
     "## What happened",
     "",
-    "<!-- What did you ask for, and what went wrong? -->",
+    "(Replace this line: what did you ask for, and what went wrong?)",
     "",
     "## Diagnostics",
     "",
-    "<!-- Paste the diagnostics copied from CoWork here. Check them first. -->",
+    "(Replace this line: CoWork copied the diagnostics to your clipboard. Paste them here with Cmd+V or Ctrl+V, and check them before you submit.)",
+    "",
+    "## Filled in by CoWork",
+    "",
+    ...details.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`),
     "",
   ].join("\n");
   const params = new URLSearchParams({ title, body });

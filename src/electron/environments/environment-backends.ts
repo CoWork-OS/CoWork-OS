@@ -1,3 +1,4 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -59,16 +60,18 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
       let result;
       try {
         signal?.throwIfAborted();
-        result = await desktop.exec(["python3", "-c", workerSource()], {
-          input: JSON.stringify({
-            environment: binding.id,
-            root: binding.cwd,
-            tool,
-            input,
-            operation,
+        result = await dispatchExternal(() =>
+          desktop.exec(["python3", "-c", workerSource()], {
+            input: JSON.stringify({
+              environment: binding.id,
+              root: binding.cwd,
+              tool,
+              input,
+              operation,
+            }),
+            timeoutMs: 330_000,
           }),
-          timeoutMs: 330_000,
-        });
+        );
       } finally {
         signal?.removeEventListener("abort", cancel);
       }
@@ -264,7 +267,11 @@ export class CuaEnvironmentBackend implements EnvironmentBackend {
     let result;
     try {
       signal?.throwIfAborted();
-      result = await this.runWorker(binding.resourceId, request);
+      const send = () => this.runWorker(binding.resourceId, request);
+      result =
+        tool === "cancel_operation" || tool === "stop_process"
+          ? await send()
+          : await dispatchExternal(send);
     } finally {
       signal?.removeEventListener("abort", cancel);
     }

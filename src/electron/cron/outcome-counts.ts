@@ -62,17 +62,11 @@ export function recordCronRunCompletion(
   const counts = reconcileCronOutcomeCounts(state);
   classifyInto(counts.counts, entry);
 
-  // Legacy aggregate fields keep their legacy semantics for existing callers.
+  // These compatibility totals come from classified observations. Unclassified
+  // history, partial work and human decisions have their own counters.
   state.totalRuns = (state.totalRuns ?? 0) + 1;
-  if (
-    entry.status === "ok" ||
-    entry.status === "partial_success" ||
-    entry.status === "needs_user_action"
-  ) {
-    state.successfulRuns = (state.successfulRuns ?? 0) + 1;
-  } else {
-    state.failedRuns = (state.failedRuns ?? 0) + 1;
-  }
+  state.successfulRuns = counts.counts.ok;
+  state.failedRuns = counts.counts.error + counts.counts.timeout;
   counts.coveredTotalRuns = state.totalRuns;
 
   const history = state.runHistory ?? [];

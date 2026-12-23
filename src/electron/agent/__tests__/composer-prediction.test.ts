@@ -149,6 +149,17 @@ describe("composer predictions", () => {
     expect(await generateComposerPrediction(task, events, "c", llm, "m")).toBeNull();
   });
 
+  it("ignores internal replies, agent messages and tool output after the last visible revision", () => {
+    const tail = [
+      { ...events[1], id: "internal", payload: { internal: true } },
+      { ...events[0], id: "agent", payload: { messageSource: "agent" } },
+      { ...events[2], id: "tool", legacyType: "tool_result" },
+    ] as TaskEvent[];
+    expect(predictionRevision(tail)).toBe("");
+    expect(predictionRevision([...events, ...tail])).toBe("c");
+    expect(predictionRevision([...events, ...tail, events[0]])).toBe("u");
+  });
+
   it("handles canonical timeline events through their legacy message type", () => {
     expect(
       predictionRevision([

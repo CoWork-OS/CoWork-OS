@@ -22,10 +22,10 @@ function database() {
   const db = new Database(":memory:");
   databases.push(db);
   db.exec(`CREATE TABLE workspaces (id TEXT PRIMARY KEY);
-    CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'executing');
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'executing', run_id TEXT, terminal_status TEXT, outcome_reason TEXT);
     CREATE TABLE work_sessions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
     CREATE TABLE work_session_task_bindings (task_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
-    INSERT INTO workspaces VALUES ('workspace'); INSERT INTO tasks VALUES ('task','workspace','executing'),('task2','workspace','executing');
+    INSERT INTO workspaces VALUES ('workspace'); INSERT INTO tasks(id,workspace_id) VALUES ('task','workspace'),('task2','workspace');
     INSERT INTO work_sessions VALUES ('session','workspace'); INSERT INTO work_session_task_bindings VALUES ('task','session'),('task2','session');`);
   db.exec(APPLICATION_EXECUTION_SCHEMA);
   return db;

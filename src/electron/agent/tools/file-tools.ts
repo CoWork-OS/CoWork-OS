@@ -1,3 +1,4 @@
+import { refinementGuard } from "../runtime/run-evidence";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import {
   getResponsibilityActionReviewContext,
@@ -6,7 +7,8 @@ import {
   type ResponsibilityActionReviewRun,
 } from "../../automation/responsibility-task-policy";
 import { getAutomationRuntime } from "../../automation/AutomationRuntime";
-import { readDocumentArchiveBuffer } from "../../security/document-archive";
+import { openDocumentArchive, readDocumentArchiveBuffer } from "../../security/document-archive";
+import { ARTIFACT_FINDING_LIMIT, describeArtifactFinding } from "../../../shared/artifact-review";
 import { inspectOfficeArtifact } from "./office-artifact-inspection";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "fs/promises";
@@ -30,6 +32,7 @@ import {
 import { extractPptxContentFromFile } from "../../utils/pptx-extractor";
 import { extractPdfText } from "../../utils/pdf-text";
 import { detectWorkspacePathAlias, shouldRewriteWorkspaceAliasPath } from "../path-alias";
+import { relativePathEscapes } from "../../utils/path-containment";
 import { watchFileChanges } from "../../turn-changes/turn-change-journal";
 import {
   buildManagedAutomatedOutputPath,
@@ -259,11 +262,7 @@ export class FileTools {
       // case from an ordinary outside path on its own.
       const lexicalWorkspace = path.resolve(this.workspace.path);
       const lexicalRelative = path.relative(lexicalWorkspace, path.resolve(absolutePath));
-      if (
-        decision.reason === "outside_workspace" &&
-        !lexicalRelative.startsWith("..") &&
-        !path.isAbsolute(lexicalRelative)
-      ) {
+      if (decision.reason === "outside_workspace" && !relativePathEscapes(lexicalRelative)) {
         return;
       }
       throw new Error(`Path is denied by the active workspace access policy: ${absolutePath}`);
@@ -294,7 +293,7 @@ export class FileTools {
     const remapped =
       suffix.length > 0 ? path.join(normalizedWorkspace, ...suffix) : normalizedWorkspace;
     const relative = path.relative(normalizedWorkspace, remapped);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (relativePathEscapes(relative)) return null;
 
     return remapped;
   }
@@ -337,7 +336,7 @@ export class FileTools {
     const pushCandidate = (candidate: string | null): void => {
       if (!candidate) return;
       const relative = path.relative(normalizedWorkspace, candidate);
-      if (relative.startsWith("..") || path.isAbsolute(relative)) return;
+      if (relativePathEscapes(relative)) return;
       candidates.add(candidate);
     };
 
@@ -403,7 +402,7 @@ export class FileTools {
 
       // Check if it's inside workspace (always allowed)
       const relativeToWorkspace = path.relative(normalizedWorkspace, absolutePath);
-      if (!relativeToWorkspace.startsWith("..") && !path.isAbsolute(relativeToWorkspace)) {
+      if (!relativePathEscapes(relativeToWorkspace)) {
         return finish(absolutePath);
       }
 
@@ -478,7 +477,7 @@ export class FileTools {
     const resolved = path.resolve(normalizedWorkspace, inputPath);
     const relative = path.relative(normalizedWorkspace, resolved);
 
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (relativePathEscapes(relative)) {
       // Path escapes workspace via ../ traversal
       const legacyTemporaryAccess =
         this.workspace.isTemp === true &&
@@ -564,7 +563,7 @@ export class FileTools {
       if (!resolutionFailed && resolvedPath) {
         const lexicalWorkspace = path.resolve(this.workspace.path);
         const lexicalRelative = path.relative(lexicalWorkspace, path.resolve(resolvedPath));
-        if (!lexicalRelative.startsWith("..") && !path.isAbsolute(lexicalRelative)) {
+        if (!relativePathEscapes(lexicalRelative)) {
           // Keep an in-workspace symlink on the normal path so the async
           // symlink guard reports the boundary that blocked the mutation.
           return { path: resolvedPath, externalApprovalGranted: false };
@@ -719,7 +718,7 @@ export class FileTools {
     const normalizedWorkspace = path.resolve(this.workspace.path);
     const normalizedPath = path.resolve(absolutePath);
     const relative = path.relative(normalizedWorkspace, normalizedPath);
-    return !relative.startsWith("..") && !path.isAbsolute(relative);
+    return !relativePathEscapes(relative);
   }
 
   private isInsideWorkspaceRealpathAware(absolutePath: string): boolean {
@@ -733,7 +732,7 @@ export class FileTools {
         ? fsSync.realpathSync.native(absolutePath)
         : fsSync.realpathSync(absolutePath);
       const relative = path.relative(path.resolve(workspaceReal), path.resolve(pathReal));
-      return !relative.startsWith("..") && !path.isAbsolute(relative);
+      return !relativePathEscapes(relative);
     } catch {
       return false;
     }
@@ -1018,6 +1017,11 @@ export class FileTools {
         throw new Error("File target changed before writing");
       }
       await guard();
+      const recheck = refinementGuard(this.taskId, binding.path);
+      if (recheck) {
+        await recheck();
+        if (signal?.aborted) throw new Error("File write cancelled before effect");
+      }
       await handle.truncate(0);
       await guard();
       await handle.writeFile(content, { encoding: "utf-8", signal });
@@ -1509,7 +1513,7 @@ export class FileTools {
       }
       const toWorkspaceRelative = (base: string, target: string): string | null => {
         const rel = path.relative(base, target);
-        if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        if (!relativePathEscapes(rel)) {
           return rel.replace(/\\/g, "/");
         }
         return null;
@@ -2027,6 +2031,10 @@ export class FileTools {
       () => this.bindMutationPath(resolvedPath, "write"),
     );
 
+    // Do this before creating a missing target, and again before truncation.
+    const recheck = refinementGuard(this.taskId, mutationPath.path);
+    if (recheck) await recheck();
+
     // Check file size against guardrail limits
     const contentSizeBytes = Buffer.byteLength(content, "utf-8");
     const sizeCheck = GuardrailManager.isFileSizeExceeded(contentSizeBytes);
@@ -2114,23 +2122,9 @@ export class FileTools {
       } catch {
         // No previous file: this write creates it.
       }
-      // A bootstrap stub the task wrote as scaffolding is not the file's previous content.
-      const bootstrapStub =
-        existed &&
-        this.daemon.getUnchangedProvisionalBootstrapArtifact?.(this.taskId, mutationPath.path);
-      if (bootstrapStub) {
-        existed = bootstrapStub.previousContent !== null;
-        previousContent = bootstrapStub.previousContent?.toString("utf-8") ?? null;
-      }
-
-      // The file as it is before this write, so the turn's change can be undone.
+      // Compare and undo against the actual bytes present before this write.
       const watchedPath = mutationPath.targetRealPath || mutationPath.path;
-      const changeWatch = await watchFileChanges(
-        this.taskId,
-        [watchedPath],
-        // Undo and Review compare with the file before the stub, not with the stub.
-        bootstrapStub ? new Map([[watchedPath, bootstrapStub.previousContent]]) : undefined,
-      );
+      const changeWatch = await watchFileChanges(this.taskId, [watchedPath]);
       await beforeEffect(mutationPath.path);
       // Write file
       try {
@@ -2190,6 +2184,7 @@ export class FileTools {
         : countLineChanges("", content);
       this.daemon.logEvent(this.taskId, "file_created", {
         path: reportedPath,
+        sha256: createHash("sha256").update(content, "utf8").digest("hex"),
         size: content.length,
         lineCount: lines.length,
         contentPreview: preview,
@@ -2567,6 +2562,19 @@ export class FileTools {
         const extension = path.extname(fullPath).toLowerCase();
         if (extension === ".xlsx" || extension === ".docx") {
           artifact = await inspectOfficeArtifact(fullPath, extension.slice(1) as "xlsx" | "docx");
+        } else if (extension === ".pptx") {
+          const { inspectOffice } = await import("../artifact-review/office");
+          const { scope, units, findings, limit } = await inspectOffice(
+            "pptx",
+            await openDocumentArchive(fullPath),
+          );
+          artifact = {
+            kind: "pptx",
+            slideCount: units,
+            scope,
+            findings: findings.slice(0, ARTIFACT_FINDING_LIMIT).map(describeArtifactFinding),
+            ...(limit ? { limit } : {}),
+          };
         } else if (extension === ".pdf") {
           const result = await this.readPdfFile(fullPath, stats.size, {
             startChar: 0,
@@ -2902,6 +2910,7 @@ export class FileTools {
     await this.enforceProjectAccess(fullPath);
     await this.enforceSymlinkSafeAccess(fullPath, "read");
     const matches: Array<{ path: string; type: "filename" | "content" }> = [];
+    const lowerQuery = query.toLowerCase();
     let filesSearched = 0;
     const maxFilesToSearch = 500; // Limit files to search for performance
     // Set when the file cap stops the walk with entries left, so an empty or short result is
@@ -2951,7 +2960,8 @@ export class FileTools {
         }
 
         // Check filename match
-        if (entry.name.toLowerCase().includes(query.toLowerCase())) {
+        const nameMatches = entry.name.toLowerCase().includes(lowerQuery);
+        if (nameMatches) {
           matches.push({
             path: relPath,
             type: "filename",
@@ -2961,12 +2971,14 @@ export class FileTools {
         // Search content for small files only
         if (entry.isFile()) {
           filesSearched++;
+          // A filename hit already represents this file. It still counts toward the scan cap.
+          if (nameMatches) continue;
           try {
             const stats = await fs.stat(entryPath);
             // Only search small text files
             if (stats.size < 50 * 1024) {
               const content = await fs.readFile(entryPath, "utf-8");
-              if (content.toLowerCase().includes(query.toLowerCase())) {
+              if (content.toLowerCase().includes(lowerQuery)) {
                 if (!matches.some((m) => m.path === relPath)) {
                   matches.push({
                     path: relPath,

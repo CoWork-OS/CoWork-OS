@@ -321,9 +321,9 @@ describe("normalizeWhatsAppPhoneTarget", () => {
     expect(normalizeWhatsAppPhoneTarget("1555123@s.whatsapp.net")).toBe("1555123");
   });
 
-  it("normalizes @lid JIDs", () => {
-    expect(normalizeWhatsAppPhoneTarget("123456789@lid")).toBe("123456789");
-    expect(normalizeWhatsAppPhoneTarget("123456789@LID")).toBe("123456789");
+  it("keeps LIDs distinct from phone numbers", () => {
+    expect(normalizeWhatsAppPhoneTarget("123456789@lid")).toBeNull();
+    expect(normalizeWhatsAppPhoneTarget("123456789@LID")).toBeNull();
   });
 
   it("handles repeated whatsapp: prefixes and direct phone values", () => {
@@ -337,6 +337,101 @@ describe("normalizeWhatsAppPhoneTarget", () => {
     expect(normalizeWhatsAppPhoneTarget("abc@s.whatsapp.net")).toBeNull();
     expect(normalizeWhatsAppPhoneTarget("group:120@g.us")).toBeNull();
     expect(normalizeWhatsAppPhoneTarget("foo")).toBeNull();
+  });
+});
+
+describe("WhatsAppAdapter inbound LID addressing", () => {
+  const phone = "15550101234";
+  const phoneJid = `${phone}@s.whatsapp.net`;
+  const lid = "5623456789@lid";
+  const groupJid = "120363123456@g.us";
+
+  function setup(options: ConstructorParameters<typeof WhatsAppAdapter>[0] = {}) {
+    const adapter = new WhatsAppAdapter({
+      authDir: "/tmp/test-cowork/wa-auth-lid",
+      selfChatMode: false,
+      sendReadReceipts: false,
+      ...options,
+    });
+    const received = vi.fn();
+    adapter.onMessage(received);
+    const deliver = (key: Record<string, string | boolean>) =>
+      (adapter as Any).handleMessagesUpsert({
+        type: "notify",
+        messages: [{ key, message: { conversation: "/status" } }],
+      });
+    return { adapter, received, deliver };
+  }
+
+  it.each([
+    { remoteJid: lid, remoteJidAlt: phoneJid },
+    { remoteJid: groupJid, participant: lid, participantAlt: phoneJid },
+  ])("matches an alternate phone identity and preserves the chat JID", async (key) => {
+    const { received, deliver } = setup({ allowedNumbers: [phone] });
+
+    await deliver(key);
+
+    expect(received).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: phone, chatId: key.remoteJid }),
+    );
+  });
+
+  it("uses Baileys’ stored mapping when an inbound LID has no alternate phone", async () => {
+    const { adapter, received, deliver } = setup({ allowedNumbers: [phone] });
+    (adapter as Any).sock = {
+      signalRepository: { lidMapping: { getPNForLID: vi.fn().mockResolvedValue(phoneJid) } },
+    };
+
+    await deliver({ remoteJid: lid });
+
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({ userId: phone, chatId: lid }));
+  });
+
+  it("requires a sender phone match when the group participant is unavailable", async () => {
+    const { received, deliver } = setup({ allowedNumbers: [phone] });
+
+    await deliver({ remoteJid: groupJid });
+
+    expect(received).not.toHaveBeenCalled();
+  });
+
+  it("preserves a previously configured exact LID allowlist entry", async () => {
+    const { received, deliver } = setup({ allowedNumbers: [lid] });
+
+    await deliver({ remoteJid: lid });
+
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({ userId: lid, chatId: lid }));
+  });
+
+  it("waits for the connected account identity before routing self-chat messages", async () => {
+    const { received, deliver } = setup({ selfChatMode: true });
+
+    await deliver({ remoteJid: phoneJid });
+
+    expect(received).not.toHaveBeenCalled();
+  });
+
+  it("keeps an outgoing peer chat separate from self-chat even if the alternate ID is ours", async () => {
+    const { adapter, received, deliver } = setup({ selfChatMode: true });
+    (adapter as Any)._selfJid = phoneJid;
+    (adapter as Any)._selfE164 = phone;
+
+    await deliver({ remoteJid: lid, remoteJidAlt: phoneJid, fromMe: true });
+
+    expect(received).not.toHaveBeenCalled();
+  });
+
+  it("accepts the connected account’s own LID in self-chat mode", async () => {
+    const { adapter, received, deliver } = setup({ selfChatMode: true });
+    (adapter as Any).sock = {
+      user: { id: phoneJid, lid },
+      sendPresenceUpdate: vi.fn().mockResolvedValue(undefined),
+    };
+    (adapter as Any).handleConnectionUpdate({ connection: "open" });
+
+    await deliver({ remoteJid: lid, fromMe: true });
+
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({ userId: phone, chatId: lid }));
   });
 });
 

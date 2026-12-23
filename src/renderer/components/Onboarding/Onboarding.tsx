@@ -7,6 +7,9 @@ import type { LLMProviderType } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { STARTER_MISSIONS } from "../../../shared/starter-missions";
 import { OnboardingImportStep } from "./OnboardingImportStep";
+import { TasteEditor } from "../taste/TasteEditor";
+import { useTasteProfile } from "../../hooks/useTasteProfile";
+import { TASTE_MIN_REFERENCES } from "../../../shared/taste";
 import {
   buildOnboardingWorkspaceSummary,
   getPriorityTitles,
@@ -26,13 +29,19 @@ import {
   FINAL_TRY_HEADLINE,
   FINAL_TRY_NEXT_STEP,
   selectFinalTrySuggestion,
-  submitFinalTryPrompt,
 } from "./final-try-utils";
+import {
+  FIRST_TASK_WORKSPACE_CHANGED,
+  firstTaskAction,
+  firstTaskRoute,
+  type FirstTaskDraft,
+  type OnboardingExit,
+} from "./first-task-submission";
 
 interface OnboardingProps {
-  onComplete: (dontShowAgain: boolean, firstPrompt?: string) => void | Promise<void>;
+  onComplete: (dontShowAgain: boolean, action: OnboardingExit) => void | Promise<void>;
   workspaceId?: string | null;
-  initialPrompt?: string;
+  initialDraft?: FirstTaskDraft;
 }
 
 interface OnboardingAmbientAudio {
@@ -201,15 +210,24 @@ const FINAL_TRY_SUGGESTIONS = [
   ...STARTER_MISSIONS.filter((mission) => mission.id === "decision-memo"),
 ];
 
-export function Onboarding({ onComplete, workspaceId, initialPrompt }: OnboardingProps) {
-  const firstPromptRef = useRef("");
+export function Onboarding({ onComplete, workspaceId, initialDraft }: OnboardingProps) {
+  const draftNotice =
+    initialDraft && initialDraft.workspaceId !== (workspaceId ?? null)
+      ? FIRST_TASK_WORKSPACE_CHANGED
+      : initialDraft?.message;
+  const firstDraftRef = useRef(initialDraft?.prompt ?? ONBOARDING_FIRST_TASK_PROMPT);
+  const exitRef = useRef<OnboardingExit>({ kind: "explore" });
   const handleFlowComplete = useCallback(
-    (done: boolean) => onComplete(done, firstPromptRef.current || undefined),
+    (done: boolean) => {
+      const action = exitRef.current;
+      exitRef.current = { kind: "explore" };
+      return onComplete(done, action);
+    },
     [onComplete],
   );
   const uiDraftRef = useRef<OnboardingUiDraft | null>(null);
   const [inputValue, setInputValue] = useState(
-    initialPrompt ?? uiDraftRef.current?.inputValue ?? ONBOARDING_FIRST_TASK_PROMPT,
+    initialDraft?.prompt ?? uiDraftRef.current?.inputValue ?? ONBOARDING_FIRST_TASK_PROMPT,
   );
   const [inputMode, setInputMode] = useState<"voice" | "keyboard">(
     uiDraftRef.current?.inputMode ?? "keyboard",
@@ -233,6 +251,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
   const ambientAudioRef = useRef<OnboardingAmbientAudio | null>(null);
 
   const onboarding = useOnboardingFlow({ onComplete: handleFlowComplete, workspaceId });
+  const taste = useTasteProfile();
   const isSensitiveInputState =
     onboarding.state === "llm_api_key" || onboarding.state === "llm_testing";
   const isCompactRecapStep =
@@ -283,10 +302,11 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
     }
   }, [isSensitiveInputState]);
 
-  // Coming back to the first-task step shows the queued prompt, or the starter task.
+  // A return from provider setup restores text only. Starting it always needs another click.
   useEffect(() => {
     if (onboarding.state !== "first_result" && onboarding.state !== "final_try") return;
-    setInputValue((current) => current || firstPromptRef.current || ONBOARDING_FIRST_TASK_PROMPT);
+    exitRef.current = { kind: "cancel" };
+    setInputValue(firstDraftRef.current);
   }, [onboarding.state]);
 
   useEffect(() => {
@@ -728,19 +748,31 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
   }, [onboarding]);
 
   const handleConfidencePromptSubmit = useCallback(() => {
-    const submitted = submitFinalTryPrompt(
-      inputValue,
-      (prompt) => {
-        firstPromptRef.current = prompt;
-      },
-      () =>
-        onboarding.state === "first_result"
-          ? void onboarding.startFirstResult()
-          : onboarding.completeOnboarding(),
-    );
-    if (!submitted) return;
+    if ("prompt" in exitRef.current || onboarding.preparingFirstResult) return;
+    const action = firstTaskAction(inputValue, workspaceId ?? null, initialDraft);
+    if (!action) return;
+    firstDraftRef.current = inputValue;
+    exitRef.current = action;
     setVoiceError(null);
-  }, [inputValue, onboarding]);
+    if (onboarding.state === "first_result") {
+      void onboarding.startFirstResult().then((config) => {
+        if (config && "prompt" in action && exitRef.current === action) {
+          exitRef.current = { ...action, route: firstTaskRoute(config) };
+        }
+      });
+    } else onboarding.completeOnboarding();
+  }, [inputValue, workspaceId, initialDraft, onboarding]);
+
+  const cancelFirstTask = () => {
+    exitRef.current = { kind: "cancel" };
+    onboarding.goBack();
+  };
+
+  const skipProvider = () => {
+    exitRef.current = { kind: "explore" };
+    if (onboarding.firstResultMode) onboarding.exitOnboarding();
+    else void onboarding.skipLLMSetup();
+  };
 
   // Handle input submission
   const handleInputSubmit = useCallback(() => {
@@ -1002,6 +1034,35 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
       </div>
     </div>
   );
+
+  const renderTasteStep = () => {
+    const profile = taste.view?.profile;
+    const refCount = profile?.references.length ?? 0;
+    const ready = refCount >= TASTE_MIN_REFERENCES;
+    return (
+      <div className="onboarding-step-panel onboarding-taste-panel">
+        {taste.available && !taste.loading && <TasteEditor taste={taste} variant="onboarding" />}
+        <div className="onboarding-actions">
+          <button
+            className="onboarding-btn onboarding-btn-secondary"
+            type="button"
+            onClick={() => onboarding.submitTaste(true)}
+          >
+            Skip for now
+          </button>
+          <button
+            className="onboarding-btn onboarding-btn-primary"
+            type="button"
+            onClick={() => onboarding.submitTaste(false)}
+            disabled={!ready}
+            title={ready ? undefined : `Save ${TASTE_MIN_REFERENCES - refCount} more`}
+          >
+            Continue
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const renderTimeDrainsStep = () => {
     const showOther = onboarding.data.timeDrains.includes("other");
@@ -1527,6 +1588,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
         <h1 className="onboarding-first-result-title">What would you like to get done?</h1>
       )}
       <p className="onboarding-final-try-copy">{FINAL_TRY_HEADLINE}</p>
+      {draftNotice && <p role="alert">{draftNotice}</p>}
       {onboarding.state === "first_result" && onboarding.currentText && (
         <p role="status">{onboarding.currentText}</p>
       )}
@@ -1536,6 +1598,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
           <button
             key={mission.title}
             className="onboarding-final-try-suggestion"
+            disabled={onboarding.preparingFirstResult}
             onClick={() => {
               selectFinalTrySuggestion(mission.prompt, setInputValue, () => setVoiceError(null));
             }}
@@ -1548,6 +1611,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
       <div className="onboarding-final-try-input-row">
         <textarea
           aria-label="Your first task"
+          disabled={onboarding.preparingFirstResult}
           rows={3}
           className="onboarding-input onboarding-final-try-input"
           placeholder="Describe a task for your workspace…"
@@ -1562,7 +1626,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
               voiceInput.state === "recording" ? "recording" : ""
             }`}
             onClick={handleVoiceClick}
-            disabled={voiceInput.state === "processing"}
+            disabled={voiceInput.state === "processing" || onboarding.preparingFirstResult}
             aria-label="Use voice input"
             title="Use voice input"
           >
@@ -1609,22 +1673,37 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
           onClick={handleConfidencePromptSubmit}
           disabled={!inputValue.trim() || onboarding.preparingFirstResult}
         >
-          {onboarding.preparingFirstResult ? "Checking AI access…" : "Start task"}
+          {onboarding.preparingFirstResult
+            ? "Checking AI access…"
+            : firstTaskAction(inputValue, workspaceId ?? null, initialDraft)?.kind === "retry"
+              ? "Retry task"
+              : "Start task"}
         </button>
         <button
           className="onboarding-btn onboarding-btn-secondary"
           onClick={() => {
-            firstPromptRef.current = "";
+            exitRef.current = { kind: "explore" };
             if (onboarding.firstResultMode) onboarding.exitOnboarding();
             else onboarding.completeOnboarding();
           }}
         >
           Explore CoWork
         </button>
+        {onboarding.preparingFirstResult && (
+          <button
+            type="button"
+            className="onboarding-btn onboarding-btn-secondary"
+            onClick={cancelFirstTask}
+          >
+            Cancel task
+          </button>
+        )}
         {onboarding.firstResultMode && (
           <button
             className="onboarding-btn onboarding-btn-secondary"
             onClick={() => {
+              exitRef.current = { kind: "cancel" };
+              firstDraftRef.current = inputValue;
               setInputValue("");
               onboarding.personalizeFirst();
             }}
@@ -1717,7 +1796,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
           >
             Use an API key
           </button>
-          <button type="button" className="onboarding-route-link" onClick={onboarding.skipLLMSetup}>
+          <button type="button" className="onboarding-route-link" onClick={skipProvider}>
             Explore without AI
           </button>
         </div>
@@ -1781,10 +1860,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
             >
               Connect
             </button>
-            <button
-              className="onboarding-btn onboarding-btn-secondary"
-              onClick={onboarding.skipLLMSetup}
-            >
+            <button className="onboarding-btn onboarding-btn-secondary" onClick={skipProvider}>
               Skip
             </button>
           </div>
@@ -1943,7 +2019,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
       {onboarding.canGoBack && (
         <button
           className="onboarding-back-btn"
-          onClick={onboarding.goBack}
+          onClick={cancelFirstTask}
           aria-label="Go back to previous onboarding step"
           title="Back"
         >
@@ -1964,7 +2040,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
         <button
           className="onboarding-skip-btn"
           onClick={() => {
-            firstPromptRef.current = "";
+            exitRef.current = { kind: "skip" };
             onboarding.exitOnboarding();
           }}
           aria-label="Skip onboarding"
@@ -2082,6 +2158,7 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
                 onboarding.state !== "ask_name" &&
                 onboarding.state !== "ask_assistant_traits" &&
                 onboarding.state !== "ask_user_profile" &&
+                onboarding.state !== "ask_taste" &&
                 onboarding.state !== "ask_time_drains" &&
                 onboarding.state !== "ask_priorities" &&
                 onboarding.state !== "ask_tools" &&
@@ -2106,6 +2183,8 @@ export function Onboarding({ onComplete, workspaceId, initialPrompt }: Onboardin
         {onboarding.state === "ask_assistant_traits" && renderAssistantTraitStep()}
 
         {onboarding.state === "ask_user_profile" && renderUserProfileStep()}
+
+        {onboarding.state === "ask_taste" && renderTasteStep()}
 
         {onboarding.state === "ask_time_drains" && renderTimeDrainsStep()}
 

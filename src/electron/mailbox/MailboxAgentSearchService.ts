@@ -3,7 +3,12 @@ import type Database from "better-sqlite3";
 import type { MailboxStatementPort } from "./mailbox-statement-port";
 import { createHash } from "crypto";
 import { cosineSimilarity, createLocalEmbedding } from "../memory/local-embedding";
-import { foldSearchText, quoteFtsTerm, splitSearchTokens } from "../database/fts-query";
+import {
+  foldSearchText,
+  foldSearchTextForFts,
+  quoteFtsTerm,
+  splitSearchTokens,
+} from "../database/fts-query";
 import type {
   MailboxAskResult,
   MailboxAttachmentRecord,
@@ -624,24 +629,36 @@ export class MailboxAgentSearchService {
   }
 }
 
-export function planMailboxSearchQuery(query: string): MailboxSearchQueryPlan {
-  const normalizedQuery = normalizeSearchText(query);
-  const tokens = tokenize(normalizedQuery);
+/** The query's tokens and entities, expanded with related terms, all folded with `fold`. */
+function expandQueryTokens(
+  query: string,
+  fold: (value: string) => string,
+): { tokens: string[]; entities: string[]; expandedTokens: string[] } {
+  const tokens = tokenize(fold(query));
   const expanded = new Set(tokens);
   for (const expansion of FINANCIAL_EXPANSIONS) {
     if (expansion.pattern.test(query)) {
       for (const term of expansion.terms) {
-        for (const token of tokenize(normalizeSearchText(term))) expanded.add(token);
+        for (const token of tokenize(fold(term))) expanded.add(token);
       }
     }
   }
   const entities = extractEntities(query, tokens);
   for (const entity of entities) {
-    for (const token of tokenize(normalizeSearchText(entity))) expanded.add(token);
+    for (const token of tokenize(fold(entity))) expanded.add(token);
   }
   const expandedTokens = Array.from(expanded)
     .filter((token) => token.length >= 2)
     .slice(0, 28);
+  return { tokens, entities, expandedTokens };
+}
+
+export function planMailboxSearchQuery(query: string): MailboxSearchQueryPlan {
+  const normalizedQuery = normalizeSearchText(query);
+  const { tokens, entities, expandedTokens } = expandQueryTokens(query, normalizeSearchText);
+  // Terms for other search engines (the FTS5 index, the provider) keep dotless ı: the
+  // FTS5 tokenizer keeps it distinct from i, so a folded term would miss stored `ı` text.
+  const external = expandQueryTokens(query, foldSearchTextForFts);
   const wantsAttachmentEvidence =
     /\b(invoice|bill|receipt|statement|extract|ekstre|pdf|attachment|file|hesap)\b/i.test(query);
   const wantsFinancialEvidence =
@@ -658,7 +675,7 @@ export function planMailboxSearchQuery(query: string): MailboxSearchQueryPlan {
     tokens,
     expandedTokens,
     entities,
-    providerQueries: buildProviderQueries(query, entities, expandedTokens, {
+    providerQueries: buildProviderQueries(query, external.entities, external.expandedTokens, {
       wantsAttachmentEvidence,
       wantsFinancialEvidence,
       wantsDueDate,
@@ -667,7 +684,7 @@ export function planMailboxSearchQuery(query: string): MailboxSearchQueryPlan {
     wantsFinancialEvidence,
     wantsDueDate,
     semanticQuery,
-    ftsQuery: buildFtsQuery(expandedTokens),
+    ftsQuery: buildFtsQuery(external.expandedTokens),
   };
 }
 

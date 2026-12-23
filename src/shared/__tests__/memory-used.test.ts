@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   attributeMemoryUse,
   countMemoryUsedRefs,
+  GAME_BRIEF_MEMORY_USED_REF,
   parseMemoryUsedRef,
   MEMORY_USED_MAX_REFS,
 } from "../memory-used";
@@ -74,6 +75,7 @@ describe("memory used attribution", () => {
       memory: 2,
       archive: 0,
       repo: 0,
+      kit: 0,
     });
   });
 
@@ -88,7 +90,7 @@ describe("memory used attribution", () => {
     expect(parseMemoryUsedRef("repo:notes.txt#L1")).toBeNull();
     expect(
       countMemoryUsedRefs(["repo:MEMORY.md#L3", "repo:me.md#L5", "memory:a", "repo:x#L1"]),
-    ).toEqual({ memory: 1, archive: 0, repo: 2 });
+    ).toEqual({ memory: 1, archive: 0, repo: 2, kit: 0 });
   });
 
   it("attributes repo refs to the reply that follows", () => {
@@ -104,6 +106,40 @@ describe("memory used attribution", () => {
       eventId: "r",
       refs: ["repo:MEMORY.md#L3"],
       surfaces: ["memory_repo"],
+    });
+  });
+
+  it("parses top-level kit files into the kit lane", () => {
+    expect(GAME_BRIEF_MEMORY_USED_REF).toBe("kit:.cowork/GAME.md");
+    expect(parseMemoryUsedRef("kit:.cowork/GAME.md")).toEqual({
+      ref: "kit:.cowork/GAME.md",
+      lane: "kit",
+      id: "GAME.md",
+    });
+    expect(parseMemoryUsedRef("kit:../GAME.md")).toBeNull();
+    expect(parseMemoryUsedRef("kit:.cowork/a/b.md")).toBeNull();
+    expect(parseMemoryUsedRef("kit:.cowork/../GAME.md")).toBeNull();
+    expect(parseMemoryUsedRef("kit:.cowork/game.md")).toBeNull();
+    expect(parseMemoryUsedRef(`kit:.cowork/${"A".repeat(40)}.md`)).toBeNull();
+    expect(parseMemoryUsedRef("kit:.cowork/GAME.txt")).toBeNull();
+    expect(countMemoryUsedRefs(["kit:.cowork/GAME.md", "memory:a", "kit:game.md"])).toEqual({
+      memory: 1,
+      archive: 0,
+      repo: 0,
+      kit: 1,
+    });
+  });
+
+  it("keeps kit refs when attributing a reply", () => {
+    const result = attributeMemoryUse("t", [
+      user(1),
+      used(2, "game_brief", [GAME_BRIEF_MEMORY_USED_REF, "kit:../x.md", "memory:a"]),
+      reply("r", 3),
+    ]);
+    expect(result.replies.r).toEqual({
+      eventId: "r",
+      refs: [GAME_BRIEF_MEMORY_USED_REF, "memory:a"],
+      surfaces: ["game_brief"],
     });
   });
 });

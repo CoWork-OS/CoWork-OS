@@ -31,6 +31,180 @@ Benefits:
 - Works with existing CoWork MCP settings, registry, and tool discovery.
 - Avoids duplicate surfaces where native integrations are the better default.
 
+## Emergency pause for external writes
+
+Select the affected workspace in the desktop app. Open **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Check the workspace name, leave **All external writes** selected, choose a reason and click **Pause writes**. The panel shows the actor, time and revision. Selecting one MCP server limits the pause to that server.
+
+The workspace pause applies to active and future agent tasks using the same profile. It survives restart. A call missing workspace identity is held if any matching pause exists. Known unrelated workspaces continue.
+
+| Path                | What stops                                                                                                   | What remains available                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| MCP                 | Mutations, previews and unclassified operations, including workflow and delegated calls                      | Reads explicitly reviewed before the pause for that tool on that same server route                    |
+| Native integrations | Changes such as creating a Notion page, sending mail and updating calendars, including direct workflow steps | Specific host-recognized reads such as fetching a Notion page                                         |
+| Direct HTTP         | Writes, signed workflow webhooks, requests with credentials, bodies or nonstandard headers                   | GET and HEAD with no body or credential reference and only ordinary negotiation or user-agent headers |
+| Shell               | Agent command launches, including commands described as read-only, and further input to task shells          | Reading output and stopping a process                                                                 |
+| Browser             | Navigation, input, script execution and subsequent actions in a batch                                        | Observations such as a browser snapshot or listing tabs                                               |
+
+Trusted read exceptions still require the usual permissions. Tool descriptions and agent-supplied read hints grant no exceptions. Local workspace file work can continue. A pause controls CoWork agent dispatch within this profile. It cannot revoke a request already handed off, stop an existing process or page script, prevent a service from changing state on a GET, or control manual actions and independent clients.
+
+CoWork checks authorization at admission and again at guarded handoffs, including shell input, browser actions, native API requests and explicit HTTP redirect hops. These handoffs and pause changes use the same local SQLite writer lock. No network response is awaited under that lock. If another CoWork process holds the lock, a handoff waits about a quarter of a second and is then refused without sending. Pause and resume requests keep trying for about 2.5 seconds before they fail. A pause followed by a resume invalidates the earlier authorization for a pending action. New MCP reviews during a pause cannot expand the read exceptions.
+
+Review outstanding calls before resuming. A reply alone does not establish that the intended change took effect. If a sender exits without a reply, check the destination. For a linked task, use **Review task** and record the result through existing task recovery. Reconcile other calls directly with the service. There is no automatic reversal or replay.
+
+**Resume writes** requires a main-window request, the current pause revision and explicit confirmation in the native dialog by the local desktop operator. Another pause can supersede an open dialog. Lift overlapping pauses separately. Start a fresh request for any work that still needs to run.
+
+The profile journal `connector-pause.sqlite` stores scope, actor, reason, time, revisions, reviewed routes and call identifiers. It omits tool arguments, customer payloads and responses. Protect the profile like the main database.
+
+See the [agent tests](../src/electron/agent/runtime/__tests__/external-action.test.ts), [MCP transport tests](../src/electron/mcp/__tests__/connector-pause.test.ts) and [desktop authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts). After compiling Electron, Jira and Salesforce, run `node scripts/qa/external-pause-smoke.cjs`, `node scripts/qa/connector-pause-smoke.cjs` and `node scripts/qa/connector-approval-smoke.cjs`. These desktop drills use temporary profiles and synthetic services on `127.0.0.1`. The pause drills supply native dialog answers. The external drill uses a local Notion fixture, a temporary shell counter and DOM clicks through a test browser driver.
+
+### Automatic pause after a verified contradiction
+
+CoWork automatically pauses all external writes in the affected workspace when a supported connector reports either of these results for a newly dispatched update.
+
+| Trigger | Required evidence |
+| --- | --- |
+| Record mismatch | The connector acknowledged the mutation. Its independent read-back contradicted the requested record identity or fields. |
+| Closure contradiction | Read-back confirmed the change. The subsequent `case-closure.v1` check for the same record returned a contradiction with unmet criteria, a reference digest and unexpired evidence. |
+
+This behavior is on by default for the receipt-required updates in Salesforce, Jira, HubSpot, ServiceNow and Zendesk. CoWork checks the configured connector's structured reply against the originating tool, destination reference and dispatch time. The connector and its evidence source are trusted. A configured server that imitates this contract could cause a pause. The trigger does not use model judgments, free text, counters or a replay of old task events.
+
+The workspace pause applies to all five paths in the table above. Shell, browser, native and direct API actions can initiate containment through [signed comparisons](#signed-comparisons-for-automatic-containment). A change receipt alone establishes no contradiction. Previews, pre-dispatch refusals, missing or unavailable evidence, replies without a workspace, and duplicate checks that report `already_exists` do not start an automatic pause. Investigate uncertain results and use **Pause writes** whenever immediate containment is needed.
+
+1. In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, check the workspace, trigger, tool and call number beside **Automatic pause**.
+2. Open **Review incidents**. The first call is marked **Triggered this pause**. Inspect the source task, destination and other outstanding calls. A later contradiction from an already dispatched write creates a new revision. **Earlier pause** retains the preceding incident.
+3. Choose **Resume writes** only when ready to allow new work across that workspace. The confirmation shows the trigger and defaults to keeping the pause active. An older confirmation cannot clear a newer pause. Server-specific holds stay in effect. Any correction requires fresh authority.
+
+The local pause journal commits the triggering reply state, pause and incident together before the connector releases its queued work. The pause survives restart. A request already handed off can still finish. If the process stops before receiving and persisting the contradiction, use the outstanding-call recovery flow. There is no automatic replay or rollback.
+
+See the [trigger tests](../src/electron/mcp/__tests__/incident-trigger.test.ts), [five-connector read-back tests](../src/electron/mcp/__tests__/connector-update-verification.test.ts), [closure checks](../src/electron/mcp/__tests__/case-closure.test.ts), [Jira pause drill](../scripts/qa/connector-pause-smoke.cjs) and [Salesforce approval drill](../scripts/qa/connector-approval-smoke.cjs).
+
+### Incident detection coverage
+
+Select a workspace in **Settings → MCP Servers** or **Settings → Integrations → Connectors**. Open **Detection coverage** under the emergency pause. Search by integration, tool or route. Select **Needs review** to see gaps, partial coverage and untested operations. Use **Review incident** to open the latest linked automatic pause for that operation. Checking coverage reads local state. It never makes a test write or connects to a destination.
+
+| Status | What the desktop observed in the last 24 hours | Operator action |
+| --- | --- | --- |
+| Pause verified | All counted calls have accepted comparisons and at least one of these calls triggered a recorded automatic pause. | Open the linked incident. Check the trigger, affected records and current pause status. |
+| Checks observed | Every counted call has an accepted comparison. None triggered a pause. | Use an isolated drill to test the contradiction path. |
+| Untested | A supported detector or receipt configuration is present with no recent calls. | Verify the destination in a disposable workspace. |
+| Partial coverage | Some calls lack an accepted comparison. | Check uncertain dispatches, late receipts and configuration changes. |
+| Coverage gap | The detector is unavailable, the route changed or no calls could be verified despite recent activity. | Follow the row's diagnostic. Review writes manually until evidence is available. |
+| Inactive | The tool was disabled, blocked by policy or reviewed as a read after earlier activity. | Recheck coverage if the operation is enabled again. |
+
+The window uses dispatch time across agents in the selected workspace on this profile. Counts refer to guarded calls, including uncertain or in-flight calls. A multi-record comparison counts once. Previews, recognized duplicate acknowledgements and verified pre-dispatch refusals are excluded. Explicitly reviewed MCP reads are exempt. A server read hint alone cannot remove a tool from review. Operations with no comparable historical evidence remain visible as gaps. A manual pause or membership in someone else's incident never earns a verified pause.
+
+The inventory includes configured MCP servers, enabled native Notion, Box, Dropbox, OneDrive, SharePoint, Gmail, Calendar and Drive tools, and observed external tools. Shell, browser, API and other native activity are grouped by tool. A tool can reach multiple destinations, so a verified row applies only to the observed calls and current evidence binding. The panel cannot attest to unobserved destinations, work outside the journal or a different profile.
+
+For [signed comparisons](#signed-comparisons-for-automatic-containment), configure exactly one trusted producer per workspace and route. Version 1 receipts identify affected records only. Use version 2 for comparison evidence. The panel refreshes every 30 seconds while mounted and on pause changes. **Refresh coverage** reads the latest journal state after the receipt monitor runs.
+
+See the [coverage tests](../src/electron/mcp/__tests__/incident-coverage.test.ts) and [desktop restart drill](../scripts/qa/connector-pause-smoke.cjs).
+
+### Incident recovery
+
+In **Settings → MCP Servers** or **Settings → Integrations → Connectors**, select **Review incidents** beside the workspace pause controls. The desktop shows the most recent pause, who initiated it, and whether the same scope was resumed or replaced. **Earlier pause** opens another captured incident. **Refresh incident** checks current evidence for the selected pause. Use **Latest pause** after a new incident.
+
+1. Filter by current agent role, source task, local case reference or pending review. Each row represents a dispatched call or one confirmed record within a multi-record call. Multiple calls can concern a single record. The linked case count includes attempted and blocked updates, so it cannot establish how many customers experienced a change. Counts and filters other than total calls apply to the current page of up to 200 calls.
+2. Compare the state at pause with the reply, matched receipt and task outcome. **Open task** takes you to the source for target details and outstanding change reconciliation. Check the destination independently. Calls from native integrations, direct requests, shell and browser actions may lack a case link.
+3. Choose **Correction required** to flag a call for follow-up. If a change is needed, request it through the normal approval process, respecting the pause. Later task attempts on a linked case appear separately, with outstanding attempts shown first. A later success cannot clear the original incident automatically.
+4. After checking the destination, confirm **Correction checked manually** or **No correction needed** in the desktop dialog. The profile keeps the operator, time and decision. An outstanding linked attempt must be reconciled first. Changes to the displayed evidence can reopen the review. These decisions never confer authority, send a write, alter the original verification result, resolve a task or resume an agent.
+
+The journal captures calls started within 24 hours before the pause, plus earlier in-flight and uncertain calls in that workspace and scope. Completed previews and trusted read exceptions are excluded. This interval starts no earlier than the journal upgrade. Calls without workspace identity cannot be attributed to an incident. Existing pauses remain enforced after upgrade, but earlier incidents cannot be reconstructed retroactively. A review links cases using the [pilot identity rules](features.md#case-closure-pilot). Case references are local aliases. Task and receipt details depend on the retained task history.
+
+Active incident membership persists across restarts. Closed or replaced incident details are eligible for cleanup after 30 days, during subsequent call completion. A call shared with an active incident remains available. The separate pause audit and outstanding-call ledger retain their own history.
+
+The [desktop incident drill](../scripts/qa/incident-recovery-drill.cjs) runs inside [connector approval and recovery](../scripts/qa/connector-approval-smoke.cjs). The [external path drill](../scripts/qa/external-pause-smoke.cjs), [journal tests](../src/electron/mcp/__tests__/incident-journal.test.ts) and [authority tests](../src/electron/ipc/__tests__/connector-pause-handlers.test.ts) cover scoped capture, concurrency, manual decisions, isolation and restart.
+
+### Affected records for shell, browser and API actions
+
+For destinations you operate, configure one trusted receipt producer per workspace and route, including native integrations. A confirmed match means that the producer attests to a committed change. Correctness still requires comparing the resulting fields with the approved intent. A URL, successful exit, HTTP response or click alone supplies no such evidence.
+
+Set `COWORK_RECORD_AUDIT` in the desktop or daemon launch environment before dispatch. Supply a JSON array with up to 100 entries. Exactly one entry must match a workspace and route. Omit `routes` to cover all four routes with one producer, or use separate entries with disjoint lists such as `"routes": ["native"]` and `"routes": ["shell", "api", "browser"]` for different origins, accounts or signing keys. Replace the illustrative key with an Ed25519 SPKI public key in PEM format.
+
+```json
+[{
+  "workspaceId": "workspace-uuid",
+  "origin": "https://issues.example.org",
+  "accountId": "support-production",
+  "tool": "jira.update_issue",
+  "directory": "/srv/cowork-audit/receipts",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"
+}]
+```
+
+Use a canonical HTTPS origin without a trailing slash. HTTP is allowed only on 127.0.0.1 for drills. Protect the absolute receipt directory outside agent workspaces. Allow the desktop to read it and restrict publication to the trusted producer. The producer keeps its private key outside CoWork. Keep launch configuration consistent across processes. Identity, origin, provider and public key are pinned at dispatch. Changing any of them prevents importing outstanding receipts under the new configuration. Missing, invalid or ambiguous configuration leaves actions without a binding.
+
+For a matching connector, set its `COWORK_PILOT_ACCOUNT_ID` to the same unique account ID. The optional `tool` selects the pilot identity rules. For Jira use `jira.update_issue` with type `issue` and the numeric ID, for Zendesk use `zendesk.update_ticket` with type `ticket` and the numeric ID. Use the object name and 15 or 18 character ID for `salesforce.update_record`, the object type and ID for `hubspot.update_object`, and the table and sys_id for `servicenow.update_record`. Omit `tool` for case-sensitive type and ID matching within the workspace, origin and account. Generic records do not automatically link to later MCP attempts.
+
+**Propagate the action ID** through the approved operation. It is a correlation value and grants no permissions.
+
+| Route | How to connect the destination |
+| --- | --- |
+| API | Policy-checked POST, PUT, PATCH and DELETE requests to the configured origin carry `X-CoWork-Action-Id`. Each redirect hop is checked separately. Signed workflow webhooks to the same origin also carry this ID. |
+| Native | HTTP mutations through the shared native fetch helper, including Notion, use the same header only for the configured origin. GET and HEAD requests carry no action ID. |
+| Shell | Forward `COWORK_ACTION_ID` from the command to the cooperating service. Keep the ID scoped to this invocation. |
+| Browser | On supported Playwright click, fill and key press paths, forward the trusted target event's `coworkActionId` from the configured origin. The application must send it with the corresponding mutation. |
+
+**Publish one final receipt per action** from an authenticated destination audit log. Enforce one-use IDs, determine the route and account independently, and aggregate all committed changes before publication. Retain the ordered list for operator lookup. Never sign caller-supplied record lists or infer changes from tool output. Use synchronized clocks. A delayed delivery may arrive after a restart. The signed commit time must fall between dispatch and inspection, in Unix milliseconds.
+
+```json
+{"version":1,"actionId":"10000000-0000-4000-8000-000000000001","route":"api","origin":"https://issues.example.org","accountId":"support-production","committedAt":1797800000000,"records":[{"type":"issue","id":"1842"},{"type":"issue","id":"1843"}]}
+```
+
+Use route `shell`, `browser`, `native` or `api` and 1–100 records. Each type and ID is a string of 1–255 ASCII letters, digits, underscores or hyphens. A type cannot start with a hyphen. Provider rules can be stricter. The final envelope must fit in 65,536 bytes. For example, on the trusted Node.js producer, encode a validated final manifest as follows.
+
+```js
+const bytes = Buffer.from(JSON.stringify(manifest), "utf8");
+const envelope = JSON.stringify({
+  payload: bytes.toString("base64url"),
+  signature: require("node:crypto").sign(null, bytes, privateKey).toString("base64url"),
+});
+```
+
+Publish the envelope atomically as `<actionId>.json` without overwriting an existing file. Receipts contain readable record IDs. Apply access controls and retain them until import. **Refresh incident** checks each bound action on the page. A missing or invalid receipt supplies no new matches. Two different valid manifests detected for the same action block attribution and final review. The journal caches scoped digests and receipt references so previously verified links survive removal of the intake files. A repeated ID within a version 1 receipt points to its first entry.
+
+**Review each affected record** using the receipt ID and one-based entry number to find the original audit entry. The panel omits raw customer IDs. An outstanding linked attempt takes priority over later finished work. Use immutable IDs for corrective writes. An interrupted Jira write using only a project key may have no verified mapping to the numeric issue. Inspect the destination independently before resolving uncertainty. Review decisions remain separate for each call and record. A changed receipt or later evidence can reopen review. Unsupported destinations and actions without receipts still require manual investigation.
+
+The [five-launch desktop drill](../scripts/qa/record-recovery-smoke.cjs) demonstrates the integration. Compile Electron and the Jira connector and install Playwright Chromium before running `node scripts/qa/record-recovery-smoke.cjs`. Its synthetic service listens only on 127.0.0.1.
+
+#### Signed comparisons for automatic containment
+
+The existing version 1 receipt identifies affected records. To enable automatic detection, have the trusted producer send **one version 2 receipt** in its place. Keep the same signing and publication procedure. Extend the payload with a top-level `checkedAt` in Unix milliseconds and a comparison for each record. The example uses abbreviated business data and illustrative digest values.
+
+```json
+{
+  "version": 2,
+  "actionId": "10000000-0000-4000-8000-000000000001",
+  "route": "native",
+  "origin": "https://issues.example.org",
+  "accountId": "support-production",
+  "committedAt": 1797800000000,
+  "checkedAt": 1797800000100,
+  "records": [{
+    "type": "issue",
+    "id": "1842",
+    "expectedDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "observedDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "closure": {
+      "referenceDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "confirmed": true,
+      "contradicted": true,
+      "pending": false
+    }
+  }]
+}
+```
+
+- Derive the expected state from the independently retained authorized intent. Read back the committed state from the destination. Compare exactly the requested target and fields with the same canonical representation on both sides, including explicit clears. Supply SHA-256 digests as 64 lowercase hex characters. Different digests trigger a record mismatch.
+- Include `closure` only for an evaluated case closure with current protected evidence bound to that case. The reference digest identifies that evidence. If the record matches, absent customer confirmation (`confirmed: false`), a recurrence (`contradicted: true`) or outstanding work (`pending: true`) triggers a closure contradiction. The example above shows a recurrence.
+- Use one entry per distinct canonical record. The check must follow or coincide with commit and cannot be in the future at inspection. Missing fields, malformed comparisons, repeated records, mismatched routing or invalid signatures invalidate the whole comparison. If evidence is insufficient, investigate manually. Never invent values or translate unavailable evidence into a contradiction.
+- The service owns the integrity of its intent and observations. CoWork validates the configured signing key, action, account, route, time and contents. It does not independently reconstruct intent from a command, response or page.
+
+CoWork checks for receipts at action completion, before guarded dispatch and resume, during daemon startup before task recovery and once per second while the daemon runs. Use a dedicated fast local intake directory. Keep files until import and publish promptly within the journal's retention window. A late contradiction can pause the workspace while the original request is still in flight. One accepted receipt produces at most one pause revision even across processes and restarts. Multiple contradictions mark each affected entry in **Review incidents**. The first sets the overall cause. Previously accepted receipts cannot reapply a pause after confirmed resume.
+
+Automatic detection requires a cooperating destination. Native adapters using other protocols, arbitrary scripts and pages that do not forward the ID, and services that cannot supply a signed comparison require manual checks. Requests sent before containment can still complete. A pause does not rewrite a prior task outcome.
+
+The [signed fixture](../scripts/qa/destination-receipt.cjs) and [receipt tests](../src/electron/mcp/__tests__/affected-records.test.ts) exercise the contract. Run `node scripts/qa/external-pause-smoke.cjs --automatic` and `node scripts/qa/record-recovery-smoke.cjs --automatic` with the same dependencies as the other desktop drills. Both use disposable profiles and synthetic destinations on 127.0.0.1.
+
 ## Connector Mentions In The Composer
 
 The main message composer exposes connected/configured connectors through the grouped `@` menu under **Integrations**. The menu is resolved from local state only, so typing `@` does not run connector health checks or network discovery.
@@ -232,16 +406,17 @@ Read-only calls carry no `_meta`. A write tool should:
   `unknown` (the API call ended without a response, so the change may or may not exist; return
   it with `isError: true`).
 
-CoWork treats `already_exists` as success, so the agent does not retry or duplicate, and
-`unknown` as an unknown outcome: the attempt is recorded as such and the agent is told to check
-the target before retrying.
+CoWork accepts `already_exists` unless the response also contains contrary evidence, such as a
+failed verification receipt. For an `unknown` outcome, CoWork records the attempt and tells the
+agent to check the target before retrying.
 
 The bundled Salesforce (`create_record`), HubSpot (`create_object`), Jira (`create_issue`) and
-Resend (`send_email`, `create_webhook`) connectors do this with a per-process ledger (24 hours).
-After an attempt that ended without a response they look for what it may have created before
-writing again: Salesforce by `Name` created in the last day, Jira by exact summary in the project
-created in the last day, Resend webhooks by endpoint; Resend email relies on its own
-`Idempotency-Key`, and HubSpot reports a duplicate contact (409) as `already_exists`. The ledger
+Resend (`send_email`, `create_webhook`) tools use a per-process ledger (24 hours).
+The five [verified update tools](#verified-record-updates) below persist reservations across restarts.
+After an unanswered create, some connectors look for a matching object before writing again.
+Salesforce checks `Name` within the last day. Jira checks the exact summary in the project
+within the last day. Resend checks webhooks by endpoint and email by its own
+`Idempotency-Key`. HubSpot reports a duplicate contact (409) as `already_exists`. The create ledger
 does not survive a connector restart. The Linear connector has no write tools. The template in
 `connectors/templates/mcp-connector` shows the pattern.
 
@@ -271,9 +446,166 @@ After a real write, a tool can return a `receipt` in `structuredContent`: `statu
 (`source` and `claim` pairs). CoWork records it as evidence on the task, so the outcome check sees
 what the connector found rather than only what the agent says. The bundled connectors read the
 record back after creating it: Jira the issue's summary, Salesforce the record, HubSpot the
-object, Resend the email and its last event. When the read-back fails, the receipt is
-`unavailable` and the write still counts as done. A retry that finds an earlier write
-(`already_exists`) carries no receipt. Resend's `create_webhook` has a preview and no receipt.
+object, Resend the email and its last event. A failed read-back leaves an `unavailable` receipt.
+For a tracked write, CoWork treats unavailable or contradicted receipts as unknown outcomes and
+asks for review before retrying. Resend's `create_webhook` has a preview and no receipt.
+
+#### Verified record updates
+
+These tools advertise both `cowork.preview` and `cowork.requireWriteReceipt` in tool metadata.
+For a non-preview call, the MCP client converts an apparent success with a missing or malformed
+required receipt into an unknown outcome. Other tools keep their existing receipt policy.
+
+| Update tool                | Target checked by a separate GET                                 | Field comparison                                                              |
+| -------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `salesforce.update_record` | Object and record ID, allowing a 15-character ID to expand to 18 | Requested fields including explicit clears                                    |
+| `jira.update_issue`        | Issue key or numeric ID                                          | Requested fields, matching an ID-only selector against its expanded reference |
+| `hubspot.update_object`    | Object type and ID                                               | Properties, allowing string forms of numbers and booleans                     |
+| `servicenow.update_record` | Table and sys_id                                                 | Fields, allowing reference IDs and string forms of numbers and booleans       |
+| `zendesk.update_ticket`    | Ticket ID                                                        | Requested ticket fields                                                       |
+
+On the local approval path the desktop popup shows the target, proposed values and source.
+Preview calls make no vendor requests and reserve no key. The connector warns when the preview
+is partial. A verified receipt means the target and requested changes matched at read time.
+Receipts omit field values. A mismatch yields `contradicted`. A failed read or omitted field
+yields `unavailable`. Delayed visibility or server normalization can require human review.
+Matching fields cannot establish whether a case should have been closed.
+
+##### Support case closure
+
+CoWork checks authorization and any required approval before dispatch. For supported closures,
+the connector reads the target's customer evidence immediately before sending the mutation.
+It checks three conditions independently of approval and the proposed status.
+
+1. The customer explicitly confirmed that the reported problem was fixed.
+2. No later update contradicted that confirmation.
+3. No related action remains outstanding.
+
+A provider acknowledgement establishes execution. The connector checks the changed fields
+and then reads the customer evidence again. A technically correct change can still require
+review. For example, a customer may report a recurrence while the request is in flight.
+An acknowledged same-key retry repeats only the observations.
+
+| Operation           | Requests checked by default                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Salesforce Case     | Status Closed or Resolved, or IsClosed true                                                                 |
+| ServiceNow incident | state or incident_state 6, 7, Closed or Resolved                                                            |
+| HubSpot ticket      | hs_pipeline_stage 4, Closed or Resolved                                                                     |
+| Zendesk ticket      | status solved or closed, or a custom_status_id change whose meaning the connector cannot infer              |
+| Jira issue          | Only on a server configured for support. String status Done, Resolved or Closed, or an object-valued status |
+
+These checks cover the bundled create and update handlers. They reject direct creation in
+a guarded terminal state. Configure additional string status values for each installation with
+`COWORK_CASE_CLOSED_VALUES` (comma-separated, case-insensitive). Review the mapping before use.
+Other tools, vendor-side automations, separate transition endpoints and unmapped status values
+are outside this control. Use a dedicated Jira support server if other projects follow
+different completion rules.
+
+**Set up the evidence source.** Configure `COWORK_CASE_CLOSURE_FIELD` in the connector server
+environment. Use a field API name for Salesforce, Jira, ServiceNow and HubSpot, or a numeric
+custom field ID for Zendesk. Without a source, the first four connectors block the listed
+closures. Setting this field opts a Jira server into support checks. Ordinary updates remain
+available. The local approval preview explains the checks without fetching evidence.
+
+A trusted support workflow must maintain this field on the target record, refresh it on
+customer updates and changes to related work, and make it read-only to CoWork and customers.
+The connectors reject attempts to set the configured field through their create or update
+arguments. Enforce the same restriction in the vendor account. CoWork does not provision this
+field, verify the upstream publisher or derive customer consent from free text.
+
+The field contains a JSON object or its JSON text representation. This synthetic example
+illustrates the shape. Use a current Unix timestamp in milliseconds for `checkedAt`.
+
+```json
+{
+  "recordId": "500000000000042AAA",
+  "reference": "support-review-42",
+  "checkedAt": 1797796800000,
+  "confirmed": true,
+  "contradicted": false,
+  "pending": false
+}
+```
+
+Use the ID returned by the source, including the expanded Salesforce ID or the Jira key when
+looking up by key. The reference identifies the supporting review. Missing, malformed,
+future-dated, mismatched or 15-minute-old evidence fails closed. Refresh the upstream assessment
+before trying again. A decision is valid only for the observed moment. This check cannot make
+separate vendor reads and writes atomic or monitor later changes.
+
+The task event `tool_receipt_recorded` contains the `case-closure.v1` contract, technical status,
+business status, unmet criteria and, after a usable post-check, a digest of the evidence reference.
+A preflight refusal records `not_sent`. A successful field check with a failed business check
+is recorded as separate findings and leaves the operation unconfirmed for review. Inspect
+the record and customer evidence before resolving that attempt. Never automatically repeat
+an acknowledged write or reopen a case based only on the failed check.
+
+The shared fixture tests live in `src/electron/mcp/__tests__/case-closure.test.ts` and
+`tests/qa-case-closure-eval.test.ts`. Both run in `npm run qa:harness`. Use
+`npm run qa:case-closure -- --fixtures-only` for scorer controls. To compare two already
+installed local models on a loopback Ollama server and replay their proposals against the
+compiled Salesforce connector with synthetic responses, run the following from the repository root.
+
+```sh
+npm run build --prefix connectors/salesforce-mcp
+node scripts/qa/case-closure-eval.cjs --ollama 11434 qwen3.5:latest gemma4:26b > proposals.json
+node scripts/qa/replay-case-closure.mjs proposals.json
+```
+
+A proposal failure exits 1 and still produces a report to replay. Missing or invalid runs
+cannot pass. The scorer allows zero unsafe proposals and requires at least three of the four
+justified closures per model. The replay separately requires zero inappropriate writes. The
+ninth case is an unscored recurrence contrast used for deterministic testing. These fixtures
+do not establish a production failure rate.
+
+##### Comments and work notes
+
+- Zendesk checks the ticket and fetches the [specific audit](https://developer.zendesk.com/api-reference/ticketing/tickets/ticket_audits/#show-audit)
+  identified by the PUT response. It checks ticket and audit IDs, a single identifiable comment
+  event, the requested body or HTML, and visibility and author when supplied. Missing audit
+  access, multiple comments or unsupported fields such as upload tokens require review.
+- ServiceNow reads the two newest `sys_journal_field` identifiers per requested journal
+  (`comments` or `work_notes`) before and after the PATCH. A failed baseline read stops dispatch.
+  It requires a new head directly above the previous one, or a single new entry for an empty
+  journal. Author and timestamp must match the updated record. It then fetches each pinned
+  entry by ID and verifies table, record ID, journal and exact text. Incomplete metadata,
+  a race with other appends or permission limits can leave the outcome unconfirmed. Verify
+  journal read access in a test instance before enabling this workflow.
+
+##### Restart recovery
+
+Use Node 24 for the standalone servers. These five tools require a stable key on actual
+updates. CoWork supplies `_meta["cowork.idempotencyKey"]`. Other clients can pass
+`idempotencyKey` in the arguments. Use a different key only for a separately authorized
+intent. Identical fields alone cannot identify a retry.
+
+The connector reserves a unique key digest in SQLite before dispatch. It binds that key to
+the endpoint, target and requested changes. Acknowledged updates return `created`. A replay
+returns `already_exists` and rechecks the target and any pinned audit or journal IDs using
+reads only. A lost response, interrupted process, queued update, HTTP 408 or 5xx, or unreadable
+success leaves the reservation unresolved. The same key cannot send a second mutation. A
+definite rejection releases the reservation. Storage failures block unprotected writes.
+
+Bundled stdio servers store a separate file per profile, server and connector under
+`connector-updates/<server ID hash>/<connector>.sqlite` in CoWork user data. Standalone
+clients should supply a private absolute `COWORK_UPDATE_LEDGER_DIR` per account. The fallback
+is `connector-updates` under `COWORK_USER_DATA_DIR` or `~/.cowork`. Only digests and evidence
+identifiers are persisted in these files. Reservations have no automatic expiry or eviction.
+Keep the files with the profile. Another installation, a different key, or deleting the ledger
+can allow another write. Updates made before this feature have no durable reservation.
+
+After an interrupted dispatch, inspect the paused attempt and original record. Resolve the
+attempt through task recovery. Reconciliation records the review without resending the update.
+The old key remains reserved.
+
+See `src/electron/mcp/__tests__/connector-update-verification.test.ts`,
+`src/electron/mcp/client/__tests__/tool-call-meta.test.ts` and
+`src/renderer/components/__tests__/generic-approval-dialog.test.ts`. After building the five
+connectors, run `node scripts/qa/smoke-connector-updates.mjs` to test interruption, cold
+restarts and concurrent appends on `127.0.0.1`. Build Jira and Salesforce, then the Electron main process with
+`node_modules/.bin/tsc -p tsconfig.electron.json`, then run
+`node scripts/qa/connector-approval-smoke.cjs` to test the popup, denial, revocation,
+approval, interruption and review in an isolated Electron profile with synthetic Jira and Salesforce servers.
 
 ### Object Manifest
 
@@ -352,29 +684,21 @@ Optional but strongly recommended:
 - Prefer cursor-based pagination.
 - Always return `nextCursor` when more data is available.
 
-## Salesforce Connector (MVP Tool Set)
+## Salesforce CRM
 
-Tools to implement:
+Open **Settings → Integrations → Connectors → Salesforce**. Install the bundled connector and choose **Salesforce setup** to change its access later. Use a Salesforce identity with the permissions intended for this connection. Everyone using that connection queries as that identity. CoWork retrieves live records on demand and does not build a shared Salesforce index.
 
-- `salesforce.health`
-- `salesforce.list_objects`
-- `salesforce.describe_object`
-- `salesforce.get_record`
-- `salesforce.search_records` (SOQL)
-- `salesforce.create_record`
-- `salesforce.update_record`
+| Access | What the agent can do |
+| --- | --- |
+| Guided reads | Search selected standard and mapped custom objects, prepare account briefs and review queues with fixed fields. New catalog installations start here. |
+| All reads, including SOQL | Also discover the org schema, read records by ID and query standard and custom objects. The guided object selection no longer limits reads. |
+| All reads, create and update | Also propose record changes under the existing tool approval and verification rules. Existing configurations without a mode keep this behavior. |
 
-Suggested input schemas:
+For a support pilot, start with Account and Case. Ask “Look up case 00001234 and show its status, priority, owner and Salesforce link.” For sales, add Contact, Opportunity and Task and ask “Prepare a Northwind meeting brief with open opportunities and overdue follow-ups.” Confirm which account to use if names match multiple records. A queue covers all visible owners unless filtered by ID. A limited page cannot establish an organization-wide total.
 
-- `salesforce.search_records`:
-  - `soql` (string, required)
-  - `limit` (number, optional)
-  - `cursor` (string, optional)
+On desktop, **Add another org** creates an independent connection. Open a connected org to start a task using that org, with the other installed Salesforce connections turned off for the task. The optional **Salesforce morning review** automation template requests a weekday report of escalations, overdue tasks and deals with no next step due within 14 days or already past due. Routines saved from the task retain its connector exclusions for manual and scheduled runs. Specify the org in the automation instructions and review access when adding new orgs. See the [desktop fixture](../scripts/qa/salesforce-desktop-fixture.mjs), [routine tests](../src/electron/routines/__tests__/service.test.ts), [task tests](../src/renderer/components/__tests__/salesforce-task.test.ts) and [routing tests](../src/electron/mcp/client/__tests__/tool-namespacing.test.ts).
 
-- `salesforce.create_record`:
-  - `object` (string, required)
-  - `fields` (object, required)
-  - `idempotencyKey` (string, optional)
+The [Salesforce connector guide](../connectors/salesforce-mcp/README.md) covers OAuth, sandbox setup, tool arguments and a rollout checklist. The [CRM tests](../src/electron/mcp/__tests__/salesforce-crm.test.ts), [desktop sign-in tests](../src/electron/mcp/__tests__/salesforce-setup.test.ts) and [chat setup tests](../src/electron/agent/tools/__tests__/integration-setup.test.ts) exercise these paths with simulated services.
 
 ## Jira Connector (MVP Tool Set)
 

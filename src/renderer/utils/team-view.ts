@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import {
   classifyTaskActivity,
   indexDevicesByNode,
@@ -182,12 +184,27 @@ function clip(text: string | undefined, max: number): string | undefined {
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-function formatWhen(timestamp: number, now: number): string {
-  const date = new Date(timestamp);
-  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const sameDay = new Date(now).toDateString() === date.toDateString();
-  if (sameDay) return `today ${time}`;
-  return `${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} ${time}`;
+// Reuse the locale data across roles and run histories, but pick up time zone
+// changes on the next model build. Empty teams need no formatters.
+function createWhenFormatter(now: number) {
+  const today = new Date(now).toDateString();
+  let clock: Intl.DateTimeFormat | undefined;
+  let day: Intl.DateTimeFormat | undefined;
+  return (timestamp: number): string => {
+    const date = new Date(timestamp);
+    if (!Number.isFinite(date.getTime())) {
+      return `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
+    }
+    clock ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const time = clock.format(date);
+    if (today === date.toDateString()) return `today ${time}`;
+    day ??= new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+    return `${day.format(date)} ${time}`;
+  };
 }
 
 /** "Every 15 minutes", "Once, Oct 14 9:00 AM", or the cron expression. */
@@ -220,14 +237,11 @@ export function describeTeamSchedule(schedule: TeamSchedule): string {
 }
 
 function taskStatusLabel(task: Task, waiting: boolean): string {
-  if (waiting) return "Needs you";
-  const activity = classifyTaskActivity(task);
-  if (activity?.category) return activity.label;
-  const status = deriveCanonicalTaskStatus(task);
-  if (status === "failed") return "Failed";
-  if (status === "cancelled") return "Cancelled";
-  if (status === "pending" || status === "queued") return "Queued";
-  return task.terminalStatus === "partial_success" ? "Partly done" : "Done";
+  const snapshot = { ...task, status: deriveCanonicalTaskStatus(task) };
+  const outcome = classifyRunOutcome(snapshot);
+  if (outcome.exitCode !== null) return outcome.label;
+  if (waiting && canRespondToTaskRequest(snapshot)) return "Needs you";
+  return classifyTaskActivity(task)?.label ?? outcome.label;
 }
 
 /** A user-made bot, as opposed to a built-in or template-backed role. */
@@ -255,13 +269,40 @@ export function buildTeamModel(input: {
   localLabel: string;
   now: number;
 }): TeamModel {
-  const { now } = input;
+  const formatWhen = createWhenFormatter(input.now);
   const roots = input.tasks.filter((task) => !task.parentTaskId);
   const tasksById = new Map(input.tasks.map((task) => [task.id, task]));
+  const attention = input.attention.filter((item) => {
+    if (!item.taskId || (item.kind !== "approval" && item.kind !== "question")) return true;
+    const task = tasksById.get(item.taskId);
+    return !task || canRespondToTaskRequest(task);
+  });
+  const tasksByRole = new Map<string, Task[]>();
+  for (const task of roots) {
+    const roleId = task.assignedAgentRoleId;
+    if (roleId == null) continue;
+    const tasks = tasksByRole.get(roleId) ?? [];
+    tasks.push(task);
+    tasksByRole.set(roleId, tasks);
+  }
   const waitingByTask = new Map<string, AttentionItem[]>();
-  for (const item of input.attention) {
-    if (!item.taskId) continue;
-    waitingByTask.set(item.taskId, [...(waitingByTask.get(item.taskId) ?? []), item]);
+  const waitingByRole = new Map<string, AttentionItem[]>();
+  for (const item of attention) {
+    if (item.taskId) {
+      const waiting = waitingByTask.get(item.taskId) ?? [];
+      waiting.push(item);
+      waitingByTask.set(item.taskId, waiting);
+    }
+    // Explicit owners include delegating roles. Only an absent owner list
+    // falls back to the session's own assignee.
+    const assignee = item.taskId ? tasksById.get(item.taskId)?.assignedAgentRoleId : undefined;
+    const owners = item.ownerAgentRoleIds ? new Set(item.ownerAgentRoleIds) : [assignee];
+    for (const roleId of owners) {
+      if (roleId == null) continue;
+      const waiting = waitingByRole.get(roleId) ?? [];
+      waiting.push(item);
+      waitingByRole.set(roleId, waiting);
+    }
   }
   const project = (workspaceId: string) => input.workspaceNames.get(workspaceId) ?? "No project";
 
@@ -270,30 +311,23 @@ export function buildTeamModel(input: {
   // Agent roles: bots you made, plus built-in agents that have work or check in on their own.
   for (const role of input.roles) {
     if (!role.isActive) continue;
-    const roleTasks = roots
-      .filter((task) => task.assignedAgentRoleId === role.id)
-      .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+    const roleTasks = (tasksByRole.get(role.id) ?? []).sort(
+      (a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt),
+    );
     const bot = isBotRole(role);
     if (!bot && !role.heartbeatEnabled && roleTasks.length === 0) continue;
 
-    // The queue attributes each decision to the roles whose work it is in, including work
-    // they delegated, as Bots does. An item without owners falls back to its session's own
-    // assignee.
-    const waiting = input.attention.filter((item) => {
-      if (item.ownerAgentRoleIds) return item.ownerAgentRoleIds.includes(role.id);
-      const task = item.taskId ? tasksById.get(item.taskId) : undefined;
-      return task?.assignedAgentRoleId === role.id;
-    });
-    const running = roleTasks.filter((task) => classifyTaskActivity(task)?.category === "running");
+    const waiting = waitingByRole.get(role.id) ?? [];
+    const running = roleTasks.find((task) => classifyTaskActivity(task)?.category === "running");
     const lastWorkAt = roleTasks[0]?.updatedAt || 0;
     const lastCheckInAt = role.lastHeartbeatAt || 0;
     const lastActiveAt = Math.max(lastWorkAt, lastCheckInAt);
     let state: TeamMemberState = "idle";
     // A Heartbeat check-in is not work; say which one happened last.
     let status = lastWorkAt
-      ? `Last active ${formatWhen(lastWorkAt, now)}`
+      ? `Last active ${formatWhen(lastWorkAt)}`
       : lastCheckInAt
-        ? `Last checked in ${formatWhen(lastCheckInAt, now)}`
+        ? `Last checked in ${formatWhen(lastCheckInAt)}`
         : "No work yet";
     if (role.autoPausedAt) {
       state = "off";
@@ -301,9 +335,9 @@ export function buildTeamModel(input: {
     } else if (waiting.length > 0) {
       state = "needs";
       status = `Waiting on you · ${plural(waiting.length, "decision")}`;
-    } else if (running.length > 0) {
+    } else if (running) {
       state = "running";
-      status = `Running ${clip(running[0].title, 60) ?? "a session"}`;
+      status = `Running ${clip(running.title, 60) ?? "a session"}`;
     } else if (role.heartbeatStatus === "running") {
       state = "running";
       status = "Checking in now";
@@ -352,12 +386,19 @@ export function buildTeamModel(input: {
   for (const job of input.cronJobs) {
     if (job.workflowRoutineId) continue;
     const history = job.state.runHistory ?? [];
-    const waiting = history
-      .flatMap((entry) => (entry.taskId ? (waitingByTask.get(entry.taskId) ?? []) : []))
-      .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
+    const waiting: AttentionItem[] = [];
+    const seen = new Set<string>();
+    for (const entry of history) {
+      if (!entry.taskId) continue;
+      for (const item of waitingByTask.get(entry.taskId) ?? []) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        waiting.push(item);
+      }
+    }
     let state: TeamMemberState = "idle";
     let status = job.state.nextRunAtMs
-      ? `Next run ${formatWhen(job.state.nextRunAtMs, now)}`
+      ? `Next run ${formatWhen(job.state.nextRunAtMs)}`
       : "No run scheduled";
     if (!job.enabled) {
       state = "off";
@@ -394,7 +435,7 @@ export function buildTeamModel(input: {
       recent: history.slice(0, RECENT_LIMIT).map((entry, index) => ({
         id: `${job.id}:${entry.runAtMs}:${index}`,
         taskId: entry.taskId,
-        title: formatWhen(entry.runAtMs, now),
+        title: formatWhen(entry.runAtMs),
         statusLabel: CRON_STATUS_LABEL[entry.status] ?? entry.status,
         at: entry.runAtMs,
       })),
@@ -452,7 +493,7 @@ export function buildTeamModel(input: {
       (task) => deviceOf(task) === deviceId && classifyTaskActivity(task)?.category === "running",
     ).length;
   const waiting = (deviceId?: string) =>
-    input.attention.filter((item) =>
+    attention.filter((item) =>
       deviceId ? item.place.deviceId === deviceId : item.place.kind === "local" && item.taskId,
     ).length;
   const devices: TeamDevice[] = [

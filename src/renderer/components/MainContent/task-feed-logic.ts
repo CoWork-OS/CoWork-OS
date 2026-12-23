@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
 import type { RefObject, MutableRefObject } from "react";
 import type { TaskEvent, Task, CustomSkill, CanvasSession } from "../../../shared/types";
@@ -315,7 +316,7 @@ export function getBootstrapProgressTitle(task: Task | null | undefined): string
     case "executing":
       return "Thinking";
     case "interrupted":
-      return "Resuming work";
+      return "Turn interrupted";
     default:
       return "Thinking";
   }
@@ -447,10 +448,7 @@ export function isDeliveryCompletionEvent(event: TaskEvent, eventStream: TaskEve
   const outputSummary = resolveTaskOutputSummaryFromCompletionEvent(event, eventStream);
   if (hasTaskOutputs(outputSummary)) return true;
   if (getCompletionSummaryText(event).length > 0) return true;
-  return (
-    event.payload?.terminalStatus === "needs_user_action" ||
-    event.payload?.terminalStatus === "partial_success"
-  );
+  return !classifyRunOutcome({ ...event.payload, status: "completed" }).successful;
 }
 
 export function isDeliveryCriticalEvent(event: TaskEvent): boolean {
@@ -502,9 +500,9 @@ export function isCompletionSummaryCoveredByAssistantEvent(
   ) {
     return false;
   }
+  const result = classifyRunOutcome({ ...completionEvent.payload, status: "completed" });
   if (
-    (typeof completionEvent.payload?.terminalStatus === "string" &&
-      completionEvent.payload.terminalStatus !== "ok") ||
+    (!result.successful && result.kind !== "legacy") ||
     (Array.isArray(completionEvent.payload?.pendingChecklist) &&
       completionEvent.payload.pendingChecklist.length > 0)
   ) {
@@ -540,6 +538,34 @@ export function isCompletionSummaryCoveredByAssistantEvent(
     normalizedAssistant.length > normalizedPrefix.length + 16 &&
     normalizedAssistant.startsWith(normalizedPrefix)
   );
+}
+
+export function findLastPublicAssistantMessage(
+  events: readonly TaskEvent[],
+  before = events.length,
+): TaskEvent | null {
+  for (let i = before - 1; i >= 0; i--) {
+    const event = events[i];
+    if (
+      getEffectiveTaskEventType(event) === "assistant_message" &&
+      event.payload?.internal !== true
+    )
+      return event;
+  }
+  return null;
+}
+
+/** Search only the tail of the transcript, keeping a full reply over a clipped summary. */
+export function findLastAssistantResponse(events: readonly TaskEvent[]): TaskEvent | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    const type = getEffectiveTaskEventType(event);
+    if (type === "assistant_message") return event;
+    if (type !== "task_completed" || !getCompletionSummaryText(event)) continue;
+    const prior = findLastPublicAssistantMessage(events, i);
+    return prior && isCompletionSummaryCoveredByAssistantEvent(event, prior) ? prior : event;
+  }
+  return null;
 }
 
 export function createDeliveryEventRow(
@@ -831,32 +857,53 @@ function getEvidenceSourceSet(event: TaskEvent): Set<string> {
   return sources;
 }
 
-export function isRedundantTimelineEvidenceEvent(event: TaskEvent, events: TaskEvent[]): boolean {
-  if (event.type !== "timeline_evidence_attached") return false;
-  const sources = getEvidenceSourceSet(event);
-  if (sources.size === 0) return false;
+/** Index the feed only when it actually contains evidence with sources. */
+export function buildTimelineEvidenceCoverage(events: TaskEvent[]) {
+  type Entry = { index: number; sources: Set<string> };
+  const firstIndex = new Map<string | TaskEvent, number>();
+  const bySource = new Map<string, Entry[]>();
+  let indexed = false;
 
-  const eventIndex = events.findIndex(
-    (candidate) => candidate === event || (event.id.trim().length > 0 && candidate.id === event.id),
-  );
-  const previousEvents = (eventIndex >= 0 ? events.slice(0, eventIndex) : events).filter(
-    (candidate) => candidate.type === "timeline_evidence_attached",
-  );
-
-  for (const previousEvent of previousEvents) {
-    const previousSources = getEvidenceSourceSet(previousEvent);
-    if (previousSources.size < sources.size) continue;
-    let covered = true;
-    for (const source of sources) {
-      if (!previousSources.has(source)) {
-        covered = false;
-        break;
+  function indexEvidence() {
+    events.forEach((event, index) => {
+      // Normalized copies use the first matching ID. Anonymous rows use identity.
+      const key = event.id.trim() ? event.id : event;
+      if (!firstIndex.has(key)) firstIndex.set(key, index);
+      if (event.type !== "timeline_evidence_attached") return;
+      const entry = { index, sources: getEvidenceSourceSet(event) };
+      for (const source of entry.sources) {
+        const entries = bySource.get(source);
+        if (entries) entries.push(entry);
+        else bySource.set(source, [entry]);
       }
-    }
-    if (covered) return true;
+    });
+    indexed = true;
   }
 
-  return false;
+  return (event: TaskEvent): boolean => {
+    if (event.type !== "timeline_evidence_attached") return false;
+    const sources = getEvidenceSourceSet(event);
+    if (!sources.size) return false;
+    if (!indexed) indexEvidence();
+    const boundary = firstIndex.get(event.id.trim() ? event.id : event) ?? events.length;
+    // A single earlier event must cover every source. Start with the rarest
+    // source so a frequently repeated citation doesn't force a full scan.
+    let candidates: Entry[] | undefined;
+    for (const source of sources) {
+      const entries = bySource.get(source);
+      if (!entries || entries[0].index >= boundary) return false;
+      if (!candidates || entries.length < candidates.length) candidates = entries;
+    }
+    for (const previous of candidates ?? []) {
+      if (previous.index >= boundary) break;
+      if (
+        previous.sources.size >= sources.size &&
+        [...sources].every((source) => previous.sources.has(source))
+      )
+        return true;
+    }
+    return false;
+  };
 }
 
 /**
@@ -867,29 +914,36 @@ export function isRedundantTimelineEvidenceEvent(event: TaskEvent, events: TaskE
  */
 export function mergeAdjacentActivityBlockRows(feedRows: TaskFeedRow[]): TaskFeedRow[] {
   const merged: TaskFeedRow[] = [];
-  for (const row of feedRows) {
-    const previous = merged[merged.length - 1];
+  for (let i = 0; i < feedRows.length; i++) {
+    const row = feedRows[i];
+    const next = feedRows[i + 1];
     if (
-      row.kind === "timeline" &&
-      row.item.kind === "action_block" &&
-      previous?.kind === "timeline" &&
-      previous.item.kind === "action_block"
+      row.kind !== "timeline" ||
+      row.item.kind !== "action_block" ||
+      next?.kind !== "timeline" ||
+      next.item.kind !== "action_block"
     ) {
-      merged[merged.length - 1] = {
-        ...previous,
-        estimatedHeight: Math.max(previous.estimatedHeight, row.estimatedHeight),
-        timelineIndex: row.timelineIndex,
-        item: {
-          ...previous.item,
-          events: [...previous.item.events, ...row.item.events],
-          eventIndices: [...previous.item.eventIndices, ...row.item.eventIndices],
-        },
-        revision: `${previous.revision}+${row.revision}`,
-        visiblePerfEventId: row.visiblePerfEventId ?? previous.visiblePerfEventId,
-      };
+      merged.push(row);
       continue;
     }
-    merged.push(row);
+
+    // Copy once per run so appending a block never recopies the accumulated events.
+    const block = {
+      ...row,
+      item: { ...row.item, events: [...row.item.events], eventIndices: [...row.item.eventIndices] },
+    };
+    while (i + 1 < feedRows.length) {
+      const part = feedRows[i + 1];
+      if (part.kind !== "timeline" || part.item.kind !== "action_block") break;
+      for (const event of part.item.events) block.item.events.push(event);
+      for (const index of part.item.eventIndices) block.item.eventIndices.push(index);
+      block.estimatedHeight = Math.max(block.estimatedHeight, part.estimatedHeight);
+      block.timelineIndex = part.timelineIndex;
+      block.revision += `+${part.revision}`;
+      block.visiblePerfEventId = part.visiblePerfEventId ?? block.visiblePerfEventId;
+      i++;
+    }
+    merged.push(block);
   }
   return merged;
 }
@@ -1012,6 +1066,7 @@ export function applyTurnDisclosures(
     isTaskWorking: boolean;
     taskStartedAt: number;
     isTurnExpanded: (turnId: string) => boolean;
+    revealRowKey?: string | null;
     /** The task prompt's turn renders its header outside the feed, above the first row. */
     omitInitialHeaderRow?: boolean;
     /** Per-turn counts for the header receipt (`collectTurnWorkStats`). */
@@ -1090,7 +1145,10 @@ export function applyTurnDisclosures(
       status: isRunning ? "working" : "worked",
       startedAt,
       endedAt,
-      expanded: !collapsible || options.isTurnExpanded(segment.id),
+      expanded:
+        !collapsible ||
+        options.isTurnExpanded(segment.id) ||
+        (Boolean(options.revealRowKey) && work.some((row) => row.key === options.revealRowKey)),
       collapsible,
     };
     const stats = options.statsByTurnId?.get(segment.id);

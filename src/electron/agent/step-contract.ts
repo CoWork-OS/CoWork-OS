@@ -3,6 +3,12 @@ import * as path from "path";
 export type StepContractMode = "mutation_required" | "artifact_presence_required" | "analysis_only";
 export type StepContractEnforcementLevel = "strict" | "standard" | "advisory";
 
+/** Descriptions may quote user input. They must never authorize a provider retry. */
+export class StepContractError extends Error {
+  readonly code = "task_contract_unmet";
+  readonly retryable = false;
+}
+
 const CANONICAL_ARTIFACT_EXTENSION_LIST = [
   "pdf",
   "docx",
@@ -380,6 +386,25 @@ function removePathTokens(text: string): string {
   return result;
 }
 
+/**
+ * A named action in a question, prohibition, or quotation does not instruct a
+ * writer. Keep affirmative clauses and quoted filenames (including case).
+ */
+export function artifactRequestClauses(text: string): string {
+  return String(text || "")
+    .replace(/(?:["“`][^"”`\n]{1,500}["”`]|‘[^’\n]{1,500}’|'[^'\n]{1,500}')/g, (quote) =>
+      /\b(?:create|generate|produce|draft|build|save|export|make|write|convert|transform|turn|render)\s/i.test(
+        quote,
+      )
+        ? " "
+        : quote,
+    )
+    .replace(
+      /\b(?:how\s+(?:do|can|could|would|should)\s+(?:i|we|you)|how\s+to|(?:can|could|does|will|would)\s+(?:this|that|my|our|the|it|i|we)|(?:do\s+not|don['’]t|must\s+not|should\s+not|never|no\s+need\s+to)\s+(?=(?:create|generate|write|save|export|make|build|produce|convert|transform|turn|render)\b))\b(?:(?!\b(?:but|instead|then|except|rather)\b)(?:[^,.;!?\n]|\.(?=[A-Za-z0-9_/-])))*/gi,
+      " ",
+    );
+}
+
 export function stripNegatedClauses(text: string): string {
   return String(text || "")
     .replace(NEGATED_CLAUSE_REGEX, " ")
@@ -547,7 +572,10 @@ export function descriptionNamesCodeSourceFile(text: string): boolean {
 
 export type GeneratedArtifactFormat = "document" | "spreadsheet";
 
-const GENERATED_FORMAT_NOUNS: Record<GeneratedArtifactFormat, string> = {
+type OutputFormat = GeneratedArtifactFormat | "pdf" | "docx";
+const GENERATED_FORMAT_NOUNS: Record<OutputFormat, string> = {
+  pdf: String.raw`pdfs?|[\w./-]*[\w-]\.pdf`,
+  docx: String.raw`word\s+documents?|docx?|[\w./-]*[\w-]\.docx`,
   document: String.raw`word\s+documents?|docx|pdfs?|[\w./-]*[\w-]\.(?:pdf|docx)`,
   spreadsheet: String.raw`spreadsheets?|excel|xlsx|workbooks?|[\w./-]*[\w-]\.xlsx`,
 };
@@ -568,11 +596,8 @@ const NOT_SOFTWARE_COMPONENT_MODIFIER =
  * a PDF report", "export the results to Excel"), not a modifier of a code object
  * ("make the xlsx parser handle merged cells") or an input ("read the PDF spec").
  */
-export function descriptionCreatesFormatArtifact(
-  text: string,
-  format: GeneratedArtifactFormat,
-): boolean {
-  const desc = String(text || "").toLowerCase();
+export function descriptionCreatesFormatArtifact(text: string, format: OutputFormat): boolean {
+  const desc = artifactRequestClauses(text).toLowerCase();
   const noun = GENERATED_FORMAT_NOUNS[format];
   const createdObject = new RegExp(
     String.raw`\b${ARTIFACT_CREATION_VERB}\s+(?:(?:a|an|the|new|final|single|separate|one|\d+)\s+)*` +
@@ -580,7 +605,7 @@ export function descriptionCreatesFormatArtifact(
   );
   const convertedInto = new RegExp(
     String.raw`\b(?:export|save|convert|output|render|write|turn|transform|compile)\b` +
-      String.raw`(?:(?!\b(?:that|which)\b)[^.;!?\n]){0,60}?\b(?:to|as|into)\s+` +
+      String.raw`(?:(?!\b(?:that|which)\b)(?:[^.;!?\n]|\.(?=[\w/-]))){0,100}?\b(?:to|as|into)\s+` +
       String.raw`(?:(?:a|an|the|new|final|single)\s+)*(?:${noun})(?![\w-])`,
   );
   return createdObject.test(desc) || convertedInto.test(desc);

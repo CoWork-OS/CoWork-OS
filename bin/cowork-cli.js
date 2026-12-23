@@ -8,10 +8,12 @@ const packageDir = path.resolve(__dirname, "..");
 const mainPath = path.join(packageDir, "dist", "cli", "cli", "main.js");
 
 if (!fs.existsSync(mainPath)) {
-  console.log("[cowork] CLI build artifacts are missing, running npm run build:cli...");
+  const json = process.argv.includes("--json");
+  const log = json ? console.error : console.log;
+  log("[cowork] CLI build artifacts are missing, running npm run build:cli...");
   const res = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build:cli"], {
     cwd: packageDir,
-    stdio: "inherit",
+    stdio: json ? ["inherit", 2, "inherit"] : "inherit",
     shell: process.platform === "win32",
     env: process.env,
   });

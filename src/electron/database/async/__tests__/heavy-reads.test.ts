@@ -326,6 +326,144 @@ describe("heavy reads and maintenance in the database worker", () => {
     return workspace;
   };
 
+  it("reports strict closure yield, operator decisions and all priced retries once per task", async () => {
+    const workspace = seedUsage();
+    const reader = await startReader();
+    const { id: task } = db
+      .prepare("SELECT id FROM tasks WHERE workspace_id=? LIMIT 1")
+      .get(workspace.id) as { id: string };
+    const end = Date.now() - 1000;
+    const window = {
+      workspaceId: workspace.id,
+      periodDays: 1,
+      range: { startMs: end - 1000, endMs: end },
+    };
+    const attempt = db.prepare(`INSERT INTO tool_attempts
+      (id,task_id,tool_name,args_hash,idempotency_key,effect,status,resolution,started_at,run_id,operation_id)
+      VALUES (?,?,'mcp_salesforce.update_record','hash',?,'external',?,?,?,'run','op')`);
+    const receipt = db.prepare(
+      `INSERT INTO task_events(id,task_id,timestamp,type,payload) VALUES(?,?,?,'tool_receipt_recorded',?)`,
+    );
+    const check = {
+      tool: "salesforce.update_record",
+      idempotencyKey: "key",
+      checkedAt: end,
+      taskRunId: "run",
+      operationId: "op",
+      contract: "case-closure.v1",
+      technicalStatus: "verified",
+      businessStatus: "verified",
+      observed: true,
+      status: "verified",
+      expiresAt: end + 100,
+      unmetCriteria: [],
+      referenceDigest: "a".repeat(64),
+      summary: "private customer text",
+    };
+    attempt.run("old", task, "key", "failed", null, end - 1000);
+    attempt.run("ok", task, "key", "completed", null, end - 999);
+    attempt.run("excluded", task, "other", "unknown", null, end - 1001);
+    attempt.run("observed", task, "review", "checked", "operator_observed", end);
+    attempt.run("no", task, "unapplied", "failed", "operator_not_applied", end);
+    db.prepare(
+      `UPDATE tool_attempts SET pilot_case_key=CASE id WHEN 'observed' THEN ? WHEN 'no' THEN ? ELSE ? END WHERE task_id=?`,
+    ).run("b".repeat(64), "c".repeat(64), "d".repeat(64), task);
+    receipt.run("ev", task, end, JSON.stringify({ ...check, attemptId: "ok" }));
+    const spend =
+      db.prepare(`INSERT INTO llm_call_events(id,workspace_id,task_id,timestamp,source_kind,cost,success,model_key)
+      VALUES (?,?,?,?,'task_event',?,?,?)`);
+    spend.run("retry", workspace.id, task, end, 0.5, 1, "model");
+    spend.run("fail", workspace.id, task, end - 1000, 0.2, 0, "model");
+    spend.run("past", workspace.id, task, end - 1001, 9, 1, "model");
+    const result = await reader.execute("usage.pilotReport", window);
+    expect(result).toMatchObject({
+      taskCount: 1,
+      calls: 2,
+      failedCalls: 1,
+      knownCost: 0.7,
+      costPerClosure: 0.7,
+      totals: {
+        cases: 3,
+        unlinked: 0,
+        returning: 1,
+        intents: 3,
+        attempts: 4,
+        closures: 1,
+        manualObserved: 1,
+        manualNotApplied: 1,
+        confirmed: 0,
+      },
+    });
+    const incident = {
+      workspaceId: workspace.id,
+      pausedAt: end - 998,
+      calls: [{ taskId: task, attemptId: "ok", tool: "salesforce.update_record" }],
+    };
+    const evidence = await reader.execute("usage.incidentEvidence", incident);
+    expect(evidence).toMatchObject([
+      { taskId: task, outcome: "closures", record: expect.stringMatching(/^[a-f0-9]{24}$/) },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain("private customer text");
+    expect(JSON.stringify(evidence)).not.toContain("d".repeat(64));
+    expect(
+      (await reader.execute("usage.incidentEvidence", { ...incident, workspaceId: "other" }))[0],
+    ).toEqual({ taskId: null, outcome: "unverified" });
+    expect(
+      (
+        await reader.execute("usage.incidentEvidence", {
+          ...incident,
+          calls: [{ ...incident.calls[0], tool: "jira.update_issue" }],
+        })
+      )[0].record,
+    ).toBeUndefined();
+    expect(evidence[0].subsequent).toBeUndefined();
+    db.prepare("UPDATE tool_attempts SET pilot_case_key=? WHERE id='observed'").run("d".repeat(64));
+    expect((await reader.execute("usage.incidentEvidence", incident))[0].subsequent).toMatchObject({
+      taskId: task,
+      outcome: "manualObserved",
+    });
+    db.prepare("UPDATE tool_attempts SET pilot_case_key=? WHERE id='observed'").run("b".repeat(64));
+    expect(JSON.stringify(result)).not.toContain("private customer text");
+    expect(JSON.stringify(result)).not.toContain(task);
+    const other = await reader.execute("usage.pilotReport", {
+      ...window,
+      workspaceId: "different",
+    });
+    expect(other).toMatchObject({ taskCount: 0, workflows: [], calls: 0, costPerClosure: null });
+    spend.run("priceMissing", workspace.id, task, end, 0, 1, "unknown-provider-99");
+    spend.run("usageMissing", workspace.id, task, end, 0, 0, "gpt-4o");
+    expect(await reader.execute("usage.pilotReport", window)).toMatchObject({
+      unpricedCalls: 2,
+      knownCost: 0.7,
+      costPerClosure: null,
+    });
+    for (const override of [
+      { unmetCriteria: ["pending"] },
+      { observed: false },
+      { taskRunId: "other" },
+      { operationId: "other" },
+      { idempotencyKey: "wrong" },
+      { expiresAt: end },
+      { technicalStatus: "unavailable" },
+      { businessStatus: "unavailable" },
+      { referenceDigest: "" },
+    ]) {
+      db.prepare("UPDATE task_events SET payload=? WHERE id='ev'").run(
+        JSON.stringify({ ...check, attemptId: "ok", ...override }),
+      );
+      expect((await reader.execute("usage.pilotReport", window)).totals).toMatchObject({
+        closures: 0,
+        unknown: 1,
+      });
+    }
+    await expect(
+      reader.execute("usage.pilotReport", { ...window, workspaceId: "__all__" }),
+    ).rejects.toThrow();
+    await expect(
+      reader.execute("usage.pilotReport", { ...window, periodDays: 366 }),
+    ).rejects.toThrow();
+  });
+
   it("computes the same report in the reporting reader as on the host", async () => {
     const workspace = seedUsage();
     const reader = await startReader();

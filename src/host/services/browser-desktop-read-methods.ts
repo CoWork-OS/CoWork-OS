@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import type { Task, Workspace } from "../../shared/types";
 import { isTempWorkspaceId } from "../../shared/types";
 import { WebApplicationError, type WebRpcMethod } from "../web/WebApplication";
@@ -93,6 +94,7 @@ export function toBrowserTask(task: Task): Task {
     title: task.title,
     prompt: task.prompt,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -110,9 +112,6 @@ export function toBrowserTask(task: Task): Task {
     dueDate: task.dueDate,
     sessionId: task.sessionId,
     sessionArchived: task.sessionArchived,
-    terminalStatus: task.terminalStatus,
-    failureClass: task.failureClass,
-    verificationVerdict: task.verificationVerdict,
     semanticSummary: task.semanticSummary,
     bestKnownOutcome: task.bestKnownOutcome,
     // The shared task composer must show the task's actual access boundary.

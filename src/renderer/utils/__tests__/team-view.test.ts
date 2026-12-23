@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { describe, expect, it } from "vitest";
 import type { AttentionItem } from "../../../shared/attention";
 import type { Task } from "../../../shared/types";
@@ -82,6 +83,48 @@ function build(input: Partial<Parameters<typeof buildTeamModel>[0]> = {}) {
 }
 
 describe("buildTeamModel", () => {
+  it("uses the queue's owner order and counts each decision once per role and schedule", () => {
+    const model = build({
+      roles: [role("ops"), role("other")],
+      tasks: [task("item", { assignedAgentRoleId: "ops", status: "executing" })],
+      attention: [
+        { ...approval("item"), id: "delegated", ownerAgentRoleIds: ["other", "other"] },
+        { ...approval("item"), id: "none", ownerAgentRoleIds: [] },
+        { ...approval("item"), id: "own" },
+      ],
+      cronJobs: [
+        job("schedule", {
+          state: {
+            runHistory: [
+              { taskId: "item", status: "ok", runAtMs: NOW - HOUR },
+              { taskId: "item", status: "ok", runAtMs: NOW - 25 * HOUR },
+            ],
+          },
+        }),
+      ],
+    });
+    const waiting = Object.fromEntries(
+      model.members.map((member) => [member.id, member.waiting.map((item) => item.id)]),
+    );
+    expect(waiting).toEqual({
+      "role:ops": ["own"],
+      "role:other": ["delegated"],
+      "cron:schedule": ["delegated", "none", "own"],
+    });
+    const history = model.members.find((member) => member.id === "cron:schedule")!.recent;
+    const clock = (at: number) =>
+      new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const day = new Date(NOW - 25 * HOUR).toLocaleDateString(undefined, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+    expect(history.map((entry) => entry.title)).toEqual([
+      `today ${clock(NOW - HOUR)}`,
+      `${day} ${clock(NOW - 25 * HOUR)}`,
+    ]);
+  });
+
   it("lists your bots, and built-in agents only when they have work or check in", () => {
     const model = build({
       roles: [
@@ -106,11 +149,28 @@ describe("buildTeamModel", () => {
     expect(checkedIn.status).toMatch(/^Last checked in today /);
   });
 
+  it.each(stoppedRunCases)(
+    "retains $label in team history without restoring an old approval",
+    ({ snapshot, label }) => {
+      const model = build({
+        roles: [role("ops")],
+        tasks: [task("t1", { ...snapshot, assignedAgentRoleId: "ops" })],
+        attention: [approval("t1")],
+      });
+      expect(model.members[0].recent[0].statusLabel).toBe(label);
+      expect(model.members[0].waiting).toHaveLength(0);
+    },
+  );
+
   it("puts teammates waiting on you first and counts their decisions", () => {
     const model = build({
       roles: [role("ops"), role("quiet")],
       tasks: [
-        task("t1", { assignedAgentRoleId: "ops", terminalStatus: "awaiting_approval" }),
+        task("t1", {
+          assignedAgentRoleId: "ops",
+          status: "blocked",
+          terminalStatus: "awaiting_approval",
+        }),
         task("t2", { assignedAgentRoleId: "quiet", updatedAt: NOW }),
       ],
       attention: [approval("t1")],

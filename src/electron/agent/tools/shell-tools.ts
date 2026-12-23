@@ -1,3 +1,10 @@
+import { connectorPauseStore } from "../../mcp/connector-pause";
+import {
+  assertExternalActionCurrent,
+  auditShellEnvironment,
+  dispatchExternal,
+  retainBackgroundAction,
+} from "../runtime/external-action";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import { trailingBackgroundCommand } from "./trailing-background-command";
 import { spawn, ChildProcess, execSync } from "child_process";
@@ -27,6 +34,7 @@ import {
   RUN_COMMAND_MAX_TIMEOUT_MS,
 } from "../run-command-timeouts";
 import { createLogger } from "../../utils/logger";
+import { relativePathEscapes } from "../../utils/path-containment";
 import {
   describeFormulaCacheRestore,
   restoreXlsxFormulaCaches,
@@ -604,7 +612,7 @@ function resolveCommandCwd(workspacePath: string, cwd?: string): string {
 function resolveDockerSandboxCwd(workspacePath: string, cwd: string): string {
   const relative = path.relative(path.resolve(workspacePath), path.resolve(cwd));
   if (relative === "") return "/workspace";
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return cwd;
+  if (relativePathEscapes(relative)) return cwd;
   return path.posix.join("/workspace", relative.split(path.sep).join("/"));
 }
 
@@ -981,6 +989,7 @@ export class ShellTools {
               command,
               cwd: options.cwd,
               ...(options.background ? { background: true } : { timeout: options.timeout }),
+              approvalPreview: { label: "Command", text: command },
               unsandboxed: true,
               reason: "no_os_sandbox_available",
             },
@@ -1257,7 +1266,17 @@ export class ShellTools {
       return false;
     }
     try {
-      this.activeProcess.stdin.write(input);
+      const store = connectorPauseStore();
+      store.authorize(
+        {
+          workspaceId: this.workspace.id,
+          taskId: this.taskId,
+          serverId: "@agent/shell",
+          tool: "run_command",
+        },
+        store.revision(),
+        () => this.activeProcess!.stdin!.write(input),
+      );
       // Echo the input to show it was sent
       this.daemon.logEvent(this.taskId, "command_output", {
         type: "stdin",
@@ -1445,6 +1464,8 @@ export class ShellTools {
       env?: Record<string, string>;
       signal?: AbortSignal;
       startupWaitMs?: unknown;
+      onAttemptExit?: (exitCode: number | null, stopped: boolean) => void;
+      authorizeDispatch?: () => Promise<void>;
       /** Name of the terminal tab that shows the process to the user. */
       title?: unknown;
     },
@@ -1524,7 +1545,8 @@ export class ShellTools {
       launch,
       normalizeChunk: (chunk) => this.sanitizeCommandOutput(stripScriptControlCodes(chunk)),
       redact: (text) => this.sanitizeCommandOutput(text),
-      onExit: (exited) =>
+      onExit: (exited) => {
+        options?.onAttemptExit?.(exited.exit_code, exited.status === "stopped");
         this.daemon.logEvent(this.taskId, "log", {
           message:
             exited.status === "stopped"
@@ -1532,8 +1554,10 @@ export class ShellTools {
               : `Background process ${exited.process_id} exited with code ${exited.exit_code ?? "unknown"}`,
           processId: exited.process_id,
           exitCode: exited.exit_code,
-        }),
+        });
+      },
     });
+    retainBackgroundAction(launch.child);
     const processId = summary.process_id;
     started.processId = processId;
     this.daemon.logEvent(this.taskId, "log", {
@@ -1657,14 +1681,16 @@ export class ShellTools {
   ): BackgroundProcessLaunch {
     const { resolvedShell, safeEnv, effectiveCommand } = this.prepareDirectSpawn(command, env);
     const group = process.platform !== "win32";
-    const child = spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
-      cwd,
-      env: safeEnv,
-      // Lead a process group so stopping it reaches everything it started.
-      detached: group,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const child = dispatchExternal(() =>
+      spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
+        cwd,
+        env: safeEnv,
+        // Lead a process group so stopping it reaches everything it started.
+        detached: group,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      }),
+    );
     return {
       child,
       sandboxType: "none",
@@ -1762,6 +1788,7 @@ export class ShellTools {
       timeout?: number;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
     const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
@@ -1818,8 +1845,7 @@ export class ShellTools {
         }
         const restore = await restoreXlsxFormulaCaches(realPath);
         const relative = path.relative(this.workspace.path, file);
-        const label =
-          relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : file;
+        const label = relative && !relativePathEscapes(relative) ? relative : file;
         const note = describeFormulaCacheRestore(label, restore);
         if (note) notes.push(note);
       } catch (error) {
@@ -1835,7 +1861,12 @@ export class ShellTools {
    */
   private async authorizeCommand(
     command: string,
-    options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+    options?: {
+      cwd?: string;
+      timeout?: number;
+      signal?: AbortSignal;
+      authorizeDispatch?: () => Promise<void>;
+    },
     background = false,
   ): Promise<{
     cwd: string;
@@ -1892,6 +1923,7 @@ export class ShellTools {
     const policyVersion = process.env.COWORK_ACCESS_POLICY_VERSION || "boundary";
     const beforeEffect = async () => {
       const checkScope = () => {
+        assertExternalActionCurrent();
         if (options?.signal?.aborted) throw new Error("Command execution cancelled before effect");
         const effective =
           typeof this.daemon.getEffectiveWorkspaceForTask === "function"
@@ -2075,6 +2107,7 @@ export class ShellTools {
           },
         );
 
+        assertExternalActionCurrent();
         if (approved && signature) {
           this.recentApprovals.set(signature, { approvedAt: now, count: 1 });
         }
@@ -2098,6 +2131,10 @@ export class ShellTools {
     }
 
     await beforeEffect();
+    if (options?.authorizeDispatch) {
+      await options.authorizeDispatch();
+      await beforeEffect();
+    }
 
     // Log the command execution attempt
     this.daemon.logEvent(this.taskId, "tool_call", {
@@ -2331,12 +2368,14 @@ export class ShellTools {
       // Own the POSIX group so cancellation still reaches children when pgrep
       // times out or a shell exits before its output-holding descendants.
       const ownsProcessGroup = process.platform !== "win32";
-      const child = spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
-        cwd,
-        env: safeEnv,
-        detached: ownsProcessGroup,
-        stdio: ["pipe", "pipe", "pipe"], // Enable stdin for interactive commands
-      });
+      const child = dispatchExternal(() =>
+        spawn(resolvedShell, getShellArgs(resolvedShell, effectiveCommand), {
+          cwd,
+          env: safeEnv,
+          detached: ownsProcessGroup,
+          stdio: ["pipe", "pipe", "pipe"], // Enable stdin for interactive commands
+        }),
+      );
 
       // Store reference to active process for stdin support
       this.activeProcess = child;
@@ -2589,6 +2628,7 @@ export class ShellTools {
         effectiveCommand = `script -qc ${JSON.stringify(command)} /dev/null`;
       }
     }
+    Object.assign(safeEnv, auditShellEnvironment());
     return { resolvedShell, safeEnv, effectiveCommand, isCliAgentCommand };
   }
 

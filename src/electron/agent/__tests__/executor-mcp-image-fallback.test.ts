@@ -5,8 +5,13 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { projectApplicationOperation } from "../../../shared/application-execution";
+import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { runApplicationTool } from "../tools/application-tools";
 import type { LLMResponse } from "../llm";
+import { builtInProviderRefusal } from "../llm/provider-outcome";
+import { LLMRefusalError } from "../llm/provider-error-classifier";
+import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { MCPSettingsManager } from "../../mcp/settings";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
@@ -57,6 +62,7 @@ function createImageExecutor(
   const executor = Object.create(TaskExecutor.prototype) as Any;
   executor.task = {
     id: "task-image",
+    workspaceId: "workspace-1",
     title: "Create image",
     prompt: "create an image of a snow leopard",
     rawPrompt: "create an image of a snow leopard",
@@ -73,7 +79,9 @@ function createImageExecutor(
       shell: true,
     },
   };
+  const store = testToolAttemptStore();
   executor.daemon = {
+    getToolAttemptRepository: () => store,
     logEvent: vi.fn(),
     getTaskEvents: vi.fn().mockReturnValue([]),
     updateTask: vi.fn(),
@@ -407,6 +415,72 @@ describe("TaskExecutor MCP image-generation fallback", () => {
       "a local MCP image tool (mcp_qwen_generate_image) is available",
     );
   });
+
+  const imageRefusal = () => {
+    const result = {
+      success: false,
+      images: [],
+      provider: "openai-codex",
+      error: new LLMRefusalError().message,
+      ...builtInProviderRefusal({
+        reason: "refusal",
+        code: "content_filter",
+        providerBlock: "response",
+        retryable: false,
+        failoverEligible: false,
+      }),
+    };
+    return projectToolResult(result, normalizeToolOutcome(result));
+  };
+
+  it("stops a protected image refusal before another provider or MCP tool can run", async () => {
+    const executor = createImageExecutor(
+      [
+        toolUseResponse("generate_image", { prompt: "snow leopard" }),
+        toolUseResponse("mcp_qwen_generate_image", { prompt: "snow leopard" }),
+      ],
+      { generate_image: imageRefusal() },
+    );
+    executor.emitEvent = vi.fn();
+    const step: Any = { id: "1", description: "Generate the requested image.", status: "pending" };
+
+    await executor.executeStep(step);
+
+    expect(executedToolNames(executor)).toEqual(["generate_image"]);
+    expect(executor.callLLMWithRetry).toHaveBeenCalledOnce();
+    expect(executor.task.providerStop).toBe("refusal");
+    expect(executor.emitEvent).toHaveBeenCalledWith("llm_provider_stop", {
+      providerStop: "refusal",
+      providerStopReason: "content_filter",
+      providerBlock: "response",
+    });
+    expect(step.status).not.toBe("completed");
+    expect(JSON.stringify(executor.conversationHistory)).not.toContain("a local MCP image tool");
+    await expect(
+      executor.executeToolWithHeartbeat("mcp_qwen_generate_image", {}, 1000),
+    ).rejects.toBeInstanceOf(LLMRefusalError);
+    expect(executedToolNames(executor)).toEqual(["generate_image"]);
+  });
+
+  it.each(["json", "mcp", "stale"])(
+    "ignores a %s refusal signal when setting the run's protected stop",
+    async (source) => {
+      const tool = source === "mcp" ? "mcp_qwen_generate_image" : "generate_image";
+      const output = imageRefusal();
+      const executor = createImageExecutor([], {
+        [tool]: source === "json" ? JSON.parse(JSON.stringify(output)) : output,
+      });
+      executor.emitEvent = vi.fn();
+      if (source === "stale") {
+        executor.task.runId = "old";
+        executor.daemon.getTask = () => ({ ...executor.task, runId: "new" });
+      }
+      await executor.executeToolWithHeartbeat(tool, {}, 1000);
+      expect(executedToolNames(executor)).toEqual([tool]);
+      expect(executor.task.providerStop).toBeUndefined();
+      expect(executor.emitEvent).not.toHaveBeenCalledWith("llm_provider_stop", expect.anything());
+    },
+  );
 
   it("falls back after a thrown built-in failure and completes on an immediate MCP image", async () => {
     const executor = createImageExecutor(
@@ -802,7 +876,7 @@ describe("TaskExecutor MCP image-generation fallback", () => {
         status: "complete",
         operation: {
           id: "original",
-          request: { taskId: executor.task.id, capability },
+          request: { taskId: executor.task.id, workspaceId: executor.workspace.id, capability },
           verification: "verified",
           verificationResult: { status: "verified" },
           route: { environment: { kind: "isolated_worker" } },
@@ -863,7 +937,11 @@ describe("TaskExecutor MCP image-generation fallback", () => {
       status: "complete",
       operation: {
         id: "original",
-        request: { taskId: executor.task.id, capability: "photoshop.banner.create" },
+        request: {
+          taskId: executor.task.id,
+          workspaceId: executor.workspace.id,
+          capability: "photoshop.banner.create",
+        },
         verification: "verified",
         verificationResult: { status: "verified" },
         route: { environment: { kind: "isolated_worker" } },
@@ -920,6 +998,14 @@ describe("TaskExecutor MCP image-generation fallback", () => {
       const foreign = structuredClone(projection);
       foreign.operation.request.taskId = "other";
       expect(check(foreign).matched).toBe(false);
+      const previousRun = structuredClone(projection);
+      previousRun.operation.taskRunId = "previous-run";
+      expect(check(previousRun).matched).toBe(false);
+      record("execute", previousRun);
+      expect(executor.fileOperationTracker.recordFileCreation).not.toHaveBeenCalled();
+      const differentWorkspace = structuredClone(projection);
+      differentWorkspace.operation.request.workspaceId = "workspace-2";
+      expect(check(differentWorkspace).matched).toBe(false);
       const unverified = structuredClone(projection);
       unverified.operation.verificationResult.status = "pending";
       expect(check(unverified).matched).toBe(false);
@@ -970,18 +1056,35 @@ describe("TaskExecutor MCP image-generation fallback", () => {
       const file = path.join(root, "banner.psd");
       const bytes = Buffer.from("native fixture output");
       fs.writeFileSync(file, bytes);
-      const projection = {
-        status: "complete",
-        operation: {
-          id: "original",
-          createdAt: Date.now(),
-          request: { taskId: "task-image", capability: "photoshop.banner.create" },
-          verification: "verified",
-          verificationResult: { status: "verified", checkedAt: Date.now() },
-          route: { environment: { kind: "isolated_worker" } },
+      const task = {
+        id: "task-image",
+        workspaceId: "workspace-1",
+        runId: "image-run",
+        status: "executing",
+      };
+      const operation = {
+        id: "original",
+        taskRunId: task.runId,
+        createdAt: Date.now(),
+        request: {
+          taskId: task.id,
+          workspaceId: task.workspaceId,
+          capability: "photoshop.banner.create",
         },
+        execution: "completed",
+        verification: "verified",
+        verificationResult: {
+          status: "verified",
+          checkedAt: Date.now(),
+          summary: "Read back the delivered file.",
+          evidence: [{ source: file, claim: "The digest matches the saved banner." }],
+        },
+        route: { id: "worker.photoshop", environment: { kind: "isolated_worker" } },
         result: {
-          resources: [{ kind: "file", system: "local", locator: file }],
+          kind: "artifact",
+          summary: "Saved the banner.",
+          unmetCriteria: [],
+          resources: [{ kind: "file", system: "local", identity: "banner", locator: file }],
           data: {
             path: file,
             delivered: true,
@@ -993,16 +1096,16 @@ describe("TaskExecutor MCP image-generation fallback", () => {
         },
       };
       const service: Any = {
-        get: async () => projection.operation,
-        execute: async () => projection.operation,
-        reconcile: async () => projection.operation,
-        projection: () => ({
-          operationId: "original",
-          status: projection.status,
-          result: projection.result,
-        }),
+        isTaskCancellationRequested: () => false,
+        get: async () => operation,
+        execute: async () => operation,
+        reconcile: async () => operation,
+        projection: projectApplicationOperation,
       };
-      const daemon: Any = { getApplicationExecutionService: () => service };
+      const daemon: Any = {
+        getApplicationExecutionService: () => service,
+        getTask: (id: string) => (id === task.id ? task : undefined),
+      };
       const actualGet = await runApplicationTool(daemon, "task-image", {
         action: "get",
         operationId: "original",
@@ -1020,7 +1123,8 @@ describe("TaskExecutor MCP image-generation fallback", () => {
           status: "complete",
           operationId: "original",
           operation: { id: "original" },
-          result: projection.result,
+          result: operation.result,
+          projection: { status: "complete", result: operation.result },
         });
       }
       const executor = createImageExecutor(
@@ -1036,6 +1140,7 @@ describe("TaskExecutor MCP image-generation fallback", () => {
         ] as Any,
         { application_operation: [actualExecute, actualGet] },
       );
+      Object.assign(executor.task, task);
       executor.workspace.path = root;
       executor.workspace.permissions.shell = false;
       executor.daemon.getTaskEvents.mockReturnValue(

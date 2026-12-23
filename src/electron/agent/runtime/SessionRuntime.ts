@@ -63,6 +63,7 @@ import {
   isContextCapacityError,
   parseContextOverflowTokenCounts,
 } from "../executor-helpers";
+import type { OutputBudgetLimits } from "../llm/output-token-policy";
 import { requestLLMResponseWithAdaptiveBudget as requestLLMResponseWithAdaptiveBudgetUtil } from "../executor-llm-turn-utils";
 import { filterToolsByPolicy, isUserIntentOnlyTool } from "../tool-policy-engine";
 import { DeferredToolCatalog } from "./DeferredToolCatalog";
@@ -469,6 +470,7 @@ export interface SessionRuntimeDeps {
     systemPrompt: string;
     tools: LLMTool[];
   }) => Partial<Pick<LLMRequest, "systemBlocks" | "promptCache">>;
+  getOutputBudgetLimits?: () => OutputBudgetLimits;
   getModelMetadata: () => {
     providerType: string;
     modelId: string;
@@ -489,6 +491,13 @@ export interface SessionRuntimeDeps {
   applyAdaptiveToolAvailabilityFilter: (tools: Any[]) => Any[];
   applyStepScopedToolPolicy: (tools: Any[]) => Any[];
   applyIntentFilter: (tools: Any[]) => Any[];
+  /**
+   * The most tool-definition tokens (estimateTokens() units) one request may carry in
+   * the model's window, or null when the window sets no limit worth enforcing.
+   */
+  getToolSchemaTokenLimit?: () => number | null;
+  /** Narrow the offered tools to `limit` tokens, least relevant first. */
+  applyContextToolBudget?: (tools: Any[], limit: number) => Any[];
   sanitizeConversationHistory: (messages: LLMMessage[]) => LLMMessage[];
   pruneStaleToolErrors: (messages: LLMMessage[]) => void;
   consolidateConsecutiveUserMessages: (messages: LLMMessage[]) => void;
@@ -547,17 +556,17 @@ export interface SessionRuntimeDeps {
   ) => Promise<Any>;
   createMessageWithTimeout: (request: Any, timeoutMs: number, operation: string) => Promise<Any>;
   log: (message: string) => void;
-  getTaskEvents: () => TaskEvent[];
+  getTaskEventCount: () => number;
   getReplayEventType: (event: TaskEvent) => string;
   loadCheckpointPayload: () => Any;
   pruneOldSnapshots: () => void;
   getPlanSummary: () => Any;
   getBudgetUsage: () => Task["budgetUsage"];
-  updateTask: (updates: Record<string, unknown>) => void;
+  updateTask: (updates: Record<string, unknown>) => boolean | void;
   updateTaskStatus: (status: Task["status"]) => void;
   executePlan: () => Promise<void>;
   verifySuccessCriteria: () => Promise<{ success: boolean; message: string }>;
-  finalizeTaskWithFallback: (resultSummary?: string) => void;
+  finalizeTaskWithFallback: (resultSummary?: string) => void | Promise<void>;
   buildResultSummary: () => string | undefined;
   emitTerminalFailureOnce: (payload: Record<string, unknown>) => void;
   cleanupTools: () => Promise<void>;
@@ -651,6 +660,8 @@ export class ContextCapacityExhaustedError extends Error {
   readonly availableTokens: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
+  /** The model's context window, when known. */
+  readonly windowTokens?: number;
   readonly reason = "required_content_exceeds_available_budget" as const;
 
   constructor(opts: {
@@ -659,10 +670,23 @@ export class ContextCapacityExhaustedError extends Error {
     availableTokens: number;
     tokensBefore: number;
     tokensAfter: number;
+    windowTokens?: number;
   }) {
+    const windowTokens =
+      typeof opts.windowTokens === "number" && Number.isFinite(opts.windowTokens)
+        ? Math.floor(opts.windowTokens)
+        : undefined;
+    // Name the window so the person can tell a too-small setting from a too-large input.
+    const windowHint = windowTokens
+      ? ` The model runs with a ${windowTokens}-token context window, and the system prompt, ` +
+        `tool definitions and reply reserve leave too little of it for this task. Use a model ` +
+        `or setting with a larger context window (for Ollama, raise COWORK_OLLAMA_NUM_CTX) or ` +
+        `attach less material.`
+      : "";
     super(
       `Context capacity recovery exhausted during ${opts.contextLabel}: retained user and pinned ` +
-        `context requires ${opts.tokensAfter} tokens but only ${opts.availableTokens} are available.`,
+        `context requires ${opts.tokensAfter} tokens but only ${opts.availableTokens} are available.` +
+        windowHint,
     );
     this.name = "ContextCapacityExhaustedError";
     this.phase = opts.phase;
@@ -670,6 +694,7 @@ export class ContextCapacityExhaustedError extends Error {
     this.availableTokens = opts.availableTokens;
     this.tokensBefore = opts.tokensBefore;
     this.tokensAfter = opts.tokensAfter;
+    if (windowTokens) this.windowTokens = windowTokens;
   }
 }
 
@@ -1937,6 +1962,29 @@ export class SessionRuntime {
     });
   }
 
+  private getToolSchemaTokenLimit(): number | null {
+    try {
+      const limit = this.deps.getToolSchemaTokenLimit?.();
+      return typeof limit === "number" && Number.isFinite(limit)
+        ? Math.max(0, Math.floor(limit))
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Keep the offered tool definitions within the model's window. Runs after the
+   * exposed-tool step: a small local window cannot carry every tool the session
+   * offered before, and an over-full request would push out the conversation or the
+   * reply. Large windows set a limit the usual tool sets never reach.
+   */
+  private fitToolsToContextWindow(tools: Any[]): Any[] {
+    const limit = this.getToolSchemaTokenLimit();
+    if (limit === null || typeof this.deps.applyContextToolBudget !== "function") return tools;
+    return this.deps.applyContextToolBudget(tools, limit);
+  }
+
   getAvailableTools(): Any[] {
     const restrictedTools = this.deps.getTaskToolRestrictions();
     const hasAllowlist = this.deps.hasTaskToolAllowlistConfigured();
@@ -1969,6 +2017,7 @@ export class SessionRuntime {
           .sort(([left], [right]) => left.localeCompare(right)),
         // The exposed set only grows, so its size identifies it.
         exposedToolCount: this.getExposedToolNames().size,
+        toolSchemaTokenLimit: this.getToolSchemaTokenLimit(),
       });
       return this.buildToolAvailabilityCacheKey({
         baseKey: cacheKey,
@@ -2039,10 +2088,11 @@ export class SessionRuntime {
         stepScopedTools,
         this.deps.applyAdaptiveToolAvailabilityFilter(stepScopedTools),
       );
-      const renderedTools =
+      const renderedTools = this.fitToolsToContextWindow(
         typeof (toolRegistry as Any).renderToolsForContext === "function"
           ? (toolRegistry as Any).renderToolsForContext(finalTools as LLMTool[], renderContext)
-          : finalTools;
+          : finalTools,
+      );
       this.state.tooling.availableToolsCacheKey = buildCacheKey();
       this.state.tooling.availableToolsCache = renderedTools.slice();
       return renderedTools;
@@ -2066,10 +2116,11 @@ export class SessionRuntime {
       stepScopedTools,
       this.deps.applyAdaptiveToolAvailabilityFilter(stepScopedTools),
     );
-    const renderedTools =
+    const renderedTools = this.fitToolsToContextWindow(
       typeof (toolRegistry as Any).renderToolsForContext === "function"
         ? (toolRegistry as Any).renderToolsForContext(finalTools as LLMTool[], renderContext)
-        : finalTools;
+        : finalTools,
+    );
     this.state.tooling.availableToolsCacheKey = buildCacheKey();
     this.state.tooling.availableToolsCache = renderedTools.slice();
     return renderedTools;
@@ -2086,6 +2137,8 @@ export class SessionRuntime {
       llmTimeoutMs: 120_000,
       providerType: this.deps.getModelMetadata().providerType,
       modelId: this.deps.getModelMetadata().modelId,
+      getRoute: () => this.deps.getModelMetadata(),
+      getBudgetLimits: this.deps.getOutputBudgetLimits,
       systemPrompt: this.deps.getSystemPrompt(),
       getTaskMaxTokens: () => {
         const maxTokens = this.deps.getTask()?.agentConfig?.maxTokens;
@@ -2124,9 +2177,10 @@ export class SessionRuntime {
   private getHardContextBudget(
     messages: LLMMessage[],
     systemPromptTokens: number,
-  ): { availableTokens: number; currentTokens: number } | null {
+  ): { availableTokens: number; currentTokens: number; windowTokens?: number } | null {
     const contextManager = this.deps.getContextManager() as Any;
     let availableTokens: unknown;
+    let windowTokens: unknown;
     try {
       if (typeof contextManager?.getContextUtilization === "function") {
         availableTokens = contextManager.getContextUtilization(
@@ -2140,6 +2194,9 @@ export class SessionRuntime {
       ) {
         availableTokens = contextManager.getAvailableTokens(systemPromptTokens);
       }
+      if (typeof contextManager?.getModelTokenLimit === "function") {
+        windowTokens = contextManager.getModelTokenLimit();
+      }
     } catch {
       return null;
     }
@@ -2148,6 +2205,9 @@ export class SessionRuntime {
     return {
       availableTokens: Math.max(0, Math.floor(availableTokens)),
       currentTokens: estimateTotalTokens(messages),
+      ...(typeof windowTokens === "number" && Number.isFinite(windowTokens) && windowTokens > 0
+        ? { windowTokens: Math.floor(windowTokens) }
+        : {}),
     };
   }
 
@@ -2157,6 +2217,7 @@ export class SessionRuntime {
     availableTokens: number;
     tokensBefore: number;
     tokensAfter: number;
+    windowTokens?: number;
   }): ContextCapacityExhaustedError {
     return new ContextCapacityExhaustedError(opts);
   }
@@ -2182,6 +2243,7 @@ export class SessionRuntime {
       availableTokens: error.availableTokens,
       tokensBefore: error.tokensBefore,
       tokensAfter: error.tokensAfter,
+      ...(error.windowTokens ? { windowTokens: error.windowTokens } : {}),
       message: error.message,
     });
   }
@@ -2640,6 +2702,7 @@ export class SessionRuntime {
         availableTokens: hardBudget.availableTokens,
         tokensBefore: contextTokensBeforeCompaction,
         tokensAfter: hardBudget.currentTokens,
+        windowTokens: hardBudget.windowTokens,
       });
       this.emitContextCapacityRecoveryExhausted(error, {
         phase: opts.phase,
@@ -2947,6 +3010,7 @@ export class SessionRuntime {
           availableTokens: hardBudget.availableTokens,
           tokensBefore,
           tokensAfter,
+          windowTokens: hardBudget.windowTokens,
         });
         this.emitContextCapacityRecoveryExhausted(exhaustedError, {
           phase: opts.phase,
@@ -3486,7 +3550,7 @@ export class SessionRuntime {
     this.state.loop.wrapUpRequested = false;
     this.state.loop.blockedLoopFingerprintForWindow = null;
     this.state.loop.turnWindowSoftExhaustedNotified = false;
-    this.state.loop.windowStartEventCount = this.deps.getTaskEvents().length;
+    this.state.loop.windowStartEventCount = this.deps.getTaskEventCount();
     this.deps.updateTask({
       ...this.projectTaskState(),
       autoContinueBlockReason: undefined,
@@ -3559,7 +3623,7 @@ export class SessionRuntime {
 
       const pendingSteps = plan.steps.filter((s) => s.status === "pending");
       if (pendingSteps.length === 0) {
-        this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
+        await this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
         return;
       }
 
@@ -3636,7 +3700,7 @@ export class SessionRuntime {
         }
       }
 
-      this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
+      await this.deps.finalizeTaskWithFallback(this.deps.buildResultSummary());
     } catch (error: Any) {
       if (this.deps.isCancelled()) {
         return;
@@ -3658,13 +3722,13 @@ export class SessionRuntime {
         };
         errorPayload.errorCode = TASK_ERROR_CODES.TURN_LIMIT_EXCEEDED;
       }
-      this.deps.updateTask({
+      const committed = this.deps.updateTask({
         status: "failed",
         error: error?.message || String(error),
         completedAt: Date.now(),
         ...this.projectTaskState(),
       });
-      this.deps.emitTerminalFailureOnce(errorPayload);
+      if (committed !== false) this.deps.emitTerminalFailureOnce(errorPayload);
     } finally {
       await this.deps.cleanupTools().catch(() => {});
     }

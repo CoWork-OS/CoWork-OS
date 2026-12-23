@@ -67,11 +67,20 @@ public immutable GitHub release, use the registry-only recovery workflow instead
 of rerunning desktop asset uploads.
 
 Missing/deleted bundles, unavailable source-run evidence, moved tags, failed
-prerequisites, and integrity conflicts block automatic recovery. A failed first
-attempt before bundle retention cannot be repaired by silently rebuilding on a
-retry. Releases created before this workflow have no recovery bundle; rerunning
-their old workflow does not install this fix. Do not reconstruct an artifact and
-claim it is the original published package.
+prerequisites, and integrity conflicts block automatic recovery.
+
+A rerun of the source workflow may build the bundle on a later attempt only when
+no bundle can have existed: GitHub's job history must show that in every earlier
+attempt the **Prepare registry packages** job got no runner or stopped before its
+**Retain and verify exact registry packages** step. The release must still be a
+draft without a bundle, and the version must be missing from both registries. So
+when a macOS job gets no runner, rerun the failed jobs; the tag does not have to
+move. If an earlier attempt reached the retain step, or its history is unclear,
+the rerun stops. The recovery workflow never builds a bundle.
+
+Releases created before this workflow have no recovery bundle; rerunning their
+old workflow does not install this fix. Do not reconstruct an artifact and claim
+it is the original published package.
 
 ## Validation
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { LLMProviderFactory } from "../llm/provider-factory";
@@ -21,7 +21,8 @@ vi.mock("../jev/task-strategy-decision", () => ({
 }));
 
 describe("AgentDaemon Jev task routing", () => {
-  it("offers foreground advice tasks to Jev instead of filtering by execution intent", async () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(LLMProviderFactory.loadSettings).mockReturnValue({
       jev: {
         enabled: true,
@@ -36,6 +37,73 @@ describe("AgentDaemon Jev task routing", () => {
       providerType: "openrouter",
       model: "jev-latest",
     });
+  });
+
+  it.each(["team", "multitask"] as const)(
+    "keeps a %s recommendation advisory even with active roles",
+    async (strategy) => {
+      vi.mocked(decideTaskStrategyWithJev).mockResolvedValue({
+        status: "selected",
+        strategy,
+        profile: "strong",
+        reason: "selected",
+        model: "jev-latest",
+      });
+      const daemon = {
+        agentRoleRepo: {
+          findAll: vi.fn().mockReturnValue([{ isActive: true }, { isActive: true }]),
+        },
+      };
+      const task = {
+        id: "request",
+        prompt: "Do not spawn agents",
+        agentConfig: { executionMode: "execute" },
+      };
+      const result = await (AgentDaemon.prototype as Any).applyJevTaskStrategy.call(
+        daemon,
+        task,
+        {},
+      );
+      expect(result).toMatchObject({
+        changed: false,
+        profileSelected: false,
+        status: "suggested",
+        reason: "explicit_collaboration_required",
+        strategy,
+      });
+      expect(result.task).toBe(task);
+      expect(result.task.agentConfig).toEqual({ executionMode: "execute" });
+      expect(daemon.agentRoleRepo.findAll).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ collaborativeMode: true }, { multitaskMode: true }])(
+    "preserves user-selected collaboration %#",
+    async (agentConfig) => {
+      const task = { id: "request", prompt: "Review this", agentConfig };
+      const result = await (AgentDaemon.prototype as Any).applyJevTaskStrategy.call({}, task, {});
+      expect(result.task).toBe(task);
+      expect(result.status).toBe("skipped");
+      expect(decideTaskStrategyWithJev).not.toHaveBeenCalled();
+    },
+  );
+
+  it("can still request stricter verification without starting a team", async () => {
+    vi.mocked(decideTaskStrategyWithJev).mockResolvedValue({
+      status: "selected",
+      strategy: "verification",
+      reason: "selected",
+    });
+    const task = { id: "request", prompt: "Check my dates", agentConfig: {} };
+    const result = await (AgentDaemon.prototype as Any).applyJevTaskStrategy.call({}, task, {});
+    expect(result.task.agentConfig).toEqual({
+      preflightRequired: true,
+      reviewPolicy: "strict",
+      qualityPasses: 3,
+    });
+  });
+
+  it("offers foreground advice tasks to Jev instead of filtering by execution intent", async () => {
     vi.mocked(decideTaskStrategyWithJev).mockResolvedValue({
       status: "selected",
       strategy: "single_agent",

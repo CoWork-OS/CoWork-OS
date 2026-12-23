@@ -21,6 +21,13 @@ function task(id: string, updatedAt: number, overrides: Partial<Task> = {}): Tas
 }
 
 describe("buildHomeSessions", () => {
+  it("uses the current folder name without changing the state of a verified session", () => {
+    const tasks = [task("one", 200, { terminalStatus: "ok" })];
+    const named = buildHomeSessions(tasks, 300, undefined, new Map([["ws", { name: "Studio" }]]));
+    expect(named.recent[0]).toMatchObject({ folder: "Studio", state: "finished" });
+    expect(sameHomeSessions(named, buildHomeSessions(tasks, 300))).toBe(false);
+  });
+
   it("returns the shared empty value when there is nothing to show", () => {
     expect(buildHomeSessions([])).toBe(EMPTY_HOME_SESSIONS);
   });
@@ -52,8 +59,46 @@ describe("buildHomeSessions", () => {
     expect(result.needsYou.some((item) => item.id === "child")).toBe(false);
   });
 
-  it("returns the shared empty value when only finished manual sessions exist", () => {
-    expect(buildHomeSessions([task("a", 100), task("b", 200)])).toBe(EMPTY_HOME_SESSIONS);
+  it("leads with active work and never presents legacy or partial work as completed", () => {
+    const { recent } = buildHomeSessions([
+      task("older", 100),
+      task("active", 80, { status: "executing" }),
+      task("partial", 200, { terminalStatus: "partial_success" }),
+      task("done", 300, { terminalStatus: "ok" }),
+      task("oldest", 20),
+    ]);
+    expect(recent.map(({ id, label }) => [id, label])).toEqual([
+      ["active", "Running"],
+      ["done", "Completed"],
+      ["partial", "Partly done"],
+      ["older", "Unverified"],
+    ]);
+  });
+
+  it("respects the shared waiting queue and excludes hidden sessions from recent work", () => {
+    const { recent, needsYou } = buildHomeSessions(
+      [
+        task("hidden", 30, { sessionArchived: true }),
+        task("private", 40, { agentConfig: { temporary: true } }),
+        task("child", 30, { parentTaskId: "root" }),
+        task("project", 40, {
+          agentConfig: { workspaceProjectRun: { projectId: "p", runId: "r" } },
+        }),
+        task("remote", 40, { targetNodeId: "remote-1" }),
+        task("bot", 50, { agentConfig: { botConversation: true } }),
+        task("approval", 60, { status: "executing" }),
+      ],
+      100,
+      new Map([["approval", "Approval needed"]]),
+    );
+    expect(recent).toEqual([]);
+    expect(needsYou.map((row) => row.id)).toEqual(["approval"]);
+  });
+
+  it("notices a live state change even if the title and timestamp are unchanged", () => {
+    const before = buildHomeSessions([task("a", 100, { status: "planning" })]);
+    const after = buildHomeSessions([task("a", 100, { status: "executing" })]);
+    expect(sameHomeSessions(before, after)).toBe(false);
   });
 
   it("lists automated sessions that finished cleanly in the last day as handled", () => {
@@ -63,9 +108,13 @@ describe("buildHomeSessions", () => {
       [
         task("cron-ok", now - hour, {
           source: "cron",
+          terminalStatus: "ok",
           completedAt: now - 2 * hour,
         } as Partial<Task>),
-        task("cron-old", now - 30 * hour, { source: "cron" } as Partial<Task>),
+        task("cron-old", now - 30 * hour, {
+          source: "cron",
+          terminalStatus: "ok",
+        } as Partial<Task>),
         task("cron-failed", now - hour, { source: "cron", status: "failed" } as Partial<Task>),
         task("cron-waiting", now - hour, {
           source: "cron",

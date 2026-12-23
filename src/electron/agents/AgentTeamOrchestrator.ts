@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import type Database from "better-sqlite3";
 import {
   AgentTeamItemRepository,
@@ -25,6 +26,8 @@ import {
   resolvePersonalityPreference,
 } from "../../shared/agent-preferences";
 import { LLMProviderFactory } from "../agent/llm/provider-factory";
+import { blocksAutomaticResume } from "../agent/runtime/run-recovery";
+import { sameRunState } from "../database/run-state-sql";
 import type { OrchestrationGraphNodeInput } from "../agent/orchestration/OrchestrationGraphEngine";
 import type { OrchestrationGraphSnapshot } from "../agent/orchestration/OrchestrationGraphRepository";
 
@@ -38,9 +41,10 @@ type AgentTeamRepositoryLike =
   | Pick<AgentTeamRepository, "findById">
   | { findById: (id: string) => AgentTeam | undefined };
 type AgentTeamRunRepositoryLike =
-  | Pick<AgentTeamRunRepository, "findById" | "update">
+  | Pick<AgentTeamRunRepository, "findById" | "findByRootTaskId" | "update">
   | {
       findById: (id: string) => AgentTeamRun | undefined;
+      findByRootTaskId?: (rootTaskId: string) => AgentTeamRun | undefined;
       update: (
         id: string,
         updates: {
@@ -89,6 +93,7 @@ export type AgentTeamOrchestratorDeps = {
     status: "completed" | "failed",
     summary: string,
     metadata?: {
+      expectedRunId?: string;
       terminalStatus?: Task["terminalStatus"];
       terminalStatusReason?: string;
       /**
@@ -97,7 +102,7 @@ export type AgentTeamOrchestratorDeps = {
        */
       failureReason?: string;
     },
-  ) => void;
+  ) => void | Promise<void>;
   createOrchestrationGraphRun?: (params: {
     rootTaskId: string;
     workspaceId: string;
@@ -327,8 +332,22 @@ function isTerminalItemStatus(status: AgentTeamItemStatus): boolean {
   return status === "done" || status === "failed" || status === "blocked";
 }
 
-function isTerminalTaskStatus(status: Task["status"]): boolean {
-  return status === "completed" || status === "failed" || status === "cancelled";
+function teamItemStatus(task: Task): AgentTeamItemStatus | null {
+  const outcome = classifyRunOutcome(task);
+  if (outcome.exitCode === null) return null;
+  if (outcome.canAdvance) return "done";
+  if (outcome.kind === "failed" || outcome.kind === "verification_failed") return "failed";
+  return "blocked";
+}
+
+function canRetrySynthesis(task: Task | undefined): boolean {
+  if (!task) return false;
+  const outcome = classifyRunOutcome(task);
+  return (
+    outcome.kind === "failed" &&
+    outcome.nextAction === "review" &&
+    task.outcomeReason !== "provider_refusal"
+  );
 }
 
 function deriveTeamItemProfile(itemTitle: string, itemDescription?: string): LlmProfile {
@@ -349,6 +368,7 @@ export class AgentTeamOrchestrator {
   private itemRepo: AgentTeamItemRepositoryLike;
   private thoughtRepo: AgentTeamThoughtRepository;
   private runLocks = new Map<string, boolean>();
+  private publishedResumes = new Map<string, Promise<boolean>>();
   private synthesisWatchdogTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Tracks runs where the user explicitly requested a wrap-up. */
   private wrapUpRequestedRunIds = new Set<string>();
@@ -409,6 +429,115 @@ export class AgentTeamOrchestrator {
     return rootTask.agentConfig?.childAgentCollaborativeRun === true;
   }
 
+  private ownsRoot(run: AgentTeamRun, team: AgentTeam, root: Task): boolean {
+    if (
+      run.status !== "running" ||
+      run.teamId !== team.id ||
+      team.isActive === false ||
+      root.workspaceId !== team.workspaceId ||
+      root.id !== run.rootTaskId ||
+      (root.runId ?? root.id) !== (run.rootRunId ?? run.rootTaskId)
+    )
+      return false;
+    // Child-agent runs only track existing children, even after the lead finishes.
+    if (this.isChildAgentCollaborativeRun(root)) return true;
+    if (blocksAutomaticResume(root)) return false;
+    return (
+      root.status === "executing" ||
+      (!root.agentConfig?.collaborativeMode &&
+        (root.status === "pending" || root.status === "planning"))
+    );
+  }
+
+  /** Recheck after asynchronous planning and lookups, before publishing any more work. */
+  private async stillOwnsRoot(run: AgentTeamRun, team: AgentTeam, root: Task): Promise<boolean> {
+    const [currentRun, currentTeam] = await Promise.all([
+      this.runRepo.findById(run.id),
+      this.teamRepo.findById(team.id),
+    ]);
+    const currentRoot = await this.deps.getTaskById(run.rootTaskId);
+    return (
+      !!currentRun &&
+      !!currentTeam &&
+      !!currentRoot &&
+      currentRun.id === run.id &&
+      currentTeam.id === team.id &&
+      currentTeam.leadAgentRoleId === team.leadAgentRoleId &&
+      currentTeam.updatedAt === team.updatedAt &&
+      currentRoot.workspaceId === root.workspaceId &&
+      currentRoot.assignedAgentRoleId === root.assignedAgentRoleId &&
+      currentRoot.agentConfig?.collaborativeMode === root.agentConfig?.collaborativeMode &&
+      this.isChildAgentCollaborativeRun(currentRoot) === this.isChildAgentCollaborativeRun(root) &&
+      sameRunState(currentRoot, root) &&
+      this.ownsRoot(currentRun, currentTeam, currentRoot)
+    );
+  }
+
+  /** A process may exit after atomic team publication and before its first tick. */
+  async resumePublishedRoot(root: Task): Promise<boolean> {
+    if (
+      root.status !== "executing" ||
+      !root.agentConfig?.collaborativeMode ||
+      this.isChildAgentCollaborativeRun(root) ||
+      blocksAutomaticResume(root)
+    )
+      return false;
+    const key = JSON.stringify([root.id, root.runId ?? root.id, root.runRevision]);
+    const pending = this.publishedResumes.get(key);
+    if (pending) return pending;
+    const recovery = this.recoverPublishedRoot(root);
+    this.publishedResumes.set(key, recovery);
+    try {
+      return await recovery;
+    } finally {
+      this.publishedResumes.delete(key);
+    }
+  }
+
+  private async recoverPublishedRoot(root: Task): Promise<boolean> {
+    const run = await this.runRepo.findByRootTaskId?.(root.id);
+    // Legacy teams were saved one row at a time. Never assume a partial team is ready.
+    if (!run?.rootRunId || !run.collaborativeMode || run.phase === "complete") return false;
+    const team = await this.teamRepo.findById(run.teamId);
+    if (!team || !this.ownsRoot(run, team, root)) return false;
+    const items = await this.itemRepo.listByRun(run.id);
+    if (!items.length || items.some((item) => item.teamRunId !== run.id)) return false;
+    const graph = await this.deps.findOrchestrationGraphByTeamRunId?.(run.id);
+    if (!(await this.stillOwnsRoot(run, team, root))) return false;
+    if (graph) {
+      if (
+        graph.run.kind !== "team" ||
+        graph.run.rootTaskId !== root.id ||
+        graph.run.workspaceId !== root.workspaceId ||
+        graph.run.status === "cancelled" ||
+        !graph.nodes.some(
+          (node) => node.teamRunId === run.id && items.some((item) => item.id === node.teamItemId),
+        )
+      )
+        return false;
+      // The graph engine recovers linked dispatches, including a claim not yet projected
+      // onto the team item. Never start the same lane from the team as well.
+      if (graph.run.status === "running") return true;
+    } else if (
+      run.phase !== "dispatch" ||
+      items.some((item) => item.status !== "todo" || item.sourceTaskId || isSynthesisAttempt(item))
+    ) {
+      return false;
+    }
+    if (this.runLocks.get(run.id)) return true;
+    await this.tickRun(run.id, "published_root_recovery");
+    // A swallowed graph error must not strand an executing root without an owner.
+    const latest = await this.runRepo.findById(run.id);
+    if (!latest || latest.status !== "running")
+      return latest?.status === "completed" || latest?.status === "failed";
+    if (!(await this.stillOwnsRoot(run, team, root))) return false;
+    const refreshed = await this.itemRepo.listByRun(run.id);
+    return (
+      refreshed.some((item) => !!item.sourceTaskId) ||
+      !!(await this.deps.findOrchestrationGraphByTeamRunId?.(run.id))
+    );
+  }
+
   async tickRun(runId: string, reason: string = "tick"): Promise<void> {
     if (this.runLocks.get(runId)) return;
     this.runLocks.set(runId, true);
@@ -431,22 +560,88 @@ export class AgentTeamOrchestrator {
         }
         return;
       }
+      if (!this.ownsRoot(run, team, rootTask)) return;
       const childAgentCollaborativeRun = this.isChildAgentCollaborativeRun(rootTask);
 
       const items = await this.itemRepo.listByRun(run.id);
-
-      // Reconcile any in-progress items whose tasks are already terminal.
-      for (const item of items) {
-        if (item.status !== "in_progress") continue;
-        if (!item.sourceTaskId) continue;
-        const task = await this.deps.getTaskById(item.sourceTaskId);
-        if (!task) continue;
-        if (!isTerminalTaskStatus(task.status)) continue;
-        await this.onTaskTerminal(item.sourceTaskId);
+      if (!items.length) return;
+      // The graph commit precedes its item projection. Recover the link on the next
+      // tick instead of publishing a second node for the same work item.
+      if (
+        run.rootRunId &&
+        !childAgentCollaborativeRun &&
+        this.deps.findOrchestrationGraphByTeamRunId
+      ) {
+        const graph = await this.deps.findOrchestrationGraphByTeamRunId(run.id);
+        if (graph) {
+          if (
+            graph.run.kind !== "team" ||
+            graph.run.rootTaskId !== rootTask.id ||
+            graph.run.workspaceId !== team.workspaceId ||
+            graph.run.status === "cancelled"
+          )
+            return;
+          for (const item of items) {
+            if (item.sourceTaskId || isTerminalItemStatus(item.status)) continue;
+            const node = graph.nodes.find(
+              (entry) => entry.teamRunId === run.id && entry.teamItemId === item.id,
+            );
+            if (!node) continue;
+            const status = await this.graphItemStatus(node);
+            await this.itemRepo.update({
+              id: item.id,
+              sourceTaskId: node.taskId,
+              status,
+              resultSummary: node.output || node.summary,
+            });
+          }
+        }
       }
 
-      const refreshedItems = await this.itemRepo.listByRun(run.id);
-      refreshedItems.filter((i) => i.status === "in_progress");
+      // A graph callback or a restored row may predate the result. Confirm every source
+      // before using it as a predecessor, including lanes that were already marked done.
+      for (const item of items) {
+        if (item.status !== "in_progress" && item.status !== "done") continue;
+        if (!item.sourceTaskId) continue;
+        const task = await this.deps.getTaskById(item.sourceTaskId);
+        if (!task) {
+          await this.itemRepo.update({
+            id: item.id,
+            status: "blocked",
+            resultSummary: "Source task unavailable.",
+          });
+          continue;
+        }
+        const status = teamItemStatus(task);
+        if (!status) {
+          if (item.status === "done")
+            await this.itemRepo.update({ id: item.id, status: "in_progress" });
+          continue;
+        }
+        if (status !== item.status) await this.onTaskTerminal(item.sourceTaskId);
+      }
+
+      let refreshedItems = await this.itemRepo.listByRun(run.id);
+      const executionTeam =
+        run.collaborativeMode &&
+        !rootTask.agentConfig?.multitaskMode &&
+        isCollaborativeExecutionTask(rootTask);
+      const blockedPredecessor = refreshedItems.some(
+        (item) =>
+          !isSynthesisAttempt(item) &&
+          (item.status === "failed" || item.status === "blocked") &&
+          !(this.wrapUpRequestedRunIds.has(run.id) && !item.sourceTaskId),
+      );
+      if (executionTeam && blockedPredecessor) {
+        for (const item of refreshedItems.filter((item) => item.status === "todo")) {
+          await this.itemRepo.update({
+            id: item.id,
+            status: "blocked",
+            resultSummary: "An earlier step needs review.",
+          });
+        }
+        refreshedItems = await this.itemRepo.listByRun(run.id);
+      }
 
       // If everything is terminal, complete or transition the run.
       const nonTerminal = refreshedItems.filter((i) => !isTerminalItemStatus(i.status));
@@ -462,23 +657,10 @@ export class AgentTeamOrchestrator {
           run.collaborativeMode &&
           !childAgentCollaborativeRun &&
           currentPhase !== "complete" &&
-          !hasSynthesisItem
+          !hasSynthesisItem &&
+          !blockedPredecessor
         ) {
-          // Guard: verify all sub-agent tasks are actually terminal before synthesis.
-          // Synthesis must only run after every sub-agent has completed (success or failure).
-          const preSynthesisItems = refreshedItems.filter((i) => i.title !== SYNTHESIS_ITEM_TITLE);
-          let allSubAgentsTerminal = true;
-          for (const item of preSynthesisItems) {
-            if (!item.sourceTaskId) continue;
-            const task = await this.deps.getTaskById(item.sourceTaskId);
-            if (!task || !isTerminalTaskStatus(task.status)) {
-              allSubAgentsTerminal = false;
-              break;
-            }
-          }
-          if (allSubAgentsTerminal) {
-            await this.transitionToSynthesizePhase(run, team, rootTask, refreshedItems);
-          }
+          await this.transitionToSynthesizePhase(run, team, rootTask, refreshedItems);
           return;
         }
 
@@ -496,7 +678,11 @@ export class AgentTeamOrchestrator {
           const failedTask = attempts.synthesis.sourceTaskId
             ? await this.deps.getTaskById(attempts.synthesis.sourceTaskId)
             : undefined;
-          if (await this.retryFailedSynthesis(attempts.synthesis, failedTask?.error)) return;
+          if (
+            canRetrySynthesis(failedTask) &&
+            (await this.retryFailedSynthesis(attempts.synthesis, failedTask?.error))
+          )
+            return;
         }
 
         // Outcome is decided by logical work items: a failed attempt whose
@@ -508,15 +694,18 @@ export class AgentTeamOrchestrator {
         const hasFailures = wasUserWrapUp
           ? attempts.synthesis?.status === "failed"
           : effectiveItems.some((i) => i.status === "failed");
-        const status = hasFailures ? "failed" : "completed";
         const needsReviewTitles = await this.listItemsNeedingReview(effectiveItems);
+        const status = hasFailures || needsReviewTitles.length > 0 ? "failed" : "completed";
         const summary = this.buildRunSummary(refreshedItems, needsReviewTitles);
         const failureReason = hasFailures
           ? await this.describeUnrecoveredFailures(
               wasUserWrapUp && attempts.synthesis ? [attempts.synthesis] : effectiveItems,
             )
-          : undefined;
+          : needsReviewTitles.length
+            ? `Needs review: ${needsReviewTitles.join(", ")}`
+            : undefined;
         const completedPhase = run.collaborativeMode ? "complete" : undefined;
+        if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
         const updated = await this.runRepo.update(run.id, {
           status,
           summary,
@@ -533,7 +722,13 @@ export class AgentTeamOrchestrator {
         }
         this.wrapUpRequestedRunIds.delete(run.id);
         // When a collaborative run finishes, mark the root task as completed/failed
-        if (run.collaborativeMode && !childAgentCollaborativeRun && this.deps.completeRootTask) {
+        if (
+          updated?.status === status &&
+          run.collaborativeMode &&
+          !childAgentCollaborativeRun &&
+          this.deps.completeRootTask
+        ) {
+          const expectedRunId = run.rootRunId ?? run.rootTaskId;
           // The root task's result is what the user reads in the parent chat:
           // lead with the synthesized deliverable rather than only item counts,
           // and do not report "ok" when a lane finished with warnings.
@@ -544,23 +739,26 @@ export class AgentTeamOrchestrator {
           const deliverableSummary = synthesisText
             ? `${synthesisText}\n\n---\n${summary}`
             : summary;
-          if (status === "failed") {
+          if (hasFailures) {
             // Lead with what failed so the task error explains the failure
             // instead of opening with a plan that reads as a success.
             const reason = failureReason || "A team work item failed.";
-            this.deps.completeRootTask(
+            await this.deps.completeRootTask(
               run.rootTaskId,
               "failed",
               `${reason}\n\n---\n${deliverableSummary}`,
-              { failureReason: reason },
+              { failureReason: reason, expectedRunId },
             );
           } else if (needsReviewTitles.length > 0) {
-            this.deps.completeRootTask(run.rootTaskId, "completed", deliverableSummary, {
+            await this.deps.completeRootTask(run.rootTaskId, "completed", deliverableSummary, {
+              expectedRunId,
               terminalStatus: "partial_success",
               terminalStatusReason: `Needs review: ${needsReviewTitles.join(", ")}`,
             });
           } else {
-            this.deps.completeRootTask(run.rootTaskId, "completed", deliverableSummary);
+            await this.deps.completeRootTask(run.rootTaskId, "completed", deliverableSummary, {
+              expectedRunId,
+            });
           }
         }
         return;
@@ -573,10 +771,6 @@ export class AgentTeamOrchestrator {
         .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt);
       if (candidates.length === 0) return;
 
-      const executionTeam =
-        run.collaborativeMode &&
-        !rootTask.agentConfig?.multitaskMode &&
-        isCollaborativeExecutionTask(rootTask);
       if (executionTeam && refreshedItems.some((item) => item.status === "in_progress")) return;
       const toSpawn = executionTeam ? candidates.slice(0, 1) : candidates;
       const useProfileRouting = this.shouldUseProfileRouting(rootTask);
@@ -623,9 +817,7 @@ export class AgentTeamOrchestrator {
             ) +
             (executionTeam
               ? buildPredecessorResultsBlock(
-                  refreshedItems.filter(
-                    (prior) => prior.status === "done" || prior.status === "failed",
-                  ),
+                  refreshedItems.filter((prior) => prior.status === "done"),
                 )
               : ""),
           kind: "team_work_item" as const,
@@ -644,6 +836,7 @@ export class AgentTeamOrchestrator {
         for (const item of toSpawn) {
           const node = graphNodes.find((candidate) => candidate.teamItemId === item.id);
           if (!node) continue;
+          if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
           const childTask = await this.deps.createChildTask({
             title: node.title,
             prompt: node.prompt,
@@ -691,11 +884,24 @@ export class AgentTeamOrchestrator {
       }
 
       const existingGraph = await this.deps.findOrchestrationGraphByTeamRunId?.(run.id);
+      if (
+        existingGraph?.run.status === "cancelled" ||
+        !(await this.stillOwnsRoot(run, team, rootTask))
+      )
+        return;
+      const newNodes = graphNodes.filter(
+        (candidate) =>
+          !existingGraph?.nodes.some(
+            (node) => node.teamRunId === run.id && node.teamItemId === candidate.teamItemId,
+          ),
+      );
       const graphSnapshot = existingGraph
-        ? await this.deps.appendOrchestrationGraphNodes?.({
-            runId: existingGraph.run.id,
-            nodes: graphNodes,
-          })
+        ? !newNodes.length
+          ? existingGraph
+          : await this.deps.appendOrchestrationGraphNodes?.({
+              runId: existingGraph.run.id,
+              nodes: newNodes,
+            })
         : await this.deps.createOrchestrationGraphRun?.({
             rootTaskId: rootTask.id,
             workspaceId: rootTask.workspaceId,
@@ -711,14 +917,8 @@ export class AgentTeamOrchestrator {
       const effectiveNodes = graphSnapshot?.nodes || [];
       for (const item of toSpawn) {
         const node = effectiveNodes.find((candidate: Any) => candidate.teamItemId === item.id);
-        const nextStatus: AgentTeamItemStatus =
-          node?.status === "completed"
-            ? "done"
-            : node?.status === "failed"
-              ? "failed"
-              : node?.status === "cancelled" || node?.status === "blocked"
-                ? "blocked"
-                : "in_progress";
+        if (!node) continue;
+        const nextStatus = await this.graphItemStatus(node);
         const updatedItem = await this.itemRepo.update({
           id: item.id,
           sourceTaskId: node?.taskId,
@@ -759,7 +959,7 @@ export class AgentTeamOrchestrator {
         error: error?.message || String(error),
       });
     } finally {
-      this.runLocks.set(runId, false);
+      this.runLocks.delete(runId);
     }
   }
 
@@ -770,13 +970,7 @@ export class AgentTeamOrchestrator {
     const task = await this.deps.getTaskById(taskId);
     if (!task) return;
 
-    const nextStatus: AgentTeamItemStatus | null = (() => {
-      if (task.status === "completed") return "done";
-      if (task.status === "failed") return "failed";
-      if (task.status === "cancelled") return "blocked";
-      return null;
-    })();
-
+    const nextStatus = teamItemStatus(task);
     if (!nextStatus) return;
 
     for (const item of items) {
@@ -797,6 +991,7 @@ export class AgentTeamOrchestrator {
       if (
         item.title === SYNTHESIS_ITEM_TITLE &&
         nextStatus === "failed" &&
+        canRetrySynthesis(task) &&
         !this.synthesisRetried.has(item.teamRunId) &&
         (await this.retryFailedSynthesis(item, task.error))
       ) {
@@ -866,14 +1061,13 @@ export class AgentTeamOrchestrator {
     const run = await this.runRepo.findById(runId);
     if (!run || run.status !== "running") return;
 
-    // Track that this run was user-initiated wrap-up so final status reflects intent.
-    this.wrapUpRequestedRunIds.add(runId);
-
     const team = await this.teamRepo.findById(run.teamId);
     if (!team) return;
 
     const rootTask = await this.deps.getTaskById(run.rootTaskId);
-    if (!rootTask) return;
+    if (!rootTask || !this.ownsRoot(run, team, rootTask)) return;
+    // Track that this run was user-initiated wrap-up so final status reflects intent.
+    this.wrapUpRequestedRunIds.add(runId);
     const childAgentCollaborativeRun = this.isChildAgentCollaborativeRun(rootTask);
 
     const items = await this.itemRepo.listByRun(runId);
@@ -916,15 +1110,16 @@ export class AgentTeamOrchestrator {
 
       if (childAgentCollaborativeRun) {
         if (stillInProgress.length === 0) {
-          const status = resolveTeamItemAttempts(refreshedItems).effective.some(
-            (i) => i.status === "failed",
-          )
-            ? "failed"
-            : "completed";
+          const { effective } = resolveTeamItemAttempts(refreshedItems);
+          const review = await this.listItemsNeedingReview(effective);
+          const status =
+            effective.some((i) => i.status !== "done") || review.length > 0
+              ? "failed"
+              : "completed";
           const updated = await this.runRepo.update(run.id, {
             status,
             phase: "complete",
-            summary: this.buildRunSummary(refreshedItems),
+            summary: this.buildRunSummary(refreshedItems, review),
           });
           if (updated) {
             emitTeamEvent({
@@ -939,8 +1134,7 @@ export class AgentTeamOrchestrator {
       }
 
       if (stillInProgress.length === 0) {
-        // All items terminal — transition immediately
-        await this.transitionToSynthesizePhase(run, team, rootTask, refreshedItems);
+        await this.tickRun(run.id, "wrap_up");
       } else {
         // Some items still running — update phase; onTaskTerminal will finish transition
         const updated = await this.runRepo.update(run.id, {
@@ -1097,7 +1291,7 @@ export class AgentTeamOrchestrator {
     if (!run || run.status !== "running") return false;
     const rootTask = await this.deps.getTaskById(run.rootTaskId);
     const team = run.teamId ? await this.teamRepo.findById(run.teamId) : undefined;
-    if (!rootTask || !team) return false;
+    if (!rootTask || !team || !this.ownsRoot(run, team, rootTask)) return false;
 
     this.synthesisRetryPending.add(run.id);
     try {
@@ -1131,28 +1325,46 @@ export class AgentTeamOrchestrator {
     }
   }
 
-  /** Titles of done items whose task finished with a non-ok terminal status. */
+  private async graphItemStatus(node?: {
+    status: string;
+    taskId?: string;
+  }): Promise<AgentTeamItemStatus> {
+    if (node?.status === "failed") return "failed";
+    if (node?.status === "blocked" || node?.status === "cancelled") return "blocked";
+    if (node?.status !== "completed") return "in_progress";
+    const source = node.taskId ? await this.deps.getTaskById(node.taskId) : undefined;
+    return source ? (teamItemStatus(source) ?? "in_progress") : "blocked";
+  }
+
+  /** Include blocked lanes and older rows whose source cannot certify success. */
   private async listItemsNeedingReview(
     items: Array<{ status: AgentTeamItemStatus; title: string; sourceTaskId?: string }>,
   ): Promise<string[]> {
     const titles: string[] = [];
     for (const item of items) {
+      if (item.status === "blocked") {
+        titles.push(item.title);
+        continue;
+      }
       if (item.status !== "done" || !item.sourceTaskId) continue;
       const task = await this.deps.getTaskById(item.sourceTaskId);
-      const terminalStatus = task?.terminalStatus;
-      if (terminalStatus && terminalStatus !== "ok") titles.push(item.title);
+      if (!task || !classifyRunOutcome(task).canAdvance) titles.push(item.title);
     }
     return titles;
   }
 
-  private completeRootTaskBestEffort(
-    taskId: string,
+  private async completeRootTaskBestEffort(
+    run: AgentTeamRun,
     status: "completed" | "failed",
     summary: string,
-  ): void {
+  ): Promise<void> {
     if (!this.deps.completeRootTask) return;
     try {
-      this.deps.completeRootTask(taskId, status, summary);
+      await this.deps.completeRootTask(run.rootTaskId, status, summary, {
+        expectedRunId: run.rootRunId ?? run.rootTaskId,
+        terminalStatus: "partial_success",
+        terminalStatusReason: "Synthesis timed out",
+      });
     } catch (error) {
       log.error("Failed to complete collaborative root task:", error);
     }
@@ -1184,7 +1396,10 @@ export class AgentTeamOrchestrator {
   ): Promise<void> {
     try {
       const run = await this.runRepo.findById(runId);
-      if (!run || run.status !== "running") return;
+      if (!run || run.status !== "running" || run.rootTaskId !== rootTaskId) return;
+      const team = await this.teamRepo.findById(run.teamId);
+      const root = await this.deps.getTaskById(rootTaskId);
+      if (!team || !root || !this.ownsRoot(run, team, root)) return;
 
       const items = await this.itemRepo.listByRun(runId);
       const synthesisItem = items.find((item) => item.id === synthesisItemId);
@@ -1194,7 +1409,11 @@ export class AgentTeamOrchestrator {
       // (bounded) instead of discarding a response that is about to land.
       if (synthesisItem?.sourceTaskId && extensionsUsed < SYNTHESIS_WATCHDOG_MAX_EXTENSIONS) {
         const synthesisTask = await this.deps.getTaskById(synthesisItem.sourceTaskId);
-        if (synthesisTask && !isTerminalTaskStatus(synthesisTask.status)) {
+        if (synthesisTask && teamItemStatus(synthesisTask)) {
+          await this.onTaskTerminal(synthesisTask.id);
+          return;
+        }
+        if (synthesisTask) {
           log.warn(
             `Synthesis for team run ${runId} still executing after ${SYNTHESIS_WATCHDOG_MS}ms; extending (${extensionsUsed + 1}/${SYNTHESIS_WATCHDOG_MAX_EXTENSIONS})`,
           );
@@ -1211,9 +1430,11 @@ export class AgentTeamOrchestrator {
           : "Synthesis task was never started; completing with the team outputs only.",
       });
       const refreshedItems = await this.itemRepo.listByRun(runId);
-      const summary = `${this.buildRunSummary(refreshedItems)} Synthesis timed out; completing with available team outputs.`;
+      const summary = `${this.buildRunSummary(refreshedItems)} Synthesis timed out. Review the available team outputs.`;
+      if (!(await this.stillOwnsRoot(run, team, root))) return;
       const updated = await this.runRepo.update(runId, {
-        status: "completed",
+        status: "failed",
+        error: "Synthesis timed out",
         phase: "complete",
         summary,
       });
@@ -1225,7 +1446,8 @@ export class AgentTeamOrchestrator {
           reason: "synthesis_watchdog_timeout",
         });
       }
-      this.completeRootTaskBestEffort(rootTaskId, "completed", summary);
+      if (updated?.status === "failed")
+        await this.completeRootTaskBestEffort(run, "completed", summary);
     } catch (error) {
       log.error("Synthesis watchdog failed:", error);
     }
@@ -1244,6 +1466,7 @@ export class AgentTeamOrchestrator {
     // Guard against double-entry (wrapUpRun and tickRun can race at await boundaries)
     const existingItems = await this.itemRepo.listByRun(run.id);
     if (existingItems.some((i) => i.title === SYNTHESIS_ITEM_TITLE)) return;
+    if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
 
     // Update phase to synthesize
     const updated = await this.runRepo.update(run.id, { phase: "synthesize" });
@@ -1297,6 +1520,7 @@ export class AgentTeamOrchestrator {
     const personalityId = resolvePersonalityPreference(team.defaultPersonality);
     if (personalityId) agentConfig.personalityId = personalityId;
 
+    if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
     const synthesisItem = await this.itemRepo.create({
       teamRunId: run.id,
       title: SYNTHESIS_ITEM_TITLE,
@@ -1306,27 +1530,8 @@ export class AgentTeamOrchestrator {
     });
     this.scheduleSynthesisWatchdog(run.id, rootTask.id, synthesisItem.id);
 
-    if (!this.deps.appendOrchestrationGraphNodes || !this.deps.findOrchestrationGraphByTeamRunId) {
-      const synthesisTask = await this.deps.createChildTask({
-        title: SYNTHESIS_ITEM_TITLE,
-        prompt: synthesisPrompt,
-        workspaceId: rootTask.workspaceId,
-        parentTaskId: rootTask.id,
-        agentType: "sub",
-        agentConfig,
-        depth,
-        assignedAgentRoleId: team.leadAgentRoleId,
-        workerRole: "synthesizer",
-      });
-      await this.itemRepo.update({
-        id: synthesisItem.id,
-        sourceTaskId: synthesisTask.id,
-        status: "in_progress",
-      });
-      return;
-    }
-
     const spawnSynthesisDirectly = async (): Promise<void> => {
+      if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
       const synthesisTask = await this.deps.createChildTask({
         title: SYNTHESIS_ITEM_TITLE,
         prompt: synthesisPrompt,
@@ -1337,6 +1542,8 @@ export class AgentTeamOrchestrator {
         depth,
         assignedAgentRoleId: team.leadAgentRoleId,
         workerRole: "synthesizer",
+        teamRunId: run.id,
+        teamItemId: synthesisItem.id,
       });
       await this.itemRepo.update({
         id: synthesisItem.id,
@@ -1346,6 +1553,16 @@ export class AgentTeamOrchestrator {
     };
 
     const existingGraph = await this.deps.findOrchestrationGraphByTeamRunId?.(run.id);
+    const blockCancelledSynthesis = () =>
+      this.itemRepo.update({
+        id: synthesisItem.id,
+        status: "blocked",
+        resultSummary: "Synthesis skipped: the orchestration run was cancelled.",
+      });
+    if (existingGraph?.run.status === "cancelled") {
+      await blockCancelledSynthesis();
+      return;
+    }
     if (!existingGraph?.run?.id || !this.deps.appendOrchestrationGraphNodes) {
       // No graph run backs this team run; spawn the synthesis task directly
       // rather than leaving the item waiting on a node that will never exist.
@@ -1356,6 +1573,7 @@ export class AgentTeamOrchestrator {
       (node: Any) =>
         node.teamRunId === run.id && node.teamItemId && node.teamItemId !== synthesisItem.id,
     );
+    if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
     const appended = await this.deps.appendOrchestrationGraphNodes({
       runId: existingGraph.run.id,
       nodes: [
@@ -1381,11 +1599,7 @@ export class AgentTeamOrchestrator {
     });
     const synthesisNode = appended?.nodes.find((node: Any) => node.teamItemId === synthesisItem.id);
     if (!synthesisNode && appended?.run?.status === "cancelled") {
-      await this.itemRepo.update({
-        id: synthesisItem.id,
-        status: "blocked",
-        resultSummary: "Synthesis skipped: the orchestration run was cancelled.",
-      });
+      await blockCancelledSynthesis();
       return;
     }
     if (!synthesisNode) {
@@ -1401,12 +1615,7 @@ export class AgentTeamOrchestrator {
     await this.itemRepo.update({
       id: synthesisItem.id,
       sourceTaskId: synthesisNode.taskId,
-      status:
-        synthesisNode.status === "completed"
-          ? "done"
-          : synthesisNode.status === "failed"
-            ? "failed"
-            : "in_progress",
+      status: await this.graphItemStatus(synthesisNode),
     });
   }
 
@@ -1471,6 +1680,7 @@ export class AgentTeamOrchestrator {
     );
 
     const depth = (typeof rootTask.depth === "number" ? rootTask.depth : 0) + 1;
+    if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
     const synthesisItem = await this.itemRepo.create({
       teamRunId: run.id,
       title: SYNTHESIS_ITEM_TITLE,
@@ -1480,6 +1690,7 @@ export class AgentTeamOrchestrator {
     });
     this.scheduleSynthesisWatchdog(run.id, rootTask.id, synthesisItem.id);
 
+    if (!(await this.stillOwnsRoot(run, team, rootTask))) return;
     const synthesisTask = await this.deps.createChildTask({
       title: SYNTHESIS_ITEM_TITLE,
       prompt: synthesisPrompt,
@@ -1501,6 +1712,8 @@ export class AgentTeamOrchestrator {
       depth,
       assignedAgentRoleId: team.leadAgentRoleId,
       workerRole: "synthesizer",
+      teamRunId: run.id,
+      teamItemId: synthesisItem.id,
     });
     await this.itemRepo.update({
       id: synthesisItem.id,

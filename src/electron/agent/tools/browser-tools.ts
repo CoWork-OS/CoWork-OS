@@ -1,3 +1,5 @@
+import { dispatchExternal } from "../runtime/external-action";
+import { assertExternalActionCurrent } from "../runtime/external-action";
 import { getBrowserCredentialService } from "../../browser/credentials/browser-credential-service";
 import type { BrowserVaultCommand } from "../../../shared/browser-vault";
 import { privateCaptureGuard } from "../../browser/credentials/private-capture-guard";
@@ -1004,15 +1006,17 @@ export class BrowserTools {
     await this.browserService.close();
     await this.stopBrowserUseCloudSession();
 
-    const session = await client.createBrowserSession({
-      profileId: options.profileId,
-      proxyCountryCode: options.proxyCountryCode,
-      timeout: options.timeoutMinutes,
-      browserScreenWidth: options.browserScreenWidth,
-      browserScreenHeight: options.browserScreenHeight,
-      allowResizing: options.allowResizing,
-      enableRecording: options.enableRecording,
-    });
+    const session = await dispatchExternal(() =>
+      client.createBrowserSession({
+        profileId: options.profileId,
+        proxyCountryCode: options.proxyCountryCode,
+        timeout: options.timeoutMinutes,
+        browserScreenWidth: options.browserScreenWidth,
+        browserScreenHeight: options.browserScreenHeight,
+        allowResizing: options.allowResizing,
+        enableRecording: options.enableRecording,
+      }),
+    );
     const state: BrowserUseCloudSessionState = {
       id: session.id,
       cdpUrl: session.cdpUrl || "",
@@ -2601,6 +2605,7 @@ export class BrowserTools {
         if (refusal) throw new Error(String(refusal.message));
       }
       const checkScope = () => {
+        assertExternalActionCurrent();
         const effective =
           typeof this.daemon.getEffectiveWorkspaceForTask === "function"
             ? this.daemon.getEffectiveWorkspaceForTask(this.taskId)
@@ -2753,12 +2758,14 @@ export class BrowserTools {
         if (await this.shouldUseVisibleWorkbenchForNavigation(input)) {
           await beforeEffect();
           if (localPage) this.allowLocalPageInWorkbench(navigationUrl, this.getSessionId(input));
-          const visibleResult = await this.browserWorkbenchService.navigate({
-            taskId: this.taskId,
-            sessionId: this.getSessionId(input),
-            url: navigationUrl,
-            waitUntil: input?.wait_until || "load",
-          });
+          const visibleResult = await dispatchExternal(() =>
+            this.browserWorkbenchService.navigate({
+              taskId: this.taskId,
+              sessionId: this.getSessionId(input),
+              url: navigationUrl,
+              waitUntil: input?.wait_until || "load",
+            }),
+          );
           if (visibleResult) {
             this.daemon.logEvent(this.taskId, "browser_action", {
               action: "navigate",
@@ -2801,7 +2808,9 @@ export class BrowserTools {
             try {
               cloudSession = await this.ensureBrowserUseCloudConfigured(input);
               await beforeEffect();
-              const result = await this.browserService.navigate(url, input?.wait_until || "load");
+              const result = await dispatchExternal(() =>
+                this.browserService.navigate(url, input?.wait_until || "load"),
+              );
               this.daemon.logEvent(this.taskId, "browser_action", {
                 action: "navigate",
                 url: result.url,
@@ -2907,7 +2916,9 @@ export class BrowserTools {
           });
           await beforeEffect();
           if (localPage) this.browserService.allowLocalFileUrl(navigationUrl);
-          result = await this.browserService.navigate(navigationUrl, input.wait_until || "load");
+          result = await dispatchExternal(() =>
+            this.browserService.navigate(navigationUrl, input.wait_until || "load"),
+          );
         } catch (error) {
           if (this.isProfileLaunchConflict(error)) {
             const conflictResult = this.profileLaunchConflictResult(error);
@@ -3180,7 +3191,7 @@ export class BrowserTools {
           const tabId = typeof input?.tab_id === "string" ? input.tab_id.trim() : "";
           if (!tabId) return { success: false, error: "tab_id is required" };
           await beforeEffect();
-          const result = await this.browserService.switchTab(tabId);
+          const result = await dispatchExternal(() => this.browserService.switchTab(tabId));
           this.daemon.logEvent(this.taskId, "browser_action", {
             action: "switch_tab",
             tabId,
@@ -3202,12 +3213,14 @@ export class BrowserTools {
         }
         if (!target.active) {
           await beforeEffect();
-          this.browserWorkbenchService.activateTab({
-            taskId: this.taskId,
-            sessionId,
-            tabId,
-            notifyRenderer: true,
-          });
+          dispatchExternal(() =>
+            this.browserWorkbenchService.activateTab({
+              taskId: this.taskId,
+              sessionId,
+              tabId,
+              notifyRenderer: true,
+            }),
+          );
           this.daemon.logEvent(this.taskId, "browser_action", {
             action: "switch_tab",
             tabId,
@@ -3240,12 +3253,14 @@ export class BrowserTools {
         else if (url)
           this.browserWorkbenchService.allowLocalPreviewUrl(url, this.taskId, sessionId);
         const background = input?.background === true;
-        const tabId = await this.browserWorkbenchService.openTab({
-          taskId: this.taskId,
-          sessionId,
-          url: url || undefined,
-          background,
-        });
+        const tabId = await dispatchExternal(() =>
+          this.browserWorkbenchService.openTab({
+            taskId: this.taskId,
+            sessionId,
+            url: url || undefined,
+            background,
+          }),
+        );
         if (!tabId) {
           return {
             success: false,
@@ -3253,7 +3268,9 @@ export class BrowserTools {
           };
         }
         if (!background) {
-          this.browserWorkbenchService.activateTab({ taskId: this.taskId, sessionId, tabId });
+          dispatchExternal(() =>
+            this.browserWorkbenchService.activateTab({ taskId: this.taskId, sessionId, tabId }),
+          );
         }
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "new_tab",
@@ -3275,7 +3292,7 @@ export class BrowserTools {
           const tabId = typeof input?.tab_id === "string" ? input.tab_id.trim() : "";
           if (!tabId) return { success: false, error: "tab_id is required" };
           await beforeEffect();
-          const result = await this.browserService.closeTab(tabId);
+          const result = await dispatchExternal(() => this.browserService.closeTab(tabId));
           this.daemon.logEvent(this.taskId, "browser_action", {
             action: "close_tab",
             tabId,
@@ -3307,11 +3324,13 @@ export class BrowserTools {
           };
         }
         await beforeEffect();
-        const requested = await this.browserWorkbenchService.closeTab({
-          taskId: this.taskId,
-          sessionId,
-          tabId,
-        });
+        const requested = await dispatchExternal(() =>
+          this.browserWorkbenchService.closeTab({
+            taskId: this.taskId,
+            sessionId,
+            tabId,
+          }),
+        );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "close_tab",
           tabId,
@@ -3364,10 +3383,12 @@ export class BrowserTools {
         if (typeof input?.ref === "string" && input.ref.trim()) {
           if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
             await beforeEffect();
-            const result = await this.browserWorkbenchService.clickRef(
-              this.taskId,
-              input.ref.trim(),
-              this.getSessionId(input),
+            const result = await dispatchExternal(() =>
+              this.browserWorkbenchService.clickRef(
+                this.taskId,
+                input.ref.trim(),
+                this.getSessionId(input),
+              ),
             );
             if (result) {
               this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3389,10 +3410,12 @@ export class BrowserTools {
         }
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.click(
-            this.taskId,
-            input.selector,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.click(
+              this.taskId,
+              input.selector,
+              this.getSessionId(input),
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3405,7 +3428,9 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.click(input.selector, this.getTimeoutMs(input));
+        const result = await dispatchExternal(() =>
+          this.browserService.click(input.selector, this.getTimeoutMs(input)),
+        );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "click",
           selector: input.selector,
@@ -3418,10 +3443,12 @@ export class BrowserTools {
         if (typeof input?.ref === "string" && input.ref.trim()) {
           if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
             await beforeEffect();
-            const result = await this.browserWorkbenchService.hoverRef(
-              this.taskId,
-              input.ref.trim(),
-              this.getSessionId(input),
+            const result = await dispatchExternal(() =>
+              this.browserWorkbenchService.hoverRef(
+                this.taskId,
+                input.ref.trim(),
+                this.getSessionId(input),
+              ),
             );
             if (result) return result;
           }
@@ -3437,10 +3464,12 @@ export class BrowserTools {
           this.hasVisibleWorkbenchSession(input)
         ) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.hover(
-            this.taskId,
-            input.selector,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.hover(
+              this.taskId,
+              input.selector,
+              this.getSessionId(input),
+            ),
           );
           if (result) return result;
         }
@@ -3458,11 +3487,13 @@ export class BrowserTools {
         }
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.dragRef(
-            this.taskId,
-            fromRef,
-            toRef,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.dragRef(
+              this.taskId,
+              fromRef,
+              toRef,
+              this.getSessionId(input),
+            ),
           );
           if (result) return result;
         }
@@ -3476,11 +3507,13 @@ export class BrowserTools {
         if (typeof input?.ref === "string" && input.ref.trim()) {
           if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
             await beforeEffect();
-            const result = await this.browserWorkbenchService.fillRef(
-              this.taskId,
-              input.ref.trim(),
-              String(input.value ?? ""),
-              this.getSessionId(input),
+            const result = await dispatchExternal(() =>
+              this.browserWorkbenchService.fillRef(
+                this.taskId,
+                input.ref.trim(),
+                String(input.value ?? ""),
+                this.getSessionId(input),
+              ),
             );
             if (result) {
               this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3502,11 +3535,13 @@ export class BrowserTools {
         }
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.fill(
-            this.taskId,
-            input.selector,
-            input.value,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.fill(
+              this.taskId,
+              input.selector,
+              input.value,
+              this.getSessionId(input),
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3519,10 +3554,8 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.fill(
-          input.selector,
-          input.value,
-          this.getTimeoutMs(input),
+        const result = await dispatchExternal(() =>
+          this.browserService.fill(input.selector, input.value, this.getTimeoutMs(input)),
         );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "fill",
@@ -3536,11 +3569,13 @@ export class BrowserTools {
         if (typeof input?.ref === "string" && input.ref.trim()) {
           if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
             await beforeEffect();
-            const result = await this.browserWorkbenchService.typeRef(
-              this.taskId,
-              input.ref.trim(),
-              String(input.text ?? ""),
-              this.getSessionId(input),
+            const result = await dispatchExternal(() =>
+              this.browserWorkbenchService.typeRef(
+                this.taskId,
+                input.ref.trim(),
+                String(input.text ?? ""),
+                this.getSessionId(input),
+              ),
             );
             if (result) {
               this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3562,11 +3597,13 @@ export class BrowserTools {
         }
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.type(
-            this.taskId,
-            input.selector,
-            input.text,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.type(
+              this.taskId,
+              input.selector,
+              input.text,
+              this.getSessionId(input),
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3579,11 +3616,13 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.type(
-          input.selector,
-          input.text,
-          input.delay || 50,
-          this.getTimeoutMs(input),
+        const result = await dispatchExternal(() =>
+          this.browserService.type(
+            input.selector,
+            input.text,
+            input.delay || 50,
+            this.getTimeoutMs(input),
+          ),
         );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "type",
@@ -3596,10 +3635,8 @@ export class BrowserTools {
       case "browser_press": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.press(
-            this.taskId,
-            input.key,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.press(this.taskId, input.key, this.getSessionId(input)),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3612,7 +3649,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.press(input.key);
+        const result = await dispatchExternal(() => this.browserService.press(input.key));
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "press",
           key: input.key,
@@ -3652,11 +3689,13 @@ export class BrowserTools {
         const scroll = validateBrowserScrollInput(input.direction, input.amount);
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.scroll(
-            this.taskId,
-            scroll.direction,
-            scroll.amount,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.scroll(
+              this.taskId,
+              scroll.direction,
+              scroll.amount,
+              this.getSessionId(input),
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3668,7 +3707,9 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.scroll(scroll.direction, scroll.amount);
+        const result = await dispatchExternal(() =>
+          this.browserService.scroll(scroll.direction, scroll.amount),
+        );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "scroll",
           direction: input.direction,
@@ -3679,11 +3720,13 @@ export class BrowserTools {
       case "browser_select": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.select(
-            this.taskId,
-            input.selector,
-            input.value,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.select(
+              this.taskId,
+              input.selector,
+              input.value,
+              this.getSessionId(input),
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3696,7 +3739,9 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.select(input.selector, input.value);
+        const result = await dispatchExternal(() =>
+          this.browserService.select(input.selector, input.value),
+        );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "select",
           selector: input.selector,
@@ -3743,13 +3788,15 @@ export class BrowserTools {
         if (uploadGate) return uploadGate;
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.uploadFile({
-            taskId: this.taskId,
-            sessionId: this.getSessionId(input),
-            filePath,
-            ref: typeof input?.ref === "string" ? input.ref.trim() : undefined,
-            selector: typeof input?.selector === "string" ? input.selector.trim() : undefined,
-          });
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.uploadFile({
+              taskId: this.taskId,
+              sessionId: this.getSessionId(input),
+              filePath,
+              ref: typeof input?.ref === "string" ? input.ref.trim() : undefined,
+              selector: typeof input?.selector === "string" ? input.selector.trim() : undefined,
+            }),
+          );
           if (result) return result;
         }
         // Headless: the path already passed the same workspace read checks and external-file
@@ -3764,10 +3811,8 @@ export class BrowserTools {
           };
         }
         await beforeEffect();
-        const result = await this.browserService.uploadFile(
-          selector,
-          filePath,
-          this.getTimeoutMs(input),
+        const result = await dispatchExternal(() =>
+          this.browserService.uploadFile(selector, filePath, this.getTimeoutMs(input)),
         );
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "upload_file",
@@ -3780,12 +3825,14 @@ export class BrowserTools {
       case "browser_handle_dialog": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.handleDialog({
-            taskId: this.taskId,
-            sessionId: this.getSessionId(input),
-            accept: input?.accept !== false,
-            promptText: typeof input?.prompt_text === "string" ? input.prompt_text : undefined,
-          });
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.handleDialog({
+              taskId: this.taskId,
+              sessionId: this.getSessionId(input),
+              accept: input?.accept !== false,
+              promptText: typeof input?.prompt_text === "string" ? input.prompt_text : undefined,
+            }),
+          );
           if (result) return result;
         }
         if (!this.browserService.hasSession()) {
@@ -3795,10 +3842,12 @@ export class BrowserTools {
         // decision applies to the next dialog, which the agent triggers by repeating the action.
         const accept = input?.accept !== false;
         const promptText = typeof input?.prompt_text === "string" ? input.prompt_text : undefined;
-        const armed = this.browserService.armNextDialog({
-          accept,
-          ...(promptText !== undefined ? { promptText } : {}),
-        });
+        const armed = dispatchExternal(() =>
+          this.browserService.armNextDialog({
+            accept,
+            ...(promptText !== undefined ? { promptText } : {}),
+          }),
+        );
         this.daemon.logEvent(this.taskId, "browser_action", { action: "handle_dialog", accept });
         return {
           success: true,
@@ -3878,17 +3927,19 @@ export class BrowserTools {
       case "browser_emulate": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.emulate({
-            taskId: this.taskId,
-            sessionId: this.getSessionId(input),
-            width: typeof input?.width === "number" ? input.width : undefined,
-            height: typeof input?.height === "number" ? input.height : undefined,
-            deviceScaleFactor:
-              typeof input?.device_scale_factor === "number"
-                ? input.device_scale_factor
-                : undefined,
-            mobile: input?.mobile === true,
-          });
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.emulate({
+              taskId: this.taskId,
+              sessionId: this.getSessionId(input),
+              width: typeof input?.width === "number" ? input.width : undefined,
+              height: typeof input?.height === "number" ? input.height : undefined,
+              deviceScaleFactor:
+                typeof input?.device_scale_factor === "number"
+                  ? input.device_scale_factor
+                  : undefined,
+              mobile: input?.mobile === true,
+            }),
+          );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
               action: "emulate",
@@ -3933,11 +3984,13 @@ export class BrowserTools {
         }
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.evaluate(
-            this.taskId,
-            input.script,
-            this.getSessionId(input),
-            assertPrivateCapture,
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.evaluate(
+              this.taskId,
+              input.script,
+              this.getSessionId(input),
+              assertPrivateCapture,
+            ),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3949,7 +4002,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.evaluate(input.script);
+        const result = await dispatchExternal(() => this.browserService.evaluate(input.script));
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "evaluate",
           success: result.success,
@@ -3960,9 +4013,8 @@ export class BrowserTools {
       case "browser_back": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.goBack(
-            this.taskId,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.goBack(this.taskId, this.getSessionId(input)),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3974,7 +4026,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.goBack();
+        const result = await dispatchExternal(() => this.browserService.goBack());
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "back",
           url: result.url,
@@ -3985,9 +4037,8 @@ export class BrowserTools {
       case "browser_forward": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.goForward(
-            this.taskId,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.goForward(this.taskId, this.getSessionId(input)),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -3999,7 +4050,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.goForward();
+        const result = await dispatchExternal(() => this.browserService.goForward());
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "forward",
           url: result.url,
@@ -4010,9 +4061,8 @@ export class BrowserTools {
       case "browser_reload": {
         if (this.shouldPreferVisibleWorkbench(input) && this.hasVisibleWorkbenchSession(input)) {
           await beforeEffect();
-          const result = await this.browserWorkbenchService.reload(
-            this.taskId,
-            this.getSessionId(input),
+          const result = await dispatchExternal(() =>
+            this.browserWorkbenchService.reload(this.taskId, this.getSessionId(input)),
           );
           if (result) {
             this.daemon.logEvent(this.taskId, "browser_action", {
@@ -4024,7 +4074,7 @@ export class BrowserTools {
           }
         }
         await beforeEffect();
-        const result = await this.browserService.reload();
+        const result = await dispatchExternal(() => this.browserService.reload());
         this.daemon.logEvent(this.taskId, "browser_action", {
           action: "reload",
           url: result.url,
@@ -4088,50 +4138,64 @@ export class BrowserTools {
               let result: Any = null;
               if (actType === "click") {
                 result = actRef
-                  ? await this.browserWorkbenchService.clickRef(
-                      this.taskId,
-                      actRef,
-                      this.getSessionId(input),
+                  ? await dispatchExternal(() =>
+                      this.browserWorkbenchService.clickRef(
+                        this.taskId,
+                        actRef,
+                        this.getSessionId(input),
+                      ),
                     )
-                  : await this.browserWorkbenchService.click(
-                      this.taskId,
-                      String(act.selector || ""),
-                      this.getSessionId(input),
+                  : await dispatchExternal(() =>
+                      this.browserWorkbenchService.click(
+                        this.taskId,
+                        String(act.selector || ""),
+                        this.getSessionId(input),
+                      ),
                     );
               } else if (actType === "fill") {
                 result = actRef
-                  ? await this.browserWorkbenchService.fillRef(
-                      this.taskId,
-                      actRef,
-                      String(act.value ?? ""),
-                      this.getSessionId(input),
+                  ? await dispatchExternal(() =>
+                      this.browserWorkbenchService.fillRef(
+                        this.taskId,
+                        actRef,
+                        String(act.value ?? ""),
+                        this.getSessionId(input),
+                      ),
                     )
-                  : await this.browserWorkbenchService.fill(
-                      this.taskId,
-                      String(act.selector || ""),
-                      String(act.value ?? ""),
-                      this.getSessionId(input),
+                  : await dispatchExternal(() =>
+                      this.browserWorkbenchService.fill(
+                        this.taskId,
+                        String(act.selector || ""),
+                        String(act.value ?? ""),
+                        this.getSessionId(input),
+                      ),
                     );
               } else if (actType === "type") {
                 result = actRef
-                  ? await this.browserWorkbenchService.typeRef(
-                      this.taskId,
-                      actRef,
-                      String(act.text ?? ""),
-                      this.getSessionId(input),
+                  ? await dispatchExternal(() =>
+                      this.browserWorkbenchService.typeRef(
+                        this.taskId,
+                        actRef,
+                        String(act.text ?? ""),
+                        this.getSessionId(input),
+                      ),
                     )
-                  : await this.browserWorkbenchService.type(
-                      this.taskId,
-                      String(act.selector || ""),
-                      String(act.text ?? ""),
-                      this.getSessionId(input),
+                  : await dispatchExternal(() =>
+                      this.browserWorkbenchService.type(
+                        this.taskId,
+                        String(act.selector || ""),
+                        String(act.text ?? ""),
+                        this.getSessionId(input),
+                      ),
                     );
               } else if (actType === "press") {
                 await beforeEffect();
-                result = await this.browserWorkbenchService.press(
-                  this.taskId,
-                  String(act.key || ""),
-                  this.getSessionId(input),
+                result = await dispatchExternal(() =>
+                  this.browserWorkbenchService.press(
+                    this.taskId,
+                    String(act.key || ""),
+                    this.getSessionId(input),
+                  ),
                 );
               } else if (actType === "wait") {
                 result = await this.browserWorkbenchService.waitForSelector(
@@ -4149,11 +4213,13 @@ export class BrowserTools {
                     ? act.direction
                     : "down";
                 await beforeEffect();
-                result = await this.browserWorkbenchService.scroll(
-                  this.taskId,
-                  direction,
-                  typeof act.amount === "number" ? act.amount : undefined,
-                  this.getSessionId(input),
+                result = await dispatchExternal(() =>
+                  this.browserWorkbenchService.scroll(
+                    this.taskId,
+                    direction,
+                    typeof act.amount === "number" ? act.amount : undefined,
+                    this.getSessionId(input),
+                  ),
                 );
               } else {
                 results.push({
@@ -4215,28 +4281,34 @@ export class BrowserTools {
             let r: Any;
             if (actType === "click") {
               await beforeEffect();
-              r = await this.browserService.click(
-                String(act.selector || ""),
-                (act.timeout_ms as number) || timeoutMs,
+              r = await dispatchExternal(() =>
+                this.browserService.click(
+                  String(act.selector || ""),
+                  (act.timeout_ms as number) || timeoutMs,
+                ),
               );
             } else if (actType === "fill") {
               await beforeEffect();
-              r = await this.browserService.fill(
-                String(act.selector || ""),
-                String(act.value ?? ""),
-                (act.timeout_ms as number) || timeoutMs,
+              r = await dispatchExternal(() =>
+                this.browserService.fill(
+                  String(act.selector || ""),
+                  String(act.value ?? ""),
+                  (act.timeout_ms as number) || timeoutMs,
+                ),
               );
             } else if (actType === "type") {
               await beforeEffect();
-              r = await this.browserService.type(
-                String(act.selector || ""),
-                String(act.text ?? ""),
-                typeof act.delay_ms === "number" ? act.delay_ms : 50,
-                (act.timeout_ms as number) || timeoutMs,
+              r = await dispatchExternal(() =>
+                this.browserService.type(
+                  String(act.selector || ""),
+                  String(act.text ?? ""),
+                  typeof act.delay_ms === "number" ? act.delay_ms : 50,
+                  (act.timeout_ms as number) || timeoutMs,
+                ),
               );
             } else if (actType === "press") {
               await beforeEffect();
-              r = await this.browserService.press(String(act.key || ""));
+              r = await dispatchExternal(() => this.browserService.press(String(act.key || "")));
             } else if (actType === "wait") {
               r = await this.browserService.waitForSelector(
                 String(act.selector || ""),
@@ -4251,9 +4323,11 @@ export class BrowserTools {
                   ? act.direction
                   : "down";
               await beforeEffect();
-              r = await this.browserService.scroll(
-                direction,
-                typeof act.amount === "number" ? act.amount : undefined,
+              r = await dispatchExternal(() =>
+                this.browserService.scroll(
+                  direction,
+                  typeof act.amount === "number" ? act.amount : undefined,
+                ),
               );
             } else {
               results.push({

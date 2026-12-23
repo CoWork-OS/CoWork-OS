@@ -61,7 +61,7 @@ export function AgentLifecycleRow({
     id: task.id,
     name: resolveAgentDisplayName(task.title),
     glyph: glyphFor(task),
-    state: getAgentGlyphState(task.status),
+    state: getAgentGlyphState(task),
   }));
 
   return (
@@ -75,15 +75,11 @@ export function AgentLifecycleRow({
       >
         <ul className="agent-lifecycle-list">
           {tasks.map((task) => {
-            const status = describeAgentStatus(task.status);
+            const status = describeAgentStatus(task);
             const detail = getAgentDetail(task, phase);
             const body = (
               <>
-                <AgentGlyph
-                  glyph={glyphFor(task)}
-                  size={18}
-                  state={getAgentGlyphState(task.status)}
-                />
+                <AgentGlyph glyph={glyphFor(task)} size={18} state={getAgentGlyphState(task)} />
                 <span className="agent-lifecycle-item-name">
                   {resolveAgentDisplayName(task.title)}
                 </span>

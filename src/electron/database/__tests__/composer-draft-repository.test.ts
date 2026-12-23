@@ -121,15 +121,18 @@ describe("ComposerDraftStore", () => {
     const draft = {
       ...createEmptyComposerDraft({ scope: "local", workspaceId: "workspace-1" }),
       text: "kept across task creation",
+      connectorsOff: ["calendar"],
       revision: 1,
     };
     repository.upsertIfNewer(draft);
+    expect(repository.get(draft.draftKey)?.connectorsOff).toEqual(["calendar"]);
 
     expect(
       repository.rekey(draft.draftKey, "local:workspace-1:task-2:main", { taskId: "task-2" }),
     ).toBe(true);
     expect(repository.get(draft.draftKey)).toBeNull();
     expect(repository.get("local:workspace-1:task-2:main")?.taskId).toBe("task-2");
+    expect(repository.get("local:workspace-1:task-2:main")).not.toHaveProperty("connectorsOff");
     expect(repository.get("local:workspace-1:task-2:main")?.text).toBe("kept across task creation");
   });
 

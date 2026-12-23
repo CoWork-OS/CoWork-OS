@@ -82,20 +82,26 @@ function stopGroup(child, signal) {
   }
 }
 
-function run(entry, args, env, timeoutMs = 90000) {
+function run(entry, args, env, { timeoutMs = 90000, input } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(pkg, "bin", entry), ...args], {
       cwd: root,
       env,
       detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (input !== undefined) child.stdin.end(input);
     let output = "";
+    let stdout = "";
     let timedOut = false;
     const capture = (data) => {
       output = (output + data).slice(-1024 * 1024);
     };
-    child.stdout.on("data", capture);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (data) => {
+      stdout = (stdout + data).slice(-1024 * 1024);
+      capture(data);
+    });
     child.stderr.on("data", capture);
     const timer = setTimeout(() => {
       timedOut = true;
@@ -107,7 +113,7 @@ function run(entry, args, env, timeoutMs = 90000) {
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      if (code === 0 && !timedOut) resolve(output);
+      if (code === 0 && !timedOut) resolve({ stdout, combined: output });
       else
         reject(
           new Error(
@@ -116,6 +122,56 @@ function run(entry, args, env, timeoutMs = 90000) {
         );
     });
   });
+}
+
+/** Read-only memory for other agents: the search command and the MCP server over stdio. */
+async function checkMemoryCommands(baseEnv) {
+  // Its own profile: the task runs above make `root` a workspace, and CoWork refuses a memory
+  // folder inside one.
+  const env = { ...baseEnv, COWORK_USER_DATA_DIR: path.join(root, "memory-profile") };
+  const memory = path.join(env.COWORK_USER_DATA_DIR, "memory-repo");
+  fs.mkdirSync(memory, { recursive: true });
+  fs.writeFileSync(
+    path.join(memory, "MEMORY.md"),
+    "# Memory\n\n- Robin files zebra reports on Fridays.\n",
+  );
+  const search = await run("cowork-cli.js", ["memory", "search", "zebra reports", "--json"], env);
+  assert.match(JSON.stringify(JSON.parse(search.stdout).hits), /zebra reports/);
+  const messages = [
+    {
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "smoke", version: "1" },
+      },
+    },
+    { method: "notifications/initialized" },
+    { id: 2, method: "tools/list" },
+    {
+      id: 3,
+      method: "tools/call",
+      params: { name: "memory_search", arguments: { query: "zebra reports" } },
+    },
+  ];
+  const served = await run("cowork-cli.js", ["mcp", "serve", "--memory"], env, {
+    input: messages
+      .map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+      .join(""),
+  });
+  // Every stdout line must be a protocol message: a client drops the server otherwise.
+  const replies = served.stdout
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    replies.map((reply) => reply.id),
+    [1, 2, 3],
+  );
+  assert.ok(replies[1].result.tools.some((tool) => tool.name === "memory_search"));
+  assert.match(JSON.stringify(replies[2].result), /zebra reports/);
+  console.log("Installed CLI memory search and MCP memory server passed.");
 }
 
 async function checkLauncher(env) {
@@ -213,6 +269,11 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const env = {
   ...inherited,
   COWORK_USER_DATA_DIR: path.join(root, "profile"),
+  COWORK_CLI_CONFIG_DIR: path.join(root, "cli"),
+  // This fresh synthetic profile must never open the user's login keychain.
+  COWORK_DISABLE_OS_KEYCHAIN: "1",
+  COWORK_DISABLE_UPDATE_CHECK: "1",
+  COWORK_BACKGROUND_AUTOSTART: "0",
   COWORK_IMPORT_ENV_SETTINGS: "1",
   COWORK_STARTUP_QUIET: "1",
   OLLAMA_BASE_URL: `http://127.0.0.1:${server.address().port}`,
@@ -221,30 +282,63 @@ const env = {
 fs.mkdirSync(env.COWORK_USER_DATA_DIR);
 try {
   for (const entry of ["cowork-cli.js", "coworkctl.js", "coworkd-node.js"]) {
-    assert.match(await run(entry, ["--help"], env), /Usage|CoWork OS CLI/);
+    // coworkctl writes help to stderr. Task results below must appear on stdout.
+    const { combined } = await run(entry, ["--help"], env);
+    assert.match(combined, /Usage|CoWork OS CLI/);
   }
-  for (const label of ["cold", "warm"]) {
-    const output = await run(
-      "cowork-cli.js",
-      [
-        "run",
-        "who are you?",
-        "--provider",
-        "ollama",
-        "--model",
-        "release-fixture",
-        "--cwd",
-        root,
-        "--timeout-ms",
-        "60000",
-      ],
-      env,
+  const taskArgs = [
+    "run",
+    "who are you?",
+    "--provider",
+    "ollama",
+    "--model",
+    "release-fixture",
+    "--cwd",
+    root,
+    "--timeout-ms",
+    "60000",
+  ];
+  const answer = "I am CoWork OS. Synthetic local CLI validation passed.";
+  // An existing profile misses first-open schema worker diagnostics.
+  const { stdout: json } = await run("cowork-cli.js", [...taskArgs, "--json"], {
+    ...env,
+    COWORK_USER_DATA_DIR: path.join(root, "first-json-profile"),
+    COWORK_CLI_CONFIG_DIR: path.join(root, "first-json-cli"),
+  });
+  const records = json
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line));
+  assert.equal(records.filter((row) => row.type === "task_outcome").length, 1);
+  const result = records.at(-1);
+  assert.equal(result.type, "task_outcome");
+  assert.equal(result.outcome, "verified");
+  assert.equal(result.successful, true);
+  assert.equal(result.exitCode, 0);
+  for (const type of ["assistant_message", "result_summary"]) {
+    assert.ok(
+      records.some(
+        (row) => row.type === type && row.taskId === result.taskId && row.message === answer,
+      ),
     );
-    assert.match(output, /Synthetic local CLI validation passed/);
-    assert.match(output, /Status: completed/);
+  }
+  console.log("Installed CLI cold JSON run passed.");
+  for (const label of ["cold", "warm"]) {
+    const { stdout } = await run("cowork-cli.js", taskArgs, env);
+    const lines = stdout.trimEnd().split(/\r?\n/);
+    assert.deepEqual(
+      lines.filter((line) => line.includes(answer)),
+      [answer],
+    );
+    assert.deepEqual(
+      lines.filter((line) => line === "Completed"),
+      ["Completed"],
+    );
+    assert.equal(lines.at(-1), "Completed");
     console.log(`Installed CLI ${label} local run passed.`);
   }
-  assert.ok(requests >= 2, "Expected the local provider to serve both runs");
+  await checkMemoryCommands(env);
+  assert.ok(requests >= 3, "Expected the local provider to serve all three runs");
   if (process.platform !== "linux" || env.DISPLAY || env.WAYLAND_DISPLAY) {
     await checkLauncher(env);
   } else {

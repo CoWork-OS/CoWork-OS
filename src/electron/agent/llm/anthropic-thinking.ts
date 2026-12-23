@@ -97,14 +97,15 @@ function effortLevel(effort: string): AnthropicEffort | undefined {
 export function planAnthropicThinking(opts: {
   model: string;
   maxTokens: number;
+  outputTokenCap?: number;
   effort?: string | null;
 }): AnthropicThinkingPlan {
   const capabilities = getAnthropicModelCapabilities(opts.model);
-  const maxTokens = opts.maxTokens;
+  const cap = Math.min(capabilities?.maxOutputTokens ?? Infinity, opts.outputTokenCap ?? Infinity);
+  const maxTokens = Math.min(cap, opts.maxTokens);
   if (!capabilities || capabilities.thinkingMode === "none") return { maxTokens };
 
   const requested = normalizeRequestedEffort(opts.effort);
-  const cap = capabilities.maxOutputTokens;
   const withHeadroom = (effort: string | undefined) =>
     Math.min(cap, Math.max(maxTokens, withReasoningOutputHeadroom(maxTokens, effort)));
 

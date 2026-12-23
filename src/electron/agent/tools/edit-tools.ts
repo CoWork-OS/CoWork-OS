@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { refinementGuard } from "../runtime/run-evidence";
 import * as os from "os";
 import * as path from "path";
 import { isUtf8 } from "buffer";
@@ -342,6 +343,7 @@ function withLineEndings(value: string, lineEnding: "\n" | "\r\n"): string {
 
 /** The file's line ending when every line uses the same one; null for mixed or single-line files. */
 function detectConsistentLineEnding(text: string): "\n" | "\r\n" | null {
+  if (!text.includes("\r")) return text.includes("\n") ? "\n" : null;
   let newlines = 0;
   let crlf = 0;
   for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
@@ -396,7 +398,7 @@ function buildEditMatchCandidates(
   newString: string,
   replaceAll: boolean,
 ): EditMatchCandidate[] {
-  const fileLineEnding = detectConsistentLineEnding(text);
+  const fileLineEnding = newString.includes("\n") ? detectConsistentLineEnding(text) : null;
   const candidates: EditMatchCandidate[] = [];
   const addWithLineEndings = (oldValue: string, newValue: string, expectedLine?: number) => {
     const variants: Array<[string, string]> = [
@@ -830,6 +832,8 @@ export class EditTools {
               targetFd,
               externalApprovalGranted,
             });
+            const recheck = refinementGuard(this.taskId, requestedFullPath, realPath);
+            if (recheck) await recheck();
             this.writeFileThroughDescriptor({
               realPath,
               requestedFullPath,
@@ -842,7 +846,7 @@ export class EditTools {
             });
             // Kept so the turn's change can be undone; never fails the edit.
             await recordFileBytesChange(this.taskId, realPath, currentBuffer, nextBuffer);
-            return next;
+            return { replacements: next.replacements, sha256: hashEditContent(nextBuffer) };
           },
         );
 
@@ -866,6 +870,7 @@ export class EditTools {
         this.daemon.logEvent(this.taskId, "file_modified", {
           path: file_path,
           type: "edit",
+          sha256: replacement.sha256,
           replacements: replacement.replacements,
           oldPreview,
           newPreview,

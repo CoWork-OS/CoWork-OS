@@ -113,20 +113,26 @@ function getSurfaceKey(surfaceId: string): string {
   return surfaceId.trim() || "default";
 }
 
-function getEventIdentityKeys(event: TaskEvent): string[] {
+// A retained event is immutable and participates in deduplication on every flush.
+const identityKeys = new WeakMap<TaskEvent, readonly string[]>();
+
+function getEventIdentityKeys(event: TaskEvent): readonly string[] {
+  const cached = identityKeys.get(event);
+  if (cached) return cached;
   const keys: string[] = [];
   const eventId = typeof event.eventId === "string" ? event.eventId.trim() : "";
   const id = typeof event.id === "string" ? event.id.trim() : "";
   if (eventId) keys.push(`event:${eventId}`);
   if (id) keys.push(`id:${id}`);
   if (keys.length === 0) keys.push(getTaskEventIdentity(event));
+  identityKeys.set(event, keys);
   return keys;
 }
 
 function findIdentityMatch(events: TaskEvent[], incoming: TaskEvent): number {
-  const incomingKeys = new Set(getEventIdentityKeys(incoming));
+  const incomingKeys = getEventIdentityKeys(incoming);
   return events.findIndex((event) =>
-    getEventIdentityKeys(event).some((key) => incomingKeys.has(key)),
+    getEventIdentityKeys(event).some((key) => incomingKeys.includes(key)),
   );
 }
 
@@ -136,19 +142,13 @@ function dedupeEvents(events: TaskEvent[]): TaskEvent[] {
 
   for (const event of events) {
     const keys = getEventIdentityKeys(event);
-    const existingIndex = keys
-      .map((key) => indexesByKey.get(key))
-      .find((index): index is number => typeof index === "number");
-
-    if (existingIndex !== undefined) {
-      deduped[existingIndex] = event;
-      for (const key of keys) indexesByKey.set(key, existingIndex);
-      continue;
-    }
-
-    const nextIndex = deduped.length;
-    deduped.push(event);
-    for (const key of keys) indexesByKey.set(key, nextIndex);
+    // At most two keys, with the timeline event id taking priority over the row id.
+    const index =
+      indexesByKey.get(keys[0]) ??
+      (keys.length > 1 ? indexesByKey.get(keys[1]) : undefined) ??
+      deduped.length;
+    deduped[index] = event;
+    for (const key of keys) indexesByKey.set(key, index);
   }
 
   return deduped;
@@ -193,8 +193,6 @@ function truncatePayloadStrings(value: unknown, maxChars: number): unknown {
 }
 
 function enforcePayloadByteBound(event: TaskEvent, maxPayloadBytes: number): TaskEvent {
-  if (estimatePayloadBytes(event.payload) <= maxPayloadBytes) return event;
-
   const recursivelyTrimmedPayload = truncatePayloadStrings(
     event.payload,
     Math.max(16, maxPayloadBytes),
@@ -508,21 +506,25 @@ export class TaskEventScheduler {
   }
 
   private queuePending(buffer: BufferState, event: TaskEvent): void {
-    const replacementKey = getTransientEventReplacementKey(event);
-    const coalesceKey = getLiveTaskEventCoalesceFingerprint(event);
-    const identityIndex = findIdentityMatch(buffer.pending, event);
-    const replacementIndex = replacementKey
-      ? buffer.pending.findIndex(
-          (pendingEvent) => getTransientEventReplacementKey(pendingEvent) === replacementKey,
-        )
-      : -1;
-    const coalesceIndex = coalesceKey
-      ? buffer.pending.findIndex(
-          (pendingEvent) => getLiveTaskEventCoalesceFingerprint(pendingEvent) === coalesceKey,
-        )
-      : -1;
-    const index =
-      identityIndex >= 0 ? identityIndex : replacementIndex >= 0 ? replacementIndex : coalesceIndex;
+    if (!buffer.pending.length) {
+      buffer.pending.push(event);
+      return;
+    }
+    let index = findIdentityMatch(buffer.pending, event);
+    if (index < 0) {
+      const key = getTransientEventReplacementKey(event);
+      if (key)
+        index = buffer.pending.findIndex(
+          (pending) => getTransientEventReplacementKey(pending) === key,
+        );
+    }
+    if (index < 0) {
+      const key = getLiveTaskEventCoalesceFingerprint(event);
+      if (key)
+        index = buffer.pending.findIndex(
+          (pending) => getLiveTaskEventCoalesceFingerprint(pending) === key,
+        );
+    }
 
     if (index >= 0) {
       buffer.pending[index] = event;

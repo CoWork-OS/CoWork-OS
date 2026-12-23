@@ -69,8 +69,6 @@ export const buildAgentDispatchPrompt = (
 
   if (lines.length > 0) lines.push("");
   lines.push(`Parent task: ${parentTask.title}`);
-  lines.push("Request:");
-  lines.push(parentTask.prompt);
   lines.push("");
   lines.push("Deliverables:");
   lines.push("- Provide a concise summary of your findings.");
@@ -89,8 +87,10 @@ export const buildAgentDispatchPrompt = (
   if (options?.fileOwnershipZone) {
     lines.push("");
     lines.push("FILE OWNERSHIP:");
-    lines.push(`- Write output files under: ${options.fileOwnershipZone}/`);
-    lines.push("- Do NOT write files to directories assigned to other agents.");
+    lines.push(
+      `- If the request requires output files, your assigned folder is ${options.fileOwnershipZone}/`,
+    );
+    lines.push("- Other agents' folders are read-only.");
     if (options.peerAgentZones && options.peerAgentZones.length > 0) {
       lines.push("- Other agents' zones (read-only for you):");
       for (const peer of options.peerAgentZones) {
@@ -99,5 +99,7 @@ export const buildAgentDispatchPrompt = (
     }
   }
 
-  return lines.join("\n");
+  // Keep the worker's request ahead of generated role, plan and folder guidance.
+  // The execution contract uses only the request when checking required outputs.
+  return `${parentTask.prompt}\n\nADDITIONAL CONTEXT:\n${lines.join("\n")}`;
 };

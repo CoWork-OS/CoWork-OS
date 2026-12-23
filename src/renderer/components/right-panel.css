@@ -810,6 +810,7 @@
 }
 
 .cli-file-item:hover .cli-file-more,
+.cli-file-item:focus-within .cli-file-more,
 .cli-file-more:focus-visible {
   opacity: 1;
 }
@@ -821,10 +822,22 @@
 
 .cli-file-name {
   flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
   color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cli-file-name:focus-visible,
+.cli-file-more:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 
 /* CLI Workspace Path */
@@ -2641,4 +2654,19 @@ button.collab-agent-summary-row:hover {
 
 .workspace-scope-switch[aria-checked="true"] .workspace-scope-switch-knob {
   transform: translateX(11px);
+}
+
+.right-panel .cli-file-item button.cli-file-name {
+  display: block;
+  text-align: left;
+  min-width: 0;
+  min-height: 24px;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cli-file-item.highlight-output {
+    animation: none;
+    outline: 1px solid var(--color-accent);
+  }
 }

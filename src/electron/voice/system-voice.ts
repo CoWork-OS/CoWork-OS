@@ -40,7 +40,7 @@ interface DetectedSystemTts {
 }
 
 const SYSTEM_STT_UNAVAILABLE =
-  "System speech recognition is not available in this desktop build. Use OpenAI Whisper or Azure Whisper.";
+  "System speech recognition is not available in this desktop build. Use OpenAI or Azure.";
 
 function resolveCommandFromPath(command: string): string | null {
   const extensions =

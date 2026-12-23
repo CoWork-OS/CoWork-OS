@@ -68,13 +68,13 @@ Turn on **Settings > System & Security > Menu Bar > Dictate into any app with âŒ
 3. CoWork writes down what you said and pastes it where the cursor is, as one line.
 
 - **Esc** cancels while CoWork is listening or writing down; nothing is pasted. Listening stops by itself after 3 minutes.
-- Speech goes to the speech-to-text provider set up in **Settings > Voice** (OpenAI Whisper or Azure), whether or not voice mode is on. Without one, the pill says so. The text goes only to the app in front, never into a CoWork session.
+- Speech goes to the speech-to-text provider set up in **Settings > Voice** (OpenAI or Azure), whether or not voice mode is on. Without one, the pill says so. The text goes only to the app in front, never into a CoWork session.
 - The first time, macOS asks for **Microphone** permission. Pasting needs **Accessibility** permission (System Settings > Privacy & Security > Accessibility); without it the text is put on the clipboard and the pill says to press Cmd+V.
 - If you switch to another app while CoWork listens or writes down, nothing is pasted: the text is put on the clipboard and the pill says so.
 - CoWork pastes by putting the text on the clipboard and pressing Cmd+V for you, then puts back what the clipboard held a moment before, unless something else was copied in between. A password manager's copied password is never put back, and the old contents aren't kept when they can't be held (a very large picture, for example); the dictated text then stays on the clipboard instead.
 - If speech-to-text fails (a dropped connection, a provider error), the recording is kept for 15 seconds and the pill offers **Try again**, which sends it once more. It is kept in memory only and is gone once the pill closes, you cancel or you start a new dictation.
 - With the setting on, a checklist under it shows what dictation needs: a speech-to-text provider, Microphone permission, Accessibility permission (to paste for you) and the shortcut itself, with **Allow** or **Open System Settings** for each missing part and **Check again**.
-- **Vocabulary** in **Settings > Voice** lists names and words speech-to-text should get right (people, products, jargon), one per line. They are sent to OpenAI or Azure Whisper as its transcription hint, for dictation and every other recording.
+- **Vocabulary** in **Settings > Voice** lists names and words speech-to-text should get right (people, products, jargon), one per line. They are sent to OpenAI or Azure as its transcription hint, for dictation and every other recording.
 - **Microphone** under the checklist picks the microphone to record from; **System default** follows the one macOS uses. It is the same setting as **Settings > Voice > Microphone**, used by the message box, dictation, voice tasks and the meeting recorder. If the picked microphone isn't connected, the system default is used until it is.
 - If another app already uses Control+Shift+Space, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
 
@@ -94,6 +94,17 @@ To steer a session that is already working, click the **To:** chip while the pil
 - Speech goes to the speech-to-text provider in **Settings > Voice**, whether or not voice mode is on, and never appears in the main window as you speak. Nothing is pasted and the clipboard isn't touched, so Accessibility permission isn't needed; Microphone permission is.
 - If speech-to-text fails, the recording is kept in memory for 15 seconds and the pill offers **Try again**. If the session couldn't be started or the message couldn't be sent, the written-down words are kept for **Try again** instead, so you don't have to say them again.
 - Dictation and voice tasks share the microphone and the pill, so one waits while the other is under way. A checklist under the setting shows whether the provider, the microphone and the shortcut are ready. If another app already uses Control+Shift+Return, CoWork can't register it, and the checklist says so. Windows and Linux don't have it yet.
+
+## Talking to CoWork while it works in an app (macOS)
+
+Turn on **Settings > Voice Mode > Live session**. Then, in the app you want help with, press **Control+Shift+L** and talk: CoWork answers out loud and works in that app while you watch. Press **Control+Shift+L** again, click **Stop** on the pill, or press **Esc twice** to end.
+
+- You can change the shortcut in the same place. Escape, Control+Option+Space (macOS switches input sources with it) and CoWork's other voice and Quick task shortcuts can't be used.
+- Escape is never taken from the app you are in; CoWork only notices two presses within a second.
+- Dictation, voice tasks and live sessions share the microphone and the pill, so one waits while another is under way. A running live session can always be ended with its shortcut.
+- If another app already uses the shortcut, CoWork can't register it, and the checklist under the setting says so. Windows and Linux don't have it.
+
+See [Live session](live-session.md).
 
 ## Sending while the agent works
 

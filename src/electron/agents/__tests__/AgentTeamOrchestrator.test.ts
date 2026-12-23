@@ -10,6 +10,7 @@ import type {
 import { detectReadOnlyConstraint } from "../../agent/executor-completion-utils";
 import { teamSynthesisPromptHasMemberOutput } from "../../agent/executor-prompt-heuristics-utils";
 import { LLMProviderFactory } from "../../agent/llm/provider-factory";
+import type { OrchestrationGraphSnapshot } from "../../agent/orchestration/OrchestrationGraphRepository";
 
 vi.mock("electron", () => ({
   BrowserWindow: {
@@ -26,6 +27,7 @@ function makeRepos(seed: { team: AgentTeam; run: AgentTeamRun; items: AgentTeamI
   teamRepo: { findById: (id: string) => AgentTeam | undefined };
   runRepo: {
     findById: (id: string) => AgentTeamRun | undefined;
+    findByRootTaskId: (id: string) => AgentTeamRun | undefined;
     update: (id: string, updates: Any) => AgentTeamRun | undefined;
   };
   itemRepo: {
@@ -45,6 +47,7 @@ function makeRepos(seed: { team: AgentTeam; run: AgentTeamRun; items: AgentTeamI
     },
     runRepo: {
       findById: (id) => runs.get(id),
+      findByRootTaskId: (id) => Array.from(runs.values()).find((run) => run.rootTaskId === id),
       update: (id, updates) => {
         const existing = runs.get(id);
         if (!existing) return undefined;
@@ -226,6 +229,7 @@ describe("AgentTeamOrchestrator", () => {
       expect(createChildTask).toHaveBeenCalledTimes(index + 1);
       const item = repos.itemRepo.listByRun(run.id).find((item) => item.status === "in_progress")!;
       tasks.get(item.sourceTaskId!)!.status = "completed";
+      tasks.get(item.sourceTaskId!)!.terminalStatus = "ok";
       repos.itemRepo.update({
         id: item.id,
         status: "done",
@@ -901,6 +905,7 @@ describe("AgentTeamOrchestrator", () => {
       title: "Implementation",
       prompt: "Done",
       status: "completed",
+      terminalStatus: "ok",
       workspaceId: team.workspaceId,
       createdAt: now,
       updatedAt: now,
@@ -1014,6 +1019,7 @@ describe("AgentTeamOrchestrator", () => {
       title: item.title,
       prompt: "Done",
       status: "completed",
+      terminalStatus: "ok",
       workspaceId: team.workspaceId,
       createdAt: now,
       updatedAt: now,
@@ -1045,6 +1051,236 @@ describe("AgentTeamOrchestrator", () => {
     });
     return { team, run, item, rootTask, tasksById, createChildTask };
   }
+
+  describe("published team recovery", () => {
+    async function published() {
+      const { team, run, item, rootTask, tasksById, createChildTask } =
+        makeSynthesisFixture("published");
+      rootTask.runId = "current-attempt";
+      rootTask.runRevision = 1;
+      rootTask.agentConfig = { collaborativeMode: true };
+      run.rootRunId = rootTask.runId;
+      run.phase = "dispatch";
+      item.status = "todo";
+      item.sourceTaskId = undefined;
+      item.resultSummary = undefined;
+      const repos = makeRepos({ team, run, items: [item] });
+      const completeRootTask = vi.fn();
+      const lookup = vi.fn(
+        async (_id: string): Promise<OrchestrationGraphSnapshot | undefined> => undefined,
+      );
+      const snapshot = {
+        run: {
+          id: "graph",
+          workspaceId: team.workspaceId,
+          rootTaskId: rootTask.id,
+          kind: "team",
+          status: "running",
+        },
+        nodes: [{ id: "lane", status: "ready", teamRunId: run.id, teamItemId: item.id }],
+        edges: [],
+      } as OrchestrationGraphSnapshot;
+      const createGraph = vi.fn(async () => {
+        lookup.mockResolvedValue(snapshot);
+        return snapshot;
+      });
+      const appendGraph = vi.fn(async () => snapshot);
+      const { AgentTeamOrchestrator } = await import("../AgentTeamOrchestrator");
+      const orch = new AgentTeamOrchestrator(
+        {
+          getDatabase: () => ({}) as Any,
+          getTaskById: async (id) => tasksById.get(id),
+          cancelTask: async () => {},
+          createChildTask,
+          completeRootTask,
+          createOrchestrationGraphRun: createGraph,
+          appendOrchestrationGraphNodes: appendGraph,
+          findOrchestrationGraphByTeamRunId: lookup,
+        },
+        repos,
+      );
+      return {
+        team,
+        run,
+        item,
+        rootTask,
+        tasksById,
+        createChildTask,
+        completeRootTask,
+        repos,
+        lookup,
+        snapshot,
+        createGraph,
+        appendGraph,
+        orch,
+      };
+    }
+
+    it("replays one unstarted tick after publication, leaving subsequent recovery to the graph", async () => {
+      const h = await published();
+      const tick = vi.spyOn(h.orch, "tickRun");
+      const resume = () => h.orch.resumePublishedRoot(h.rootTask);
+      expect(await Promise.all([resume(), resume()])).toEqual([true, true]);
+      expect(await resume()).toBe(true);
+      expect(tick).toHaveBeenCalledOnce();
+      expect(h.createGraph).toHaveBeenCalledOnce();
+      expect(h.appendGraph).not.toHaveBeenCalled();
+      expect(h.createChildTask).not.toHaveBeenCalled();
+      expect(h.repos.runRepo.findById(h.run.id)?.phase).toBe("execute");
+    });
+
+    it("preserves a committed graph when the process exited before the team projection", async () => {
+      const h = await published();
+      h.lookup.mockResolvedValue(h.snapshot);
+      const tick = vi.spyOn(h.orch, "tickRun");
+      expect(await h.orch.resumePublishedRoot(h.rootTask)).toBe(true);
+      expect(tick).not.toHaveBeenCalled();
+      await h.orch.tickRun(h.run.id, "graph_node_notification");
+      expect(h.repos.itemRepo.listByRun(h.run.id)[0].status).toBe("in_progress");
+      expect(h.appendGraph).not.toHaveBeenCalled();
+      expect(h.createGraph).not.toHaveBeenCalled();
+      expect(h.createChildTask).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "no team",
+      "no items",
+      "legacy",
+      "paused team",
+      "failed team",
+      "wrong workspace",
+      "wrong run",
+      "empty graph",
+      "cancelled graph",
+      "wrong graph",
+      "stale root",
+      "refused",
+      "cancelled root",
+    ])("declines unsafe recovery after %s", async (change) => {
+      const h = await published();
+      if (change === "no team") h.repos.teamRepo.findById = () => undefined;
+      if (change === "no items") h.repos.itemRepo.listByRun = () => [];
+      if (change === "legacy") h.run.rootRunId = undefined;
+      if (change === "paused team") h.run.status = "paused";
+      if (change === "failed team") h.run.status = "failed";
+      if (change === "wrong workspace") h.team.workspaceId = "other";
+      if (change === "wrong run") h.run.rootRunId = "previous-attempt";
+      if (change.endsWith("graph")) {
+        if (change === "empty graph") h.snapshot.nodes = [];
+        if (change === "cancelled graph") h.snapshot.run.status = "cancelled";
+        if (change === "wrong graph") h.snapshot.run.rootTaskId = "unrelated";
+        h.lookup.mockResolvedValue(h.snapshot);
+      }
+      if (change === "stale root")
+        h.tasksById.set(h.rootTask.id, { ...h.rootTask, runId: "retry" });
+      if (change === "refused")
+        h.tasksById.set(h.rootTask.id, { ...h.rootTask, providerStop: "refusal" });
+      if (change === "cancelled root")
+        h.tasksById.set(h.rootTask.id, { ...h.rootTask, status: "cancelled" });
+      expect(await h.orch.resumePublishedRoot(h.rootTask)).toBe(false);
+      expect(h.createGraph).not.toHaveBeenCalled();
+      expect(h.appendGraph).not.toHaveBeenCalled();
+      expect(h.createChildTask).not.toHaveBeenCalled();
+      expect(h.completeRootTask).not.toHaveBeenCalled();
+    });
+
+    it.each(["cancel", "new attempt", "team paused", "new revision"])(
+      "stops when %s arrives during the final graph lookup",
+      async (change) => {
+        const h = await published();
+        h.lookup.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+          if (change === "cancel")
+            h.tasksById.set(h.rootTask.id, { ...h.rootTask, status: "cancelled" });
+          if (change === "new attempt")
+            h.tasksById.set(h.rootTask.id, { ...h.rootTask, runId: "other" });
+          if (change === "new revision")
+            h.tasksById.set(h.rootTask.id, { ...h.rootTask, runRevision: 3 });
+          if (change === "team paused") h.repos.runRepo.update(h.run.id, { status: "paused" });
+          return undefined;
+        });
+        await h.orch.tickRun(h.run.id);
+        expect(h.lookup).toHaveBeenCalledTimes(2);
+        expect(h.createGraph).not.toHaveBeenCalled();
+        expect(h.repos.itemRepo.listByRun(h.run.id)[0].status).toBe("todo");
+      },
+    );
+
+    it("does not start a direct synthesis after cancellation during prompt assembly", async () => {
+      const h = await published();
+      h.repos.itemRepo.update({
+        id: h.item.id,
+        status: "done",
+        sourceTaskId: "task-child-published",
+      });
+      vi.spyOn(h.orch.getThoughtRepo(), "listByRun").mockImplementation(async () => {
+        h.tasksById.set(h.rootTask.id, { ...h.rootTask, status: "cancelled" });
+        return [];
+      });
+      await h.orch.tickRun(h.run.id);
+      expect(h.repos.itemRepo.listByRun(h.run.id)).toHaveLength(1);
+      expect(h.createChildTask).not.toHaveBeenCalled();
+      expect(h.appendGraph).not.toHaveBeenCalled();
+      expect(h.completeRootTask).not.toHaveBeenCalled();
+      h.orch.dispose();
+    });
+
+    it.each(["done", "failed", "blocked"] as const)(
+      "pins %s completion to the original root run",
+      async (status) => {
+        const h = await published();
+        h.repos.itemRepo.update({
+          id: h.item.id,
+          title: "Synthesis",
+          status,
+          resultSummary: "Summary",
+        });
+        await h.orch.tickRun(h.run.id);
+        expect(h.completeRootTask).toHaveBeenCalledWith(
+          h.rootTask.id,
+          status === "failed" ? "failed" : "completed",
+          expect.any(String),
+          expect.objectContaining({ expectedRunId: "current-attempt" }),
+        );
+      },
+    );
+  });
+
+  it.each(["partial_success", "needs_user_action", undefined] as const)(
+    "blocks synthesis after a restored lane ends with %s and preserves its draft",
+    async (terminalStatus) => {
+      const { team, run, item, tasksById, createChildTask } = makeSynthesisFixture("review");
+      tasksById.set(item.sourceTaskId!, {
+        ...tasksById.get(item.sourceTaskId!)!,
+        terminalStatus,
+        resultSummary: "Available draft",
+      });
+      const repos = makeRepos({ team, run, items: [item] });
+      const completeRootTask = vi.fn();
+      const { AgentTeamOrchestrator } = await import("../AgentTeamOrchestrator");
+      const orch = new AgentTeamOrchestrator(
+        {
+          getDatabase: () => ({}) as Any,
+          getTaskById: async (id) => tasksById.get(id),
+          createChildTask,
+          completeRootTask,
+          cancelTask: async () => {},
+        },
+        repos,
+      );
+      await orch.tickRun(run.id);
+      expect(createChildTask).not.toHaveBeenCalled();
+      expect(repos.itemRepo.listByRun(run.id)[0]).toMatchObject({
+        status: "blocked",
+        resultSummary: "Available draft",
+      });
+      expect(completeRootTask).toHaveBeenCalledWith(
+        run.rootTaskId,
+        "completed",
+        expect.any(String),
+        expect.objectContaining({ terminalStatus: "partial_success" }),
+      );
+    },
+  );
 
   it("spawns the synthesis task directly when the graph engine drops the appended node", async () => {
     const { team, run, item, rootTask, tasksById, createChildTask } = makeSynthesisFixture("drop");
@@ -1331,11 +1567,12 @@ describe("AgentTeamOrchestrator", () => {
     expect(repos.itemRepo.listByRun(run.id).find((i) => i.id === synthesisItem.id)?.status).toBe(
       "blocked",
     );
-    expect(repos.runRepo.findById(run.id)?.status).toBe("completed");
+    expect(repos.runRepo.findById(run.id)?.status).toBe("failed");
     expect(completeRootTask).toHaveBeenCalledWith(
       rootTask.id,
       "completed",
       expect.stringContaining("Synthesis timed out"),
+      expect.objectContaining({ terminalStatus: "partial_success" }),
     );
   });
   it("counts lanes that finished with warnings as needing review", async () => {
@@ -1506,7 +1743,7 @@ describe("AgentTeamOrchestrator", () => {
       expect(status).toBe("failed");
       const reason =
         "Team run failed: 1 work item failed without recovery: Synthesis (Provider request failed: quota exceeded).";
-      expect(metadata).toEqual({ failureReason: reason });
+      expect(metadata).toEqual({ failureReason: reason, expectedRunId: h.run.rootTaskId });
       expect(summary.startsWith(reason)).toBe(true);
       expect(summary).toContain("Items: 1 done, 1 failed, 0 blocked (total: 2)");
       expect(h.repos.runRepo.findById(h.run.id)?.error).toBe(reason);
@@ -1525,6 +1762,7 @@ describe("AgentTeamOrchestrator", () => {
       h.tasksById.set(h.failedSynthesisTask.id, {
         ...h.failedSynthesisTask,
         status: "completed",
+        terminalStatus: "ok",
         error: undefined,
         resultSummary: plan,
       });

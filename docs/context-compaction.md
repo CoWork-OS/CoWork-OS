@@ -30,6 +30,14 @@ Compaction triggers at **90% context utilization** — aligned with OpenAI Codex
 | GPT-4o             | 128,000 tokens | ~115,200 tokens |
 | GPT-3.5 Turbo      | 16,000 tokens  | ~14,400 tokens  |
 
+### Small Context Windows
+
+Every request keeps room free for the model's reply: 8,000 tokens in windows of 32K and more, and a quarter of the window below that (4,096 tokens at 16K, never less than 1,024). Tool definitions are charged at most half of what the system prompt and the reply reserve leave, so the conversation always keeps the other half.
+
+When a step's tools would take more than that share plus half of the reply reserve, as they do for an Ollama model run at `COWORK_OLLAMA_NUM_CTX=16384`, the least relevant tools are left out of that request. Tools the step requires, tools the task or your latest message names, and tools that already succeeded in the turn are always kept. Windows of 32K and more leave room for the usual tool sets, so nothing is left out there.
+
+If the task's own context still does not fit, the task stops before calling the model, and the error names the model's context window so you can raise it (for Ollama, `COWORK_OLLAMA_NUM_CTX`) or attach less.
+
 ### Compaction Target
 
 After compaction, context is reduced to **~55% utilization**. The freed ~35% provides room for the summary block plus ongoing conversation.

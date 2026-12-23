@@ -1,5 +1,7 @@
 import { recordOAuthRefresh } from "../../../security/oauth-refresh-proof";
 import { AgentDaemon } from "../../daemon";
+import { TaskExecutor } from "../../executor";
+import { TaskCreateSchema } from "../../../utils/validation";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -314,6 +316,40 @@ async function assertResearcherDispatchBoundary(task: Any): Promise<void> {
 }
 
 describe("ToolRegistry tool catalog versioning", () => {
+  it("reads the role environment once per catalog request and sees changes immediately", () => {
+    const daemon = createDaemon();
+    daemon.getTask = vi.fn(() => ({ id: "task", assignedAgentRoleId: "role" }));
+    daemon.getAgentRoleById = vi.fn(() => ({}));
+    const registry = new ToolRegistry(createWorkspace(), daemon, "task");
+    const catalog = () => {
+      daemon.getTask.mockClear();
+      daemon.getAgentRoleById.mockClear();
+      const tools = registry.getTools();
+      expect(daemon.getAgentRoleById).toHaveBeenCalledTimes(1);
+      // Environment, task-specific definitions, and containment are independent of tool count.
+      expect(daemon.getTask.mock.calls.length).toBeLessThanOrEqual(3);
+      return tools.map((tool) => tool.name);
+    };
+
+    const local = catalog();
+    expect(local).toContain("get_env");
+    expect(local).not.toContain("computer_environment");
+    expect(catalog()).toEqual(local);
+
+    daemon.getAgentRoleById.mockReturnValue({
+      executionEnvironment: { backend: "bot-desktop", lifetime: "task" },
+    });
+    expect(registry.isToolAllowed("get_env")).toBe(false);
+    const guest = catalog();
+    expect(guest).toContain("computer_environment");
+    expect(guest).toContain("run_command");
+    expect(guest).not.toContain("get_env");
+
+    daemon.getAgentRoleById.mockReturnValue({});
+    expect(registry.isToolAllowed("get_env")).toBe(true);
+    expect(catalog()).toEqual(local);
+  });
+
   it("loads a large MCP server's tools through tool_search instead of every request", () => {
     const previous = {
       tools: mockMcpState.tools,
@@ -478,6 +514,53 @@ describe("ToolRegistry tool catalog versioning", () => {
       return override ? override.enabled : true;
     });
     getToolPriorityMock.mockReturnValue("normal");
+  });
+
+  it("applies first-turn exclusions to discovery and dispatch while a separate task keeps its tools", async () => {
+    mockMcpSettings.servers = [
+      { id: "notes", name: "Notes", enabled: true },
+      { id: "workday", name: "Workday", enabled: true },
+    ];
+    mockMcpState.tools = Array.from({ length: 30 }, (_, index) => ({
+      serverId: "workday",
+      name: `lookup_supplier_${index}`,
+      inputSchema: { type: "object" },
+    }));
+    mockMcpState.tools.push({
+      serverId: "notes",
+      name: "list_notes",
+      inputSchema: { type: "object" },
+    });
+    const request = TaskCreateSchema.parse({
+      title: "Check supplier status",
+      prompt: "Check supplier status",
+      workspaceId: "__temp_workspace__",
+      agentConfig: { connectorsOff: ["workday"] },
+    });
+    const executor = Object.assign(Object.create(TaskExecutor.prototype), {
+      task: { id: "restricted", ...request },
+      daemon: createDaemon(),
+    });
+    const registry: ToolRegistry = executor.buildToolRegistry(createWorkspace());
+    const other = new ToolRegistry(createWorkspace(), createDaemon(), "other");
+
+    const tools = registry.getTools();
+    expect(tools.some((tool) => tool.name === "mcp_list_notes")).toBe(true);
+    expect(tools.some((tool) => tool.name.startsWith("mcp_lookup_supplier"))).toBe(false);
+    expect(tools.find((tool) => tool.name === "tool_search")?.description).not.toContain("Workday");
+    expect(
+      registry
+        .searchDeferredTools("supplier")
+        .matches.some((tool) => tool.name.startsWith("mcp_lookup_supplier")),
+    ).toBe(false);
+    await expect(registry.executeToolWithRuntime("mcp_lookup_supplier_0", {})).rejects.toThrow();
+    expect(mockMcpCallTool).not.toHaveBeenCalled();
+
+    expect(other.getTools().some((tool) => tool.name === "mcp_lookup_supplier_0")).toBe(true);
+    const version = registry.getToolCatalogVersion();
+    registry.setConnectorsOff([]);
+    expect(registry.getToolCatalogVersion()).not.toBe(version);
+    expect(registry.getTools().some((tool) => tool.name === "mcp_lookup_supplier_0")).toBe(true);
   });
 
   it("invalidates cached tool definitions when the MCP catalog changes", () => {
@@ -1383,6 +1466,9 @@ describe("ToolRegistry tool catalog versioning", () => {
     );
     expect(thirdParty.isToolAllowed("run_command")).toBe(true);
     expect(thirdParty.isToolAllowed("read_terminal")).toBe(false);
+    const offered = thirdParty.getTools().map((tool) => tool.name);
+    expect(offered).not.toContain("read_terminal");
+    expect(offered).not.toContain("android_phone_devices");
     await expect(thirdParty.executeTool("read_terminal", { tab_id: "tab-1" })).rejects.toThrow();
   });
 
@@ -1441,6 +1527,14 @@ describe("ToolRegistry tool catalog versioning", () => {
     const result = registry.searchDeferredTools(`${target?.name} ${target?.description}`, 5);
     expect(result.matches.length).toBeGreaterThan(0);
     expect(result.matches.some((match) => match.name === target?.name)).toBe(true);
+  });
+
+  it("reports each repeated name once in the order duplicates appear", () => {
+    const registry = new ToolRegistry(createWorkspace(), createDaemon(), "duplicates");
+    const tools = ["first", "second", "second", "first", "second"].map((name) => ({ name }));
+    expect(() => (registry as Any).validateToolSemanticsInvariant(tools)).toThrow(
+      /duplicate tool names detected: second, first$/,
+    );
   });
 
   it("fails loudly in test when duplicate artifact tool semantics drift is detected", () => {
@@ -1843,6 +1937,38 @@ describe("immutable tool operation dispatch", () => {
     });
     expect(assertToolDispatch).toHaveBeenLastCalledWith("task-1", true, undefined);
   });
+  it.each(["android_phone_observe", "channel_download_discord_attachment"])(
+    "keeps %s out of read-only application observations when it can write a file",
+    async (name) => {
+      const assertToolDispatch = vi.fn(async (_id: string, readOnly: boolean) => {
+        if (!readOnly) throw new Error("Read-only observation");
+      });
+      const dispatch = vi.fn();
+      const registry = {
+        taskId: "task-1",
+        daemon: { getExistingApplicationExecutionService: () => ({ assertToolDispatch }) },
+        getRuntimeMetadata: () => ({ readOnly: true }),
+        handlerRegistry: { has: () => true },
+        executeWithRegisteredHandler: dispatch,
+      } as Any;
+      const applicationAttempt = {
+        operationId: "operation",
+        attemptId: "attempt",
+        generation: 1,
+        phase: "observe",
+      };
+      await expect(
+        ToolRegistry.prototype.executeToolWithRuntime.call(
+          registry,
+          name,
+          {},
+          { applicationAttempt },
+        ),
+      ).rejects.toThrow("Read-only observation");
+      expect(assertToolDispatch).toHaveBeenLastCalledWith("task-1", false, applicationAttempt);
+      expect(dispatch).not.toHaveBeenCalled();
+    },
+  );
   it("blocks direct mutations while a durable application effect needs reconciliation", async () => {
     const assertToolDispatch = vi.fn().mockRejectedValue(new Error("Reconcile pending effects"));
     const dispatch = vi.fn();
@@ -1984,6 +2110,7 @@ describe("MCP current authority at transport submission", () => {
     "permissions",
     "authority",
     "disabled-server",
+    "conversation-exclusion",
     "rerouted-tool",
     "prefix",
     "cancelled",
@@ -2000,6 +2127,7 @@ describe("MCP current authority at transport submission", () => {
       if (change === "permissions") workspace.permissions.network = false;
       if (change === "authority") daemon.getToolEffectAuthority.mockResolvedValue("revoked");
       if (change === "disabled-server") mockMcpSettings.servers[0].enabled = false;
+      if (change === "conversation-exclusion") registry.setConnectorsOff(["effect-server"]);
       if (change === "rerouted-tool") mockMcpState.tools[0].serverId = "different";
       if (change === "prefix") mockMcpSettings.toolNamePrefix = "other_";
       if (change === "cancelled") controller.abort();
@@ -2018,7 +2146,7 @@ describe("MCP current authority at transport submission", () => {
       await call;
       expect(wire).toHaveBeenCalledOnce();
     } else {
-      await expect(call).rejects.toThrow(/changed|cancelled/);
+      await expect(call).rejects.toThrow(/changed|cancelled|turned off for this conversation/);
       expect(wire).not.toHaveBeenCalled();
     }
   });

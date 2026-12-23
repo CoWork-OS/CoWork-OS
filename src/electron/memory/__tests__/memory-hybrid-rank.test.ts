@@ -10,6 +10,7 @@ import {
   hybridSemanticK,
   mergeLexicalOnly,
   planHybridMemories,
+  wantsSemanticStage,
   type HybridCandidateRow,
 } from "../memory-hybrid-rank";
 
@@ -42,8 +43,38 @@ describe("mergeLexicalOnly", () => {
   });
 });
 
+describe("wantsSemanticStage", () => {
+  it("counts words in any script", () => {
+    expect(wantsSemanticStage("çağrı şöyle")).toBe(true);
+    expect(wantsSemanticStage("план миграции")).toBe(true);
+    expect(wantsSemanticStage("çağrı")).toBe(false);
+  });
+});
+
 describe("planHybridMemories", () => {
   const query = "sqlite migration plan";
+
+  it("keeps stable ties and counts repeated IDs before deduplicating the top results", () => {
+    const entry = { embedding: createLocalEmbedding(query) };
+    const batch = (prefix: string): Array<[string, typeof entry]> =>
+      Array.from({ length: 100 }, (_, i) => [prefix + i, entry]);
+    const local = batch("local").slice(0, 20);
+    const plan = planHybridMemories({
+      query,
+      limit: 1,
+      lexicalLocal: [],
+      lexicalImportedGlobal: [],
+      workspaceEmbeddings: local,
+      importedEmbeddings: [local[0], ...batch("import")],
+    });
+    if ("results" in plan) throw new Error("expected the hybrid stage");
+    expect(plan.candidateIds).toEqual([
+      ...local.map(([id]) => id),
+      ...batch("import")
+        .slice(0, 9)
+        .map(([id]) => id),
+    ]);
+  });
 
   it("ranks an imported match below the same-rank local match", () => {
     const plan = planHybridMemories({

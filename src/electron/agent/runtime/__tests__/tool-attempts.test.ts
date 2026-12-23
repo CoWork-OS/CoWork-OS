@@ -1,3 +1,4 @@
+import { testToolAttemptStore as memoryStore } from "../../__tests__/helpers/tool-attempt-store";
 import { describe, expect, it, vi } from "vitest";
 import { TOOL_GROUPS, type ToolAttempt } from "../../../../shared/types";
 import {
@@ -6,35 +7,20 @@ import {
   ToolAttemptTracker,
   toolIdempotencyKey,
   unresolvedUnknownAttempts,
-  type ToolAttemptPersistence,
 } from "../tool-attempts";
+import { normalizeToolOutcome } from "../tool-outcome";
 import { resolveToolEffect, toolCallTarget } from "../tool-effect";
 
 vi.mock("../../../mcp/tool-policy", () => ({ getConfiguredMcpToolPolicy: () => undefined }));
 
-function memoryStore(): ToolAttemptPersistence & { rows: Map<string, ToolAttempt> } {
-  const rows = new Map<string, ToolAttempt>();
-  return {
-    rows,
-    begin: async (input) => {
-      const attempt: ToolAttempt = { ...input, status: "started" };
-      rows.set(input.id, attempt);
-      return attempt;
-    },
-    finish: async (id, status, finishedAt, reason) => {
-      const row = rows.get(id);
-      if (!row || (row.status !== "started" && row.status !== "unknown")) return row;
-      const next = { ...row, status, finishedAt, ...(reason ? { reason } : {}) };
-      rows.set(id, next);
-      return next;
-    },
-  };
-}
-
 describe("resolveToolEffect", () => {
-  it("treats every group:write and group:destructive member as a write", () => {
+  it("tracks all writes and destructive operations, including the separate save after a video poll", () => {
     for (const name of [...TOOL_GROUPS["group:write"], ...TOOL_GROUPS["group:destructive"]]) {
-      expect(resolveToolEffect(name), name).toBe("write");
+      // The poll observes the existing generate_video attempt. video-job-receipts.test
+      // exercises its nested write_file and proves failed intent persistence blocks publication.
+      expect(resolveToolEffect(name), name).toBe(
+        name === "get_video_generation_job" ? "read" : "write",
+      );
     }
   });
 
@@ -51,6 +37,16 @@ describe("resolveToolEffect", () => {
     expect(toolCallTarget({ path: "report.md", content: "x" })).toBe("report.md");
     expect(toolCallTarget({ url: "https://example.com" })).toBe("https://example.com");
     expect(toolCallTarget({ query: "x" })).toBeUndefined();
+    expect(toolCallTarget({ url: "https://user:pass@example.com/token?key=secret#id" })).toBe(
+      "https://example.com",
+    );
+    expect(toolCallTarget({ url: "data:private" })).toBeUndefined();
+  });
+
+  it("keeps undeclared handlers and HTTP writes out of the read lane", () => {
+    expect(resolveToolEffect("new_native_integration")).toBe("unknown");
+    expect(resolveToolEffect("http_request", { input: { method: "GET" } })).toBe("read");
+    expect(resolveToolEffect("http_request", { input: { method: "POST" } })).toBe("write");
   });
 });
 
@@ -68,7 +64,7 @@ describe("ToolAttemptTracker", () => {
     expect(await tracker.begin("read_file", { path: "a" }, "read")).toBeNull();
     const handle = await tracker.begin("write_file", { path: "a", content: "x" }, "write", "s1");
     expect(handle?.attempt).toMatchObject({ status: "started", target: "a", stepId: "s1" });
-    await tracker.completed(handle);
+    await tracker.record(handle, normalizeToolOutcome({ success: true }));
     expect(store.rows.get(handle!.attempt.id)?.status).toBe("completed");
   });
 
@@ -90,11 +86,34 @@ describe("ToolAttemptTracker", () => {
     expect(message).toContain(handle!.attempt.idempotencyKey);
     expect(store.rows.get(handle!.attempt.id)?.status).toBe("unknown");
 
-    await tracker.readBack("read_file", { path: "report.md" });
-    expect(store.rows.get(handle!.attempt.id)).toMatchObject({
-      status: "checked",
-      reason: "read_back:read_file",
-    });
+    const confirm = (store.confirmFile = vi.fn().mockResolvedValue(false));
+    const file = {
+      path: "report.md",
+      content: "x",
+      truncated: false,
+      size: 1,
+      window: { start: 0, end: 1, total: 1 },
+    };
+    for (const invalid of [
+      undefined,
+      { ...file, path: "other" },
+      { ...file, truncated: true },
+      { ...file, format: "docx" },
+      { ...file, size: 2 },
+    ]) {
+      await tracker.readBack("read_file", { path: "report.md" }, invalid);
+    }
+    await tracker.readBack("list_directory", { path: "report.md" }, file);
+    expect(confirm).not.toHaveBeenCalled();
+    await tracker.readBack("read_file", { path: "report.md" }, file);
+    expect(confirm).toHaveBeenCalledWith(
+      "t1",
+      "report.md",
+      handle!.attempt.expectedHash,
+      expect.any(Number),
+      undefined,
+    );
+    expect(store.rows.get(handle!.attempt.id)?.status).toBe("unknown");
   });
 
   it("keeps a definite failure as an error", async () => {
@@ -106,7 +125,7 @@ describe("ToolAttemptTracker", () => {
     expect(store.rows.get(handle!.attempt.id)?.status).toBe("failed");
   });
 
-  it("never blocks a call when the store fails", async () => {
+  it("blocks mutations before dispatch when the store fails and keeps reads available", async () => {
     const tracker = new ToolAttemptTracker(
       {
         begin: async () => {
@@ -116,7 +135,119 @@ describe("ToolAttemptTracker", () => {
       },
       "t1",
     );
-    expect(await tracker.begin("write_file", { path: "a" }, "write")).toBeNull();
+    const invoke = vi.fn().mockResolvedValue({ success: true });
+    for (const target of [tracker, new ToolAttemptTracker(undefined, "t1")]) {
+      await expect(
+        target.dispatch("write_file", { path: "a" }, undefined, invoke, (v) => v),
+      ).rejects.toThrow("was not dispatched");
+      await expect(
+        target.dispatch("mcp_email_send", {}, undefined, invoke, (v) => v),
+      ).rejects.toThrow("was not dispatched");
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    await tracker.dispatch("read_file", { path: "a" }, undefined, invoke, (v) => v);
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it("uses a separate operation and attempt for each intentional send", async () => {
+    const store = memoryStore();
+    const tracker = new ToolAttemptTracker(store, "t1", "run1");
+    const invoke = vi.fn().mockResolvedValue({ success: true });
+    for (let i = 0; i < 2; i++)
+      await tracker.dispatch("mcp_email_send", { to: "x" }, { stepId: "s1" }, invoke, (v) => v);
+    const [first, second] = [...store.rows.values()];
+    expect(first.operationId).not.toBe(second.operationId);
+    expect(first.id).not.toBe(second.id);
+    expect(first.idempotencyKey).not.toBe(second.idempotencyKey);
+    expect(first.argsHash).toBe(second.argsHash);
+    expect(first.operationId).not.toBe(first.id);
+    expect(invoke.mock.calls[0][0].toolAttempt.attemptId).toBe(first.id);
+  });
+
+  it("leaves an open row if outcome persistence fails after dispatch", async () => {
+    const store = memoryStore();
+    store.finish = vi.fn().mockRejectedValue(new Error("disk full"));
+    const tracker = new ToolAttemptTracker(store, "t1");
+    const invoke = vi.fn().mockResolvedValue({ success: true });
+    await expect(
+      tracker.dispatch("write_file", {}, undefined, invoke, (v) => v),
+    ).rejects.toMatchObject({ outcome: "unknown" });
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(store.finish).toHaveBeenCalledOnce();
+    expect([...store.rows.values()][0].status).toBe("started");
+  });
+
+  it.each([
+    [undefined, "unknown"],
+    [{ status: "accepted" }, "unknown"],
+    [
+      { status: "accepted", success: true, verdict: "proved", statementSha256: "a".repeat(64) },
+      "unknown",
+    ],
+    [{ success: true, status: "timeout" }, "unknown"],
+    [{ success: true, status: "failed" }, "failed"],
+    [{ status: "denied" }, "failed"],
+    [{ status: "cancelled" }, "cancelled"],
+    [{ success: true }, "completed"],
+  ] as const)("records the canonical verdict for %j", async (result, status) => {
+    const store = memoryStore();
+    const tracker = new ToolAttemptTracker(store, "t1");
+    const run = tracker.dispatch(
+      "write_file",
+      {},
+      undefined,
+      async () => result,
+      (v) => v,
+    );
+    if (status === "unknown") await expect(run).rejects.toMatchObject({ outcome: "unknown" });
+    else if (status === "completed") await expect(run).resolves.toMatchObject({ success: true });
+    else await expect(run).resolves.toMatchObject({ success: false });
+    expect([...store.rows.values()][0].status).toBe(status);
+  });
+
+  it("keeps a job handle usable and records only the matched background exit", async () => {
+    const store = memoryStore();
+    const tracker = new ToolAttemptTracker(store, "t1");
+    let exit: ReturnType<ToolAttemptTracker["backgroundExit"]>;
+    const payload = await tracker.dispatch(
+      "run_command",
+      { background: true },
+      {},
+      async (runtime) => {
+        exit = tracker.backgroundExit(runtime.toolAttempt as Any);
+        return { process_id: "proc-4", status: "running", running: true, success: true };
+      },
+      (value) => value,
+    );
+    expect(payload).toMatchObject({
+      success: false,
+      status: "running",
+      process_id: "proc-4",
+      pending: true,
+    });
+    const attempt = [...store.rows.values()][0];
+    expect(attempt).toMatchObject({ status: "unknown", reason: "awaiting_receipt" });
+    expect(
+      tracker.backgroundExit({ attemptId: attempt.id, idempotencyKey: "wrong" }),
+    ).toBeUndefined();
+    exit!(0, false);
+    await Promise.resolve();
+    expect(store.rows.get(attempt.id)).toMatchObject({
+      status: "completed",
+      reason: "late_receipt",
+    });
+  });
+
+  it("stops a cancellation that arrives while intent is being saved", async () => {
+    const store = memoryStore();
+    const tracker = new ToolAttemptTracker(store, "t1");
+    const controller = new AbortController();
+    const invoke = vi.fn();
+    const run = tracker.dispatch("write_file", {}, { signal: controller.signal }, invoke, (v) => v);
+    controller.abort();
+    await expect(run).rejects.toThrow();
+    expect(invoke).not.toHaveBeenCalled();
+    expect([...store.rows.values()][0].status).toBe("cancelled");
   });
 });
 
@@ -133,12 +264,16 @@ describe("unresolved unknown attempts", () => {
     ...overrides,
   });
 
-  it("are settled by a read-back or a completed retry with the same key", () => {
+  it("stay open regardless of other completed attempts, even with the same key", () => {
     expect(unresolvedUnknownAttempts([attempt({})])).toHaveLength(1);
     expect(unresolvedUnknownAttempts([attempt({ status: "checked" })])).toHaveLength(0);
     expect(
       unresolvedUnknownAttempts([attempt({}), attempt({ id: "b", status: "completed" })]),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
+    expect(
+      unresolvedUnknownAttempts([attempt({ id: "b", status: "completed" }), attempt({})]),
+    ).toHaveLength(1);
+    expect(unresolvedUnknownAttempts([attempt({ status: "started" })])).toHaveLength(1);
     expect(
       unresolvedUnknownAttempts([
         attempt({}),

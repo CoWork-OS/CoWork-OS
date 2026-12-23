@@ -80,7 +80,7 @@ describe("Sidebar top-level destinations", () => {
 
     it("names the primary button after what the panel shows", () => {
       const home = renderCalm("home");
-      expect(home).toMatch(/data-action="session"[\s\S]*>New<\/span>/);
+      expect(home).toMatch(/data-action="session"[\s\S]*>New session<\/span>/);
       expect(home).not.toContain("sidebar-panel-kbd");
 
       const build = renderCalm("build");
@@ -414,7 +414,7 @@ describe("Sidebar top-level destinations", () => {
         onTasksChanged: () => {},
       }),
     );
-    expect(markup).toContain('placeholder="Search"');
+    expect(markup).toContain('placeholder="Filter sessions"');
     // Cmd/Ctrl+K opens the command menu, so the sidebar search no longer claims a shortcut.
     expect(markup).not.toContain("aria-keyshortcuts=");
     expect(markup).toContain('aria-label="Session status"');
@@ -623,7 +623,7 @@ describe("Sidebar top-level destinations", () => {
     expect(markup).toContain("Projects");
     // Recents are grouped under day labels.
     expect(markup).toContain('aria-label="Today sessions" aria-expanded="true"');
-    expect(markup).toContain("No projects added");
+    expect(markup).toContain("Add folder");
     expect(markup).toContain('aria-label="Organize projects"');
     expect(markup).not.toContain('sidebar-workspace-label">cowork');
     expect(markup).toContain("Pinned session");

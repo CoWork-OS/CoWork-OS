@@ -1,8 +1,14 @@
+import { normalizeWorkspacePathKey } from "../../utils/artifact-revisions";
 import type { TaskEvent, TaskStatus } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { dedupeOutputPaths, getUndoneFilePaths, isSameOutputPath } from "../../utils/task-outputs";
 import { getSidePanelViewerKind } from "../../utils/open-file-in-panel";
 import { isScratchOutputPath } from "../../../shared/scratch-paths";
+import {
+  ARTIFACT_REVIEW_LIMIT,
+  isArtifactReview,
+  type ArtifactReview,
+} from "../../../shared/artifact-review";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 
 export { isScratchOutputPath };
@@ -12,6 +18,7 @@ export type TurnOutputAction = "created" | "updated";
 export interface TurnOutputFile {
   path: string;
   action: TurnOutputAction;
+  review?: ArtifactReview;
 }
 
 /** Files one finished conversation turn wrote, shown as a single line at the end of the turn. */
@@ -58,11 +65,50 @@ function summarizeTurn(
   startIndex: number,
   endIndex: number,
   removedFilesByTurn: Map<string, string[]>,
+  restoredPaths: Map<string, Set<string>>,
+  workspacePath?: string,
 ): TurnOutputSummary | null {
   const created: string[] = [];
   const updated: string[] = [];
+  const reviews = new Map<string, ArtifactReview>();
+  const latestWrites = new Map<string, TaskEvent>();
   for (let index = startIndex; index <= endIndex; index += 1) {
-    const written = getWrittenPaths(events[index]);
+    const event = events[index];
+    const written = getWrittenPaths(event);
+    const type = getEffectiveTaskEventType(event);
+    // A report may be delivered after a newer write, move or deletion. A
+    // matching basename or turn alone cannot identify the reviewed revision.
+    const removed =
+      type === "file_deleted"
+        ? event.payload?.path
+        : type === "file_modified" && event.payload?.to
+          ? event.payload?.from
+          : undefined;
+    if (removed) {
+      const key = normalizeWorkspacePathKey(workspacePath, normalizeOutputPath(removed));
+      latestWrites.delete(key);
+      reviews.delete(key);
+    }
+    for (const name of [...written.created, ...written.updated]) {
+      const key = normalizeWorkspacePathKey(workspacePath, name);
+      // A display artifact can mirror an earlier host write without its digest.
+      if (type === "artifact_created" && latestWrites.has(key) && !event.payload?.sha256) continue;
+      latestWrites.set(key, event);
+      reviews.delete(key);
+    }
+    const reports = event.payload?.artifactReviews;
+    if ((type === "task_completed" || type === "task_status") && Array.isArray(reports)) {
+      for (const review of reports.slice(0, ARTIFACT_REVIEW_LIMIT)) {
+        if (!isArtifactReview(review)) continue;
+        const write = latestWrites.get(review.path)?.payload;
+        if (!write) continue;
+        const digest = write.projectWrite?.sha256 ?? write.sha256;
+        const runId = write.projectWrite?.taskRunId ?? write.taskRunId;
+        if (review.sha256 && digest && digest !== review.sha256) continue;
+        if (runId && event.payload?.taskRunId && runId !== event.payload.taskRunId) continue;
+        reviews.set(review.path, review);
+      }
+    }
     for (const path of written.created) {
       if (path && !isScratchOutputPath(path)) created.push(path);
     }
@@ -72,7 +118,13 @@ function summarizeTurn(
   }
   // New files first, then edited ones: the line's counts, Review and Undo cover both. A file
   // the turn created and then edited stays new.
-  const createdPaths = dedupeOutputPaths(created);
+  // If the workspace is known, compare full workspace-relative identities. A matching
+  // basename outside the folder does not make two paths refer to the same file.
+  const unique = (paths: string[]) =>
+    workspacePath
+      ? [...new Set(paths.map((path) => normalizeWorkspacePathKey(workspacePath, path)))]
+      : dedupeOutputPaths(paths);
+  const createdPaths = unique(created);
   const createdSet = new Set(createdPaths);
   const opener = events[startIndex];
   const openedByUserMessage = !!opener && getEffectiveTaskEventType(opener) === "user_message";
@@ -81,11 +133,25 @@ function summarizeTurn(
   const removed = removedFilesByTurn.get(changeKey) || [];
   const files: TurnOutputFile[] = [
     ...createdPaths.map((path): TurnOutputFile => ({ path, action: "created" })),
-    ...dedupeOutputPaths(updated)
+    ...unique(updated)
       .filter((path) => !createdSet.has(path))
       .map((path): TurnOutputFile => ({ path, action: "updated" })),
-  ].filter((file) => !removed.some((path) => isSameOutputPath(file.path, path)));
+  ].filter(
+    (file) =>
+      !removed.some((path) =>
+        workspacePath
+          ? file.path === normalizeWorkspacePathKey(workspacePath, path)
+          : isSameOutputPath(file.path, path),
+      ),
+  );
   if (files.length === 0) return null;
+  if (reviews.size) {
+    for (const file of files) {
+      const key = normalizeWorkspacePathKey(workspacePath, file.path);
+      const review = reviews.get(key);
+      if (review && !restoredPaths.get(changeKey)?.has(key)) file.review = review;
+    }
+  }
   return {
     key: opener?.id || `index:${startIndex}`,
     changeKey,
@@ -101,7 +167,7 @@ function summarizeTurn(
  */
 export function collectTurnOutputSummaries(
   events: TaskEvent[],
-  options: { isTaskWorking: boolean },
+  options: { isTaskWorking: boolean; workspacePath?: string },
 ): TurnOutputSummary[] {
   if (!Array.isArray(events) || events.length === 0) return [];
   const turnStarts: number[] = [0];
@@ -110,7 +176,20 @@ export function collectTurnOutputSummaries(
   });
   // Per-file reverts only: a whole-turn undo keeps its files and shows "Undone" instead.
   const removedFilesByTurn = new Map<string, string[]>();
+  const restoredPaths = new Map<string, Set<string>>();
   for (const event of events) {
+    // Even a single hunk changes the revision, including when a whole undo
+    // succeeded for only some files or arrived in a later conversation turn.
+    if (getEffectiveTaskEventType(event) !== "turn_changes_undone") continue;
+    const { turnKey, files } = event.payload ?? {};
+    if (typeof turnKey === "string" && Array.isArray(files)) {
+      const paths = restoredPaths.get(turnKey) ?? new Set<string>();
+      for (const file of files) {
+        if (typeof file === "string")
+          paths.add(normalizeWorkspacePathKey(options.workspacePath, file));
+      }
+      restoredPaths.set(turnKey, paths);
+    }
     const undone = getUndoneFilePaths(event);
     if (!undone || event.payload?.part !== "file") continue;
     removedFilesByTurn.set(undone.turnKey, [
@@ -123,19 +202,27 @@ export function collectTurnOutputSummaries(
     const isLastTurn = turnIndex === turnStarts.length - 1;
     if (isLastTurn && options.isTaskWorking) return;
     const endIndex = isLastTurn ? events.length - 1 : turnStarts[turnIndex + 1] - 1;
-    const summary = summarizeTurn(events, startIndex, endIndex, removedFilesByTurn);
+    const summary = summarizeTurn(
+      events,
+      startIndex,
+      endIndex,
+      removedFilesByTurn,
+      restoredPaths,
+      options.workspacePath,
+    );
     if (summary) summaries.push(summary);
   });
   return summaries;
 }
 
 /** Every non-scratch file the task created or changed, in first-write order. */
-export function collectWrittenFilePaths(events: TaskEvent[]): string[] {
+export function collectWrittenFilePaths(events: TaskEvent[], workspacePath?: string): string[] {
   const paths = new Set<string>();
   for (const event of events) {
     const written = getWrittenPaths(event);
     for (const path of [...written.created, ...written.updated]) {
-      if (path && !isScratchOutputPath(path)) paths.add(path);
+      if (path && !isScratchOutputPath(path))
+        paths.add(normalizeWorkspacePathKey(workspacePath, path));
     }
   }
   return [...paths];
@@ -205,28 +292,35 @@ export function getFinishedTurnAutoOpen(
  * Resolves inline `code` text in an answer (`report.docx`, `out/report.docx`) to a file the
  * task wrote, so it renders as an openable chip. Bare names only match when unambiguous.
  */
-export function buildWrittenFileResolver(writtenPaths: string[]): (text: string) => string | null {
-  const byPath = new Map<string, string>();
+export function buildWrittenFileResolver(
+  writtenPaths: string[],
+  workspacePath?: string,
+): (text: string) => string | null {
+  const normalize = (value: string) => value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  const byPath = new Map<string, string | null>();
   const byName = new Map<string, string | null>();
+  const index = (map: Map<string, string | null>, key: string, path: string) => {
+    const previous = map.get(key);
+    map.set(key, previous === undefined || previous === path ? path : null);
+  };
   for (const path of writtenPaths) {
-    byPath.set(path.toLowerCase(), path);
-    const name = (path.split("/").pop() || path).toLowerCase();
-    const existing = byName.get(name);
-    byName.set(name, existing === undefined || existing === path ? path : null);
+    const key = normalize(path);
+    index(byPath, key, path);
+    index(byName, key.split("/").pop() || key, path);
   }
   return (text: string) => {
-    if (byPath.size === 0) return null;
-    const candidate = text.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
-    if (!candidate || /\s/.test(candidate) || !/\.[a-z0-9]{1,8}$/.test(candidate)) return null;
-    const exact = byPath.get(candidate);
-    if (exact) return exact;
-    if (candidate.includes("/")) {
-      for (const [key, path] of byPath) {
-        if (key.endsWith(`/${candidate}`)) return path;
-      }
-      return null;
+    if (byPath.size === 0 || /[\r\n\t]/.test(text)) return null;
+    const candidate = normalize(normalizeWorkspacePathKey(workspacePath, text.trim()));
+    if (!/\.[a-z0-9]{1,8}$/.test(candidate)) return null;
+    if (!candidate.includes("/")) return byName.get(candidate) ?? null;
+    if (byPath.has(candidate)) return byPath.get(candidate) ?? null;
+    let match: string | null = null;
+    for (const [key, path] of byPath) {
+      if (!key.endsWith(`/${candidate}`)) continue;
+      if (!path || match) return null;
+      match = path;
     }
-    return byName.get(candidate) ?? null;
+    return match;
   };
 }
 
@@ -234,18 +328,34 @@ export function buildWrittenFileResolver(writtenPaths: string[]): (text: string)
  * An emitted artifact for a file the stream also shows being written: the write row already
  * names the file, so the artifact row would only repeat it.
  */
-export function isArtifactEventCoveredByFileWrite(event: TaskEvent, events: TaskEvent[]): boolean {
-  const effectiveType = getEffectiveTaskEventType(event);
-  if (effectiveType !== "artifact_created") {
+export function buildArtifactEventCoverage(
+  events: readonly TaskEvent[],
+): (event: TaskEvent) => boolean {
+  const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  let writes: Map<string, Set<string>> | undefined;
+  return (event) => {
+    if (getEffectiveTaskEventType(event) !== "artifact_created") return false;
+    const path = normalizeOutputPath(event.payload?.path);
+    if (!path) return false;
+    // Narrow the candidates by file name, preserving the absolute/relative path rules.
+    if (!writes) {
+      writes = new Map();
+      for (const candidate of events) {
+        const type = getEffectiveTaskEventType(candidate);
+        if (type !== "file_created" && type !== "file_modified") continue;
+        const written = normalizeOutputPath(candidate.payload?.path || candidate.payload?.to);
+        const key = basename(written);
+        const paths = writes.get(key) ?? new Set<string>();
+        paths.add(written);
+        writes.set(key, paths);
+      }
+    }
+    const candidates = writes.get(basename(path));
+    if (!candidates) return false;
+    if (candidates.has(path)) return true;
+    for (const written of candidates) {
+      if (dedupeOutputPaths([written, path]).length === 1) return true;
+    }
     return false;
-  }
-  const path = normalizeOutputPath(event.payload?.path);
-  if (!path) return false;
-  return events.some((candidate) => {
-    if (candidate === event) return false;
-    const type = getEffectiveTaskEventType(candidate);
-    if (type !== "file_created" && type !== "file_modified") return false;
-    const written = normalizeOutputPath(candidate.payload?.path || candidate.payload?.to);
-    return dedupeOutputPaths([written, path]).length === 1;
-  });
+  };
 }

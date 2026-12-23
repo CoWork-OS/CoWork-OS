@@ -40,8 +40,8 @@ under **Model Access**.
 Jev is used for team selection in collaborative multi-agent work, including
 the **Collaborative** mode and `/multitask` runs. When the optional harness is
 **Active**, an eligible foreground task may also call Jev while it is still a
-single-agent candidate. The adaptive strategy decision can keep it single
-agent or promote it to a team, multitask run, or verification pass. A task
+single-agent candidate. The adaptive strategy decision can add a verification
+pass or suggest a team. Only an explicit collaboration choice starts a team. A task
 that is explicitly orchestrated, delegated, background, low-complexity, or
 already has a fixed strategy remains on its existing route.
 
@@ -55,7 +55,7 @@ choose or rank only within that bounded set:
 | Boundary | Jev may decide | CoWork still owns |
 | --- | --- | --- |
 | Model routing | `cheap` versus `strong` for an eligible task | Explicit model/profile choices, provider failover, and model execution |
-| Task strategy | Single agent, team, multitask, or verification | Eligibility, role availability, queue limits, and orchestration |
+| Task strategy | Single agent, verification or a team suggestion | Explicit collaboration choice, eligibility, role availability, queue limits, and orchestration |
 | Team and lane selection | Eligible roles, leader, and bounded lane candidates | Role catalog, task scope, child prompts, and synthesis |
 | Tool review | Benign, concerning, uncertain, or unavailable observation | Permission, approval, hard policy, Numbat security, and tool execution |
 | Browser action selection | A safe prefix of unchanged snapshot-bound candidates | Browser session state, stale/sensitive/destructive checks, and approvals |
@@ -80,9 +80,9 @@ JEV harness**, choose **Observe** or **Active** under **Contextual tool review**
 and save. Active mode also supplies Jev for the bounded team and lane decisions
 used by Collaborative mode and `/multitask`. In Active mode, Jev may also
 route an otherwise single-agent foreground task to the least-cost eligible
-model profile and promote it to a team, multitask, or verification strategy
-when the bounded decision is confident and CoWork has enough eligible roles;
-explicit, child, and background tasks remain untouched.
+model profile or request extra verification. A team or multitask recommendation
+appears in the timeline. To use it, select **Collab** or issue a `/multitask`
+command. Explicit, child and background tasks keep their existing route.
 
 The individual **Active harness decisions** checkboxes are enabled by default
 when omitted from saved settings. Turning one off disables only that decision
@@ -215,9 +215,9 @@ inline approval decision when policy permits it.
 When Active mode is enabled, the settings panel also exposes separate controls
 for adaptive model routing, adaptive task strategy, snapshot-bound browser
 action selection, bounded goal/stuck-loop checks, context compaction retention,
-eligible skill/tool reranking, and output/trace guardrails. Adaptive task strategy is
-the control that lets Jev decide whether an eligible task should stay
-single-agent or use a team, multitask, or verification pass. Cost guards keep
+eligible skill/tool reranking, and output/trace guardrails. Adaptive task strategy
+lets Jev decide whether an eligible task needs extra verification or could
+benefit from collaboration. Cost guards keep
 ordinary medium-complexity tasks on the existing single-agent/cheap route unless
 the task has explicit parallel, review, verification, or similarly strong
 expansion signals.
@@ -232,12 +232,10 @@ boundary and retain the result in the existing task/runtime path:
   collaborative/multitask orchestration, and child tasks bypass it. A cost
   guard prevents an unjustified upgrade from `cheap` to `strong` on ordinary
   medium-complexity work.
-- **Adaptive task strategy** lets Jev choose single-agent, team, multitask, or
-  verification execution for eligible foreground tasks, including tasks that
-  initially look single-agent. Low-complexity tasks and explicit,
-  child/background, already-collaborative, multitask, or verification
-  tasks bypass the promotion decision. Deterministic eligibility checks still
-  decide whether the selected strategy can be applied.
+- **Adaptive task strategy** lets Jev choose single-agent or verification
+  execution for eligible foreground tasks. Jev can suggest a team or multitask
+  run. The current task continues in its configured mode. Low-complexity tasks
+  and explicit, child, background or already orchestrated work bypass this decision.
 - **Snapshot-bound browser action selection** lets Jev select only unchanged,
   safe candidates from the current browser snapshot. Sensitive, destructive,
   stale, incomplete, or low-confidence selections abstain and leave the

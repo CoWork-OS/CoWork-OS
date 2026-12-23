@@ -1,5 +1,5 @@
 import { ModalDialog } from "./ModalDialog";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -40,6 +40,7 @@ import { createVideoObjectUrl } from "../utils/videoPlayback";
 import { PDFDocumentSurface } from "./PDFDocumentSurface";
 import { PresentationViewer } from "./PresentationViewer";
 import { ImageLightbox } from "./ImageLightbox";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { VideoLightbox } from "./VideoLightbox";
 import { ThemeIcon } from "./ThemeIcon";
 import {
@@ -59,7 +60,9 @@ type FileType = FileViewerData["fileType"];
 
 interface FileViewerProps {
   filePath: string;
+  artifactId?: string;
   workspacePath?: string;
+  initialFileActions?: (showingOriginal: boolean) => ReactNode;
   onClose: () => void;
 }
 
@@ -273,11 +276,18 @@ function JsonNode({ value, name, depth, defaultOpen }: JsonNodeProps) {
   );
 }
 
-export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }: FileViewerProps) {
+export function FileViewer({
+  filePath: initialFilePath,
+  workspacePath,
+  onClose,
+  initialFileActions,
+  artifactId,
+}: FileViewerProps) {
   const [fileHistory, setFileHistory] = useState<FilePreviewLocation[]>([
     { path: initialFilePath },
   ]);
   const { path: filePath, fragment } = fileHistory[fileHistory.length - 1];
+  const originalArtifactId = filePath === initialFilePath ? artifactId : undefined;
   const [loading, setLoading] = useState(true);
   const [loadedFile, setLoadedFile] = useState<{ path: string; data: FileViewerData } | null>(null);
   const fileData = loadedFile?.path === filePath ? loadedFile.data : null;
@@ -313,6 +323,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
       try {
         const result = await window.electronAPI.readFileForViewer(filePath, workspacePath, {
           includePdfBase64: true,
+          ...(originalArtifactId ? { artifactId: originalArtifactId } : {}),
         });
         if (cancelled) return;
         if (result.success && result.data) {
@@ -320,8 +331,8 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
         } else {
           setError(result.error || "Failed to load file");
         }
-      } catch (err: Any) {
-        if (!cancelled) setError(err.message || "Failed to load file");
+      } catch (err) {
+        if (!cancelled) setError(ipcErrorMessage(err) || "Failed to load file");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -332,7 +343,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
       actionRequest.current++;
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, originalArtifactId]);
 
   useEffect(() => {
     if (fragment && fileData && contentRef.current) {
@@ -437,15 +448,24 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
     }
   };
 
+  const actionPath = originalArtifactId ? fileData?.path : filePath;
   const handleOpenExternal = () =>
+    actionPath &&
     runFileAction(
-      () => window.electronAPI.openFile(filePath, workspacePath),
+      () =>
+        originalArtifactId
+          ? window.electronAPI.openFile(actionPath, workspacePath, originalArtifactId)
+          : window.electronAPI.openFile(actionPath, workspacePath),
       "Could not open the file in an external app.",
     );
 
   const handleShowInFinder = () =>
+    actionPath &&
     runFileAction(
-      () => window.electronAPI.showInFinder(filePath, workspacePath),
+      () =>
+        originalArtifactId
+          ? window.electronAPI.showInFinder(actionPath, workspacePath, originalArtifactId)
+          : window.electronAPI.showInFinder(actionPath, workspacePath),
       "Could not show the file in its folder.",
     );
 
@@ -909,18 +929,20 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
   };
 
   const fileType = fileData?.fileType;
+  const fileActions = initialFileActions?.(filePath === initialFilePath && !!fileData && !error);
   const showJsonRawToggle = fileType === "json";
 
   if (showImageLightbox && !error) {
     return (
       <ImageLightbox
+        fileActions={fileActions}
         src={fileData?.content || undefined}
         fileName={fileData?.fileName || filePath.split("/").pop()}
         meta={subtitle || undefined}
         actionError={actionError}
         onClose={onClose}
-        onShowInFinder={handleShowInFinder}
-        onOpenExternal={handleOpenExternal}
+        onShowInFinder={actionPath ? handleShowInFinder : undefined}
+        onOpenExternal={actionPath ? handleOpenExternal : undefined}
       />
     );
   }
@@ -929,6 +951,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
     const fileName = fileData?.fileName || filePath.split("/").pop();
     return (
       <VideoLightbox
+        fileActions={fileActions}
         src={videoPlaybackUrl || undefined}
         poster={fileData?.posterDataUrl}
         fileName={fileName}
@@ -937,8 +960,8 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
         actionError={actionError}
         onClose={onClose}
         onCopyPath={copyPath}
-        onShowInFinder={handleShowInFinder}
-        onOpenExternal={handleOpenExternal}
+        onShowInFinder={actionPath ? handleShowInFinder : undefined}
+        onOpenExternal={actionPath ? handleOpenExternal : undefined}
       />
     );
   }
@@ -1004,6 +1027,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
             <button
               className="file-viewer-action-btn"
               onClick={handleShowInFinder}
+              disabled={!actionPath}
               title="Show in Finder"
             >
               <FolderIcon size={16} />
@@ -1011,6 +1035,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
             <button
               className="file-viewer-action-btn"
               onClick={handleOpenExternal}
+              disabled={!actionPath}
               title="Open in external app"
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
@@ -1030,6 +1055,7 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
           </div>
         </div>
 
+        {fileActions}
         {actionError && (
           <p className="file-viewer-action-error" role="alert">
             {actionError}
@@ -1049,17 +1075,19 @@ export function FileViewer({ filePath: initialFilePath, workspacePath, onClose }
                 <ThemeIcon emoji="⚠️" icon={<AlertTriangleIcon size={18} />} />
               </span>
               <p>{error}</p>
-              <div className="file-viewer-error-actions">
-                <button
-                  onClick={handleShowInFinder}
-                  className="file-viewer-open-btn file-viewer-open-btn-secondary"
-                >
-                  Show in Finder
-                </button>
-                <button onClick={handleOpenExternal} className="file-viewer-open-btn">
-                  Open with Default App
-                </button>
-              </div>
+              {actionPath && (
+                <div className="file-viewer-error-actions">
+                  <button
+                    onClick={handleShowInFinder}
+                    className="file-viewer-open-btn file-viewer-open-btn-secondary"
+                  >
+                    Show in Finder
+                  </button>
+                  <button onClick={handleOpenExternal} className="file-viewer-open-btn">
+                    Open with Default App
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

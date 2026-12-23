@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -219,6 +220,34 @@ describe("workspace-scoped bot work query", () => {
       task.id,
     );
     expect((await service.list(query("needs_you"))).items).toHaveLength(0);
+  });
+
+  it("keeps closed requests in results after reload and verification in working", async () => {
+    const partial = create({
+      status: "completed",
+      terminalStatus: "partial_success",
+      verificationVerdict: "PASS",
+      agentConfig: { botConversation: true },
+    });
+    wait(partial, "input");
+    const denied = create({
+      status: "completed",
+      terminalStatus: "awaiting_approval",
+      agentConfig: { botConversation: true },
+    });
+    wait(denied, "approval");
+    const verifying = create({ status: "blocked", terminalStatus: "awaiting_verification" });
+    wait(verifying, "input");
+    const page = await service.list(query("results"));
+    expect(page.items.map((row) => classifyRunOutcome(row).kind).sort()).toEqual([
+      "needs_action",
+      "partial",
+    ]);
+    expect(page.items.every((item) => !item.waitingKind && !item.waitingReason)).toBe(true);
+    expect((await service.list(query("needs_you"))).items).toHaveLength(0);
+    expect((await service.list(query())).items).toMatchObject([
+      { taskId: verifying.id, waitingKind: undefined, terminalStatus: "awaiting_verification" },
+    ]);
   });
 
   it("keeps completion, verification and delivery distinct and omits idle conversations", async () => {

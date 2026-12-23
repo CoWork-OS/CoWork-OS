@@ -16,6 +16,8 @@ async function main() {
   const { DatabaseManager } = load("electron/database/schema.js");
   const { SecureSettingsRepository } = load("electron/database/SecureSettingsRepository.js");
   const { WorkspaceStore, TaskStore } = load("electron/database/repositories.js");
+  const { ToolAttemptRepository } = load("electron/database/repository-facades.js");
+  const { ToolAttemptTracker } = load("electron/agent/runtime/tool-attempts.js");
   const { AgentDaemon } = load("electron/agent/daemon.js");
   const { ToolRegistry } = load("electron/agent/tools/registry.js");
   const { MemoryService } = load("electron/memory/MemoryService.js");
@@ -34,21 +36,37 @@ async function main() {
     network: false,
     shell: false,
   });
-  const task = new TaskStore(db).create({
-    title: "Project notes",
-    prompt: "<no-memory>Read and update the project notes</no-memory>",
-    status: "executing",
-    workspaceId: workspace.id,
-    agentConfig: { accessProfileId: "full_access" },
-  });
-  // The normal executor passes the effective profile-scoped workspace to its registry.
-  const registry = new ToolRegistry(daemon.getEffectiveWorkspaceForTask(task.id), daemon, task.id);
+  const tasks = new TaskStore(db);
+  const ledger = new ToolAttemptRepository(db);
+  const createTask = () =>
+    tasks.create({
+      title: "Project notes",
+      prompt: "<no-memory>Read and update the project notes</no-memory>",
+      status: "executing",
+      workspaceId: workspace.id,
+      agentConfig: { accessProfileId: "full_access" },
+    });
+  // Match the native executor's profile-scoped workspace and durable attempt source.
+  const createRegistry = (task) => {
+    const registry = new ToolRegistry(
+      daemon.getEffectiveWorkspaceForTask(task.id),
+      daemon,
+      task.id,
+    );
+    const tracker = new ToolAttemptTracker(ledger, task.id, task.runId);
+    registry.setToolAttemptSource(() => tracker);
+    return registry;
+  };
   const service = daemon.getApplicationExecutionService();
-  const tool = async (action, extra = {}) =>
-    (await registry.executeToolWithRuntime("application_operation", { action, ...extra })).result;
+  const applicationTool =
+    (registry) =>
+    async (action, extra = {}) =>
+      (await registry.executeToolWithRuntime("application_operation", { action, ...extra })).result;
   const file = path.join(workspacePath, "notes.txt");
   fs.writeFileSync(file, "Original notes");
-  const legacy = await tool("create", {
+  const legacyTask = createTask();
+  const legacyTool = applicationTool(createRegistry(legacyTask));
+  const legacy = await legacyTool("create", {
     request: {
       idempotencyKey: "legacy-read",
       capability: "cowork.tool",
@@ -57,8 +75,18 @@ async function main() {
       resources: [{ kind: "file", system: "local", identity: file }],
     },
   });
-  assert.equal((await tool("execute", { operationId: legacy.operationId })).status, "unverified");
+  await assert.rejects(legacyTool("execute", { operationId: legacy.operationId }), {
+    outcome: "unknown",
+  });
+  assert.equal(service.projection(await service.get(legacy.operationId)).status, "unverified");
+  assert.deepEqual(
+    (await ledger.openForTask(legacyTask.id)).map((row) => row.status),
+    ["unknown"],
+  );
   assert.match((await service.get(legacy.operationId)).result.data.output, /Original notes/);
+  const task = createTask();
+  const registry = createRegistry(task);
+  const tool = applicationTool(registry);
   let loseReply = false;
   let writes = 0;
   const expected = "Revised project notes";
@@ -146,9 +174,15 @@ async function main() {
     JSON.stringify(await service.get(first.operationId)),
   );
   assert.equal(fs.readFileSync(file, "utf8"), expected);
+  assert.deepEqual(await ledger.openForTask(task.id), []);
   loseReply = true;
   const second = await tool("create", { request: request("lost-write") });
-  assert.equal((await tool("execute", { operationId: second.operationId })).status, "unknown");
+  await assert.rejects(tool("execute", { operationId: second.operationId }), {
+    outcome: "unknown",
+  });
+  assert.equal(service.projection(await service.get(second.operationId)).status, "unknown");
+  const [unresolved] = await ledger.openForTask(task.id);
+  assert.equal(unresolved?.status, "unknown");
   await assert.rejects(
     registry.executeToolWithRuntime("write_file", {
       path: "notes.txt",
@@ -157,6 +191,15 @@ async function main() {
     /Reconcile pending application effects/,
   );
   assert.equal((await tool("reconcile", { operationId: second.operationId })).status, "complete");
+  assert.deepEqual(await ledger.openForTask(task.id), []);
+  assert.equal(
+    (await ledger.listForTask(task.id)).find((row) => row.id === unresolved.id)?.status,
+    "completed",
+  );
+  assert.deepEqual(
+    (await ledger.openForTask(legacyTask.id)).map((row) => row.status),
+    ["unknown"],
+  );
   assert.equal(writes, 2);
   assert.equal(fs.readFileSync(file, "utf8"), expected);
   assert.equal(
@@ -167,11 +210,14 @@ async function main() {
   );
   const queued = await tool("create", { request: request("cancelled-proposal") });
   await daemon.cancelTask(task.id);
+  assert.equal(tasks.findById(task.id).status, "cancelled");
   assert.equal((await service.get(queued.operationId)).execution, "cancelled");
+  const before = await service.repository.list(task.id);
   await assert.rejects(
     tool("create", { request: request("after-cancellation") }),
-    /cancelled|terminal/,
+    /no longer active/,
   );
+  assert.deepEqual(await service.repository.list(task.id), before);
   console.log(
     JSON.stringify({
       runtime: process.env.COWORK_SMOKE_DIST || "electron-build-on-node",

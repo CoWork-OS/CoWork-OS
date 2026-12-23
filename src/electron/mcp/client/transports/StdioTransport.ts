@@ -5,10 +5,14 @@
  * child processes and communicate via JSON-RPC over stdin/stdout.
  */
 
+import { salesforceChannel } from "../../oauth/salesforce-refresh";
+import { createHash } from "node:crypto";
+import { getUserDataDir } from "../../../utils/user-data-dir";
 import { spawn, ChildProcess } from "child_process";
 import { EventEmitter } from "events";
 import * as path from "path";
 import {
+  type MCPTransportRequestOptions,
   MCPTransport,
   MCPServerConfig,
   JSONRPCRequest,
@@ -16,6 +20,7 @@ import {
   JSONRPCNotification,
 } from "../../types";
 import { createLogger } from "../../../utils/logger";
+import { Utf8LineBuffer } from "../../../utils/utf8-line-buffer";
 import { withoutVaultTokens } from "../../../security/secret-references/secret-cli";
 
 interface PendingRequest {
@@ -167,7 +172,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
   private closeHandler: ((error?: Error) => void) | null = null;
   private errorHandler: ((error: Error) => void) | null = null;
   private pendingRequests: Map<string | number, PendingRequest> = new Map();
-  private buffer = "";
+  private stdoutLines = new Utf8LineBuffer();
   private stderrBuffer = ""; // Capture stderr for better error messages
   private connected = false;
   private requestId = 0;
@@ -224,6 +229,16 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
         });
         const spawnCommand = normalizeStdioSpawnCommand(command, resolvedArgs);
 
+        // A connector server keeps the same private reservations across reconnects.
+        // Separate installations of the same vendor can point at different accounts.
+        if (spawnCommand.args.some((arg) => LOCAL_CONNECTOR_SCRIPT_PATH_REGEX.test(arg))) {
+          processEnv.COWORK_UPDATE_LEDGER_DIR = path.join(
+            getUserDataDir(),
+            "connector-updates",
+            createHash("sha256").update(this.config.id).digest("hex"),
+          );
+        }
+
         // When launching local bundled connector scripts via Electron's executable,
         // force pure Node mode so macOS doesn't treat child connector processes as GUI apps.
         if (
@@ -242,12 +257,15 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
           }`,
         );
 
+        const bindSalesforce = salesforceChannel(this.config, processEnv);
         this.process = spawn(spawnCommand.command, spawnCommand.args, {
           cwd: cwd || process.cwd(),
           env: processEnv,
-          stdio: ["pipe", "pipe", "pipe"],
+          stdio: bindSalesforce ? ["pipe", "pipe", "pipe", "ipc"] : ["pipe", "pipe", "pipe"],
           shell: spawnCommand.shell,
         });
+
+        bindSalesforce?.(this.process);
 
         // Handle stdout (JSON-RPC messages from server)
         this.process.stdout?.on("data", (data: Buffer) => {
@@ -391,7 +409,11 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
   /**
    * Send a JSON-RPC request and wait for response
    */
-  async sendRequest(method: string, params?: Record<string, Any>): Promise<Any> {
+  async sendRequest(
+    method: string,
+    params?: Record<string, Any>,
+    options: MCPTransportRequestOptions = {},
+  ): Promise<Any> {
     if (!this.connected || !this.process?.stdin?.writable) {
       throw new Error(
         this.lastCloseError ? `Not connected: ${this.lastCloseError.message}` : "Not connected",
@@ -432,7 +454,10 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
 
       try {
         const message = JSON.stringify(request) + "\n";
-        this.process!.stdin!.write(message);
+        if (options.signal?.aborted) throw new Error("MCP tool call cancelled");
+        const send = () => this.process!.stdin!.write(message);
+        if (options.dispatch) options.dispatch(send);
+        else send();
       } catch (error) {
         this.pendingRequests.delete(id);
         clearTimeout(timeout);
@@ -501,14 +526,8 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
    * Handle incoming data from stdout
    */
   private handleData(data: Buffer): void {
-    this.buffer += data.toString();
-
-    // Process complete lines (JSON-RPC messages are newline-delimited)
-    let newlineIndex: number;
-    while ((newlineIndex = this.buffer.indexOf("\n")) !== -1) {
-      const line = this.buffer.slice(0, newlineIndex).trim();
-      this.buffer = this.buffer.slice(newlineIndex + 1);
-
+    this.stdoutLines.push(data, (raw) => {
+      const line = raw.trim();
       if (line) {
         try {
           const message = JSON.parse(line);
@@ -517,7 +536,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
           logger.warn(`Failed to parse message: ${line}`);
         }
       }
-    }
+    });
   }
 
   /**
@@ -554,7 +573,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
    */
   private cleanup(): void {
     this.connected = false;
-    this.buffer = "";
+    this.stdoutLines = new Utf8LineBuffer();
     this.stderrBuffer = "";
 
     // Reject all pending requests so callers don't hang forever

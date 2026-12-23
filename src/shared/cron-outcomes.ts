@@ -1,7 +1,7 @@
 /**
  * Versioned outcome counts for scheduled tasks.
  *
- * The legacy `successfulRuns` counter adds partial and needs-action runs to the
+ * The old `successfulRuns` counter added partial and needs-action runs to the
  * success numerator, so a job that needs attention every time could show 100%.
  * These counts keep every category separate and only `ok` counts as run success.
  */
@@ -124,14 +124,14 @@ export function describeCronRunStatus(status: string | undefined): CronRunStatus
     case "partial_success":
       return {
         emoji: "⚠️",
-        sentence: "Task completed with partial results.",
-        short: "completed with partial results",
+        sentence: "Partly done. Review the available work.",
+        short: "partly done",
       };
     case "needs_user_action":
       return {
         emoji: "⚠️",
-        sentence: "Task completed - action required.",
-        short: "completed, action required",
+        sentence: "Needs attention. Review the task before continuing.",
+        short: "needs attention",
       };
     case "error":
       return { emoji: "❌", sentence: "Task failed.", short: "failed" };
@@ -144,7 +144,7 @@ export function describeCronRunStatus(status: string | undefined): CronRunStatus
     case "unknown":
       return {
         emoji: "❔",
-        sentence: "Run started; its outcome was not observed.",
+        sentence: "Run outcome unverified. Review the task before relying on it.",
         short: "outcome unknown",
       };
     default:

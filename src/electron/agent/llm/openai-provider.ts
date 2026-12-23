@@ -31,16 +31,22 @@ import {
 } from "./types";
 import { OpenAIOAuth, OpenAIOAuthTokens } from "./openai-oauth";
 import { OpenAISiwcError, OpenAISiwcOAuth, SIWC_RESOURCE, siwcFetch } from "./openai-siwc-oauth";
-import { GPT_6_2_MODELS, isGpt62Model } from "../../../shared/llm-provider-catalog";
+import {
+  GPT_6_FIXED_EFFORT_MODELS,
+  isGpt6FixedEffortModel,
+} from "../../../shared/llm-provider-catalog";
 import { imageToTextFallback } from "./image-utils";
 import { loadPiAiModule } from "./pi-ai-loader";
 import {
-  mapResponsesApiStopReason,
+  fromOpenAICompatibleResponse,
+  fromResponsesApiOutput,
   parseOpenAICompatibleToolArguments,
   toOpenAICompatibleMessages,
 } from "./openai-compatible";
 import { resolveOutputTokenParamName, withReasoningOutputHeadroom } from "./output-token-policy";
-import { classifyProviderError } from "./provider-error-classifier";
+import { classifyProviderError, throwIfProviderBlocked } from "./provider-error-classifier";
+import { providerSdkFetch } from "./provider-sdk-fetch";
+import { throwIfResponsesStreamBlocked } from "./responses-stream";
 import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
 import {
   buildOpenAIPromptCacheFields,
@@ -50,7 +56,6 @@ import {
   type OpenAIPromptCacheTier,
   pickOpenAIPromptCacheFields,
   summarizePromptCacheRejection,
-  extractOpenAICompatibleCacheUsage,
   extractPiAiUsage,
   isPromptCacheRequestUnsupportedError,
   mapPromptCacheTtlToPiAiRetention,
@@ -66,7 +71,7 @@ const OPENAI_CODEX_API = "openai-codex-responses";
 const OPENAI_CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 export const CHATGPT_SUBSCRIPTION_MODEL_IDS = [
   "gpt-6-astra",
-  ...GPT_6_2_MODELS.map(({ id }) => id),
+  ...GPT_6_FIXED_EFFORT_MODELS.map(({ id }) => id),
   "gpt-6.1-sol",
   "gpt-6.1-terra",
   "gpt-6-sol",
@@ -250,6 +255,7 @@ export class OpenAIProvider implements LLMProvider {
         async () =>
           new (await loadOpenAISdk())({
             apiKey,
+            fetch: providerSdkFetch,
             ...(baseURL ? { baseURL } : {}),
             ...(defaultHeaders ? { defaultHeaders } : {}),
           }),
@@ -404,6 +410,7 @@ export class OpenAIProvider implements LLMProvider {
         throw new Error("Request cancelled");
       }
 
+      throwIfProviderBlocked(error);
       const nextCacheTier = this.stepDownPromptCacheTier({
         route: "chat",
         label: "Chat Completions",
@@ -439,13 +446,12 @@ export class OpenAIProvider implements LLMProvider {
     if (
       configured === "none" &&
       (this.normalizeCodexModelId(request.model || this.model).toLowerCase() === "gpt-6.1-sol" ||
-        isGpt62Model(request.model || this.model))
+        isGpt6FixedEffortModel(request.model || this.model))
     ) {
       return "low";
     }
-    // GPT-6.2 Ultrafast is a separate service tier. Keep reasoning at Max for
-    // older saved settings without implicitly requesting a premium tier.
-    if (configured === "ultra" && isGpt62Model(request.model || this.model)) return "max";
+    // Older saved settings may specify Ultra. These models top out at Max.
+    if (configured === "ultra" && isGpt6FixedEffortModel(request.model || this.model)) return "max";
     // The public API exposes Astra's highest setting as `max`; `ultra` is
     // reserved for the ChatGPT subscription compatibility backend. SIWC uses the
     // public API even though it authenticates with OAuth.
@@ -609,7 +615,7 @@ export class OpenAIProvider implements LLMProvider {
       ),
       ...(instructions ? { instructions } : {}),
       max_output_tokens: reasoningEffort
-        ? withReasoningOutputHeadroom(request.maxTokens, reasoningEffort)
+        ? withReasoningOutputHeadroom(request.maxTokens, reasoningEffort, request.outputTokenCap)
         : request.maxTokens,
       ...(reasoningEffort
         ? {
@@ -692,6 +698,7 @@ export class OpenAIProvider implements LLMProvider {
         throw new Error("Request cancelled");
       }
 
+      throwIfProviderBlocked(error);
       const nextCacheTier = this.stepDownPromptCacheTier({
         route: "responses",
         label: "Responses",
@@ -713,38 +720,7 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   private convertResponsesResponse(response: Any, requestModel?: string): LLMResponse {
-    const content: LLMContent[] = [];
-    for (const item of response?.output || []) {
-      if (item?.type === "message") {
-        for (const part of item.content || []) {
-          const text = part?.text || part?.content || "";
-          if (
-            text &&
-            (part.type === "output_text" ||
-              part.type === "text" ||
-              part.type === "input_text" ||
-              !part.type)
-          ) {
-            content.push({ type: "text", text });
-          }
-        }
-      } else if (item?.type === "function_call") {
-        const parsedArguments = parseOpenAICompatibleToolArguments(item.arguments);
-        content.push({
-          type: "tool_use",
-          id: item.call_id || item.id,
-          name: item.name,
-          input: parsedArguments.input,
-          ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
-        });
-      } else if (item?.type === "output_text" && item.text) {
-        content.push({ type: "text", text: item.text });
-      }
-    }
-
-    const hasToolUse = content.some((item) => item.type === "tool_use");
-    const stopReason = mapResponsesApiStopReason(response, hasToolUse);
-
+    const result = fromResponsesApiOutput(response);
     const usage = response?.usage;
     // Tag with the id we requested (and replay against), not response.model, which the
     // API may resolve to a dated snapshot id that would never match on replay.
@@ -753,9 +729,12 @@ export class OpenAIProvider implements LLMProvider {
       String(requestModel || response?.model || this.model || ""),
     );
     return {
-      content,
-      ...(reasoning.length > 0 ? { reasoning } : {}),
-      stopReason,
+      ...result,
+      ...(reasoning.length > 0 &&
+      result.stopReason !== "refusal" &&
+      result.stopReason !== "malformed"
+        ? { reasoning }
+        : {}),
       usage: usage
         ? {
             inputTokens: usage.input_tokens || usage.prompt_tokens || 0,
@@ -908,6 +887,7 @@ export class OpenAIProvider implements LLMProvider {
       const streamedItems: Any[] = [];
       let streamedText = "";
       for await (const event of stream as AsyncIterable<Any>) {
+        throwIfResponsesStreamBlocked(event);
         if (event?.type === "response.output_item.done" && event.item) {
           const index = Number.isInteger(event.output_index)
             ? event.output_index
@@ -919,7 +899,10 @@ export class OpenAIProvider implements LLMProvider {
         ) {
           streamedText += event.delta;
         } else if (event?.type === "response.completed" || event?.type === "response.incomplete") {
-          finalResponse = event.response;
+          finalResponse =
+            event.type === "response.incomplete"
+              ? { ...event.response, status: "incomplete" }
+              : event.response;
         } else if (event?.type === "response.failed") {
           const failure = event.response?.error || {};
           throw Object.assign(new Error(failure.message || "ChatGPT response failed"), {
@@ -953,6 +936,7 @@ export class OpenAIProvider implements LLMProvider {
         logger.info("Request aborted");
         throw new Error("Request cancelled");
       }
+      throwIfProviderBlocked(error);
       const nextCacheTier = this.stepDownPromptCacheTier({
         route: "siwc",
         label: "SIWC",
@@ -1126,7 +1110,11 @@ export class OpenAIProvider implements LLMProvider {
       const piAiReasoningEffort = this.getOpenAIReasoningEffort(request);
       const response = await piAiComplete(model, context, {
         apiKey,
-        maxTokens: withReasoningOutputHeadroom(request.maxTokens, piAiReasoningEffort),
+        maxTokens: withReasoningOutputHeadroom(
+          request.maxTokens,
+          piAiReasoningEffort,
+          request.outputTokenCap,
+        ),
         signal: request.signal,
         // CoWork sends stateless full-history requests. Keep the established
         // HTTP/SSE route instead of inheriting the SDK's WebSocket default.
@@ -1164,6 +1152,7 @@ export class OpenAIProvider implements LLMProvider {
         throw new Error("Request cancelled");
       }
       if (response?.stopReason === "error") {
+        throwIfProviderBlocked(response);
         throw this.toStructuredProviderError(
           { message: response?.errorMessage || "OpenAI request failed", code: "PI_AI_ERROR" },
           "oauth",
@@ -1179,6 +1168,7 @@ export class OpenAIProvider implements LLMProvider {
         throw new Error("Request cancelled");
       }
 
+      throwIfProviderBlocked(error);
       const nextCacheTier = this.stepDownPromptCacheTier({
         route: "oauth",
         label: "ChatGPT",
@@ -1375,7 +1365,7 @@ export class OpenAIProvider implements LLMProvider {
               if (id === "gpt-6.1-terra") return -4;
               if (id === "gpt-6-astra") return -3;
               if (id === "gpt-6-sol") return -2;
-              if (id === "gpt-6-luna" || isGpt62Model(id)) return -1;
+              if (id === "gpt-6-luna" || isGpt6FixedEffortModel(id)) return -1;
               if (id.includes("gpt-4o")) return 0;
               if (id.includes("gpt-4")) return 1;
               if (id.includes("gpt-3.5")) return 2;
@@ -1402,7 +1392,7 @@ export class OpenAIProvider implements LLMProvider {
         name: "GPT-6 Astra",
         description: "Flagship model for complex reasoning and coding",
       },
-      ...GPT_6_2_MODELS,
+      ...GPT_6_FIXED_EFFORT_MODELS,
       {
         id: "gpt-6.1-sol",
         name: "GPT-6.1 Sol",
@@ -1431,7 +1421,7 @@ export class OpenAIProvider implements LLMProvider {
         name: "GPT-6 Astra",
         description: "GPT-6 Astra for ChatGPT subscription access",
       },
-      ...GPT_6_2_MODELS,
+      ...GPT_6_FIXED_EFFORT_MODELS,
       {
         id: "gpt-6.1-sol",
         name: "GPT-6.1 Sol",
@@ -1505,8 +1495,8 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   private formatModelName(modelId: string): string {
-    const gpt62 = GPT_6_2_MODELS.find(({ id }) => id === modelId);
-    if (gpt62) return gpt62.name;
+    const fixedEffortModel = GPT_6_FIXED_EFFORT_MODELS.find(({ id }) => id === modelId);
+    if (fixedEffortModel) return fixedEffortModel.name;
     // Format model ID to display name
     if (modelId === "gpt-4o") return "GPT-4o";
     if (modelId === "gpt-4o-mini") return "GPT-4o Mini";
@@ -1558,8 +1548,8 @@ export class OpenAIProvider implements LLMProvider {
     if (modelId.includes("o3")) return "Next generation reasoning";
     // ChatGPT internal models
     if (modelId === "gpt-6-astra") return "GPT-6 Astra for ChatGPT subscription access";
-    const gpt62 = GPT_6_2_MODELS.find(({ id }) => id === modelId);
-    if (gpt62) return gpt62.description;
+    const fixedEffortModel = GPT_6_FIXED_EFFORT_MODELS.find(({ id }) => id === modelId);
+    if (fixedEffortModel) return fixedEffortModel.description;
     if (modelId === "gpt-6.1-sol") return "Complex coding and professional work";
     if (modelId === "gpt-6.1-terra") return "Visual reasoning, computer use, and writing";
     if (modelId === "gpt-6-sol") return "GPT-6 Sol for ChatGPT subscription access";
@@ -1807,61 +1797,6 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   private convertResponse(response: OpenAI.ChatCompletion): LLMResponse {
-    const choice = response.choices[0];
-    const content: LLMContent[] = [];
-
-    // Add text content if present
-    if (choice.message.content) {
-      content.push({
-        type: "text",
-        text: choice.message.content,
-      });
-    }
-
-    // Add tool calls if present
-    if (choice.message.tool_calls) {
-      for (const toolCall of choice.message.tool_calls) {
-        // Only handle function-type tool calls
-        if (toolCall.type === "function") {
-          const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.function?.arguments);
-          content.push({
-            type: "tool_use",
-            id: toolCall.id,
-            name: toolCall.function.name,
-            input: parsedArguments.input,
-            ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
-          });
-        }
-      }
-    }
-
-    return {
-      content,
-      stopReason: this.mapStopReason(choice.finish_reason),
-      usage: response.usage
-        ? {
-            inputTokens: response.usage.prompt_tokens,
-            outputTokens: response.usage.completion_tokens,
-            ...extractOpenAICompatibleCacheUsage(response.usage),
-          }
-        : undefined,
-    };
-  }
-
-  private mapStopReason(
-    reason: OpenAI.ChatCompletion.Choice["finish_reason"],
-  ): LLMResponse["stopReason"] {
-    switch (reason) {
-      case "stop":
-        return "end_turn";
-      case "tool_calls":
-        return "tool_use";
-      case "length":
-        return "max_tokens";
-      case "content_filter":
-        return "refusal";
-      default:
-        return "end_turn";
-    }
+    return fromOpenAICompatibleResponse(response);
   }
 }

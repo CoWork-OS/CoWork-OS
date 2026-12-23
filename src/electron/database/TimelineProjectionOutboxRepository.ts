@@ -23,11 +23,16 @@ export class TimelineProjectionOutboxRepository {
   }
 
   enqueue(eventId: string, taskId: string, now = Date.now()): void {
-    this.db
+    // A repeat for this task keeps its position. A different owner or an ignored
+    // insert must fail the surrounding task/event transaction.
+    const result = this.db
       .prepare(
-        "INSERT OR IGNORE INTO timeline_projection_outbox (event_id, task_id, enqueued_at) VALUES (?, ?, ?)",
+        `INSERT INTO timeline_projection_outbox (event_id, task_id, enqueued_at) VALUES (?, ?, ?)
+         ON CONFLICT(event_id) DO UPDATE SET task_id=excluded.task_id
+         WHERE timeline_projection_outbox.task_id=excluded.task_id`,
       )
       .run(eventId, taskId, now);
+    if (result.changes !== 1) throw new Error("Could not record the pending timeline projection.");
   }
 
   /** Oldest entries first, so projections run in event order. */
@@ -41,8 +46,19 @@ export class TimelineProjectionOutboxRepository {
     ).map((row) => ({ eventId: row.event_id, taskId: row.task_id }));
   }
 
-  remove(eventId: string): void {
-    this.db.prepare("DELETE FROM timeline_projection_outbox WHERE event_id = ?").run(eventId);
+  remove(eventId: string): boolean {
+    return (
+      this.db.prepare("DELETE FROM timeline_projection_outbox WHERE event_id = ?").run(eventId)
+        .changes === 1
+    );
+  }
+
+  /** Inline hosts use the same outbox as the worker for lifecycle transitions.
+   * Roll back both the claim and projections if the transaction aborts. */
+  projectCommitted<T>(eventId: string, apply: (db: Database.Database) => T): T | undefined {
+    return this.db
+      .transaction(() => (this.remove(eventId) ? apply(this.db) : undefined))
+      .immediate();
   }
 
   count(): number {

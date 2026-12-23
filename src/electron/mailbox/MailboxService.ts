@@ -1,8 +1,15 @@
+import { dispatchExternal } from "../agent/runtime/external-action";
+import { externalFetch } from "../agent/runtime/external-action";
 import { loadDocumentArchive } from "../security/document-archive";
 import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
 import { ChannelRepository } from "../database/repository-facades";
-import { foldSearchText, quoteFtsTerm, splitSearchTokens } from "../database/fts-query";
+import {
+  foldSearchText,
+  foldSearchTextForFts,
+  quoteFtsTerm,
+  splitSearchTokens,
+} from "../database/fts-query";
 import {
   bindStatementContext,
   detachedStatementContext,
@@ -1163,8 +1170,8 @@ function normalizeMailboxSearchText(value: string): string {
   return foldSearchText(value);
 }
 
-function tokenizeMailboxQuery(query: string): string[] {
-  const normalized = normalizeMailboxSearchText(query);
+function tokenizeMailboxQuery(query: string, fold = normalizeMailboxSearchText): string[] {
+  const normalized = fold(query);
   // Unicode tokens (RECALL-9): an ASCII-only split dropped every non-Latin word.
   const tokens = splitSearchTokens(normalized.replace(/[_-]+/g, " ")).filter(
     (token) => !MAILBOX_QUERY_STOP_WORDS.has(token),
@@ -1451,7 +1458,8 @@ function clampConfidence(value: number): number {
 }
 
 function buildMailboxFtsQuery(query: string): string {
-  return tokenizeMailboxQuery(query)
+  // The FTS5 index keeps dotless ı distinct from i, so its terms keep it too.
+  return tokenizeMailboxQuery(query, foldSearchTextForFts)
     .map((token) => quoteFtsTerm(token))
     .join(" OR ");
 }
@@ -3260,7 +3268,8 @@ export class MailboxService {
         // Fall back below.
       }
     }
-    const needle = `%${normalizeMailboxSearchText(query)}%`;
+    // LIKE compares stored text, which keeps dotless ı.
+    const needle = `%${foldSearchTextForFts(query)}%`;
     return (await this.sql.all("searchMailboxRows_2", [needle, Math.max(limit * 3, 12)])) as Array<{
       thread_id: string;
       attachment_id: string | null;
@@ -5502,11 +5511,25 @@ export class MailboxService {
       if (state === "done" || state === "dismissed") {
         const followUpTaskId = metadata.followUpTaskId;
         if (followUpTaskId) {
-          const status = state === "done" ? "completed" : "cancelled";
-          await this.taskRepo.update(followUpTaskId, {
-            status,
-            completedAt: state === "done" ? now : undefined,
-          });
+          // Mailbox owns the untouched reminder only. Once that task starts,
+          // its run owns completion and any outstanding delivery receipts.
+          const reminder = await this.taskRepo.findById(followUpTaskId);
+          if (
+            reminder?.status === "pending" &&
+            reminder.source === "manual" &&
+            reminder.workspaceId === metadata.followUpTaskWorkspaceId &&
+            (reminder.runId ?? reminder.id) === reminder.id &&
+            (reminder.runRevision ?? 0) === 0 &&
+            !reminder.outcomeReason &&
+            !reminder.terminalStatus
+          ) {
+            // Closing a reminder records the user's decision. It supplies no
+            // verified assistant result for downstream automation.
+            await this.taskRepo.transition(reminder, {
+              status: state === "done" ? "completed" : "cancelled",
+              completedAt: now,
+            });
+          }
         }
       }
 
@@ -9123,7 +9146,7 @@ export class MailboxService {
         if (!Number.isFinite(uid)) {
           throw new Error("Unable to resolve LOOM UID for mark_read");
         }
-        await client.markAsRead(uid);
+        await dispatchExternal(() => client.markAsRead(uid));
       } else {
         await this.applyStandardImapReadState(
           thread.id,
@@ -9194,7 +9217,7 @@ export class MailboxService {
         if (!Number.isFinite(uid)) {
           throw new Error("Unable to resolve LOOM UID for mark_unread");
         }
-        await client.markAsUnread(uid);
+        await dispatchExternal(() => client.markAsUnread(uid));
       } else {
         await this.applyStandardImapReadState(
           thread.id,
@@ -9321,9 +9344,9 @@ export class MailboxService {
       const uid = this.extractStoredImapUid(row);
       if (uid !== null && Number.isFinite(uid)) {
         if (read) {
-          await client.markAsRead(uid);
+          await dispatchExternal(() => client.markAsRead(uid));
         } else {
-          await client.markAsUnread(uid);
+          await dispatchExternal(() => client.markAsUnread(uid));
         }
         return;
       }
@@ -9336,8 +9359,8 @@ export class MailboxService {
         .filter((value) => !Number.isFinite(Number(value)));
       for (const messageId of candidateIds) {
         const uid = read
-          ? await client.markMessageIdAsRead(messageId)
-          : await client.markMessageIdAsUnread(messageId);
+          ? await dispatchExternal(() => client.markMessageIdAsRead(messageId))
+          : await dispatchExternal(() => client.markMessageIdAsUnread(messageId));
         if (uid === null || !Number.isFinite(uid)) continue;
         await this.persistResolvedImapMessageUid(row, uid, messageId);
         mailboxLogger.warn("Recovered legacy IMAP UID for mailbox read-state update", {
@@ -9545,11 +9568,13 @@ export class MailboxService {
       if (!channel) throw new Error("Email channel is not configured");
       const cfg = (channel.config as Any) || {};
       const client = this.createStandardEmailClient(channel.id, cfg);
-      await client.sendEmail({
-        to: recipient,
-        subject,
-        text: body,
-      });
+      await dispatchExternal(() =>
+        client.sendEmail({
+          to: recipient,
+          subject,
+          text: body,
+        }),
+      );
     }
 
     await this.sql.run("applySendDraft_2", [draft.id]);
@@ -9629,13 +9654,15 @@ export class MailboxService {
       if (!channel) throw new Error("Email channel is not configured");
       const cfg = (channel.config as Any) || {};
       const client = this.createStandardEmailClient(channel.id, cfg);
-      await client.sendEmail({
-        to,
-        cc,
-        bcc,
-        subject,
-        text: body,
-      });
+      await dispatchExternal(() =>
+        client.sendEmail({
+          to,
+          cc,
+          bcc,
+          subject,
+          text: body,
+        }),
+      );
     }
 
     if (input.mode !== "forward") {
@@ -9807,7 +9834,7 @@ export class MailboxService {
       url.searchParams.set(key, String(value));
     }
 
-    const response = await fetch(url.toString(), {
+    const response = await externalFetch(url.toString(), {
       method: options.method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -10362,15 +10389,17 @@ export class MailboxService {
     const client = this.createStandardEmailClient(channel.id, (channel.config as Any) || {});
     let providerMessageId: string | undefined;
     try {
-      providerMessageId = await client.sendEmail({
-        to: draft.to.map((recipient) => recipient.email),
-        cc: draft.cc.map((recipient) => recipient.email),
-        bcc: draft.bcc.map((recipient) => recipient.email),
-        subject: draft.subject,
-        text: draft.bodyText,
-        html: draft.bodyHtml,
-        attachments,
-      });
+      providerMessageId = await dispatchExternal(() =>
+        client.sendEmail({
+          to: draft.to.map((recipient) => recipient.email),
+          cc: draft.cc.map((recipient) => recipient.email),
+          bcc: draft.bcc.map((recipient) => recipient.email),
+          subject: draft.subject,
+          text: draft.bodyText,
+          html: draft.bodyHtml,
+          attachments,
+        }),
+      );
     } catch {
       throw new MailboxSendOutcomeUnknownError();
     }

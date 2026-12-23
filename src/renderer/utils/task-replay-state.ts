@@ -1,5 +1,6 @@
-import type { Task, TaskEvent, TaskStatus, TaskTerminalStatus } from "../../shared/types";
-import { getTaskEventStatus } from "../../shared/task-event-status-map";
+import type { Task, TaskEvent, TaskStatus } from "../../shared/types";
+import { matchesRunEvent } from "../../shared/run-outcome-presentation";
+import { projectTaskRunEvent } from "./task-run-update";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
 const TERMINAL_REPLAY_STATUSES = new Set<TaskStatus>([
@@ -9,57 +10,14 @@ const TERMINAL_REPLAY_STATUSES = new Set<TaskStatus>([
   "interrupted",
 ]);
 
-const VALID_TERMINAL_STATUSES = new Set<TaskTerminalStatus>([
-  "ok",
-  "partial_success",
-  "needs_user_action",
-  "awaiting_approval",
-  "awaiting_verification",
-  "resume_available",
-  "failed",
-]);
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function getReplayTerminalStatus(
-  task: Task,
-  status: TaskStatus,
-  terminalEvent: TaskEvent | null,
-): TaskTerminalStatus | undefined {
-  const payload = asRecord(terminalEvent?.payload);
-  const payloadTerminalStatus = payload.terminalStatus;
-  if (
-    typeof payloadTerminalStatus === "string" &&
-    VALID_TERMINAL_STATUSES.has(payloadTerminalStatus as TaskTerminalStatus)
-  ) {
-    return payloadTerminalStatus as TaskTerminalStatus;
-  }
-
-  if (task.terminalStatus && VALID_TERMINAL_STATUSES.has(task.terminalStatus)) {
-    return task.terminalStatus;
-  }
-
-  if (status === "completed") return "ok";
-  if (status === "failed") return "failed";
-  if (status === "interrupted") return "resume_available";
-  return undefined;
-}
-
-function getReplayError(task: Task, terminalEvent: TaskEvent | null): string | null | undefined {
-  const payload = asRecord(terminalEvent?.payload);
-  const rawError = payload.error ?? payload.message ?? payload.reason;
-  if (typeof rawError === "string" && rawError.trim().length > 0) return rawError;
-  return task.error;
-}
-
 function stripFinalTaskFields(task: Task, status: TaskStatus, updatedAt: number): Task {
   const {
     completedAt: _completedAt,
+    runId: _runId,
+    runRevision: _runRevision,
+    providerStop: _providerStop,
     terminalStatus: _terminalStatus,
+    outcomeReason: _outcomeReason,
     error: _error,
     resultSummary: _resultSummary,
     semanticSummary: _semanticSummary,
@@ -87,37 +45,42 @@ export function deriveReplayTaskSnapshot(
 ): Task | undefined {
   if (!task) return undefined;
 
-  let status: TaskStatus = "pending";
-  let updatedAt = task.createdAt;
-  let terminalEvent: TaskEvent | null = null;
-
-  for (const event of replayEvents) {
-    updatedAt = event.timestamp || updatedAt;
-    const effectiveType = getEffectiveTaskEventType(event);
-    const eventStatus = getTaskEventStatus(effectiveType, event.payload);
-    if (!eventStatus) continue;
-
-    status = eventStatus;
-    if (TERMINAL_REPLAY_STATUSES.has(eventStatus)) {
-      terminalEvent = event;
-    }
+  let replay = stripFinalTaskFields(task, "pending", task.createdAt);
+  let terminalEvent: TaskEvent | undefined;
+  for (const raw of replayEvents) {
+    if (raw.taskId !== task.id) continue;
+    const event = { ...raw, type: getEffectiveTaskEventType(raw) } as TaskEvent;
+    const next = projectTaskRunEvent(replay, event);
+    if (next !== replay && TERMINAL_REPLAY_STATUSES.has(next.status)) terminalEvent = event;
+    replay = next;
   }
+  if (!terminalEvent || !TERMINAL_REPLAY_STATUSES.has(replay.status)) return replay;
 
-  if (!TERMINAL_REPLAY_STATUSES.has(status)) {
-    return stripFinalTaskFields(task, status, updatedAt);
-  }
-
-  const completedAt =
-    typeof terminalEvent?.timestamp === "number" && Number.isFinite(terminalEvent.timestamp)
-      ? terminalEvent.timestamp
-      : task.completedAt;
-
+  // A prior turn's result must not inherit the latest turn's verification, work or error.
+  const payload = terminalEvent.payload ?? {};
+  const current =
+    task.status === replay.status &&
+    matchesRunEvent(task, payload) &&
+    (payload.runRevision !== undefined || task.completedAt === terminalEvent.timestamp);
+  const error = payload.error ?? payload.message ?? payload.reason;
   return {
-    ...task,
-    status,
-    updatedAt,
-    completedAt,
-    terminalStatus: getReplayTerminalStatus(task, status, terminalEvent),
-    error: status === "failed" ? getReplayError(task, terminalEvent) : task.error,
+    ...(current ? task : {}),
+    ...replay,
+    completedAt: replay.completedAt ?? terminalEvent.timestamp,
+    terminalStatus:
+      replay.terminalStatus ??
+      (current ? task.terminalStatus : undefined) ??
+      (replay.status === "failed" ? "failed" : undefined),
+    failureClass: replay.failureClass ?? (current ? task.failureClass : undefined),
+    providerStop: replay.providerStop ?? (current ? task.providerStop : undefined),
+    outcomeReason: replay.outcomeReason ?? (current ? task.outcomeReason : undefined),
+    verificationVerdict:
+      replay.verificationVerdict ?? (current ? task.verificationVerdict : undefined),
+    error:
+      replay.status === "failed" && typeof error === "string"
+        ? error
+        : current
+          ? task.error
+          : replay.error,
   };
 }

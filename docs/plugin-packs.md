@@ -161,7 +161,13 @@ It auto-refreshes every 30 seconds and provides at-a-glance awareness of your ac
 
 ## Bundled Plugin Packs
 
-CoWork OS ships with 37 plugin packs covering common job functions, finance workflows, legal workflows, security review, and reusable message-box shortcuts.
+CoWork OS ships plugin packs covering common job functions, finance workflows, legal workflows, security review, mathematics, and reusable message-box shortcuts.
+
+### Proof Lab
+
+Use `/proof` to start or resume a Lean 4 investigation, `/proof-status` to inspect its lemma dependencies and progress, and `/proof-export` to package a verified result or render an approved paper. CoWork searches for proofs and counterexamples in parallel and checks candidates against a locked statement. Each check produces a replayable Lean project and a verification receipt. See [Proof Lab setup](../resources/plugin-packs/proof-lab/README.md) for the Linux worker, pinned Mathlib setup, and examples.
+
+On Linux Desktop, `/proof --approved CASE_DIRECTORY core|mathlib STATEMENT_SHA256` binds a single exact statement and runs the typed six-kernel verifier. Workspace read and write access is sufficient. The command keeps a receipt and checked sources for each attempt.
 
 ### CoWork Shortcuts
 
@@ -414,6 +420,11 @@ See [Claude-for-Legal Workflows](claude-for-legal.md) for examples, safety behav
 - **Unreal Engine Development** — C++/Blueprints, Gameplay Framework, Enhanced Input, UCLASS/UPROPERTY/UFUNCTION macros, Niagara particles, Lumen/Nanite, multiplayer replication, UnrealBuildTool packaging
 - **Godot Development** — GDScript patterns, node tree architecture, signals, Godot 4 rendering, export presets, physics, UI controls, and GDNative/C++ extensions
 - **Cross-Engine Performance** — Draw call batching, LOD configuration, occlusion culling, texture optimization, object pooling, memory budgets, GPU profiling, and platform-specific tuning (mobile/PC/console)
+- **Playable Game Loop** (bundled `game-md` skill) — smallest playable build first, two takes from the same start, a `NEXT.md` handoff, and $0 on generation unless you agree a price
+
+The pack's engine prompts follow `.cowork/GAME.md` when the workspace has one: its launch path,
+controls and two-take check, keeping the last playable build launchable. Paid generation in a
+game workspace asks you on every call when you can answer. See [Game Brief](game-brief.md).
 
 **Try Asking:**
 

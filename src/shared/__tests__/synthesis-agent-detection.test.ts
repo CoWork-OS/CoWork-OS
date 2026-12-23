@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Task } from "../types";
+import { stoppedRunCases } from "./run-outcome-cases";
 import {
   getLatestSynthesisChildTask,
   getRecoveredSynthesisTaskIds,
@@ -11,15 +12,20 @@ function task(id: string, title: string, status: Task["status"], createdAt: numb
 }
 
 describe("synthesis attempt helpers", () => {
-  it("treats a failed attempt replaced by a completed retry as recovered", () => {
-    const tasks = [
-      task("lane", "Learning design", "completed", 1),
-      task("first", "Synthesis", "failed", 2),
-      task("retry", "Synthesis", "completed", 3),
-    ];
-    expect(getLatestSynthesisChildTask(tasks)?.id).toBe("retry");
-    expect([...getRecoveredSynthesisTaskIds(tasks)]).toEqual(["first"]);
-  });
+  it.each(stoppedRunCases)(
+    "only recovers a failed synthesis after a verified retry ($label)",
+    ({ snapshot, kind }) => {
+      const tasks = [
+        task("lane", "Learning design", "completed", 1),
+        task("first", "Synthesis", "failed", 2),
+        { ...task("retry", "Synthesis", "completed", 3), ...snapshot },
+      ];
+      expect(getLatestSynthesisChildTask(tasks)?.id).toBe("retry");
+      expect([...getRecoveredSynthesisTaskIds(tasks)]).toEqual(
+        kind === "verified" ? ["first"] : [],
+      );
+    },
+  );
 
   it("does not recover anything while the retry has not succeeded", () => {
     const running = [
@@ -37,7 +43,7 @@ describe("synthesis attempt helpers", () => {
   it("never recovers a failed specialist lane", () => {
     const tasks = [
       task("lane", "Operations", "failed", 1),
-      task("synth", "Synthesis", "completed", 2),
+      { ...task("synth", "Synthesis", "completed", 2), terminalStatus: "ok" as const },
     ];
     expect(getRecoveredSynthesisTaskIds(tasks).size).toBe(0);
   });

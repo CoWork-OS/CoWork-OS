@@ -1,0 +1,71 @@
+name: Linux CLI package
+
+# Builds the standalone Linux command line (docs/development.md) and has it finish a small task
+# against a local model server. Only changes to the package itself trigger it; it can also be run
+# by hand to get a package of any branch.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/package-linux-cli.mjs"
+      - "scripts/smoke-linux-cli-package.mjs"
+      - "scripts/linux-package-files.mjs"
+      - "bin/cowork-cli.js"
+      - "src/cli/**"
+      - "src/electron/utils/install-root.ts"
+      - "package-lock.json"
+      - ".github/workflows/linux-cli-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-cli-package-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Package Linux CLI tarball
+        run: npm run package:linux:cli
+
+      - name: Smoke test Linux CLI tarball
+        run: npm run package:linux:cli:smoke
+
+      # The oldest supported glibc (2.34), no Node.js and no network.
+      - name: Smoke test on an older system
+        run: |
+          set -euo pipefail
+          tarball="$(basename release/cowork-os-cli-linux-x64-v*.tar.gz)"
+          docker run --rm --network none \
+            -v "$PWD/release:/release:ro" -v "$PWD/scripts:/scripts:ro" \
+            almalinux:9 sh -c "
+              set -eu
+              mkdir /tmp/package
+              tar -xzf /release/$tarball -C /tmp/package --strip-components=1
+              /tmp/package/runtime/bin/node /scripts/smoke-linux-cli-package.mjs /release/$tarball
+            "
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-cli-linux-x64
+          path: release/cowork-os-cli-linux-x64-v*
+          retention-days: 7
+          compression-level: 0

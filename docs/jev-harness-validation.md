@@ -40,8 +40,9 @@ Both tasks completed successfully and produced valid JSON. The full task's
 The adaptive task-strategy gate previously treated the route intent as a
 reason to skip ordinary foreground tasks. Active mode now evaluates eligible
 foreground tasks even when their initial route is a normal execution route.
-Jev can return `single_agent`, `team`, `multitask`, or `verification`, but the
-runtime applies the result only when deterministic eligibility checks pass.
+Jev can select `single_agent` or `verification` when eligibility checks pass.
+The runtime records `team` and `multitask` recommendations as suggestions.
+They leave the task's configuration unchanged.
 
 The following remain outside this promotion boundary:
 

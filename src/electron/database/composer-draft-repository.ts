@@ -130,6 +130,7 @@ export class ComposerDraftStore {
         taskId: nextTaskId,
         ...(nextRemoteDeviceId ? { remoteDeviceId: nextRemoteDeviceId } : {}),
       };
+      if (nextTaskId || nextRemoteDeviceId) delete nextDraft.connectorsOff;
 
       const result = this.db
         .prepare(

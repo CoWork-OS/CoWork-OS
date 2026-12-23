@@ -44,6 +44,7 @@ import {
   createDefaultTraits,
 } from "../../shared/types";
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { getTastePromptSafe } from "./taste-manager";
 import { sanitizeStoredPreferredName } from "../utils/preferred-name";
 import { getUserDataDir } from "../utils/user-data-dir";
 
@@ -55,6 +56,13 @@ const LEGACY_SETTINGS_FILE = "personality-settings.json";
  * user questions, offers, acknowledgements) that contradict its input policy.
  */
 export type PersonalityPromptSurface = "chat" | "execution";
+
+/** Append the user's taste (empty when unset or off) to a personality prompt. */
+function withTastePrompt(prompt: string): string {
+  const taste = getTastePromptSafe("compact");
+  if (!taste) return prompt;
+  return prompt ? `${prompt}\n\n${taste}` : taste;
+}
 
 const DEFAULT_AGENT_NAME = "CoWork";
 
@@ -486,8 +494,9 @@ export class PersonalityManager {
     }
 
     // Return just the base personality prompt for sub-agents
-    // (no persona overlay, no quirks - keep it focused)
-    return personality.promptTemplate;
+    // (no persona overlay, no quirks - keep it focused). The user's taste still applies:
+    // a sub-agent building a page should make it look like what the user would pick.
+    return withTastePrompt(personality.promptTemplate);
   }
 
   /**
@@ -499,7 +508,9 @@ export class PersonalityManager {
     options: { surface?: PersonalityPromptSurface } = {},
   ): string {
     const config = this.loadConfigV2();
-    return this.buildPromptFromConfig(config, contextMode, options.surface ?? "chat");
+    return withTastePrompt(
+      this.buildPromptFromConfig(config, contextMode, options.surface ?? "chat"),
+    );
   }
 
   private static renderPersonaOverlay(

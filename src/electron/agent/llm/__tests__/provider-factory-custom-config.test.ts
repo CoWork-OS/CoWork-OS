@@ -315,6 +315,86 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     );
   });
 
+  it("routes bf16.ai through its named OpenAI-compatible provider", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+      }),
+    } as Response);
+
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "bf16",
+      model: "",
+      providerApiKey: " bf16-test-key\r\n",
+    } as Any);
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.bf16.ai/v1/chat/completions",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer bf16-test-key",
+        }),
+      }),
+    );
+
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body || "{}"));
+    expect(body).toMatchObject({
+      model: "bf16/auto",
+    });
+  });
+
+  it.each([
+    ["", "gpt-5.4-mini"],
+    ["gemini-4-neon", "gemini-4-neon"],
+  ])("routes Cheaper Inference chat through its preset with model %j", async (model, expected) => {
+    const reply = Response.json({
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "cheaperinference",
+      model,
+      providerApiKey: " test-key\r\n",
+    });
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://api.cheaperinference.com/v1/chat/completions");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
+  });
+
+  it.each([
+    ["", "deepseek-v4.1-flash-1214"],
+    ["glm-5.3-uncensored", "glm-5.3-uncensored"],
+  ])("routes Scrokroad chat through its preset with model %j", async (model, expected) => {
+    const reply = Response.json({
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "scrokroad",
+      model,
+      providerApiKey: " test-key\r\n",
+    });
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://api.scrokroad.com/v1/chat/completions");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
+  });
+
   it("uses a documented OpenCode Go chat completions endpoint without appending the path twice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

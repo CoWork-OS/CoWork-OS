@@ -1,3 +1,8 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  canRespondToTaskRequest,
+  describeOutcomeFollowUp,
+} from "../../shared/run-outcome-presentation";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -125,27 +130,35 @@ function applyPlanDelta(current: PlanStep[], event: TaskEvent, eventIndex: numbe
 
 /** Select the newest valid plan definition, then fold only causally newer step state. */
 export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
-  const history = events.map((event, index) => ({ event, index })).sort(compareEventOrder);
-  // A terminal task's follow-up starts a new run; its historical plan is not
-  // the follow-up's live progress. Ordinary checkpoint resumes retain the plan.
-  let runStart = history.length - 1;
-  while (runStart >= 0) {
-    const { event } = history[runStart];
+  // Keep the original index for tie breaking and generated step IDs. The bulk of
+  // a transcript (messages, tool output, progress) cannot affect the plan.
+  const ordered: Array<{ event: TaskEvent; index: number; type: string }> = [];
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    const type = getEffectiveTaskEventType(event);
     if (
-      getEffectiveTaskEventType(event) === "task_resumed" &&
-      event.payload?.newRunStarted === true
-    )
-      break;
-    runStart--;
+      type === "plan_created" ||
+      type === "plan_updated" ||
+      type === "plan_revised" ||
+      type === "step_started" ||
+      type === "step_completed" ||
+      type === "step_failed" ||
+      type === "step_skipped" ||
+      (type === "task_resumed" && event.payload?.newRunStarted === true)
+    ) {
+      ordered.push({ event, index, type });
+    }
   }
-  const ordered = runStart >= 0 ? history.slice(runStart) : history;
+  ordered.sort(compareEventOrder);
+  // A terminal task's follow-up starts a new run. Checkpoint resumes retain the plan.
+  let runStart = ordered.length;
+  while (runStart > 0 && ordered[runStart - 1].type !== "task_resumed") runStart--;
   let steps: PlanStep[] = [];
   let selectedRevision = -1;
   let selectedOrderIndex = -1;
 
-  for (let orderIndex = 0; orderIndex < ordered.length; orderIndex += 1) {
-    const { event, index } = ordered[orderIndex];
-    const type = getEffectiveTaskEventType(event);
+  for (let orderIndex = runStart; orderIndex < ordered.length; orderIndex += 1) {
+    const { event, index, type } = ordered[orderIndex];
     if (type !== "plan_created" && type !== "plan_updated" && type !== "plan_revised") continue;
     const revision = numericRevision(event) ?? (type === "plan_created" ? 0 : selectedRevision + 1);
     if (revision < selectedRevision) continue;
@@ -171,8 +184,7 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
   if (selectedOrderIndex < 0) return [];
   const stepIndexById = new Map(steps.map((step, index) => [step.id, index]));
   for (let orderIndex = selectedOrderIndex + 1; orderIndex < ordered.length; orderIndex += 1) {
-    const event = ordered[orderIndex].event;
-    const type = getEffectiveTaskEventType(event);
+    const { event, type } = ordered[orderIndex];
     if (
       type !== "step_started" &&
       type !== "step_completed" &&
@@ -299,8 +311,11 @@ function eventIsBlocked(event: TaskEvent): boolean {
   );
 }
 
-function resolveGroupPlanStepId(events: TaskEvent[], planSteps: PlanStep[]): string | undefined {
-  const known = new Set(planSteps.map((step) => step.id));
+function resolveGroupPlanStepId(
+  events: TaskEvent[],
+  known: ReadonlyMap<string, { description: string }>,
+  activeId: string | undefined,
+): string | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     const payload = asObject(event.payload);
@@ -309,7 +324,7 @@ function resolveGroupPlanStepId(events: TaskEvent[], planSteps: PlanStep[]): str
       typeof event.stepId === "string" ? event.stepId : typeof step.id === "string" ? step.id : "";
     if (known.has(stepId)) return stepId;
   }
-  return planSteps.find((step) => step.status === "in_progress")?.id;
+  return activeId;
 }
 
 export function deriveActivityGroups(args: {
@@ -323,8 +338,8 @@ export function deriveActivityGroups(args: {
     (item): item is ActivityBlockSource => item.kind === "action_block",
   );
   const statusIndicatesWorking =
-    args.task?.status === "planning" ||
-    args.task?.status === "executing" ||
+    args.task?.status === "planning" || args.task?.status === "executing";
+  const waitingForUser =
     args.task?.status === "paused" ||
     args.task?.status === "blocked" ||
     args.task?.status === "interrupted";
@@ -340,13 +355,26 @@ export function deriveActivityGroups(args: {
     isTaskActivelyWorking(args.task, activityEvents, false) ||
     args.isReplayMode === true;
 
+  // Many blocks share one step. Match the first step with each ID, as find() does.
+  const descriptions = new Map<string, { description: string; label?: string }>();
+  let activeId: string | undefined;
+  for (const step of args.planSteps) {
+    if (step.status === "in_progress") activeId ??= step.id;
+    if (!descriptions.has(step.id)) descriptions.set(step.id, { description: step.description });
+  }
   const groups = blocks.map((block, index) => {
     const isLatest = index === blocks.length - 1;
-    const blocked = block.events.some(eventIsBlocked) && isLatest;
     const failed = block.events.some(eventIsFailure);
     const hasExplicitFinish = block.events.some(
       (event) => event.type === "timeline_group_finished",
     );
+    const blocked =
+      isLatest &&
+      (block.events.some(eventIsBlocked) ||
+        (waitingForUser &&
+          !hasExplicitFinish &&
+          !failed &&
+          isActivityBlockInLatestTurn(block.events, activityEvents)));
     const running =
       isLatest &&
       !hasExplicitFinish &&
@@ -362,8 +390,13 @@ export function deriveActivityGroups(args: {
           ? "running"
           : "completed";
     const latestEvent = block.events[block.events.length - 1];
-    const planStepId = resolveGroupPlanStepId(block.events, args.planSteps);
-    const planStep = args.planSteps.find((step) => step.id === planStepId);
+    const planStepId = resolveGroupPlanStepId(block.events, descriptions, activeId);
+    let stepLabel = "";
+    const step = planStepId !== undefined ? descriptions.get(planStepId) : undefined;
+    if (step && (status === "completed" || !latestEvent)) {
+      step.label ??= planStepLabel(step.description);
+      stepLabel = step.label;
+    }
     const summary =
       status === "running"
         ? "Working"
@@ -371,14 +404,14 @@ export function deriveActivityGroups(args: {
           ? "Activity failed"
           : status === "blocked"
             ? "Waiting"
-            : planStepLabel(planStep?.description) || "Activity complete";
+            : stepLabel || "Activity complete";
     return {
       id: block.blockId,
       status,
       summary,
       latestActivityLabel: latestEvent
         ? activityLabel(latestEvent, status === "running")
-        : planStepLabel(planStep?.description) || summary,
+        : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
       startedAt: block.events[0]?.timestamp ?? block.timestamp,
       ...(status === "running" ? {} : { finishedAt: latestEvent?.timestamp ?? block.timestamp }),
@@ -393,27 +426,28 @@ export function deriveActivityGroups(args: {
         : latest,
     0,
   );
-  const fallbackEvent = [...(args.fallbackEvents || [])].reverse().find((event) => {
-    if (event.timestamp < lastUserTimestamp) return false;
+  let fallbackEvent: TaskEvent | undefined;
+  const fallbackEvents = args.fallbackEvents ?? [];
+  for (let i = fallbackEvents.length - 1; i >= 0; i--) {
+    const event = fallbackEvents[i];
+    if (event.timestamp < lastUserTimestamp) continue;
     const type = getEffectiveTaskEventType(event);
-    return type === "tool_call" || type === "tool_result" || type === "tool_error";
-  });
+    if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
+      fallbackEvent = event;
+      break;
+    }
+  }
   if (!fallbackEvent) return groups;
 
   const latestGroup = groups[groups.length - 1];
   const latestGroupTimestamp = latestGroup?.finishedAt ?? latestGroup?.startedAt ?? 0;
+  if (latestGroup && !(fallbackEvent.timestamp >= latestGroupTimestamp)) return groups;
   const fallbackLabel = activityLabel(fallbackEvent, taskWorking);
-  if (latestGroup && fallbackEvent.timestamp >= latestGroupTimestamp) {
-    return [
-      ...groups.slice(0, -1),
-      {
-        ...latestGroup,
-        latestActivityLabel: fallbackLabel,
-        activityIds: Array.from(new Set([...latestGroup.activityIds, fallbackEvent.id])),
-      },
-    ];
+  if (latestGroup) {
+    latestGroup.latestActivityLabel = fallbackLabel;
+    latestGroup.activityIds = Array.from(new Set([...latestGroup.activityIds, fallbackEvent.id]));
+    return groups;
   }
-  if (groups.length > 0) return groups;
 
   const failed = eventIsFailure(fallbackEvent);
   const status: ActivityGroupViewModel["status"] = failed
@@ -439,18 +473,14 @@ function humanizeIdentifier(value: string): string {
   return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : "";
 }
 
-function deriveBlockingState(events: TaskEvent[]): {
+function deriveBlockingState(
+  approval: TaskEvent | undefined,
+  input: TaskEvent | undefined,
+): {
   state: "approval" | "input";
   label: string;
   eventId: string;
 } | null {
-  const approval = deriveApprovalEventState(events).pendingRequests.at(-1) ?? null;
-  let input: TaskEvent | null = null;
-  for (const event of events) {
-    const type = getEffectiveTaskEventType(event);
-    if (type === "input_request_created") input = event;
-    if (type === "input_request_resolved" || type === "input_request_dismissed") input = null;
-  }
   if (approval) {
     const payload = asObject(approval.payload);
     const approvalPayload = asObject(payload.approval);
@@ -598,17 +628,6 @@ function taskProviderRetryLabel(
   return `Model provider error. Trying again in ${match[3]}s (retry ${match[1]} of ${match[2]})`;
 }
 
-function verificationLabel(events: TaskEvent[]): string | undefined {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const type = getEffectiveTaskEventType(events[index]);
-    if (type === "verification_passed") return "Verification passed";
-    if (type === "verification_failed") return "Verification failed";
-    if (type === "verification_started") return "Verification in progress";
-    if (type === "verification_pending_user_action") return "Verification needs input";
-  }
-  return undefined;
-}
-
 export function deriveTaskStatusStrip(args: {
   task?: Task | null;
   events: TaskEvent[];
@@ -619,8 +638,43 @@ export function deriveTaskStatusStrip(args: {
   /** Full event history to look for a pending model retry in; defaults to `events`. */
   retryEvents?: TaskEvent[];
 }): TaskStatusStripViewModel {
-  const blocking = deriveBlockingState(args.events);
-  let state = stripState(args.task);
+  const outcome = args.task ? classifyRunOutcome(args.task) : undefined;
+  const stopped = !!outcome && outcome.exitCode !== null;
+  const automaticWait =
+    !!args.task && outcome?.kind === "waiting" && !canRespondToTaskRequest(args.task);
+  // Inspect the event stream once. Timestamps can arrive out of order, while
+  // verification and input state follow the last matching event in array order.
+  const live = !stopped && !automaticWait;
+  let updatedAt = args.task?.updatedAt ?? 0;
+  let lastUserAt = 0;
+  let lastTerminalAt = 0;
+  let hasApprovalRequest = false;
+  let input: TaskEvent | undefined;
+  let verificationLabel: string | undefined;
+  for (const event of args.events) {
+    updatedAt = Math.max(updatedAt, event.timestamp || 0);
+    if (!live && args.task?.status !== "completed") continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") lastUserAt = Math.max(lastUserAt, event.timestamp);
+    else if (type === "task_completed" || type === "task_cancelled" || type === "error")
+      lastTerminalAt = Math.max(lastTerminalAt, event.timestamp);
+    if (!live) continue;
+    if (type === "approval_requested") hasApprovalRequest = true;
+    if (type === "input_request_created") input = event;
+    if (type === "input_request_resolved" || type === "input_request_dismissed") input = undefined;
+    if (type === "verification_passed") verificationLabel = "Verification passed";
+    if (type === "verification_failed") verificationLabel = "Verification failed";
+    if (type === "verification_started") verificationLabel = "Verification in progress";
+    if (type === "verification_pending_user_action") verificationLabel = "Verification needs input";
+  }
+  const approval = hasApprovalRequest
+    ? deriveApprovalEventState(args.events).pendingRequests.at(-1)
+    : undefined;
+  const blocking = deriveBlockingState(approval, input);
+  let state = automaticWait ? ("working" as const) : stripState(args.task);
+  if (outcome?.kind === "failed" || outcome?.kind === "verification_failed") state = "failed";
+  const guidance =
+    outcome && stopped && args.task ? describeOutcomeFollowUp(args.task, outcome) : "";
   // A task queued to rerun after a provider error is still the user's running work.
   const taskRetryLabel = taskProviderRetryLabel(args.task, args.retryEvents ?? args.events);
   if (taskRetryLabel) state = "working";
@@ -638,20 +692,8 @@ export function deriveTaskStatusStrip(args: {
   const activeStep = ordinalIndex >= 0 ? args.planSteps[ordinalIndex] : undefined;
   const totalPlanSteps = args.planSteps.length;
   const currentGroup = args.activityGroups[args.activityGroups.length - 1];
-  const lastUserAt = args.events.reduce(
-    (latest, event) =>
-      getEffectiveTaskEventType(event) === "user_message"
-        ? Math.max(latest, event.timestamp)
-        : latest,
-    0,
-  );
-  const lastTerminalAt = args.events.reduce((latest, event) => {
-    const type = getEffectiveTaskEventType(event);
-    return type === "task_completed" || type === "task_cancelled" || type === "error"
-      ? Math.max(latest, event.timestamp)
-      : latest;
-  }, 0);
-  const recentlyCompleted = state !== "completed" || lastTerminalAt >= lastUserAt;
+  const recentlyCompleted =
+    state !== "completed" || Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt;
   const visible =
     state === "working" ||
     state === "paused" ||
@@ -663,7 +705,8 @@ export function deriveTaskStatusStrip(args: {
     (state === "completed" && recentlyCompleted);
 
   let primaryLabel = "Working";
-  if (state === "waiting_for_approval") primaryLabel = "Needs approval";
+  if (outcome && (stopped || automaticWait)) primaryLabel = outcome.label;
+  else if (state === "waiting_for_approval") primaryLabel = "Needs approval";
   else if (state === "waiting_for_input") primaryLabel = "Waiting for input";
   else if (state === "failed") primaryLabel = "Failed";
   else if (state === "cancelled") primaryLabel = "Cancelled";
@@ -677,45 +720,41 @@ export function deriveTaskStatusStrip(args: {
   const retryLabel =
     taskRetryLabel ??
     (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
-  const updatedAt = Math.max(
-    args.task?.updatedAt ?? 0,
-    ...args.events.map((event) => event.timestamp || 0),
-  );
   return {
     visible,
     state,
-    tone: toneForState(state),
+    tone: state === "completed" && !outcome?.successful ? "warning" : toneForState(state),
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
     // The strip already shows `primaryLabel`; a phase label that reads the same (a running
     // group whose latest event resolves to "Working") would print the state twice.
-    ...(failureLabel
-      ? {}
-      : retryLabel
-        ? { phaseLabel: retryLabel }
-        : currentGroup?.latestActivityLabel &&
-            !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-            (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
-          ? { phaseLabel: currentGroup.latestActivityLabel }
-          : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
-            ? {
-                phaseLabel:
-                  state === "working"
-                    ? planStepLabel(activeStep.description)
-                    : // "Running …" would read as still running next to "Paused".
-                      plainStepDescription(activeStep.description),
-              }
-            : {}),
-    compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, 2),
+    ...(guidance
+      ? { phaseLabel: guidance }
+      : failureLabel || automaticWait
+        ? {}
+        : retryLabel
+          ? { phaseLabel: retryLabel }
+          : currentGroup?.latestActivityLabel &&
+              !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
+              (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
+            ? { phaseLabel: currentGroup.latestActivityLabel }
+            : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
+              ? {
+                  phaseLabel:
+                    state === "working"
+                      ? planStepLabel(activeStep.description)
+                      : // "Running …" would read as still running next to "Paused".
+                        plainStepDescription(activeStep.description),
+                }
+              : {}),
+    compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, guidance ? 1 : 2),
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),
     ...(ordinalIndex >= 0 ? { activeStepOrdinal: ordinalIndex + 1 } : {}),
     totalPlanSteps,
     ...(currentGroup ? { currentActivityGroupId: currentGroup.id } : {}),
     outputs: args.outputSummary,
-    ...(verificationLabel(args.events)
-      ? { verificationLabel: verificationLabel(args.events) }
-      : {}),
+    ...(verificationLabel ? { verificationLabel } : {}),
     ...(blocking ? { blockingLabel: blocking.label, blockingEventId: blocking.eventId } : {}),
     updatedAt,
   };

@@ -47,6 +47,9 @@ import type { DatabaseCommandArgs, DatabaseCommandResult } from "./async/command
 import {
   backfillTaskRunDurationsChunk,
   deleteOrphanTaskEventsChunk,
+  dropLegacyNonAsciiEmbeddingsRange,
+  LEGACY_EMBEDDING_TARGETS,
+  recomputeDotlessIMarkdownEmbeddingsRange,
   repairControlPlaneOrphan,
   sanitizeLargeTaskEventPayloadsRange,
   setMaintenanceStateValue,
@@ -61,6 +64,14 @@ import { TASK_EVENT_MUTATION_JOURNAL_MAX_ROWS_PER_TASK } from "../../shared/task
 const schemaLogger = createLogger("DatabaseManager");
 const STARTUP_PHASE_WARN_MS = 250;
 const TASK_EVENT_PAYLOAD_SANITIZER_STATE_KEY = "task_event_payload_sanitizer_v1_completed";
+/**
+ * Set once the local embeddings written by earlier tokenizers are dropped or recomputed.
+ * v2 replaces v1 because the tokenizer since folds dotless ı to i: v1 never shipped in a
+ * release, so installs that completed it run the (idempotent) step once more.
+ */
+const LOCAL_EMBEDDING_UNICODE_STATE_KEY = "local_embedding_unicode_tokenizer_v2_completed";
+const LEGACY_EMBEDDING_DROP_RANGE = 1_000;
+const MARKDOWN_EMBEDDING_RECOMPUTE_RANGE = 500;
 const RUN_DURATION_BACKFILL_CHUNK = 100;
 const PAYLOAD_SANITIZER_RANGE = 5_000;
 const ORPHAN_EVENT_DELETE_CHUNK = 1_000;
@@ -72,7 +83,9 @@ type MaintenanceChunkCommand =
   | "maintenance.sanitizePayloadsRange"
   | "maintenance.setState"
   | "maintenance.repairOrphan"
-  | "maintenance.deleteOrphanTaskEventsChunk";
+  | "maintenance.deleteOrphanTaskEventsChunk"
+  | "maintenance.dropLegacyNonAsciiEmbeddingsRange"
+  | "maintenance.recomputeDotlessIMarkdownEmbeddingsRange";
 const RETIRED_HEALTH_CHECKPOINT_PENDING_KEY = "retired_health_checkpoint_pending";
 
 export class DatabaseManager {
@@ -141,6 +154,7 @@ export class DatabaseManager {
 
       phaseStartedAt = Date.now();
       this.initializeSchema();
+      ensureRunStateSchema(this.db);
       TimelineProjectionOutboxRepository.ensureSchema(this.db);
       logStartupPhase("initialize-schema", phaseStartedAt);
 
@@ -324,6 +338,65 @@ export class DatabaseManager {
       if (repaired > 0) {
         schemaLogger.info(`[DatabaseManager] Repaired ${repaired} control-plane FK orphan(s).`);
       }
+    });
+    await runMaintenanceStep("dropLegacyNonAsciiEmbeddings", async () => {
+      if (this.getMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY) === "1") return;
+      let dropped = 0;
+      for (const target of LEGACY_EMBEDDING_TARGETS) {
+        let afterRowid = 0;
+        for (;;) {
+          const result = await runChunk(
+            "maintenance.dropLegacyNonAsciiEmbeddingsRange",
+            { target, afterRowid, span: LEGACY_EMBEDDING_DROP_RANGE },
+            () =>
+              dropLegacyNonAsciiEmbeddingsRange(
+                this.db,
+                target,
+                afterRowid,
+                LEGACY_EMBEDDING_DROP_RANGE,
+              ),
+          );
+          dropped += result.deleted;
+          afterRowid = result.nextRowid;
+          if (result.done) break;
+        }
+      }
+      if (dropped > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Dropped ${dropped} local embedding(s) of non-ASCII text for recomputation`,
+        );
+      }
+      // The markdown index has no embedding backfill, so its chunks are re-embedded here.
+      let recomputed = 0;
+      let afterChunkRowid = 0;
+      for (;;) {
+        const result = await runChunk(
+          "maintenance.recomputeDotlessIMarkdownEmbeddingsRange",
+          { afterRowid: afterChunkRowid, span: MARKDOWN_EMBEDDING_RECOMPUTE_RANGE },
+          () =>
+            recomputeDotlessIMarkdownEmbeddingsRange(
+              this.db,
+              afterChunkRowid,
+              MARKDOWN_EMBEDDING_RECOMPUTE_RANGE,
+            ),
+        );
+        recomputed += result.updated;
+        afterChunkRowid = result.nextRowid;
+        if (result.done) break;
+      }
+      if (recomputed > 0) {
+        schemaLogger.info(
+          `[DatabaseManager] Recomputed ${recomputed} markdown index embedding(s) of text with dotless i`,
+        );
+      }
+      await runChunk(
+        "maintenance.setState",
+        { key: LOCAL_EMBEDDING_UNICODE_STATE_KEY, value: "1" },
+        () => {
+          this.setMaintenanceState(LOCAL_EMBEDDING_UNICODE_STATE_KEY, "1");
+          return { ok: true as const };
+        },
+      );
     });
   }
 
@@ -1682,6 +1755,7 @@ export class DatabaseManager {
       CREATE INDEX IF NOT EXISTS idx_agent_security_diagnostics_created
         ON agent_security_diagnostics(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(task_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_created_id ON artifacts(created_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_task_status_created
         ON annotations(task_id, status, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_annotations_workspace_surface_updated
@@ -3706,6 +3780,57 @@ export class DatabaseManager {
         CREATE INDEX IF NOT EXISTS idx_resource_claims_claimed_at
           ON resource_claims(claimed_at);
 
+        -- Workspace projects: one per opted-in workspace, with immutable plan revisions and
+        -- the runs started from them. A run's id is its orchestration graph run id.
+        CREATE TABLE IF NOT EXISTS workspace_projects (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL UNIQUE REFERENCES workspaces(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          goal TEXT NOT NULL,
+          due_at INTEGER,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_plans (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          brief_json TEXT NOT NULL,
+          tasks_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (project_id, revision)
+        );
+
+        CREATE TABLE IF NOT EXISTS workspace_project_runs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES workspace_projects(id) ON DELETE CASCADE,
+          plan_id TEXT NOT NULL REFERENCES workspace_project_plans(id) ON DELETE CASCADE,
+          root_task_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_project
+          ON workspace_project_runs(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_plan
+          ON workspace_project_runs(plan_id);
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_runs_root
+          ON workspace_project_runs(root_task_id);
+
+        -- Acceptance is scoped to the bytes the person reviewed. Never copy file contents here.
+        CREATE TABLE IF NOT EXISTS workspace_project_reviews (
+          run_id TEXT NOT NULL REFERENCES workspace_project_runs(id) ON DELETE CASCADE,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          artifact_id TEXT NOT NULL,
+          original_sha256 TEXT NOT NULL,
+          reviewed_sha256 TEXT NOT NULL,
+          accepted_at INTEGER NOT NULL,
+          PRIMARY KEY (run_id, task_id, artifact_id, original_sha256, reviewed_sha256)
+        );
+        CREATE INDEX IF NOT EXISTS idx_workspace_project_reviews_task
+          ON workspace_project_reviews(task_id);
+
         CREATE TABLE IF NOT EXISTS work_session_rollout_config (
           id INTEGER PRIMARY KEY CHECK (id = 1),
           enabled INTEGER NOT NULL DEFAULT 1,
@@ -3887,6 +4012,8 @@ export class DatabaseManager {
           ON task_events(task_id, COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_task_events_task_effective_type_order_expr
           ON task_events(task_id, COALESCE(legacy_type, type), COALESCE(seq, timestamp) DESC, timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_task_events_alias
+          ON task_events(event_id) WHERE event_id IS NOT NULL AND event_id IS NOT id;
       `);
       const elapsedMs = Date.now() - startedAt;
       if (elapsedMs > 250) {
@@ -3918,9 +4045,32 @@ export class DatabaseManager {
             COALESCE(updated_at, created_at) DESC,
             created_at DESC
           );
+        -- Project groups request the first page within one workspace. Include the
+        -- final ID tie-breaker so SQLite can stop as soon as the page is full.
+        CREATE INDEX IF NOT EXISTS idx_tasks_workspace_sidebar_order
+          ON tasks(
+            workspace_id,
+            CASE WHEN COALESCE(is_pinned, 0) = 1 THEN 0 ELSE 1 END,
+            CASE WHEN status IN ('executing', 'planning', 'interrupted', 'paused', 'blocked') THEN 0 ELSE 1 END,
+            COALESCE(updated_at, created_at) DESC,
+            created_at DESC,
+            id DESC
+          );
       `);
     } catch {
       // Index can be retried on the next startup after schema repair.
+    }
+
+    // Both bot lists filter on valid configs and read newest first. Leading with
+    // that equality lets SQLite seek this sparse index even for workspace queries.
+    try {
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tasks_bot_conversations_recent
+          ON tasks(json_valid(agent_config), COALESCE(updated_at, created_at) DESC, created_at DESC, id DESC)
+          WHERE json_valid(agent_config) = 1 AND json_extract(agent_config, '$.botConversation') = 1;
+      `);
+    } catch {
+      // Retry after schema repair on the next startup.
     }
 
     // Add index for parent_task_id lookups
@@ -5046,6 +5196,7 @@ export class DatabaseManager {
           id TEXT PRIMARY KEY,
           team_id TEXT NOT NULL REFERENCES agent_teams(id),
           root_task_id TEXT NOT NULL REFERENCES tasks(id),
+          root_run_id TEXT,
           status TEXT NOT NULL,
           started_at INTEGER NOT NULL,
           completed_at INTEGER,
@@ -5111,6 +5262,12 @@ export class DatabaseManager {
       `);
     } catch {
       // Table already exists, ignore
+    }
+
+    // Never attach an old team to a later attempt by backfilling from the current task.
+    const teamRunColumns = this.db.pragma("table_info(agent_team_runs)") as Array<{ name: string }>;
+    if (!teamRunColumns.some((column) => column.name === "root_run_id")) {
+      this.db.exec("ALTER TABLE agent_team_runs ADD COLUMN root_run_id TEXT");
     }
 
     // Migration: Add phase and collaborative_mode columns to agent_team_runs
@@ -8547,4 +8704,87 @@ export class DatabaseManager {
       schemaLogger.error("[DatabaseManager] Failed temporal KG edge migration:", error);
     }
   }
+}
+
+/**
+ * The first run uses the task UUID. Even an old writer which only sets status invalidates
+ * outstanding decisions. A title edit or a CLI heartbeat must not invalidate a verifier.
+ */
+export function ensureRunStateSchema(db: Database.Database): void {
+  for (const [table, columns] of [
+    [
+      "tasks",
+      [
+        "run_id TEXT",
+        "run_revision INTEGER NOT NULL DEFAULT 0",
+        "outcome_reason TEXT",
+        "provider_stop TEXT",
+      ],
+    ],
+    [
+      "tool_attempts",
+      [
+        "operation_id TEXT",
+        "run_id TEXT",
+        "expected_hash TEXT",
+        "owner_pid INTEGER",
+        "awaiting_dispatch INTEGER NOT NULL DEFAULT 0",
+        "pilot_case_key TEXT",
+        "pilot_issue_key TEXT",
+        "job_hash TEXT",
+        "application_id TEXT",
+        "resolution TEXT",
+      ],
+    ],
+  ] as const) {
+    const existing = new Set(
+      (db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((row) => row.name),
+    );
+    for (const column of columns) {
+      if (!existing.has(column.split(" ")[0])) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
+    }
+  }
+  // The direct CLI intentionally skips daemon recovery. On first open, a historical
+  // completion must not certify a change the old writer left unconfirmed. Seed the
+  // initial projection before installing the revision trigger. Keep the original
+  // lifecycle and receipts, and leave all active work to its owner or startup recovery.
+  db.exec(`
+    UPDATE tasks SET outcome_reason = 'tool_outcome_unknown',
+      terminal_status = CASE WHEN status = 'completed' THEN 'needs_user_action'
+                             ELSE terminal_status END
+      WHERE outcome_reason IS NULL
+        AND status IN ('completed','cancelled','failed','interrupted','paused','blocked')
+        AND id IN (
+          SELECT task_id FROM tool_attempts
+          WHERE status IN ('started','unknown') AND operation_id IS NULL AND run_id IS NULL
+        );
+    CREATE TRIGGER IF NOT EXISTS task_run_revision
+      AFTER UPDATE OF status, terminal_status, completed_at, current_attempt, outcome_reason, provider_stop ON tasks
+      WHEN NEW.status IS NOT OLD.status OR NEW.terminal_status IS NOT OLD.terminal_status
+           OR NEW.completed_at IS NOT OLD.completed_at OR NEW.current_attempt IS NOT OLD.current_attempt
+           OR NEW.outcome_reason IS NOT OLD.outcome_reason OR NEW.provider_stop IS NOT OLD.provider_stop
+      BEGIN
+        UPDATE tasks SET run_revision = OLD.run_revision + 1,
+          run_id = CASE WHEN (OLD.status IN ('completed','cancelled','failed') OR
+                       NEW.current_attempt IS NOT OLD.current_attempt)
+                     AND NEW.status IN ('pending','queued','planning','executing','blocked','interrupted')
+                     AND NEW.terminal_status IS NOT 'awaiting_verification'
+                     THEN lower(hex(randomblob(16))) ELSE OLD.run_id END
+          WHERE id = NEW.id;
+      END;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_pilot_issue ON tool_attempts(pilot_issue_key) WHERE pilot_issue_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_pilot_case ON tool_attempts(pilot_case_key, started_at) WHERE pilot_case_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_unresolved ON tool_attempts(task_id, status, started_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_attempts_job ON tool_attempts(task_id, job_hash)
+      WHERE job_hash IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_tool_attempts_application ON tool_attempts(task_id, application_id)
+      WHERE application_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS task_submission_requests (
+      request_id TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER IF NOT EXISTS task_delete_tool_attempts AFTER DELETE ON tasks
+      BEGIN DELETE FROM tool_attempts WHERE task_id = OLD.id; END;
+  `);
 }

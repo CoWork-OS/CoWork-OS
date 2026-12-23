@@ -5,6 +5,7 @@ import {
   type DraftAttachmentRef,
 } from "../../../shared/composer-drafts";
 import {
+  draftAttachmentsToHydrate,
   reconcileResolvedDraftAttachments,
   type PendingAttachment,
 } from "../MainContent/attachments";
@@ -39,6 +40,15 @@ const resolved = (attachment: DraftAttachmentRef) => ({
 });
 
 describe("restoring draft attachments", () => {
+  it("hydrates a library addition into an open draft without reviving a removed chip or duplicating a staged file", () => {
+    const previous = ref("removed");
+    const local = ref("locally-staged");
+    const library = ref("library");
+    expect(
+      draftAttachmentsToHydrate([previous, local, library], [previous], [pending(local)]),
+    ).toEqual([library]);
+    expect(draftAttachmentsToHydrate([previous], null, [])).toEqual([previous]);
+  });
   it("does not apply a late lookup to another owner with the same revision", async () => {
     const original = ref("original");
     const next = ref("next");

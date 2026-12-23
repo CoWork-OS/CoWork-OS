@@ -1,4 +1,5 @@
-import type { TaskEvent } from "../../shared/types";
+import { currentRunStartEvent } from "../../shared/run-outcome-presentation";
+import type { Task, TaskEvent } from "../../shared/types";
 import { formatUserFacingCompletionSummary } from "../../shared/task-completion";
 
 type Any = Record<string, unknown>;
@@ -89,6 +90,7 @@ function pickBestCandidate(bucket: {
  * It also prefers rich artifact previews over failure-like verification blurbs when available.
  */
 export function resolveTaskResultText(opts: {
+  task?: Pick<Task, "id" | "runId">;
   summary?: string | null;
   semanticSummary?: string | null;
   verificationVerdict?: string | null;
@@ -100,13 +102,16 @@ export function resolveTaskResultText(opts: {
   const verificationReport = normalizeText(opts.verificationReport);
   const events = Array.isArray(opts.events) ? opts.events : [];
 
+  const start = opts.task && currentRunStartEvent(opts.task, events);
+  const resumed = opts.task?.runId && opts.task.runId !== opts.task.id;
+  // A pruned start marker must not make an older turn eligible for publication.
+  const first = start ? events.indexOf(start) + 1 : resumed ? events.length : 0;
   const candidateBucket = {
     bestNonFailure: "",
     lastNonFailure: "",
     bestFailure: "",
     lastFailure: "",
   };
-  let bestInternalCandidate = "";
   let completionEventSummary = "";
   let bestArtifactPreview = "";
   const explicitCompletionSummary = formatUserFacingCompletionSummary({
@@ -115,9 +120,10 @@ export function resolveTaskResultText(opts: {
     verificationReport,
   });
 
-  for (let i = events.length - 1; i >= 0; i--) {
+  for (let i = events.length - 1; i >= first; i--) {
     const evt = events[i];
     const payload = ((evt?.payload as Any) || {}) as Any;
+    if (payload.internal === true || payload.phase === "commentary") continue;
 
     if (evt.type === "task_completed") {
       const composed = formatUserFacingCompletionSummary({
@@ -134,16 +140,6 @@ export function resolveTaskResultText(opts: {
     if (evt.type === "assistant_message") {
       const text = normalizeText(payload.message) || normalizeText(payload.content);
       if (!text || isNoiseMessage(text)) continue;
-
-      // Progress commentary ("I'll check X next") is never the run's result.
-      if (payload.phase === "commentary") continue;
-
-      if (payload.internal === true) {
-        if (text.length > 50 && text.length > bestInternalCandidate.length) {
-          bestInternalCandidate = text;
-        }
-        continue;
-      }
 
       pushCandidate(text, candidateBucket);
       continue;
@@ -181,10 +177,7 @@ export function resolveTaskResultText(opts: {
   }
 
   let eventResult =
-    pickBestCandidate(candidateBucket) ||
-    bestInternalCandidate ||
-    completionEventSummary ||
-    explicitCompletionSummary;
+    pickBestCandidate(candidateBucket) || completionEventSummary || explicitCompletionSummary;
 
   if (bestArtifactPreview) {
     if (

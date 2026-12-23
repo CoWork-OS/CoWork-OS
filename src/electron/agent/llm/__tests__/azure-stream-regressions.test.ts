@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AzureOpenAIProvider } from "../azure-openai-provider";
 
 function provider() {
@@ -12,6 +12,112 @@ function events(payloads: unknown[]) {
 }
 
 describe("Azure stream failure boundaries", () => {
+  it.each(["chat", "responses"])(
+    "keeps valid siblings and rejects missing metadata on completed %s streams",
+    async (format) => {
+      const calls = [
+        { id: "missing-name", name: undefined },
+        { id: undefined, name: "write_file" },
+        { id: "valid", name: "read_file" },
+      ];
+      const result =
+        format === "chat"
+          ? await provider().fromChatCompletionsStreamResponse(
+              events([
+                {
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: calls.map(({ id, name }, index) => ({
+                          index,
+                          id,
+                          type: "function",
+                          function: { name, arguments: "{}" },
+                        })),
+                      },
+                      finish_reason: "tool_calls",
+                    },
+                  ],
+                },
+              ]),
+              {},
+              Date.now(),
+            )
+          : await provider().fromResponsesStreamResponse(
+              events([
+                ...calls.map(({ id, name }, index) => ({
+                  type: "response.output_item.done",
+                  output_index: index,
+                  item: { type: "function_call", call_id: id, name, arguments: "{}" },
+                })),
+                { type: "response.completed" },
+              ]),
+              {},
+              Date.now(),
+            );
+      expect(result.stopReason).toBe("tool_use");
+      expect(result.content).toEqual([
+        expect.objectContaining({
+          id: "missing-name",
+          inputError: expect.objectContaining({ code: "invalid_shape" }),
+        }),
+        expect.objectContaining({
+          id: expect.stringMatching(/^rejected_/),
+          inputError: expect.objectContaining({ code: "invalid_shape" }),
+        }),
+        { type: "tool_use", id: "valid", name: "read_file", input: {} },
+      ]);
+    },
+  );
+
+  it("does not revive an incomplete item when a completion event omits its envelope", async () => {
+    const item = {
+      type: "function_call",
+      call_id: "write",
+      name: "write_file",
+      arguments: "{}",
+      status: "incomplete",
+    };
+    const result = await provider().fromResponsesStreamResponse(
+      events([{ type: "response.output_item.done", item }, { type: "response.completed" }]),
+      {},
+      Date.now(),
+    );
+    expect(result).toMatchObject({ stopReason: "malformed", content: [] });
+  });
+  it("does not expose text from a failed response with a structured refusal", () => {
+    expect(() =>
+      provider().fromResponsesApiResponse({
+        status: "failed",
+        error: { code: "content_filter" },
+        output_text: "private text",
+      }),
+    ).toThrow(expect.objectContaining({ code: "model_refusal", retryable: false }));
+  });
+
+  it("does not dispatch on sparse incomplete events with a function call", async () => {
+    const item = { type: "function_call", call_id: "write", name: "write_file", arguments: "{}" };
+    const result = await provider().fromResponsesStreamResponse(
+      events([
+        { type: "response.output_item.done", item },
+        { type: "response.incomplete", response: { output: [item] } },
+      ]),
+      {},
+      Date.now(),
+    );
+    expect(result.stopReason).toBe("max_tokens");
+    expect(result.content.some((block: Any) => block.type === "tool_use")).toBe(false);
+  });
+
+  it("does not keep a valid sibling of an explicitly incomplete function call", () => {
+    const item = { type: "function_call", call_id: "write", name: "write_file", arguments: "{}" };
+    expect(
+      provider().fromResponsesApiResponse({
+        status: "completed",
+        output: [item, { ...item, call_id: "other", status: "in_progress" }],
+      }),
+    ).toMatchObject({ stopReason: "malformed", content: [] });
+  });
   it("does not expose a Responses function call from an incomplete response", () => {
     const result = provider().fromResponsesApiResponse({
       status: "incomplete",
@@ -26,7 +132,7 @@ describe("Azure stream failure boundaries", () => {
       ],
     });
     expect(result.stopReason).toBe("max_tokens");
-    expect(result.content).toEqual([{ type: "text", text: "" }]);
+    expect(result.content).toEqual([]);
   });
 
   it("does not expose a filtered or incomplete function-call item", () => {
@@ -42,8 +148,8 @@ describe("Azure stream failure boundaries", () => {
         },
       ],
     });
-    expect(result.stopReason).toBe("end_turn");
-    expect(result.content).toEqual([{ type: "text", text: "" }]);
+    expect(result.stopReason).toBe("malformed");
+    expect(result.content).toEqual([]);
   });
 
   it("does not expose a function call alongside a Responses refusal", () => {
@@ -79,7 +185,7 @@ describe("Azure stream failure boundaries", () => {
         },
       ],
     });
-    expect(result.stopReason).toBe("end_turn");
+    expect(result.stopReason).toBe("malformed");
     expect(result.content.some((block: Any) => block.type === "tool_use")).toBe(false);
   });
 
@@ -115,6 +221,41 @@ describe("Azure stream failure boundaries", () => {
         Date.now(),
       ),
     ).rejects.toThrow("without a terminal response");
+  });
+
+  it.each([
+    { delta: { refusal: "private refusal", content: "private refusal" } },
+    { delta: { content: [{ type: "refusal", refusal: "private refusal" }] } },
+    { message: { refusal: "private refusal" } },
+    { finish_reason: "refusal" },
+  ])("closes Chat Completions on refusal before a disconnect", async (choice) => {
+    const cancel = vi.fn();
+    const onStreamProgress = vi.fn();
+    const body = new ReadableStream(
+      {
+        start(controller) {
+          const event = JSON.stringify({ choices: [choice] });
+          controller.enqueue(new TextEncoder().encode("data: " + event + "\n\n"));
+        },
+        pull(controller) {
+          controller.error(new Error("network timeout"));
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    const result = await provider().fromChatCompletionsStreamResponse(
+      new Response(body),
+      { onStreamProgress },
+      Date.now(),
+    );
+    expect(result).toMatchObject({
+      stopReason: "refusal",
+      providerStopReason: "refusal",
+      content: [],
+    });
+    expect(onStreamProgress).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it.each(["length", "content_filter"] as const)(

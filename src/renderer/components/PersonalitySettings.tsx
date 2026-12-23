@@ -6,8 +6,16 @@ import { PersonalityInstructionsTab } from "./personality/PersonalityInstruction
 import { PersonalityStyleTab } from "./personality/PersonalityStyleTab";
 import { PersonalityAdvancedTab } from "./personality/PersonalityAdvancedTab";
 import { PersonalityMemoryTab } from "./personality/PersonalityMemoryTab";
+import { PersonalityTasteTab } from "./personality/PersonalityTasteTab";
 
-type TabId = "identity" | "memory" | "personality" | "instructions" | "style" | "advanced";
+type TabId =
+  | "identity"
+  | "memory"
+  | "personality"
+  | "instructions"
+  | "style"
+  | "taste"
+  | "advanced";
 
 interface PersonalitySettingsProps {
   onSettingsChanged?: () => void;
@@ -151,6 +159,7 @@ export function PersonalitySettings({
     { id: "personality", label: "Personality" },
     { id: "instructions", label: "Instructions" },
     { id: "style", label: "Style" },
+    { id: "taste", label: "Taste" },
     { id: "advanced", label: "Advanced" },
   ];
 
@@ -206,6 +215,7 @@ export function PersonalitySettings({
           saving={saving}
         />
       )}
+      {activeTab === "taste" && <PersonalityTasteTab />}
       {activeTab === "advanced" && (
         <PersonalityAdvancedTab
           config={config}

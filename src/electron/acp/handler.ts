@@ -7,6 +7,7 @@
 
 import { serviceStatements } from "../database/service-statements";
 import { randomUUID } from "crypto";
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type Database from "better-sqlite3";
 import { ErrorCodes } from "../control-plane/protocol";
 import type { ControlPlaneServer } from "../control-plane/server";
@@ -30,6 +31,8 @@ import {
   type ACPMessageSendParams,
   type ACPTaskCreateParams,
 } from "./types";
+
+type LocalTaskSnapshot = RunSnapshot & { id: string; error?: string; resultSummary?: string };
 
 /**
  * Dependencies for ACP handler registration
@@ -100,10 +103,7 @@ export interface ACPHandlerDeps {
   /** Function to get a task by ID */
   getTask?: (
     taskId: string,
-  ) =>
-    | { id: string; status: string; error?: string }
-    | undefined
-    | Promise<{ id: string; status: string; error?: string } | undefined>;
+  ) => LocalTaskSnapshot | undefined | Promise<LocalTaskSnapshot | undefined>;
   /** Function to cancel a task by ID */
   cancelTask?: (taskId: string) => Promise<void>;
   /**
@@ -236,27 +236,33 @@ async function syncTaskStatus(
   }
   if (task.coworkTaskId && deps.getTask) {
     const coworkTask = await deps.getTask(task.coworkTaskId);
-    if (coworkTask) {
-      const statusMap: Record<string, ACPTask["status"]> = {
-        pending: "pending",
-        running: "running",
-        completed: "completed",
-        failed: "failed",
-        cancelled: "cancelled",
-      };
-      const newStatus = statusMap[coworkTask.status] || task.status;
-      if (newStatus !== task.status) {
-        task.status = newStatus;
-        task.updatedAt = Date.now();
-        if (newStatus === "completed" || newStatus === "failed" || newStatus === "cancelled") {
-          task.completedAt = Date.now();
-        }
-      }
-      if (coworkTask.error) {
-        task.error = coworkTask.error;
-      }
-      persistTask(deps.db, task);
+    // ACP has no partial or unverified status. Preserve useful output alongside
+    // the reason, without authorizing the caller's next action.
+    const outcome =
+      coworkTask && coworkTask.id === task.coworkTaskId
+        ? classifyRunOutcome(coworkTask)
+        : undefined;
+    const status: ACPTask["status"] = outcome?.canAdvance
+      ? "completed"
+      : outcome?.kind === "cancelled"
+        ? "cancelled"
+        : outcome?.exitCode === null
+          ? coworkTask?.status === "pending"
+            ? "pending"
+            : "running"
+          : "failed";
+    if (status !== task.status) {
+      task.status = status;
+      task.updatedAt = Date.now();
+      task.completedAt = status === "running" || status === "pending" ? undefined : task.updatedAt;
     }
+    if (outcome) task.result = coworkTask?.resultSummary;
+    task.error = !outcome
+      ? "Local task outcome unavailable"
+      : status === "failed"
+        ? coworkTask?.error || outcome.label
+        : undefined;
+    persistTask(deps.db, task);
   } else if (task.remoteTaskId) {
     const roles = await deps.getActiveRoles();
     const assignee = reg.getAgent(task.assigneeId, roles);
@@ -479,6 +485,11 @@ export function registerACPMethods(server: ControlPlaneServer, deps: ACPHandlerD
     if (!assignee) {
       throw { code: ErrorCodes.INVALID_PARAMS, message: `Assignee agent not found: ${assigneeId}` };
     }
+    const workspaceId =
+      deps.createDelegatedGraphTask &&
+      (assignee.externalRuntimeAgent || assignee.origin === "remote")
+        ? requireString(p.workspaceId, "workspaceId")
+        : p.workspaceId;
 
     const acpTask: ACPTask = {
       id: randomUUID(),
@@ -487,7 +498,7 @@ export function registerACPMethods(server: ControlPlaneServer, deps: ACPHandlerD
       title,
       prompt,
       status: "pending",
-      workspaceId: p.workspaceId,
+      workspaceId,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -510,7 +521,7 @@ export function registerACPMethods(server: ControlPlaneServer, deps: ACPHandlerD
           assigneeId,
           title,
           prompt,
-          workspaceId: p.workspaceId || "",
+          workspaceId: workspaceId || "",
           assignedAgentRoleId: assignee.origin === "local" ? assignee.localRoleId : undefined,
           remote: assignee.origin === "remote",
           ...(assignee.externalRuntimeAgent
@@ -604,11 +615,10 @@ export function registerACPMethods(server: ControlPlaneServer, deps: ACPHandlerD
     } else if (!hasElevatedAccess(client)) {
       tasks = tasks.filter((t) => t.requesterId === getRequesterId(client));
     }
+    tasks = await Promise.all(tasks.map((task) => syncTaskStatus(task, deps, reg)));
     if (p.status) {
       tasks = tasks.filter((t) => t.status === p.status);
     }
-
-    tasks = await Promise.all(tasks.map((task) => syncTaskStatus(task, deps, reg)));
 
     // Sort by creation time, newest first
     tasks.sort((a, b) => b.createdAt - a.createdAt);
@@ -629,7 +639,11 @@ export function registerACPMethods(server: ControlPlaneServer, deps: ACPHandlerD
     enforceTaskAccess(client, acpTask);
     await syncTaskStatus(acpTask, deps, reg);
 
-    if (acpTask.status === "completed" || acpTask.status === "cancelled") {
+    if (
+      acpTask.status === "completed" ||
+      acpTask.status === "failed" ||
+      acpTask.status === "cancelled"
+    ) {
       throw { code: ErrorCodes.INVALID_PARAMS, message: `Task is already ${acpTask.status}` };
     }
 

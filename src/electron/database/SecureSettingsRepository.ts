@@ -161,6 +161,17 @@ export type SettingsCategory =
   | "mail-reply-drafts"
   // Morning prep on Today: on/off, its time, and which suggestions it prepared.
   | "today-prep"
+  // The user's design taste: interests, looks, saved references and their summary.
+  | "taste"
+  // Bots' reference examples: finished work each bot should match, keyed by agent role id.
+  | "bot-examples"
+  // Linked memory sources: notes kept elsewhere that recall searches read-only.
+  | "linked-memory"
+  // API keys (or vault references) of hosted linked memory sources, keyed by source id.
+  | "linked-memory-secrets"
+  // Client tokens of the outbound memory endpoint (Settings > Memory): names, scopes and
+  // sha256 hashes only, never a token itself.
+  | "memory-host-tokens"
   // Semantic event gate: user-written event policies and per-source/per-chat modes.
   | "event-gate"
   | "improvement-loop"
@@ -186,6 +197,8 @@ export type SettingsCategory =
   | "cua-space"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
+  // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.
+  | "live-session"
   // Opt-in Camofox browser provider (loopback server); holds its access and API keys.
   | "camofox"
   | "adaptive-style-engine"

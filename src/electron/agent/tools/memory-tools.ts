@@ -22,6 +22,7 @@ import {
   parseMemoryRepoRef,
 } from "../../memory/repo/memory-repo-format";
 import { isUntrustedExternalSource } from "../security/export-permission-context";
+import { linkedMemorySource } from "../security/untrusted-content-source";
 import { getMemoryRepoBotFile, isMemoryRepoReadAllowed } from "../../security/memory-repo-access";
 import { randomUUID } from "crypto";
 import type { LLMTool } from "../llm/types";
@@ -305,8 +306,8 @@ export class MemoryTools {
       {
         name: MEMORY_RECALL_TOOL,
         description:
-          "Search what CoWork remembers: saved facts, preferences, rules and decisions, earlier tasks' conversations, workspace notes and the knowledge graph. " +
-          "Use it when the task depends on past context or the user refers to something from before. " +
+          "Search what CoWork remembers: saved facts, preferences, rules and decisions, earlier tasks' conversations, workspace notes, the knowledge graph and the user's linked notes. " +
+          "Use it when the task depends on past context or the user refers to earlier work or their notes. " +
           'Returns a ranked index; call again with ids and detail "full" to read items.',
         input_schema: {
           type: "object",
@@ -477,6 +478,8 @@ export class MemoryTools {
         lanes: lanesForScopes(scopes),
         ...(kinds.length > 0 ? { kinds } : {}),
         surface: "tool",
+        // Remote linked sources stay off for gateway channel tasks unless they opt in.
+        ...(this.fromGatewayChannel() ? { fromGatewayChannel: true } : {}),
         detail: full ? "full" : "index",
         ...(ids.length > 0 ? { ids } : {}),
         limit,
@@ -515,6 +518,24 @@ export class MemoryTools {
     );
     for (const fromTaskId of quotedTaskIds) {
       this.daemon.carryUntrustedSources?.(fromTaskId, this.taskId);
+    }
+    // Linked notes may hold text copied from elsewhere: a later memory write goes to the inbox.
+    for (const hit of shownHits) {
+      if (hit.lane !== "linked") continue;
+      const sourceName = hit.provenance?.linkedSource;
+      const file = hit.provenance?.file;
+      try {
+        this.daemon.recordSensitiveSourceRead?.(
+          this.taskId,
+          linkedMemorySource(
+            typeof sourceName === "string" ? sourceName : "",
+            typeof file === "string" ? file : null,
+            tool,
+          ),
+        );
+      } catch {
+        // Taint is best effort; a finished task has no runtime to record in.
+      }
     }
     const results = shownHits.map((hit) => this.formatHit(hit, full));
     if (botResult && Array.isArray(botResult.results)) {
@@ -1493,6 +1514,17 @@ export class MemoryTools {
       );
     } catch {
       return false;
+    }
+  }
+
+  /** Whether this task came from a gateway channel (Slack, Telegram, ...), owner or not. */
+  private fromGatewayChannel(): boolean {
+    try {
+      const origin = this.daemon.getTask?.(this.taskId)?.agentConfig?.originChannel;
+      return typeof origin === "string" && origin.length > 0;
+    } catch {
+      // Unknown origin: treat it as a channel, so remote sources stay off.
+      return true;
     }
   }
 

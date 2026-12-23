@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { isPathInside } from "../utils/path-containment";
 import type { WorkspacePathAliasPolicy } from "../../shared/types";
 
 export const DEFAULT_WORKSPACE_ALIAS_ROOTS = ["/workspace"] as const;
@@ -35,8 +36,7 @@ function normalizeAliasRoot(value: string): string {
 }
 
 function isWithinWorkspace(absolutePath: string, workspaceRoot: string): boolean {
-  const relative = path.relative(workspaceRoot, absolutePath);
-  return !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isPathInside(workspaceRoot, absolutePath);
 }
 
 export function detectWorkspacePathAlias(

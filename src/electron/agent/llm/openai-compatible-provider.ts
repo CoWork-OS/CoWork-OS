@@ -1,8 +1,10 @@
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { LLMProvider, LLMProviderType, LLMRequest, LLMResponse, LLMProviderError } from "./types";
 import {
   GEMINI_NEON_MODEL,
   isGeminiNeonModel,
+  isGpt63Astra,
   isQwen4MaxModel,
 } from "../../../shared/llm-provider-catalog";
 import { getProviderImageCaps } from "./image-utils";
@@ -222,6 +224,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   private requestTimeoutMs?: number;
   private discoveryTimeoutMs?: number;
   private readonly textToolCallFallback: boolean;
+  private vertexResponsesProvider?: LLMProvider;
 
   constructor(options: OpenAICompatibleProviderOptions) {
     this.type = options.type;
@@ -387,8 +390,18 @@ export class OpenAICompatibleProvider implements LLMProvider {
     return this.normalizedBaseUrl.toLowerCase().includes("opencode.ai/zen/go/");
   }
 
+  // The Google Cloud OpenAI publisher exposes Responses only. User-configured
+  // Vertex gateways with other base URLs still use Chat Completions.
+  private usesVertexResponses(model: string): boolean {
+    return (
+      this.type === "google-vertex" &&
+      this.normalizedBaseUrl.endsWith("/publishers/openai/v1") &&
+      isGpt63Astra(model)
+    );
+  }
+
   private getOutputTokenField(model: string): "max_tokens" | "max_completion_tokens" {
-    return this.isKimiK2Model(model) || this.isKimiK3Model(model)
+    return isGpt63Astra(model) || this.isKimiK2Model(model) || this.isKimiK3Model(model)
       ? "max_completion_tokens"
       : "max_tokens";
   }
@@ -474,6 +487,18 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    const model = request.model || this.defaultModel;
+    if (this.usesVertexResponses(model)) {
+      const { OpenAIProvider } = await import("./openai-provider");
+      this.vertexResponsesProvider ??= new OpenAIProvider({
+        type: "openai",
+        model,
+        openaiApiKey: this.apiKey,
+        openaiBaseUrl: this.normalizedBaseUrl,
+        openaiResponsesApi: true,
+      });
+      return this.vertexResponsesProvider.createMessage({ ...request, model });
+    }
     return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
       this.createMessageWithSafeToolNames(safeRequest),
     );
@@ -499,7 +524,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
       const isQwenCloudMax = this.type === "qwencloud" && isQwen4MaxModel(model);
       const effort = request.reasoningEffort;
       const supportsImages = getProviderImageCaps(this.type, model).supportsImages;
-      const replaysReasoningContent = isQwenCloudMax || this.replaysReasoningContent(model);
+      const replaysReasoningContent =
+        isQwenCloudMax || request.replayReasoning === true || this.replaysReasoningContent(model);
       const toolSupportKey = nativeToolSupportKey(this.type, this.normalizedBaseUrl, model);
       const useTextProtocol =
         this.textToolCallFallback && areNativeToolsUnsupported(toolSupportKey);
@@ -535,9 +561,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
           messages,
           [outputTokenField]: maxOutputTokens,
           ...(this.isAtomicChatProvider() ? { stream: false } : {}),
+          ...(isGpt63Astra(model) && effort
+            ? { reasoning_effort: effort === "none" ? "low" : effort === "ultra" ? "max" : effort }
+            : {}),
           ...(isQwenCloudMax && effort === "none" ? { enable_thinking: false } : {}),
           ...(isQwenCloudMax && effort && effort !== "none"
             ? { reasoning_effort: effort === "ultra" || effort === "max" ? "xhigh" : effort }
+            : {}),
+          // The task named this effort, so it goes out as written.
+          ...(request.sendReasoningEffort && effort && !isGpt63Astra(model) && !isQwenCloudMax
+            ? { reasoning_effort: effort }
             : {}),
           ...(tools && tools.length > 0
             ? {
@@ -553,6 +586,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        throwIfProviderBlocked(errorData);
         const errorMessage = this.getErrorMessage(errorData);
         if (
           this.textToolCallFallback &&
@@ -591,6 +625,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
         throw error;
       }
 
+      const result = fromOpenAICompatibleResponse(data, {
+        captureVertexThoughtSignatures: isVertexNeon,
+      });
+      if (result.stopReason === "refusal") return result;
       if (this.isAtomicChatProvider()) {
         const choice = data?.choices?.[0];
         if (!choice || !choice.message || typeof choice.message !== "object") {
@@ -625,10 +663,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         this.observeResponse(model, request, data);
       }
 
-      const result = fromOpenAICompatibleResponse(data, {
-        captureVertexThoughtSignatures: isVertexNeon,
-      });
-      if (replaysReasoningContent) {
+      if (replaysReasoningContent && result.stopReason !== "malformed") {
         const reasoning = reasoningFromChatCompletionMessage(data?.choices?.[0]?.message, model);
         if (reasoning.length > 0) result.reasoning = reasoning;
       }
@@ -639,6 +674,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
         mode: useTextProtocol ? "text_protocol" : "native_tools",
       });
     } catch (error: Any) {
+      throwIfProviderBlocked(error);
       if (error instanceof NativeToolsUnsupportedRetry) {
         // The model is now marked, so this request goes out once more with the
         // tools described in the prompt instead of the tools field.
@@ -723,13 +759,18 @@ export class OpenAICompatibleProvider implements LLMProvider {
       };
       this.addAuthHeaders(headers);
 
-      const response = await (this.diagnosticFetch ?? fetch)(this.chatCompletionsUrl, {
+      const responses = this.usesVertexResponses(model);
+      const url = responses
+        ? joinUrl(this.normalizedBaseUrl, "/responses")
+        : this.chatCompletionsUrl;
+      const response = await (this.diagnosticFetch ?? fetch)(url, {
         method: "POST",
         headers,
         body: JSON.stringify({
           model,
-          messages: [{ role: "user", content: "Hi" }],
-          [outputTokenField]: isGeminiNeonModel(model) || isQwen4MaxModel(model) ? 1_024 : 10,
+          [responses ? "input" : "messages"]: [{ role: "user", content: "Hi" }],
+          [responses ? "max_output_tokens" : outputTokenField]:
+            isGpt63Astra(model) || isGeminiNeonModel(model) || isQwen4MaxModel(model) ? 1_024 : 10,
           ...(this.type === "qwencloud" && isQwen4MaxModel(model)
             ? { enable_thinking: false }
             : {}),

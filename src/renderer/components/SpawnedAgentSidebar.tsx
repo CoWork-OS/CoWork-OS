@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, MessageSquare, Pause, Play, Square, X } from "lucide-react";
 import type {
@@ -18,7 +19,11 @@ import { MainContent } from "./MainContent";
 import { resolveSpawnedAgentSidebarTask } from "../utils/spawned-agent-sidebar";
 import { AgentGlyph } from "./AgentGlyph";
 import { assignAgentGlyphs, getAgentGlyphForSeed } from "../utils/agent-glyphs";
-import { getAgentGlyphState, resolveAgentDisplayName } from "../utils/agent-lifecycle-rows";
+import {
+  describeAgentStatus,
+  getAgentGlyphState,
+  resolveAgentDisplayName,
+} from "../utils/agent-lifecycle-rows";
 
 type SpawnedAgentSidebarProps = {
   parentTask: Task;
@@ -53,15 +58,25 @@ type SpawnedAgentSidebarProps = {
 };
 
 function isWorkingTask(task: Task): boolean {
-  return task.status === "executing" || task.status === "planning" || task.status === "interrupted";
+  return (
+    classifyRunOutcome(task).kind === "active" &&
+    (task.status === "executing" || task.status === "planning")
+  );
 }
 
 function isPauseAvailable(task: Task): boolean {
-  return task.status === "executing" || task.status === "planning";
+  return isWorkingTask(task);
 }
 
 function isResumeAvailable(task: Task): boolean {
-  return task.status === "paused" || task.status === "interrupted";
+  const outcome = classifyRunOutcome(task);
+  return (
+    outcome.nextAction === "resume" ||
+    (task.status === "paused" &&
+      outcome.kind === "waiting" &&
+      task.terminalStatus !== "awaiting_verification" &&
+      task.outcomeReason !== "cancelling")
+  );
 }
 
 function formatDuration(startMs?: number, endMs?: number): string | null {
@@ -75,28 +90,19 @@ function formatDuration(startMs?: number, endMs?: number): string | null {
 }
 
 function StatusBadge({ task }: { task: Task }) {
-  const working = isWorkingTask(task);
-  const failed = task.status === "failed" || task.status === "cancelled";
+  const { tone, label } = describeAgentStatus(task);
   return (
     <span
-      className={`spawned-agent-sidebar-status ${
-        working ? "is-working" : failed ? "is-failed" : "is-terminal"
-      }`}
+      className={`spawned-agent-sidebar-status ${tone === "running" ? "is-working" : tone === "failed" ? "is-failed" : tone === "done" ? "is-terminal" : ""}`}
     >
-      {working ? (
+      {tone === "running" ? (
         <Loader2 size={12} className="spawned-agent-sidebar-status-icon spinning" />
-      ) : failed ? (
+      ) : tone === "failed" ? (
         <X size={12} className="spawned-agent-sidebar-status-icon" />
-      ) : (
+      ) : tone === "done" ? (
         <Check size={12} className="spawned-agent-sidebar-status-icon" />
-      )}
-      {working
-        ? "Running"
-        : task.status === "completed"
-          ? "Done"
-          : task.status === "cancelled"
-            ? "Cancelled"
-            : task.status}
+      ) : null}
+      {label}
     </span>
   );
 }
@@ -293,7 +299,7 @@ export function SpawnedAgentSidebar({
             <AgentGlyph
               glyph={agentGlyphs.get(selectedTask.id) ?? getAgentGlyphForSeed(selectedTask.id)}
               size={24}
-              state={getAgentGlyphState(selectedTask.status)}
+              state={getAgentGlyphState(selectedTask)}
             />
             <span>{resolveAgentDisplayName(selectedTask.title, selectedTask.title)}</span>
           </h2>
@@ -351,14 +357,14 @@ export function SpawnedAgentSidebar({
               <AgentGlyph
                 glyph={agentGlyphs.get(task.id) ?? getAgentGlyphForSeed(task.id)}
                 size={16}
-                state={getAgentGlyphState(task.status)}
+                state={getAgentGlyphState(task)}
               />
               <span className="spawned-agent-sidebar-tab-label">
                 {resolveAgentDisplayName(task.title, task.title)}
               </span>
               {isWorkingTask(task) ? (
                 <Loader2 size={12} className="spawned-agent-sidebar-tab-icon spinning" />
-              ) : task.status === "completed" ? (
+              ) : classifyRunOutcome(task).successful ? (
                 <Check size={12} className="spawned-agent-sidebar-tab-icon" />
               ) : null}
             </button>

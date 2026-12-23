@@ -1,3 +1,4 @@
+import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import { Archive, Check, Clock3, MessageCircle, Plus } from "lucide-react";
 import { BotGlyph } from "./BotGlyph";
 import type { Task } from "../../shared/types";
@@ -58,20 +59,16 @@ function formatConversationDate(timestamp?: number): string {
 }
 
 export function getBotConversationHistoryStatusLabel(
-  task: Pick<Task, "status" | "error"> & Partial<Pick<Task, "resultSummary">>,
+  task: RunSnapshot & Pick<Task, "status" | "error"> & Partial<Pick<Task, "resultSummary">>,
   projection?: BotConversationHistoryProjection | null,
 ): string {
+  const result = classifyRunOutcome(task);
+  if (result.exitCode !== null || task.terminalStatus === "awaiting_verification")
+    return result.label;
   const activityLabel = projection?.activityLabel?.trim();
   if (projection?.state === "working") return activityLabel || "Working on latest message";
   if (projection?.state === "waiting") return activityLabel || "Waiting on a teammate";
   if (projection?.state === "needs_input") return activityLabel || "Needs attention";
-  if (projection?.state === "failed") return activityLabel || "Unavailable — reopen to retry";
-  if (projection?.state === "completed") return "Completed";
-  if (task.status === "completed") return "Completed";
-  if (task.status === "cancelled" && task.resultSummary?.trim()) return "Completed";
-  if (task.status === "failed" || task.status === "cancelled") {
-    return "Unavailable — reopen to retry";
-  }
   if (task.status === "pending" || task.status === "queued") {
     return "Ready for another message";
   }

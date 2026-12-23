@@ -36,10 +36,20 @@ irm https://coworkosapp.com/install.ps1 | iex
 
 ### 第 4 步：创建并检查一个结果
 
-选择 **Do**（0.5.60 之前的版本显示为 **Smart**），然后试试：
+选择 **Do**（0.5.60 之前的版本显示为 **Smart**），然后把下面的提示和其后的数据行放在同一条消息里发送：
 
-> Create a small spreadsheet with six columns and four example rows for a project tracker. Save it in this workspace.
+```text
+Create a spreadsheet for a project tracker from these rows. Keep the six columns and four rows exactly as given. Save it in this workspace.
+```
 
-任务完成后，打开它的输出卡片，检查内容，并要求修改一次。任务耗时取决于模型和所要求的工作，CoWork 会在任务时间线中显示进度。之后你可以再选择一个包含自己文件的文件夹。
+```csv
+Task,Owner,Status,Priority,Start date,Due date
+Write the launch checklist,Maya,In progress,High,2026-03-02,2026-03-06
+Book the venue,Leo,Done,Medium,2026-02-23,2026-02-27
+Order event banners,Ravi,Not started,Low,2026-03-09,2026-03-13
+Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
+```
+
+任务完成后，打开它创建的表格并检查内容：表格应有一行表头和四行任务，“Order event banners” 的 **Owner** 应为 **Ravi**。然后要求修改一次。任务耗时取决于模型和所要求的工作，CoWork 会在任务时间线中显示进度。之后你可以再选择一个包含自己文件的文件夹。
 
 收到回复后，空的输入框可能会建议下一条消息。按 **Tab** 接受，按需编辑后发送。预测功能使用你选择的 LLM 提供商，即使你忽略建议也会消耗 token；启用了配置文件路由时会使用配置的 Cheap 模型。可在 **Settings → Appearance → Composer → Enable composer predictions** 中开启或关闭。首次出现可用的预测时，还会打开一次性的侧边栏提示。参见 [Composer Predictions](../composer-predictions.md)。

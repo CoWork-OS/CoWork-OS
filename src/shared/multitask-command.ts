@@ -55,15 +55,24 @@ export function parseMultitaskCommand(text: string): ParsedMultitaskCommand {
   };
 }
 
-export function findMultitaskCommand(
+interface CollaborationOptions {
+  collaborativeMode?: boolean;
+  multitaskMode?: boolean;
+}
+
+/** Only explicit controls and the leading slash command can start a team. */
+export function resolveCollaborationRequest(
   prompt: string,
-  title?: string,
-): ParsedMultitaskCommand | null {
-  const promptParsed = parseMultitaskCommand(prompt);
-  if (promptParsed.isMultitask) return promptParsed;
-  if (title) {
-    const titleParsed = parseMultitaskCommand(title);
-    if (titleParsed.isMultitask) return titleParsed;
-  }
-  return null;
+  options?: CollaborationOptions & { agentConfig?: CollaborationOptions },
+) {
+  const parsed = parseMultitaskCommand(prompt);
+  return {
+    command: parsed.isMultitask ? parsed : null,
+    collaborative:
+      parsed.valid ||
+      options?.collaborativeMode === true ||
+      options?.multitaskMode === true ||
+      options?.agentConfig?.collaborativeMode === true ||
+      options?.agentConfig?.multitaskMode === true,
+  };
 }

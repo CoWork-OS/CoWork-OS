@@ -27,6 +27,20 @@ function event(
 }
 
 describe("deriveRevisionAwarePlanSteps", () => {
+  it("uses original history positions for unnamed deltas even when other events are skipped", () => {
+    const history = [
+      event("comment", 5, "assistant_message"),
+      event("tool", 2, "tool_call"),
+      event("", 3, "plan_revised", { newSteps: ["Check"] }),
+      event("initial", 1, "plan_created", { plan: { steps: [{ id: "a", description: "Start" }] } }),
+      event("done", 4, "step_completed", { step: { id: "revision:2:0" } }),
+    ];
+    expect(deriveRevisionAwarePlanSteps(history)).toMatchObject([
+      { id: "a" },
+      { id: "revision:2:0", status: "completed" },
+    ]);
+  });
+
   it("uses the latest new-run boundary when a previous follow-up already had a plan", () => {
     const history = [
       event("previous-run", 1, "task_resumed", { newRunStarted: true }),
@@ -146,6 +160,63 @@ describe("deriveRevisionAwarePlanSteps", () => {
 });
 
 describe("activity and status projections", () => {
+  it("keeps the newest timestamp but takes verification and input state in stream order", () => {
+    const events = [
+      event("check", 60, "verification_started"),
+      event("input", 9, "input_request_created"),
+      event("resolve", 4, "input_request_resolved"),
+      event("verified", 6, "verification_passed"),
+    ];
+    const model = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "executing" } as Any,
+      events,
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    });
+    expect(model).toMatchObject({
+      state: "working",
+      updatedAt: 1060,
+      verificationLabel: "Verification passed",
+    });
+  });
+
+  it("uses the first description when multiple blocks share a repeated plan id", () => {
+    const groups = deriveActivityGroups({
+      timelineItems: [1, 2].map((n) => ({
+        kind: "action_block",
+        blockId: String(n),
+        timestamp: n,
+        events: [event("note" + n, n, "progress_update", { step: { id: "same" } })],
+      })),
+      planSteps: [
+        { id: "same", status: "completed", description: "Collect the sources" },
+        { id: "same", status: "completed", description: "Check the results" },
+      ],
+    });
+    expect(groups.map((group) => group.summary)).toEqual([
+      "Collect the sources",
+      "Collect the sources",
+    ]);
+  });
+
+  it("keeps an unfinished group waiting when its run is interrupted", () => {
+    const groups = deriveActivityGroups({
+      timelineItems: [
+        {
+          kind: "action_block",
+          blockId: "incomplete",
+          timestamp: 1_001,
+          events: [event("write", 1, "tool_call", { tool: "write_file" })],
+        },
+      ],
+      planSteps: [],
+      task: { id: "task-1", status: "interrupted" } as Any,
+    });
+    expect(groups).toMatchObject([{ status: "blocked", summary: "Waiting" }]);
+  });
+
   it("exposes the task's terminal error and drops it when the task recovers", () => {
     const error = "You have hit your ChatGPT usage limit. Try again later.";
     const input = {
@@ -462,7 +533,7 @@ describe("status strip detail for stopped tasks", () => {
   it("does not pair Completed with the last step's in-progress label", () => {
     const strip = (latestActivityLabel: string) =>
       deriveTaskStatusStrip({
-        task: { id: "task-1", status: "completed", updatedAt: 1_000 } as Any,
+        task: { id: "task-1", status: "completed", terminalStatus: "ok", updatedAt: 1_000 } as Any,
         events: [],
         planSteps: [
           { id: "one", description: "Gather the numbers.", status: "completed" },

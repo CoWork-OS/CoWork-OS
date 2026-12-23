@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { stripBuildInstructions } from "../calm/build-task";
 import type { Task, TaskEvent, ExecutionMode } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
@@ -14,6 +15,21 @@ import { formatUserFacingCompletionSummary } from "../../../shared/task-completi
 import { TASK_TITLE_MAX_LENGTH, TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
 
 type Payload = Record<string, unknown>;
+
+// Rows rendered together share one formatter. Release it before the next batch
+// so the next update picks up changes to the system locale or time zone.
+let transcriptClock: Intl.DateTimeFormat | undefined;
+export function formatTranscriptTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return date.toLocaleTimeString();
+  if (!transcriptClock) {
+    transcriptClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+    queueMicrotask(() => {
+      transcriptClock = undefined;
+    });
+  }
+  return transcriptClock.format(date);
+}
 
 // In non-verbose mode, hide verification noise (verification steps are still executed by the agent).
 export const isVerificationNoiseEvent = (event: TaskEvent): boolean => {
@@ -81,38 +97,37 @@ export const getCompletionSummaryText = (event: TaskEvent): string => {
 };
 
 export const getAssistantBubbleStatusLabel = (
-  task: Pick<Task, "status" | "terminalStatus" | "awaitingUserInputReasonCode">,
+  task: Pick<
+    Task,
+    | "status"
+    | "terminalStatus"
+    | "awaitingUserInputReasonCode"
+    | "outcomeReason"
+    | "verificationVerdict"
+    | "failureClass"
+  >,
   blockedApprovalLabel = "Needs approval",
   context?: { event: TaskEvent; events: TaskEvent[] },
 ): string => {
   // A follow-up can be cancelled or paused before it produces any answer.
   // Its status must not relabel the last successful answer from an older turn.
   if (context && !isAssistantMessageInLatestTurn(context.event, context.events)) return "";
-  if (task.status === "completed") {
-    if (task.terminalStatus === "needs_user_action") return "Completed - action required";
-    if (task.terminalStatus === "partial_success") return "Completed - partial success";
+  const outcome = classifyRunOutcome(task);
+  if (outcome.exitCode !== null) {
     // A successful answer should stand on its own. Decorating it with persona
     // copy such as "All set." breaks exact-output requests and makes the label
     // look like part of the assistant response.
-    return "";
+    return outcome.successful ? "" : outcome.label;
   }
-  if (task.status === "paused") {
-    return task.awaitingUserInputReasonCode === "skill_parameters"
-      ? "Waiting for your skill answer"
-      : "Waiting for your direction";
+  if (task.terminalStatus === "awaiting_verification") return outcome.label;
+  if (task.status === "paused" && task.awaitingUserInputReasonCode === "skill_parameters") {
+    return "Waiting for your skill answer";
   }
   if (task.status === "blocked") {
     if (task.terminalStatus === "awaiting_approval") {
       return blockedApprovalLabel || "Needs approval";
     }
-    if (task.terminalStatus === "awaiting_verification") {
-      return "Verifying before completion";
-    }
     return "Waiting for your input";
-  }
-  if (task.status === "cancelled") return "Cancelled";
-  if (task.status === "interrupted" && task.terminalStatus === "resume_available") {
-    return "Interrupted - resume available";
   }
   return "";
 };
@@ -225,6 +240,8 @@ export const buildPauseDecisionFallbackFromRecentEvents = (
 
   for (let i = Math.min(endIndex - 1, events.length - 1); i >= Math.max(0, endIndex - 30); i -= 1) {
     const event = events[i];
+    if (latestPauseEvent && event.taskId !== latestPauseEvent.taskId) continue;
+    if (getEffectiveTaskEventType(event) === "user_message") break;
     if (!eventLooksFailed(event)) continue;
     const failureText = cleanFailureTextForPause(getFailureEventText(event));
     if (!failureText) continue;

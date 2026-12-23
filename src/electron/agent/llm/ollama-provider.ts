@@ -10,6 +10,8 @@ import {
   LLMToolUse,
 } from "./types";
 import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
+import { OPENAI_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
 import {
   applyTextToolCallFallback,
   recordTextToolProtocolActivation,
@@ -187,6 +189,15 @@ export class OllamaProvider implements LLMProvider {
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
+    // Some local models rewrite dotted MCP names during tool generation.
+    // Use the same aliases for declarations and history, then restore exact names
+    // before the executor checks availability and permissions.
+    return withProviderSafeToolNames(request, OPENAI_TOOL_NAME_MAX_LENGTH, (safeRequest) =>
+      this.sendMessage(safeRequest),
+    );
+  }
+
+  private async sendMessage(request: LLMRequest): Promise<LLMResponse> {
     const offeredTools = request.tools && request.tools.length > 0 ? request.tools : undefined;
     const toolSupportKey = nativeToolSupportKey("ollama", this.baseUrl, request.model);
     // Models that rejected native tools get the tools described in the system
@@ -277,6 +288,13 @@ export class OllamaProvider implements LLMProvider {
       // Each compatibility retry runs at most once; any other failure is final.
       while (!response.ok) {
         const error = await response.text();
+        let body: unknown;
+        try {
+          body = JSON.parse(error);
+        } catch {
+          // Older Ollama servers use plain text for unsupported options.
+        }
+        throwIfProviderBlocked(body);
         if (
           !retriedWithoutThink &&
           requestBody.think === false &&
@@ -308,7 +326,7 @@ export class OllamaProvider implements LLMProvider {
 
       const data = (await response.json()) as OllamaChatResponse;
       const converted = this.convertResponse(data);
-      if (requestBody.think === false && data.message?.reasoningInContent) {
+      if (requestBody.think === false && data?.message?.reasoningInContent) {
         thinkingAlwaysOnModels.add(thinkingKey);
         logger.info(
           `${request.model} reasons even with think disabled; leaving thinking on for later requests`,
@@ -538,15 +556,46 @@ export class OllamaProvider implements LLMProvider {
 
   private convertResponse(response: OllamaChatResponse): LLMResponse {
     const content: LLMContent[] = [];
-    const message = response.message;
-
-    // Handle missing message
-    if (!message) {
-      console.error("Ollama response missing message:", response);
+    const message = response?.message;
+    const usage = {
+      inputTokens: response?.prompt_eval_count || 0,
+      outputTokens: response?.eval_count || 0,
+    };
+    const doneReason = response?.done_reason;
+    if (response?.error) throwIfProviderBlocked(response);
+    if (
+      doneReason === "content_filter" ||
+      doneReason === "safety" ||
+      doneReason === "refusal" ||
+      (typeof message?.refusal === "string" && message.refusal.trim())
+    ) {
       return {
-        content: [{ type: "text", text: "Error: Ollama returned an empty response" }],
-        stopReason: "end_turn",
-        usage: { inputTokens: 0, outputTokens: 0 },
+        content: [],
+        stopReason: "refusal",
+        providerStopReason:
+          doneReason === "content_filter" || doneReason === "safety" ? doneReason : "refusal",
+        usage,
+      };
+    }
+    if (response?.error || response?.done === false) {
+      return {
+        content: [],
+        stopReason: "malformed",
+        providerStopReason: "MALFORMED_MODEL_OUTPUT",
+        usage,
+      };
+    }
+    if (!message)
+      return { content: [], stopReason: doneReason === "length" ? "max_tokens" : "empty", usage };
+    if (
+      (message.content != null && typeof message.content !== "string") ||
+      (message.thinking != null && typeof message.thinking !== "string")
+    ) {
+      return {
+        content: [],
+        stopReason: "malformed",
+        providerStopReason: "MALFORMED_MODEL_OUTPUT",
+        usage,
       };
     }
 
@@ -560,16 +609,36 @@ export class OllamaProvider implements LLMProvider {
     }
 
     // Handle text content
-    if (message.content) {
+    if (message.content?.trim()) {
       content.push({
         type: "text",
         text: message.content,
       });
     }
 
-    // Handle tool calls
-    if (message.tool_calls && message.tool_calls.length > 0) {
+    // Length exhaustion applies to the whole response, even if a partial
+    // function call happens to contain syntactically valid arguments.
+    if (doneReason === "length") {
+      return { content, stopReason: "max_tokens", providerStopReason: "length", usage };
+    }
+    if (message.tool_calls != null && !Array.isArray(message.tool_calls)) {
+      return {
+        content: [],
+        stopReason: "malformed",
+        providerStopReason: "MALFORMED_FUNCTION_CALL",
+        usage,
+      };
+    }
+    if (message.tool_calls?.length) {
       for (const toolCall of message.tool_calls) {
+        if (typeof toolCall?.function?.name !== "string" || !toolCall.function.name.trim()) {
+          return {
+            content: [],
+            stopReason: "malformed",
+            providerStopReason: "MALFORMED_FUNCTION_CALL",
+            usage,
+          };
+        }
         const parsedArguments = parseOpenAICompatibleToolArguments(toolCall.function.arguments);
         if (parsedArguments.inputError) {
           console.error("Ollama tool arguments rejected:", parsedArguments.inputError.message);
@@ -599,25 +668,17 @@ export class OllamaProvider implements LLMProvider {
     }
 
     // Determine stop reason
-    let stopReason: LLMResponse["stopReason"] = "end_turn";
+    let stopReason: LLMResponse["stopReason"] = hasFinalContent ? "end_turn" : "empty";
     if (hasToolCalls) {
       stopReason = "tool_use";
-    } else if (response.done_reason === "length" || hasThinkingOnly) {
+    } else if (hasThinkingOnly) {
       stopReason = "max_tokens";
-    } else if (response.done_reason === "stop") {
-      // Ollama uses "stop" for a normal completed response. Mapping it to
-      // stop_sequence prevents the executor from accepting usable text as the
-      // end of a step and can cause repeated empty follow-up calls.
-      stopReason = "end_turn";
     }
 
     return {
       content,
       stopReason,
-      usage: {
-        inputTokens: response.prompt_eval_count || 0,
-        outputTokens: response.eval_count || 0,
-      },
+      usage,
     };
   }
 }
@@ -651,11 +712,13 @@ interface OllamaTool {
 }
 
 interface OllamaChatResponse {
+  error?: unknown;
   model: string;
   created_at: string;
   message: {
     role: string;
     content: string;
+    refusal?: string | null;
     thinking?: string;
     tool_calls?: OllamaToolCall[];
     /** Set locally when convertResponse moved reasoning out of `content`. */

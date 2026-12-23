@@ -68,7 +68,7 @@ describe("OpenRouterProvider attribution headers", () => {
     ]);
   });
 
-  it.each(["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"])(
+  it.each(["openai/gpt-6.3-astra", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol"])(
     "sends a tool result back to the same OpenRouter model %s",
     async (model) => {
       const fetchMock = vi
@@ -105,6 +105,7 @@ describe("OpenRouterProvider attribution headers", () => {
       const request: LLMRequest = {
         model,
         maxTokens: 128,
+        reasoningEffort: "max",
         messages: [{ role: "user", content: "Check the fixture" }],
         tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
       };
@@ -124,6 +125,7 @@ describe("OpenRouterProvider attribution headers", () => {
       });
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
         model,
+        reasoning: { effort: "max" },
         tools: [expect.objectContaining({ function: expect.objectContaining({ name: "lookup" }) })],
       });
       expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({

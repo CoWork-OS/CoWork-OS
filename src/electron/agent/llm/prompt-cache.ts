@@ -329,17 +329,18 @@ export function applyAnthropicCacheMarker(
 
   if (Array.isArray(content) && content.length > 0) {
     // Thinking blocks cannot carry cache_control; mark the last block before them.
-    const last = [...content]
-      .reverse()
-      .find(
-        (block) =>
-          block &&
-          typeof block === "object" &&
-          block.type !== "thinking" &&
-          block.type !== "redacted_thinking",
-      );
-    if (last) {
-      (last as Record<string, Any>).cache_control = cacheMarker;
+    for (let i = content.length - 1; i >= 0; i--) {
+      const block = content[i];
+      if (
+        !block ||
+        typeof block !== "object" ||
+        block.type === "thinking" ||
+        block.type === "redacted_thinking"
+      )
+        continue;
+      message.content = content.slice();
+      message.content[i] = { ...block, cache_control: cacheMarker };
+      break;
     }
   }
 }
@@ -353,37 +354,22 @@ export function applyAnthropicExplicitCacheControl<T extends Record<string, Any>
     maxBreakpoints?: number;
   },
 ): T[] {
-  const messages = JSON.parse(JSON.stringify(apiMessages || [])) as T[];
-  if (messages.length === 0) return messages;
-
+  // The provider serializes the result. Share untouched history, including large
+  // tool results and images, and copy only the messages and blocks we mark.
+  const messages = (apiMessages || []).slice();
   const marker = buildAnthropicCacheMarker(opts.ttl);
-  const includeSystem = opts.includeSystem !== false;
-  const maxBreakpoints = Math.max(0, opts.maxBreakpoints ?? 4);
-  let used = 0;
-
-  if (includeSystem && messages[0]?.role === "system" && used < maxBreakpoints) {
-    applyAnthropicCacheMarker(
-      messages[0] as Record<string, Any>,
-      marker,
-      opts.nativeAnthropic === true,
-    );
-    used += 1;
+  let remaining = Math.max(0, Math.floor(opts.maxBreakpoints ?? 4));
+  const mark = (index: number) => {
+    const message = { ...messages[index] };
+    applyAnthropicCacheMarker(message, marker, opts.nativeAnthropic === true);
+    messages[index] = message;
+    remaining--;
+  };
+  if (opts.includeSystem !== false && messages[0]?.role === "system" && remaining > 0) {
+    mark(0);
   }
-
-  const remaining = Math.max(0, maxBreakpoints - used);
-  if (remaining === 0) return messages;
-
-  const nonSystemIndexes = messages
-    .map((message, index) => ({ role: String(message?.role || ""), index }))
-    .filter((entry) => entry.role !== "system")
-    .map((entry) => entry.index);
-
-  for (const index of nonSystemIndexes.slice(-remaining)) {
-    applyAnthropicCacheMarker(
-      messages[index] as Record<string, Any>,
-      marker,
-      opts.nativeAnthropic === true,
-    );
+  for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
+    if (messages[i]?.role !== "system") mark(i);
   }
 
   return messages;

@@ -285,6 +285,14 @@ Where each layer lands:
 | Planning, chat, companion | system prompt (`<cowork_hot_memory>`) | system prompt (`<cowork_relevant_memory>`) | |
 | All | | | awareness snapshot without `user_*` beliefs |
 
+The game brief (`.cowork/GAME.md`) is not a memory layer. On game tasks it has its own
+`game_brief` system prompt section (900 tokens, drop priority after `project_guidance` and
+before turn guidance), gated by the `projectGuidance` layer and by game activation, which is
+decided once per task and can only turn on. The per-turn recall guard drops GAME.md hits before
+the hit limit, so the brief is never injected twice. When the section came from the file, the
+turn's `memory_used` event carries `kit:.cowork/GAME.md`; `markUsed` ignores refs that are not
+`memory:`. See [Game Brief](game-brief.md).
+
 `task.prompt` no longer carries relationship memory. Retrieval queries use the undecorated
 prompt (`rawPrompt`, with any strategy block stripped).
 
@@ -741,6 +749,25 @@ observation sidecar's narrative, facts and concepts come from the informative co
 the title from the summary (or the content when there is none). `tokens` is the
 content's estimate.
 
+The embedding's tokenizer (`tokenizeForLocalEmbedding` in `local-embedding.ts`, also used
+by mailbox search) is the markdown index's dialect: words in any script, with case and
+Latin accents folded, and the Turkish dotless `ı` folded to `i`, so `Iğdır`, `IĞDIR` and
+`ığdır` give the same token `igdir` (a few distinct words such as `sıkıcı` and `sikici`
+merge, the usual trade-off for Turkish search). It used to delete every character outside
+`[a-z0-9_-]`, which cut Turkish or accented words into fragments (`öğrenci` → `renci`) and
+embedded non-Latin text as the zero vector. ASCII text tokenizes as before. Post-startup
+maintenance runs once (flag `local_embedding_unicode_tokenizer_v2_completed`): it drops
+the memory and mailbox embeddings written for non-ASCII text
+(`dropLegacyNonAsciiEmbeddingsRange`), which their backfills recompute, and re-embeds in
+place the markdown index chunks whose text contains `ı`
+(`recomputeDotlessIMarkdownEmbeddingsRange`), since that index has no embedding backfill.
+
+Terms sent to an FTS5 index or a SQL `LIKE` keep `ı` (`foldSearchTextForFts`), because
+the `unicode61` tokenizer keeps `ı` distinct from `i`: the index stores `çalışan` as
+`calısan` and `ÇALIŞAN` as `calisan`. A lowercase query therefore still misses text
+written in capitals in the FTS lanes; only the JS-side matching and the embeddings fold
+`ı`.
+
 **AI compression.** On by default per workspace (`compressionEnabled`, Memory settings →
 "AI memory compression"; a workspace whose saved setting is off stays off, because only the
 user's own save can write it off). Captures worth it (decisions, errors and preferences of
@@ -892,6 +919,69 @@ Verifiers read but cannot call `swarm_note`; read-only helpers in plan mode can.
 are never linked from `MEMORY.md`, never shown in What CoWork knows, never read by dreams, and
 are removed when their root task is deleted. See
 [memory-repo-phase5-design.md](memory-repo-phase5-design.md) §2.
+
+## 7b. Linked memory (notes kept elsewhere)
+
+Up to 10 linked sources (`linked-memory` settings row, `LinkedMemorySettingsManager`): a
+Markdown file, a folder of notes or an Obsidian vault, each optionally limited to some
+workspaces. `LinkedMemoryRegistry` keeps one read-only `LocalNotesSource` per enabled source:
+notes are parsed into heading sections (front matter title, tags and aliases included,
+Obsidian links read as text) and indexed in memory, rescanned after a change or every five
+minutes. Paths come from a native picker in main and are checked by
+`linkedSourcePathProblem` (no root, home, protected locations, `.git` or `.cowork/policy`,
+symlinks or the memory folder).
+
+A Git repository source is added by its https or ssh URL (and optional branch), checked in main
+with `linkedGitRemoteProblem` (the memory folder's sync-remote rules: no `file://`, `ext::`,
+local paths or credentials in the URL). `GitNotesSource` clones it shallowly into
+`<userData>/linked-memory/<sourceId>` with the hardened `runMemoryRepoGit` (transports limited
+to https and ssh, symlinks checked out as plain files, no submodules or tags), using the user's
+own git credentials and storing none. It pulls (fetch + hard reset to the remote branch; never
+commit or push) when it starts, on Refresh, and in the background when a search finds the last
+pull older than 30 minutes; the checkout is indexed with the folder rules. Removing the source
+deletes only that checkout.
+
+Remote sources are searched live, never indexed: Notion (`NotionLinkedSource`, on the existing
+Notion integration's key; `POST /search`, and a result read as its page's top-level blocks) and
+an MCP server (`McpLinkedSource`: the user maps one of a configured server's tools to search and
+optionally one to read; only those two are called, both must be read-only under the MCP tool
+policy, write-like, fetch, browser, payment and desktop-control tools are refused, and the read
+tool only follows items an earlier search returned). Each call has a 4 s limit and results sit in an in-memory LRU; text is redacted and
+capped. They are skipped in tasks from gateway channels unless the source opts in, and when the
+recall text holds a secret value. MCP calls go through `MCPClientManager.callServerTool` after
+the server's switch, connection, admin block, turned-off tools and approval mode are checked
+(`linked-mcp-bridge.ts`).
+
+Hosted memory services are remote sources too. Supermemory (`SupermemoryLinkedSource`) and
+Letta (`LettaLinkedSource`) are small native adapters that send only one documented search
+request each (Supermemory `POST /ns/{namespace}/search` in memories mode; Letta
+`GET /v1/agents/{agent_id}/archival-memory/search` on Letta Cloud or a self-hosted https
+server, http only on loopback). Their API keys, or vault references to them, are kept encrypted
+in the separate `linked-memory-secrets` row (`linked-memory-secrets.ts`), never in the settings
+row or an IPC response (statuses carry `hasSecret`), and are deleted with the source. Redirects
+are refused, keys go only over https, a response body is capped at 2 MB (counted in bytes and
+cancelled past the limit or the 4 s timer), a result is read only from the cache of an earlier
+search, a key echoed in an error is scrubbed before redaction, and errors that reach the agent
+carry only the service and HTTP status. Keys of sources no longer in the saved settings are
+pruned after each save. GBrain is an MCP source with `preset: "gbrain"`, under the
+MCP rules above. Nothing is written to any of them.
+
+Recall has a `linked` lane (weight 0.8, part of the `memory` tool scope), with refs
+`linked:<sourceId>:<file>#S<n>` that expand to the section read fresh. It runs only under the
+task's memory-repo access scope, like team repos. The `<cowork_memory_repo>` block lists the
+sources that apply and the text of Markdown files the user pinned (800 tokens shared). Nothing
+is written to a linked source. Linked text counts as external input: a recalled hit or pinned
+file records an untrusted `linked-memory://` source, so a later memory write goes to the inbox.
+See [linked-memory-design.md](linked-memory-design.md).
+
+Other agents can read an owner-safe subset of memory, read-only, through `MemoryHostProvider`
+(`memory_search`, `memory_read`, `memory_sources`, optional `history_search`): over
+`cowork mcp serve --memory` (stdio), `cowork memory search`, or the loopback memory endpoint
+with one hashed bearer token per client (Settings > Memory > Memory for other agents). It reuses
+`MemoryRecallService` with lane backends from `outbound-memory.ts`: no private, task, contact or
+commitment items, no swarm, bot, inbox or other-workspace folder files, local linked sources
+only, archive only for a workspace-scoped client, never conversations or knowledge. Each call
+leaves an activity entry with the client and tool, not the query (linked-memory-design.md §5).
 
 ## 8. Gaps and next steps
 

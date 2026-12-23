@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { AgentConfigSchema } from "../../electron/utils/validation";
 import type { AgentConfig, Task, Workspace } from "../../shared/types";
 import { isTempWorkspaceId } from "../../shared/types";
@@ -470,6 +471,7 @@ function publicTask(task: Task): Record<string, unknown> {
     id: task.id,
     title: task.title,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,

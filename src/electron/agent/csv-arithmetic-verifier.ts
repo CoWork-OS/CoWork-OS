@@ -1,10 +1,20 @@
 import path from "node:path";
 
-// Deliberately narrow: an item/quantity/unit_cost/total table with an optional
-// final TOTAL row. Tax, discounts, formulas, subtotals and rounding policies
-// need an explicit schema and are not inferred here.
-export function checkCsvArithmetic(content: string): string[] | null {
-  if (content.length > 100_000) return null;
+export const MAX_CSV_ARITHMETIC_CHARS = 100_000;
+
+/** Parse whole records, including quoted separators and newlines, within the caller's size limit. */
+export function parseTableRecords(
+  content: string,
+  separator: "," | "\t",
+  options?: { allowWhitespaceAfterQuote?: boolean },
+): string[][] | null {
+  if (!content.includes('"')) {
+    const lines = content.split(/\r\n|[\r\n]/);
+    // Trim blank records using the same rule as the quoted parser, including
+    // records containing only separators and whitespace.
+    const rows = lines.map((line) => line.split(separator));
+    return trimBlankRecords(rows);
+  }
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -22,25 +32,43 @@ export function checkCsvArithmetic(content: string): string[] | null {
           closedQuote = true;
         }
       } else field += ch;
-    } else if (ch === "," || ch === "\n" || ch === "\r") {
+    } else if (ch === separator || ch === "\n" || ch === "\r") {
       row.push(field);
       field = "";
       closedQuote = false;
-      if (ch !== ",") {
+      if (ch !== separator) {
         if (ch === "\r" && content[i + 1] === "\n") i++;
         rows.push(row);
         row = [];
       }
     } else if (ch === '"' && !field && !closedQuote) quoted = true;
     else {
+      if (closedQuote && options?.allowWhitespaceAfterQuote && /\s/.test(ch)) continue;
       if (closedQuote || ch === '"') return null;
       field += ch;
     }
   }
   if (quoted) return null;
   if (field || row.length || closedQuote) rows.push([...row, field]);
+  return trimBlankRecords(rows);
+}
+
+function trimBlankRecords(rows: string[][]): string[][] {
   // Trailing blank lines are not data rows.
   while (rows.length && rows[rows.length - 1].every((cell) => !cell.trim())) rows.pop();
+  return rows;
+}
+
+// Deliberately narrow: an item/quantity/unit_cost/total table with an optional
+// final TOTAL row. Tax, discounts, formulas, subtotals and rounding policies
+// need an explicit schema and are not inferred here.
+export function checkCsvArithmetic(content: string): string[] | null {
+  if (content.length > MAX_CSV_ARITHMETIC_CHARS) return null;
+  const rows = parseTableRecords(content, ",");
+  return rows ? checkCsvRecordArithmetic(rows) : null;
+}
+
+export function checkCsvRecordArithmetic(rows: string[][]): string[] | null {
   if (rows.length < 2 || rows.length > 1_000) return null;
   const header = rows[0].map((cell) =>
     cell
@@ -114,6 +142,11 @@ export class CsvArithmeticVerifier {
     // blocking completion on a finding it can no longer confirm.
     if (errors === null || errors.length === 0) this.findings.delete(key);
     else this.findings.set(key, errors);
+  }
+
+  /** A full, policy-authorized readback independently checked these same saved totals. */
+  recordVerifiedTotals(filePath: string): void {
+    this.findings.delete(path.resolve(this.workspacePath, filePath));
   }
 
   recordRename(oldPath: string, newPath: string): void {

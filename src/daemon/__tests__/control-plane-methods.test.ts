@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +10,7 @@ import { DatabaseManager } from "../../electron/database/schema";
 import {
   ApprovalStore,
   InputRequestStore,
+  TaskEventRepository,
   TaskStore,
   WorkspaceStore,
 } from "../../electron/database/repositories";
@@ -170,6 +173,67 @@ describeWithSqlite("Node Control Plane browser parity", () => {
       shell: false,
     });
   }
+
+  it.each([
+    ["assistant_message", "message"],
+    ["task_status", "resultSummary"],
+  ] as const)(
+    "identifies a clipped %s on both the live Node bridge and history",
+    async (legacyType, key) => {
+      const workspace = createWorkspace();
+      const db = manager.getDatabase();
+      const task = new TaskStore(db).create({
+        title: "Long answer",
+        prompt: "Describe the document.",
+        status: "executing",
+        workspaceId: workspace.id,
+      });
+      const full = "a".repeat(13_000) + " İzmir ✓";
+      const payload = {
+        legacyType,
+        [key]: full,
+        taskRunId: task.id,
+        prompt: "private",
+        apiKey: "test",
+      };
+      const event = new TaskEventRepository(db).create({
+        taskId: task.id,
+        timestamp: Date.now(),
+        type: "timeline_step_updated",
+        legacyType,
+        schemaVersion: 2,
+        payload,
+      });
+      const emitter = new EventEmitter();
+      const broadcastToOperators = vi.fn();
+      const detach = attachAgentDaemonTaskBridge(
+        { broadcastToOperators } as unknown as ControlPlaneServer,
+        emitter as unknown as AgentDaemon,
+      );
+      try {
+        emitter.emit(event.type, event);
+      } finally {
+        detach();
+      }
+      const methods = registerMethods({});
+      const response = (await methods.get(Methods.TASK_EVENTS)!(scopedClient(["admin"]), {
+        taskId: task.id,
+        limit: 10,
+      })) as { events: Array<{ payload: Record<string, unknown> }> };
+      expect(response.events).toHaveLength(1);
+      const live = broadcastToOperators.mock.calls[0]?.[1].payload;
+      for (const projected of [live, response.events[0].payload]) {
+        expect(projected).toMatchObject({
+          __coworkAnswerSha256: createHash("sha256").update(full).digest("hex"),
+          taskRunId: task.id,
+          prompt: "[REDACTED]",
+          apiKey: "[REDACTED]",
+        });
+        expect(projected[key].length).toBeLessThan(full.length);
+      }
+      expect(live[key]).toBe(response.events[0].payload[key]);
+    },
+  );
 
   it.each([
     { title: "what is 2+2?", generateTitle: undefined, generated: true },
@@ -389,6 +453,34 @@ describeWithSqlite("Node Control Plane browser parity", () => {
     );
     expect(startTask).toHaveBeenCalledWith(expect.objectContaining({ id: result.taskId }));
     expect(createTaskIdempotent).not.toHaveBeenCalled();
+  });
+
+  it("reports startup failure against the admitted run without overwriting a stop", async () => {
+    const workspace = createWorkspace();
+    const tasks = new TaskStore(manager.getDatabase());
+    const failTask = vi.fn().mockReturnValue(false);
+    let taskId = "";
+    const methods = registerMethods({
+      failTask,
+      startTask: async (task: { id: string }) => {
+        taskId = task.id;
+        const row = tasks.findById(task.id)!;
+        expect(tasks.transition(row, { status: "cancelled", completedAt: 123 })).toBe(true);
+        throw new Error("Delayed startup failure");
+      },
+    });
+    await expect(
+      methods.get(Methods.TASK_CREATE)!(scopedClient(["admin"]), {
+        title: "Cancelled task",
+        prompt: "Review the workspace",
+        workspaceId: workspace.id,
+        generateTitle: false,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.METHOD_FAILED });
+    expect(failTask).toHaveBeenCalledWith(taskId, "Delayed startup failure", {
+      expectedRunId: taskId,
+    });
+    expect(tasks.findById(taskId)).toMatchObject({ status: "cancelled", completedAt: 123 });
   });
 
   it("forwards every supported follow-up field and preserves the daemon acceptance result", async () => {

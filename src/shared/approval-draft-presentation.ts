@@ -1,3 +1,6 @@
+/** Bound the review text shown on a single approval card. */
+export const MAX_APPROVAL_PREVIEW_LENGTH = 20_000;
+
 export type ApprovalDraftPreview = {
   reference: string;
   sha256: string;

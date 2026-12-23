@@ -25,6 +25,8 @@ import type {
 import { LivePlan } from "./LivePlan";
 import { TaskStatusPlanStepDescription } from "./TaskStatusPlanStepDescription";
 import { formatTaskImpactMetric } from "../utils/task-impact-metrics";
+import type { FileInfo } from "../utils/task-event-derived";
+import { artifactTabLabels } from "../utils/artifact-tabs";
 import { incrementRendererPerfCounter } from "../utils/renderer-perf";
 import type { LivePlanItem, LivePlanModel } from "../utils/live-plan";
 
@@ -39,6 +41,8 @@ interface TaskStatusStripProps {
   onOpenOutput?: (path?: string) => void;
   /** Skip Outputs when the right panel's Files section already lists them. */
   hideOutputs?: boolean;
+  /** Only host files that are still available after undo and export checks. */
+  availableFiles?: readonly FileInfo[];
   markdownComponents?: unknown;
   /** Optional identity shown before the status label (calm theme agent). */
   leading?: ReactNode;
@@ -59,7 +63,7 @@ function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
   if (model.state === "working") {
     return <Loader2 className="task-status-strip-icon spinning" aria-hidden="true" />;
   }
-  if (model.state === "completed") {
+  if (model.state === "completed" && model.tone === "success") {
     return <CheckCircle2 className="task-status-strip-icon" aria-hidden="true" />;
   }
   if (model.state === "paused") {
@@ -102,6 +106,7 @@ export function TaskStatusStrip({
   telemetryEnabled = false,
   onOpenOutput,
   hideOutputs = false,
+  availableFiles,
   markdownComponents,
   leading,
   actions,
@@ -112,13 +117,21 @@ export function TaskStatusStrip({
   failureDiagnosis,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
+  const outputLabels = useMemo(() => {
+    if (!open || hideOutputs || !availableFiles) return null;
+    return artifactTabLabels(availableFiles.filter((file) => file.action !== "deleted"));
+  }, [open, hideOutputs, availableFiles]);
   const [announcement, setAnnouncement] = useState("");
   const stripRef = useRef<HTMLButtonElement>(null);
   const announcementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announcementSignature = `${model.state}:${model.activeStepId ?? "none"}:${model.primaryLabel}`;
   // Phase labels can change on every tool event. Keep the live region scoped to
   // step/state transitions and actionable blocking details.
-  const announcementDetail = model.failureLabel || model.blockingLabel || "";
+  const announcementDetail =
+    model.failureLabel ||
+    model.blockingLabel ||
+    (model.tone === "warning" ? model.phaseLabel : "") ||
+    "";
   const announceable = shouldAnnounce(model);
 
   useEffect(() => {
@@ -278,17 +291,22 @@ export function TaskStatusStrip({
             </section>
           )}
 
-          {!hideOutputs && model.outputs && model.outputs.outputCount > 0 && (
+          {outputLabels && outputLabels.size > 0 && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-outputs">
               <h3 id="task-status-outputs">Outputs</h3>
               <div className="task-status-output-list">
-                {(model.outputs.created.length > 0
-                  ? model.outputs.created
-                  : model.outputs.modifiedFallback || []
-                ).map((path) => (
-                  <button type="button" key={path} onClick={() => onOpenOutput?.(path)}>
+                {Array.from(outputLabels, ([path, label]) => (
+                  <button
+                    type="button"
+                    key={path}
+                    title={path}
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenOutput?.(path);
+                    }}
+                  >
                     <FileText size={14} aria-hidden="true" />
-                    <span>{path.split(/[\\/]/).pop() || path}</span>
+                    <span>{label}</span>
                   </button>
                 ))}
               </div>
@@ -316,7 +334,11 @@ export function TaskStatusStrip({
       >
         {leading}
         <StatusIcon model={model} />
-        <strong className="task-status-strip-primary">{model.primaryLabel}</strong>
+        <strong
+          className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
+        >
+          {model.primaryLabel}
+        </strong>
         {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
           <span
             className="task-status-strip-unread"

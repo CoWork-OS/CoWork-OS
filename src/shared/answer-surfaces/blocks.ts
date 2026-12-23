@@ -105,9 +105,9 @@ export function splitAnswerSurfaceBlocks(message: string): AnswerTextPart[] {
 }
 
 export function hasAnswerSurfaceBlock(message: string): boolean {
-  return String(message || "")
-    .split("\n")
-    .some(isAnswerSurfaceFenceStart);
+  const text = String(message || "");
+  if (!text.includes("```")) return false;
+  return text.split("\n").some(isAnswerSurfaceFenceStart);
 }
 
 /**

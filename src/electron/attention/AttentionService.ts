@@ -1,3 +1,4 @@
+import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 /**
  * Builds the shared "needs you" snapshot (shared/attention.ts) from every source that can
  * wait on the user. Sources are injected, so the service has no storage of its own and tests
@@ -195,7 +196,7 @@ export class AttentionService {
     // crash) no longer blocks anything, so it is not shown.
     const live = (taskId: string) => {
       const task = tasks.get(taskId);
-      return Boolean(task && classifyTaskActivity(task)?.category);
+      return Boolean(task && canRespondToTaskRequest(task) && classifyTaskActivity(task)?.category);
     };
     const pendingApprovals = openApprovals.filter((approval) => live(approval.taskId));
     const pendingQuestions = openQuestions.filter((request) => live(request.taskId));

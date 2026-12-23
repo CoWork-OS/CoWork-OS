@@ -14,6 +14,8 @@
 export type ProviderErrorReason =
   | "cancelled"
   | "refusal"
+  | "malformed"
+  | "empty"
   | "explicit_retryable"
   | "explicit_non_retryable"
   | "quota_exhausted"
@@ -36,6 +38,7 @@ export interface ProviderErrorClassification {
    */
   failoverEligible: boolean;
   reason: ProviderErrorReason;
+  providerBlock?: "prompt" | "response";
   /** HTTP status found on the error or its cause chain. */
   status?: number;
   /** errno / SDK code found on the error or its cause chain. */
@@ -74,10 +77,21 @@ export class LLMRefusalError extends Error {
   readonly code = "model_refusal";
   readonly retryable = false;
 
-  constructor(message: string = LLM_REFUSAL_MESSAGE) {
+  constructor(
+    message: string = LLM_REFUSAL_MESSAGE,
+    readonly providerCode?: string,
+    readonly providerBlock?: "prompt" | "response",
+  ) {
     super(message);
     this.name = "LLMRefusalError";
   }
+}
+
+/** Check before compatibility retries and before logging a vendor's error body. */
+export function throwIfProviderBlocked(error: unknown): void {
+  if (error instanceof LLMRefusalError) throw error;
+  const result = classifyProviderError(error, { structuredOnly: true });
+  if (result.reason === "refusal") throw new LLMRefusalError(undefined, result.code);
 }
 
 /** Upper bound for a provider-requested retry delay honoured inside one call. */
@@ -205,6 +219,9 @@ function collectIdentifiers(chain: Array<Record<string, Any>>): Set<string> {
     add(entry.error?.error?.code);
     add(entry.errorData?.error?.type);
     add(entry.errorData?.error?.code);
+    add(entry.errorData?.error?.innererror?.code);
+    add(entry.error?.innererror?.code);
+    add(entry.response?.data?.error?.code);
     for (const name of constructorNames(entry)) add(name);
   }
   return identifiers;
@@ -308,7 +325,7 @@ function messageTransientReason(text: string, legacy: boolean): ProviderErrorRea
   }
   if (/timeout|timed out/.test(text)) return "timeout";
   if (
-    /fetch failed|failed to fetch|network|connection error\.|econnreset|etimedout|enotfound|eai_again|econnrefused/.test(
+    /fetch failed|failed to fetch|\bnetwork(?:\s+request)?\s*(?:error|failed|failure|issue|disconnected|unreachable)\b|connection error\.|econnreset|etimedout|enotfound|eai_again|econnrefused/.test(
       text,
     )
   ) {
@@ -372,9 +389,44 @@ export function classifyProviderError(
   if (top.name === "AbortError" || text.trim() === "request cancelled") {
     return classify(false, "cancelled");
   }
-  if (identifiers.has("model_refusal")) {
-    return classify(false, "refusal");
+  // Explicit filtering always wins over a retry hint, a transient HTTP status or a wrapper.
+  const refusalCode = [
+    "content_filter",
+    "content_filtered",
+    "content_policy_violation",
+    "responsibleaipolicyviolation",
+    "guardrail_intervened",
+    "prompt_blocked",
+    "model_refusal",
+  ].find((code) => identifiers.has(code));
+  if (refusalCode)
+    return {
+      ...classify(false, "refusal"),
+      code: error instanceof LLMRefusalError ? (error.providerCode ?? refusalCode) : refusalCode,
+      ...(error instanceof LLMRefusalError && error.providerBlock
+        ? { providerBlock: error.providerBlock }
+        : {}),
+    };
+  // An executor contract error can contain arbitrary task text, including
+  // transport-looking phrases. Older persisted errors may have only a message.
+  if (
+    identifiers.has("task_contract_unmet") ||
+    /^task failed:\s*(?:mutation-required contract unmet|high-risk verification gate did not pass|\d+ step\(s\) failed)/.test(
+      text,
+    )
+  ) {
+    return classify(false, "explicit_non_retryable");
   }
+  const malformed = ["malformed_model_output", "malformed_tool_use"].find((code) =>
+    identifiers.has(code),
+  );
+  if (malformed)
+    return {
+      ...classify(top.retryable === true && !options.legacyRetrySemantics, "malformed", false),
+      code: malformed,
+    };
+  if (identifiers.has("model_malformed")) return classify(false, "malformed");
+  if (identifiers.has("model_empty")) return classify(false, "empty");
   if (isQuotaExhausted(status, identifiers, text)) {
     return classify(false, "quota_exhausted", true);
   }

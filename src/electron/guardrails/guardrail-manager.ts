@@ -358,15 +358,16 @@ export class GuardrailManager {
   } {
     const settings = this.loadSettings();
     const taskBudget = options?.taskBudget;
+    const taskTokensUsed = options?.taskTokensUsed ?? tokensUsed;
     if (
       typeof taskBudget === "number" &&
       Number.isFinite(taskBudget) &&
       taskBudget > 0 &&
-      (!settings.tokenBudgetEnabled || taskBudget <= settings.maxTokensPerTask)
+      (!settings.tokenBudgetEnabled ||
+        taskBudget - taskTokensUsed <= settings.maxTokensPerTask - tokensUsed)
     ) {
-      // A budget set on the task itself (API, CLI, automations) is always enforced,
-      // but it can only tighten the global guardrail, never raise it.
-      const taskTokensUsed = options?.taskTokensUsed ?? tokensUsed;
+      // The global allowance resets each turn. The task allowance spans the
+      // entire run, so compare remaining amounts, including prior messages.
       return {
         exceeded: taskTokensUsed >= taskBudget,
         used: taskTokensUsed,

@@ -86,11 +86,30 @@ it("adds application tables to a real older profile and preserves legacy tasks a
       }),
       Date.now(),
     );
+    expect(operation.taskRunId).toBe(task.runId ?? task.id);
+    // Simulate an existing operation written before host run binding was added.
+    manager
+      .getDatabase()
+      .prepare("UPDATE application_operations SET data=json_remove(data,'$.taskRunId') WHERE id=?")
+      .run(operation.id);
     manager.close();
     manager = new DatabaseManager({ dbPath });
+    const reopened = new ApplicationOperationRepository(manager.getDatabase());
+    const legacy = await reopened.get(operation.id);
+    expect(legacy).toMatchObject({ id: operation.id, execution: "planned" });
+    expect(legacy?.taskRunId).toBeUndefined();
+    await expect(reopened.requestExecute(operation.id, Date.now())).resolves.toMatchObject({
+      dispatchRequested: true,
+    });
+    manager.getDatabase().prepare("UPDATE tasks SET run_id='new-run' WHERE id=?").run(task.id);
     expect(
-      await new ApplicationOperationRepository(manager.getDatabase()).get(operation.id),
-    ).toMatchObject({ id: operation.id, execution: "planned" });
+      await reopened.claim(operation.id, "execute", "replacement", Date.now(), 30_000),
+    ).toBeUndefined();
+    expect(await reopened.attempts(operation.id)).toEqual([]);
+    expect(await reopened.get(operation.id)).toMatchObject({
+      execution: "failed",
+      dispatchRequested: false,
+    });
     expect(new TaskStore(manager.getDatabase()).findById(task.id)).toBeDefined();
   } finally {
     manager?.close();

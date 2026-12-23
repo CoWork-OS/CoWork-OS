@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
+import { describeOutcomeFollowUp, matchesRunEvent } from "../../shared/run-outcome-presentation";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
 import type {
   CompletionNotificationMode,
@@ -53,21 +55,28 @@ function firstText(...values: unknown[]): string {
 
 /** The inbox item and banner for a finished or failed turn. */
 export function completionAlertContent(
-  task: Pick<Task, "title">,
+  task: Pick<Task, "title"> & Partial<Task>,
   outcome: "completed" | "failed",
   payload: Record<string, unknown> | null | undefined,
 ): { type: NotificationType; title: string; message: string } {
   const name = task.title?.trim();
-  const base = outcome === "completed" ? "Finished" : "Failed";
-  const summary =
-    outcome === "completed"
-      ? firstText(payload?.resultSummary, payload?.semanticSummary, payload?.message)
-      : firstText(payload?.error, payload?.message, payload?.reason);
-  const fallback =
-    outcome === "completed" ? "The task is done." : "The task stopped before it finished.";
-  const message = summary || fallback;
+  const snapshot = { ...task, status: task.status ?? outcome };
+  const decision = classifyRunOutcome(snapshot);
+  const base = decision.successful ? "Finished" : decision.label;
+  const failed = decision.kind === "failed" || decision.kind === "verification_failed";
+  const summary = failed
+    ? firstText(task.error, payload?.error, payload?.message)
+    : firstText(
+        task.resultSummary,
+        payload?.resultSummary,
+        decision.successful ? payload?.message : "",
+      );
+  const guidance = describeOutcomeFollowUp(snapshot, decision);
+  const message = decision.successful
+    ? summary || "The task is done."
+    : [guidance, summary].filter(Boolean).join(" ") || decision.label;
   return {
-    type: outcome === "completed" ? "task_completed" : "task_failed",
+    type: decision.successful ? "task_completed" : failed ? "task_failed" : "warning",
     title: name ? `${base} · ${name}` : base,
     message:
       message.length > MAX_MESSAGE_LENGTH
@@ -140,9 +149,19 @@ export function attachCompletionAlerts(deps: CompletionAlertDeps): void {
     const task = deps.daemon.getTask(taskId);
     if (!task || !isCompletionAlertCandidate(task)) return;
     if (await deps.isRoutedElsewhere?.(task)) return;
-    if (!firstInWindow(taskId)) return;
+    // Delivery can yield to a cancellation or a follow-up while checking routing.
+    const current = deps.daemon.getTask(taskId);
+    if (
+      !current ||
+      current.status !== outcome ||
+      !matchesRunEvent(current, task) ||
+      !matchesRunEvent(current, payload) ||
+      classifyRunOutcome(current).exitCode === null
+    )
+      return;
+    if (!firstInWindow(`${taskId}:${current.runId ?? ""}:${current.runRevision ?? ""}`)) return;
     await deps.notify({
-      ...completionAlertContent(task, outcome, payload),
+      ...completionAlertContent(current, outcome, payload),
       taskId,
       workspaceId: task.workspaceId,
     });

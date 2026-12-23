@@ -1,4 +1,5 @@
 import type { Task } from "../../../shared/types";
+import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
 
 /**
  * The sidebar's "Group by activity" view: sessions that need you first, then the rest by day
@@ -51,9 +52,12 @@ const FINISHED_STATUSES: ReadonlySet<Task["status"]> = new Set(["completed", "fa
  * code fences are reduced to their text; the line is cut at a word near the limit.
  */
 export function sidebarResultSnippet(
-  task: Pick<Task, "status" | "resultSummary" | "bestKnownOutcome" | "semanticSummary">,
+  task: RunSnapshot &
+    Pick<Task, "status" | "resultSummary" | "bestKnownOutcome" | "semanticSummary">,
 ): string | null {
   if (!FINISHED_STATUSES.has(task.status)) return null;
+  const outcome = classifyRunOutcome(task);
+  if (outcome.exitCode === null) return null;
   const source = [task.resultSummary, task.bestKnownOutcome?.resultSummary, task.semanticSummary]
     .map((value) => (typeof value === "string" ? value : ""))
     .find((value) => value.trim().length > 0);
@@ -72,8 +76,9 @@ export function sidebarResultSnippet(
     }))
     .filter((candidate) => candidate.text.length > 0);
   // A heading such as "Summary" says little; prefer the first sentence under it.
-  const line = (lines.find((candidate) => !candidate.heading) ?? lines[0])?.text;
-  if (!line) return null;
+  const summary = (lines.find((candidate) => !candidate.heading) ?? lines[0])?.text;
+  if (!summary) return null;
+  const line = outcome.successful ? summary : `${outcome.label} · ${summary}`;
   if (line.length <= SIDEBAR_RESULT_SNIPPET_CHARS) return line;
   const cut = line.slice(0, SIDEBAR_RESULT_SNIPPET_CHARS);
   const lastSpace = cut.lastIndexOf(" ");

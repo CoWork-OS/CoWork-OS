@@ -3,7 +3,12 @@ import { isVerificationStepDescription } from "../../shared/plan-utils";
 import { TOOL_GROUPS, type RuntimeToolResultKind } from "../../shared/types";
 import type { CompletionContract } from "./executor-helpers";
 import { stripEmbeddedAgentOutputs } from "./executor-prompt-heuristics-utils";
-import { CANONICAL_ARTIFACT_PATH_REGEX, extractArtifactExtensionsFromText } from "./step-contract";
+import {
+  artifactRequestClauses,
+  CANONICAL_ARTIFACT_PATH_REGEX,
+  descriptionCreatesFormatArtifact,
+  extractArtifactExtensionsFromText,
+} from "./step-contract";
 import {
   canonicalizeToolName,
   isArtifactGenerationToolName,
@@ -21,7 +26,9 @@ const hasNativeObservation = (entry: { tool: string; nativeObservation?: NativeO
   entry.nativeObservation!.windowId > 0;
 
 const ARTIFACT_CREATION_VERBS = String.raw`(?:create|build|write|generate|produce|draft|prepare|save|export|compile|synthesize|combine|merge|join|stitch|concatenate|concat|transcode|remux)`;
-const ARTIFACT_CREATION_VERB_REGEX = new RegExp(String.raw`\b${ARTIFACT_CREATION_VERBS}\b`);
+const ARTIFACT_CREATION_VERB_REGEX = new RegExp(
+  String.raw`\b(?:${ARTIFACT_CREATION_VERBS}|convert|turn|transform|render)\b`,
+);
 // "Video" names a deliverable only as a media object. "Two video calls" or a
 // "video meeting" describes how the user communicates, not an output to make.
 const VIDEO_ARTIFACT_NOUN = String.raw`(?:videos?|clips?|movies?|footage)(?![\s-]*(?:calls?|calling|meetings?|conferenc\w*|chats?|interviews?|consultations?|sessions?)\b)`;
@@ -37,13 +44,21 @@ const NEGATED_ARTIFACT_CLAUSE_REGEX = new RegExp(
 );
 
 /**
- * Lowercased contract prompt with negated artifact clauses removed, for
+ * Contract prompt with negated artifact clauses removed, for
  * inferring which output files the user affirmatively asked for.
  */
-function promptForArtifactIntent(taskTitle: string, taskPrompt: string): string {
-  return `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`
-    .toLowerCase()
-    .replace(NEGATED_ARTIFACT_CLAUSE_REGEX, " ");
+function promptForArtifactIntent(
+  taskTitle: string,
+  taskPrompt: string,
+  preserveCase = false,
+): string {
+  const request = artifactRequestClauses(
+    `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`.replace(
+      NEGATED_ARTIFACT_CLAUSE_REGEX,
+      " ",
+    ),
+  );
+  return preserveCase ? request : request.toLowerCase();
 }
 const STRATEGY_CONTEXT_BLOCK_REGEX =
   /\[AGENT_STRATEGY_CONTEXT_V1\][\s\S]*?\[\/AGENT_STRATEGY_CONTEXT_V1\]/g;
@@ -140,10 +155,32 @@ export function normalizePromptForContracts(taskPrompt: string): string {
 }
 
 export function shouldRequireExecutionEvidence(taskTitle: string, taskPrompt: string): boolean {
-  const prompt = `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`.toLowerCase();
-  return /\b(create|build|write|generate|transcribe|summarize|analyze|review|fix|implement|run|execute)\b/.test(
-    prompt,
-  );
+  const request = normalizePromptForContracts(taskPrompt).toLowerCase();
+  if (
+    /\b(create|build|write|generate|transcribe|summarize|analyze|review|fix|implement|run|execute)\b/.test(
+      `${taskTitle.toLowerCase()}\n${request}`,
+    )
+  )
+    return true;
+
+  // Reading a source and verifying a claim requires evidence of the inspection.
+  // A passage supplied in the prompt itself can be checked entirely in chat.
+  return request.split("\n").some((line) => {
+    const instruction = line.trim().replace(/^(?:(?:can|could|would) you )?(?:please )?/, "");
+    if (!/^(?:read|open|inspect|consult|verify)\b/.test(instruction)) return false;
+    if (
+      /\b(?:not|never|don't|below|above|inline|following|pasted|this text|this passage)\b|["“”]|:(?:\s|$)/.test(
+        instruction,
+      )
+    )
+      return false;
+    return (
+      /^(?:read|open|inspect|consult)\s+.{1,180}\bverify\b/.test(instruction) ||
+      /^verify\b.{1,180}\b(?:against|using|from|in)\b.{0,60}\b(?:attached|file|workspace|calendar|schedule|spreadsheet|repository|https?)\b/.test(
+        instruction,
+      )
+    );
+  });
 }
 
 export function promptRequestsArtifactOutput(taskTitle: string, taskPrompt: string): boolean {
@@ -152,7 +189,7 @@ export function promptRequestsArtifactOutput(taskTitle: string, taskPrompt: stri
 
   const artifactNoun = String.raw`(?:files?(?!\s*(?:paths?|names?|areas?|refs?|references?|changes?|diffs?|statuses?|state|tree|lists?|involved)\b)|document|report|pdf|docx|markdown|md|spreadsheet|csv|xlsx|json|txt|pptx|slide|slides|${VIDEO_ARTIFACT_NOUN})`;
   const createVerb = String.raw`(?:create|build|write|generate|produce|draft|prepare|save|export|compile|synthesize|combine|merge|join|stitch|concatenate|concat|transcode|remux)`;
-  const directObjectModifier = String.raw`(?:(?!(?:in|with|from|for|to|as|about|including|include|that|which)\b)[a-z0-9][a-z0-9-]*\s+)`;
+  const directObjectModifier = String.raw`(?:(?!(?:and|or|then|in|with|from|for|to|as|about|including|include|that|which)\b)[a-z0-9][a-z0-9-]*\s+)`;
   const directArtifactCreation = new RegExp(
     String.raw`\b${createVerb}\s+(?:a\s+|an\s+|the\s+)?(?:new\s+|final\s+|comprehensive\s+|concise\s+|polished\s+|requested\s+)?${directObjectModifier}{0,4}${artifactNoun}\b`,
     "i",
@@ -201,7 +238,7 @@ export function promptRequestsPresentationArtifactOutput(
   taskTitle: string,
   taskPrompt: string,
 ): boolean {
-  const prompt = `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`.toLowerCase();
+  const prompt = stripInputFileReferences(promptForArtifactIntent(taskTitle, taskPrompt));
   if (!prompt.trim()) return false;
 
   const presentationNoun = String.raw`(?:presentation|slide\s+deck|pitch\s+deck|deck|powerpoint|pptx|slides?)`;
@@ -350,10 +387,10 @@ export function promptIsMultiFileWebAppCreation(prompt: string): boolean {
 // A file the prompt names as source material: "from scene-1.png and clip-1.mp4",
 // "using notes.md", "turn report.pdf into ...". "in"/"to"/"as" are left out on
 // purpose: "save it in report.md" and "export to deck.pptx" name outputs.
-const INPUT_FILE_NAME = String.raw`[\w./~-]+\.[a-z0-9]{1,5}\b`;
+const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
 const INPUT_FILE_REFERENCE_REGEX = new RegExp(
   String.raw`\b(?:from|using|use|based\s+on|read|reading|open|load|parse|analy[sz]e|summari[sz]e|review|turn|convert|transform|attached|given|provided)\s+` +
-    String.raw`(?:(?:the|my|this|these|those|attached|existing|uploaded)\s+)*` +
+    String.raw`(?:(?:a|an|the|my|this|these|those|attached|existing|uploaded)\s+)*` +
     String.raw`(?:files?\s+)?${INPUT_FILE_NAME}` +
     String.raw`(?:\s*(?:,|and|&|or)\s*(?:the\s+)?${INPUT_FILE_NAME})*`,
   "gi",
@@ -414,7 +451,12 @@ const EXPLICIT_OUTPUT_EXTENSION_SET = new Set([
  * like "read PRIORITIES.md".
  */
 export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: string): string[] {
-  const prompt = promptForArtifactIntent(taskTitle, taskPrompt);
+  return extractExplicitOutputRequirements(taskTitle, taskPrompt).extensions;
+}
+
+export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt: string) {
+  const prompt = promptForArtifactIntent(taskTitle, taskPrompt, true);
+  const paths = new Set<string>();
   const extensions = new Set<string>();
 
   // Pattern 1: "save/export/write/output ... to/as ... .ext"
@@ -422,7 +464,7 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
     /\b(?:save|export|write|output)\b[^.!?\n]{0,80}\b(?:to|as)\b[^.!?\n]{0,80}\.(\w{2,5})\b/gi;
   let match = saveAsPattern.exec(prompt);
   while (match) {
-    const ext = match[1]!;
+    const ext = match[1]!.toLowerCase();
     if (EXPLICIT_OUTPUT_EXTENSION_SET.has(ext)) extensions.add(`.${ext}`);
     match = saveAsPattern.exec(prompt);
   }
@@ -432,7 +474,7 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
     /\b(?:create|generate|produce|draft|build|write)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,3}(pdf|docx|xlsx|csv|pptx|txt|markdown|md)\s+(?:file|document|report|spreadsheet|deck)\b/gi;
   match = createFormatPattern.exec(prompt);
   while (match) {
-    let ext = match[1]!;
+    let ext = match[1]!.toLowerCase();
     if (ext === "markdown") ext = "md";
     if (EXPLICIT_OUTPUT_EXTENSION_SET.has(ext)) extensions.add(`.${ext}`);
     match = createFormatPattern.exec(prompt);
@@ -443,7 +485,7 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
     /\b(?:write|save|export)\b[^.!?\n]{0,60}\bas\s+(?:a\s+|an\s+)?(?:\w+\s+){0,2}(markdown|md|pdf|csv|json|txt|docx|xlsx|pptx)\s+(?:file|document|report)\b/gi;
   match = writeAsFormatPattern.exec(prompt);
   while (match) {
-    let ext = match[1]!;
+    let ext = match[1]!.toLowerCase();
     if (ext === "markdown") ext = "md";
     if (EXPLICIT_OUTPUT_EXTENSION_SET.has(ext)) extensions.add(`.${ext}`);
     match = writeAsFormatPattern.exec(prompt);
@@ -458,11 +500,17 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
   // sentence boundary has a period followed by whitespace/end-of-string;
   // extension dots are followed by an alphanumeric character.
   const creationClausePattern =
-    /\b(?:create|make|generate|produce|write|save|export|draft|build)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,160}/gi;
+    /\b(?:create|make|generate|produce|write|save|export|draft|build|prepare|render|convert)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,160}/gi;
   match = creationClausePattern.exec(prompt);
   while (match) {
-    const clause = match[0] || "";
-    const pathPattern = new RegExp(CANONICAL_ARTIFACT_PATH_REGEX.source, "gi");
+    const clause = stripInputFileReferences(match[0] || "");
+    // Quoted destinations may contain spaces and non-ASCII characters. Match
+    // them as a whole before trying the bare filename pattern.
+    const quoted = /["'`“‘]([^"'`”’\n]+\.[\w]{2,5})["'`”’]/;
+    const pathPattern = new RegExp(
+      quoted.source + "|" + CANONICAL_ARTIFACT_PATH_REGEX.source,
+      "giu",
+    );
     let pathMatch = pathPattern.exec(clause);
     while (pathMatch) {
       const prefix = clause.slice(0, pathMatch.index);
@@ -481,9 +529,11 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
           prefix,
         )
       ) {
-        const ext = path.extname(pathMatch[0]).toLowerCase();
+        const filename = pathMatch[1] ?? pathMatch[0];
+        const ext = path.extname(filename).toLowerCase();
         if (EXPLICIT_OUTPUT_EXTENSION_SET.has(ext.slice(1))) {
           extensions.add(ext);
+          paths.add(filename);
         }
       }
       pathMatch = pathPattern.exec(clause);
@@ -491,29 +541,11 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
     match = creationClausePattern.exec(prompt);
   }
 
-  // Pattern 5: Semantic format nouns in output-intent context
-  // "create a spreadsheet" → .xlsx, "generate a PDF" → .pdf, etc.
-  const semanticFormats: Array<[RegExp, string]> = [
-    [
-      /\b(?:create|generate|build|produce)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,3}spreadsheet\b/i,
-      ".xlsx",
-    ],
-    [
-      /\b(?:create|generate|build|produce)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,3}excel\s+(?:file|workbook|spreadsheet|document)\b/i,
-      ".xlsx",
-    ],
-    [
-      /\b(?:create|generate|build|produce|export)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,3}pdf\b/i,
-      ".pdf",
-    ],
-    [
-      /\b(?:create|generate|build|produce|export)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,3}docx?\b/i,
-      ".docx",
-    ],
-  ];
-  for (const [pattern, ext] of semanticFormats) {
-    if (pattern.test(prompt)) extensions.add(ext);
-  }
+  // Keep the requested output in sync with the step verifier. A PDF viewer
+  // is a software component, while "save as PDF" requires a document.
+  if (descriptionCreatesFormatArtifact(prompt, "spreadsheet")) extensions.add(".xlsx");
+  if (descriptionCreatesFormatArtifact(prompt, "pdf")) extensions.add(".pdf");
+  if (descriptionCreatesFormatArtifact(prompt, "docx")) extensions.add(".docx");
 
   // Presentation detection still uses the dedicated function
   if (promptRequestsPresentationArtifactOutput(taskTitle, taskPrompt)) {
@@ -523,7 +555,7 @@ export function extractExplicitOutputExtensions(taskTitle: string, taskPrompt: s
     extensions.add(".mp4");
   }
 
-  return Array.from(extensions);
+  return { extensions: [...extensions], paths: [...paths] };
 }
 
 /**
@@ -730,12 +762,24 @@ export function buildCompletionContract(opts: {
   const requiredArtifactExtensions = hasReadOnlyConstraint
     ? []
     : extractExplicitOutputExtensions(opts.taskTitle, opts.taskPrompt);
+  // Decide whether an inline report is allowed from the request itself.
+  // A file, destination, delivery verb or explicit format still requires a write.
+  const requestedOutput = promptForArtifactIntent("", opts.taskPrompt);
+  const inlineReport =
+    !requiredArtifactExtensions.length &&
+    !requiresCanvasArtifact &&
+    /\b(?:write|draft|provide)\s+(?:(?:a|the|summary|brief|short|concise)\s+){0,4}report\b/i.test(
+      requestedOutput,
+    ) &&
+    !/\b(?:save|export|attach|upload|download|file|document|folder|directory|workspace|spreadsheet|pdf|pptx|slides?|csv|docx|xlsx)\b/i.test(
+      requestedOutput,
+    );
   const requiresArtifactEvidence =
     !hasReadOnlyConstraint &&
-    (promptRequestsArtifactOutput(opts.taskTitle, opts.taskPrompt) ||
-      requiresCanvasArtifact ||
-      requiredArtifactExtensions.length > 0) &&
-    !opts.isWatchSkipRecommendationTask;
+    !inlineReport &&
+    (requiredArtifactExtensions.length > 0 ||
+      (!opts.isWatchSkipRecommendationTask &&
+        (promptRequestsArtifactOutput(opts.taskTitle, opts.taskPrompt) || requiresCanvasArtifact)));
   const prompt = `${opts.taskTitle}\n${normalizePromptForContracts(opts.taskPrompt)}`.toLowerCase();
   const hasExplicitCanvasCue = /\b(canvas|in-app canvas)\b/.test(prompt);
   const shouldTreatAsCanvasArtifact =
@@ -778,7 +822,7 @@ export function buildCompletionContract(opts: {
 
   return {
     requiresExecutionEvidence,
-    requiresDirectAnswer: opts.requiresDirectAnswer,
+    requiresDirectAnswer: opts.requiresDirectAnswer || inlineReport,
     requiresDecisionSignal: opts.requiresDecisionSignal && !allowsOperationalStatus,
     allowsOperationalStatus,
     requiresArtifactEvidence,
@@ -1063,14 +1107,12 @@ export function shouldPreserveExistingDeliverableForRecovery(opts: {
     ? responseDirectlyAddressesPrompt({
         text: existing,
         contract: opts.contract,
-        minResultSummaryLength: opts.minResultSummaryLength,
       })
     : true;
   const recoveryPassesContract = opts.contract
     ? responseDirectlyAddressesPrompt({
         text: recovery,
         contract: opts.contract,
-        minResultSummaryLength: opts.minResultSummaryLength,
       })
     : false;
   const existingHasBriefSignals =
@@ -1101,25 +1143,27 @@ export function shouldPreserveExistingDeliverableForRecovery(opts: {
   return recoveryLooksLikeNarrowStatus && !recoveryHasDeliverableSignals;
 }
 
-const STRUCTURED_DELIVERABLE_MIN_CHARS = 1_200;
 const STRUCTURED_RECOMMENDATION_HEADING =
   /^(?:#{1,6}\s+|\*\*)[^\n]*\b(?:plan|recommend(?:ation|ations|ed)?|proposal|proposed|schedule|timeline|next steps?|decisions?|action (?:items|plan)|roadmap|checklist|verdict|conclusion)\b/im;
 
 /**
- * A long, sectioned deliverable whose sections commit to a course of action
- * (a plan, a proposed schedule, a recommendation, next steps, a checklist).
- * Such an answer states its decision through structure rather than a stock
- * phrase like "I recommend", so it satisfies a decision requirement.
+ * A proposed schedule or task checklist may state a decision through concrete
+ * assignments. A heading or an arbitrary number of paragraphs proves nothing.
  */
 export function responseIsStructuredRecommendation(text: string): boolean {
   const normalized = String(text || "").trim();
-  if (normalized.length < STRUCTURED_DELIVERABLE_MIN_CHARS) return false;
   if (responseLooksOperationalOnly(normalized)) return false;
-  const headingCount = (normalized.match(/^#{1,6}\s+\S/gm) || []).length;
-  const hasTable = /^\s*\|.*\|\s*$\n^\s*\|?\s*:?-{3,}/m.test(normalized);
-  const listItemCount = (normalized.match(/^\s*(?:[-*+]|\d+[.)])\s+\S/gm) || []).length;
-  const isSectioned = headingCount >= 3 || (headingCount >= 2 && (hasTable || listItemCount >= 3));
-  return isSectioned && STRUCTURED_RECOMMENDATION_HEADING.test(normalized);
+  const sections = normalized.split(/\n(?=#{1,6}\s+|\*\*)/);
+  return sections.some((section) => {
+    if (!STRUCTURED_RECOMMENDATION_HEADING.test(section)) return false;
+    const checklist = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+\S/m.test(section);
+    const assignment = /^\s*(?:[-*+]|\d+[.)])\s+[^:\n]+:\s*\S/m.test(section);
+    const schedule =
+      /^\s*\|[^\n]*\b(?:date|time|day|week|owner|deadline|due)\b[^\n]*\|\s*\n\s*\|?\s*:?-{3,}[^\n]*\n\s*\|\s*[^|\s][^\n]*\|/im.test(
+        section,
+      );
+    return checklist || assignment || schedule;
+  });
 }
 
 function responseSatisfiesDecisionRequirement(text: string): boolean {
@@ -1133,7 +1177,6 @@ function responseSatisfiesDecisionRequirement(text: string): boolean {
 export function describeDirectAnswerShortfall(opts: {
   text: string;
   contract: CompletionContract;
-  minResultSummaryLength?: number;
 }): string {
   const normalized = String(opts.text || "").trim();
   if (!normalized) {
@@ -1145,17 +1188,12 @@ export function describeDirectAnswerShortfall(opts: {
   if (opts.contract.requiresDecisionSignal && !responseSatisfiesDecisionRequirement(normalized)) {
     return "Task missing direct answer: the request asks for a decision or recommendation, but the final response does not state one.";
   }
-  const minLength = opts.minResultSummaryLength ?? 0;
-  if (minLength > 0 && normalized.length < minLength) {
-    return `Task missing direct answer: the final response is too brief to answer the request (${normalized.length} characters).`;
-  }
   return "Task missing direct answer: the final response does not clearly answer the user request.";
 }
 
 export function responseDirectlyAddressesPrompt(opts: {
   text: string;
   contract: CompletionContract;
-  minResultSummaryLength: number;
 }): boolean {
   const normalized = String(opts.text || "").trim();
   if (!normalized) return false;
@@ -1166,10 +1204,6 @@ export function responseDirectlyAddressesPrompt(opts: {
   if (opts.contract.requiresDecisionSignal && !responseSatisfiesDecisionRequirement(normalized)) {
     return false;
   }
-  const needsDetailedAnswer =
-    !opts.contract.allowsOperationalStatus &&
-    (opts.contract.requiresExecutionEvidence || opts.contract.requiresDecisionSignal);
-  if (needsDetailedAnswer && normalized.length < opts.minResultSummaryLength) return false;
   return true;
 }
 
@@ -1179,7 +1213,6 @@ export function fallbackContainsDirectAnswer(opts: {
   lastNonVerificationOutput: string | null;
   lastAssistantOutput: string | null;
   buildResultSummary?: () => string | undefined;
-  minResultSummaryLength: number;
 }): boolean {
   const fallbackCandidates = [
     opts.lastAssistantText,
@@ -1192,7 +1225,6 @@ export function fallbackContainsDirectAnswer(opts: {
     responseDirectlyAddressesPrompt({
       text: candidate || "",
       contract: opts.contract,
-      minResultSummaryLength: opts.minResultSummaryLength,
     }),
   );
 }
@@ -1200,22 +1232,22 @@ export function fallbackContainsDirectAnswer(opts: {
 export function hasArtifactEvidence(opts: {
   contract: CompletionContract;
   createdFiles: string[];
-  /** When createdFiles is empty, modified files can satisfy artifact evidence (e.g. task edited existing file). */
+  /** Existing files modified during the run can be part of a multi-file delivery. */
   modifiedFiles?: string[];
   /** Successful, verified mutations may not be registered by the file tracker (for example, shell writes). */
   mutationFiles?: string[];
 }): boolean {
   if (!opts.contract.requiresArtifactEvidence) return true;
-  const trackedFiles =
-    opts.createdFiles.length > 0
-      ? opts.createdFiles
-      : (opts.modifiedFiles || []).map((file) => String(file));
-  const evidenceFiles = [...trackedFiles, ...(opts.mutationFiles || [])];
+  const evidenceFiles = [
+    ...opts.createdFiles,
+    ...(opts.modifiedFiles || []),
+    ...(opts.mutationFiles || []),
+  ];
   if (evidenceFiles.length === 0) return false;
   if (!opts.contract.requiredArtifactExtensions.length) return true;
 
   const lowered = evidenceFiles.map((file) => String(file).toLowerCase());
-  return opts.contract.requiredArtifactExtensions.some((ext: string) =>
+  return opts.contract.requiredArtifactExtensions.every((ext: string) =>
     lowered.some((file: string) => file.endsWith(ext)),
   );
 }
@@ -1280,61 +1312,38 @@ export function hasVerificationEvidence(opts: {
 
 export function getFinalOutcomeGuardError(opts: {
   contract: CompletionContract;
-  preferBestEffortCompletion: boolean;
-  softDeadlineTriggered: boolean;
-  cancelReason: string | null;
   bestCandidate: string;
   hasExecutionEvidence: boolean;
   hasArtifactEvidence: boolean;
-  createdFiles: string[];
   responseDirectlyAddressesPrompt: (text: string, contract: CompletionContract) => boolean;
   fallbackContainsDirectAnswer: (contract: CompletionContract) => boolean;
   hasVerificationEvidence: (bestCandidate: string) => boolean;
-  minResultSummaryLength?: number;
 }): string | null {
-  const bestEffortMode =
-    opts.preferBestEffortCompletion &&
-    (opts.softDeadlineTriggered || opts.cancelReason === "timeout");
-  if (bestEffortMode && opts.bestCandidate.trim()) {
-    return null;
-  }
-
   if (opts.contract.requiresExecutionEvidence && !opts.hasExecutionEvidence) {
     return "Task missing execution evidence: no plan step completed successfully.";
   }
 
-  if (!opts.hasArtifactEvidence) {
-    // A substantive inline answer may stand in for an inferred deliverable
-    // ("write a summary report"), but never for an explicitly requested output
-    // path or format: a claim to have written it is not the file.
-    const explicitOutputRequested = opts.contract.requiredArtifactExtensions.length > 0;
-    const hasSubstantiveText = opts.bestCandidate.trim().length >= 50;
-    if (explicitOutputRequested || !(hasSubstantiveText && opts.createdFiles.length === 0)) {
-      const requested = opts.contract.requiredArtifactExtensions.join(", ");
-      return requested
-        ? `Task missing artifact evidence: expected an output artifact (${requested}) but no matching created file was detected.`
-        : "Task missing artifact evidence: expected an output file/document but no created file was detected.";
-    }
+  if (opts.contract.requiresArtifactEvidence && !opts.hasArtifactEvidence) {
+    const requested = opts.contract.requiredArtifactExtensions.join(", ");
+    return requested
+      ? `Task missing artifact evidence: expected an output artifact (${requested}) but no matching created file was detected.`
+      : "Task missing artifact evidence: expected an output file/document but no created file was detected.";
   }
 
   if (
     opts.contract.requiresDirectAnswer &&
-    !opts.responseDirectlyAddressesPrompt(opts.bestCandidate, opts.contract)
+    !opts.responseDirectlyAddressesPrompt(opts.bestCandidate, opts.contract) &&
+    !opts.fallbackContainsDirectAnswer(opts.contract)
   ) {
-    if (opts.fallbackContainsDirectAnswer(opts.contract)) {
-      return null;
-    }
     return describeDirectAnswerShortfall({
       text: opts.bestCandidate,
       contract: opts.contract,
-      minResultSummaryLength: opts.minResultSummaryLength,
     });
   }
 
   if (
     opts.contract.requiresVerificationEvidence &&
-    !opts.hasVerificationEvidence(opts.bestCandidate) &&
-    opts.createdFiles.length === 0
+    !opts.hasVerificationEvidence(opts.bestCandidate)
   ) {
     return "Task missing verification evidence: no completed review/verification step or review-backed conclusion was detected.";
   }

@@ -10,6 +10,7 @@ import { DatabaseManager } from "../../../database/schema";
 import {
   ApprovalStore,
   InputRequestStore,
+  TaskEventRepository,
   TaskStore,
   WorkspaceStore,
 } from "../../../database/repositories";
@@ -354,6 +355,7 @@ describe("FileTools exact responsibility action review", () => {
     const inputRequestRepo = new InputRequestStore(test.db);
     const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
       approvalRepo: test.approvalStore,
+      eventRepo: new TaskEventRepository(test.db),
       inputRequestRepo,
       taskRepo: test.taskStore,
       workspaceRepo: new WorkspaceStore(test.db),
@@ -365,6 +367,8 @@ describe("FileTools exact responsibility action review", () => {
         new WorkspaceStore(test.db).findById(test.workspace.id) ?? null,
       isApprovalAuthorityCurrent: vi.fn(async () => true),
       updateTask: (taskId: string, updates: Any) => test.taskStore.update(taskId, updates),
+      nextEventSeq: vi.fn(() => 1),
+      logEventWithinTaskRowReadScope: vi.fn(),
       logEvent: vi.fn(),
       resumeTaskAfterDurableWait: vi.fn(async () => undefined),
       requestApproval: vi.fn(async () => false),
@@ -532,6 +536,35 @@ describe("FileTools exact responsibility action review", () => {
     }
   });
 
+  it("rejects a stale restarted review when another run wins during the decision", async () => {
+    const test = await fixture();
+    fs.writeFileSync(test.targetPath, "Original content");
+    const { approval, input } = await createPendingReview(test, "Reviewed version");
+    const daemon = daemonForRestartedReview(test);
+    const original = test.approvalStore.resolvePending.bind(test.approvalStore);
+    vi.spyOn(test.approvalStore, "resolvePending").mockImplementationOnce((...args) => {
+      test.taskStore.update(test.task.id, { status: "cancelled" });
+      test.taskStore.update(test.task.id, { status: "executing" });
+      return original(...args);
+    });
+    const answer = await daemon.resolveRestartedResponsibilityActionReviewInput(
+      input,
+      new InputRequestStore(test.db).getApprovalBinding(input.id),
+      {
+        requestId: input.id,
+        status: "submitted",
+        answers: {
+          [RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID]: { optionLabel: "Allow once" },
+        },
+      },
+    );
+    expect(answer).toBe("duplicate");
+    expect(test.approvalStore.findById(approval.id)?.status).toBe("pending");
+    expect(new InputRequestStore(test.db).findById(input.id)?.status).toBe("pending");
+    expect(daemon.resumeTaskAfterDurableWait).not.toHaveBeenCalled();
+    expect(fs.readFileSync(test.targetPath, "utf8")).toBe("Original content");
+  });
+
   it("denies a restarted Allow once response if the captured base changed", async () => {
     const test = await fixture();
     fs.writeFileSync(test.targetPath, "Original before restart\n");
@@ -553,7 +586,21 @@ describe("FileTools exact responsibility action review", () => {
 
     expect(test.approvalStore.findById(approval.id)?.status).toBe("denied");
     expect(new InputRequestStore(test.db).findById(input.id)?.status).toBe("dismissed");
-    expect(test.taskStore.findById(test.task.id)).toMatchObject({ status: "failed" });
+    const failed = test.taskStore.findById(test.task.id)!;
+    expect(failed).toMatchObject({ status: "failed", outcomeReason: "review_denied" });
+    const rows = test.db
+      .prepare("SELECT payload FROM task_events WHERE task_id=?")
+      .all(test.task.id) as { payload: string }[];
+    const status = rows
+      .map((row) => JSON.parse(row.payload))
+      .filter((event) => event.legacyType === "task_status" && event.status === "failed");
+    expect(status).toEqual([
+      expect.objectContaining({
+        taskRunId: failed.runId,
+        runRevision: failed.runRevision,
+        outcomeReason: "review_denied",
+      }),
+    ]);
     expect(fs.readFileSync(test.targetPath, "utf8")).toBe("External replacement before response\n");
     expect(
       test.db

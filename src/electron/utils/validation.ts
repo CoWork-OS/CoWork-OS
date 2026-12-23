@@ -1,6 +1,18 @@
+import { parseSalesforceMappings, SALESFORCE_OBJECTS } from "../../shared/salesforce";
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
+import {
+  MAX_CONNECTORS_OFF,
+  MAX_CONNECTOR_ID_LENGTH,
+  mergeConnectorsOff,
+} from "../../shared/connectors-off";
+import {
+  MAX_TASK_CONTEXT_WINDOW,
+  MIN_TASK_CONTEXT_WINDOW,
+  TASK_REASONING_EFFORTS,
+} from "../../shared/task-model-options";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
+import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -278,6 +290,19 @@ export const AgentConfigSchema = z
     providerType: z.enum(LLM_PROVIDER_TYPES).optional(),
     modelKey: z.string().max(200).optional(),
     modelPinned: z.boolean().optional(),
+    modelOptions: z
+      .object({
+        reasoningEffort: z.enum(TASK_REASONING_EFFORTS).optional(),
+        contextWindow: z
+          .number()
+          .int()
+          .min(MIN_TASK_CONTEXT_WINDOW)
+          .max(MAX_TASK_CONTEXT_WINDOW)
+          .optional(),
+        replayReasoning: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     llmProfile: LlmProfileSchema.optional(),
     llmProfileForced: z.boolean().optional(),
     llmProfileHint: LlmProfileSchema.optional(),
@@ -285,6 +310,11 @@ export const AgentConfigSchema = z
     gatewayContext: z.enum(["private", "group", "public"]).optional(),
     toolRestrictions: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowedTools: z.array(z.string().min(1).max(200)).max(120).optional(),
+    connectorsOff: z
+      .array(z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH))
+      .max(MAX_CONNECTORS_OFF)
+      .transform((ids) => mergeConnectorsOff(ids))
+      .optional(),
     integrationMentions: z
       .array(
         z
@@ -387,6 +417,7 @@ export const AgentConfigSchema = z
     stepIntentAlignmentPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     stepDecompositionPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     deepWorkMode: z.boolean().optional(),
+    noStepLimit: z.boolean().optional(),
     goalMode: z
       .object({
         objective: z.string().min(1).max(MAX_PROMPT_LENGTH),
@@ -520,17 +551,52 @@ export const ImageAttachmentSchema = z
     }
   });
 
-export const TaskCreateSchema = z.object({
-  title: z.string().min(1).max(MAX_TITLE_LENGTH),
-  prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
-  workspaceId: WorkspaceIdSchema,
-  generateTitle: z.boolean().optional(),
-  assignedAgentRoleId: z.string().uuid().optional(),
-  budgetTokens: z.number().int().positive().optional(),
-  budgetCost: z.number().positive().optional(),
-  agentConfig: AgentConfigSchema.optional(),
-  images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
-});
+const AgentMentionSchema = z.discriminatedUnion("source", [
+  z
+    .object({
+      source: z.literal("agent"),
+      id: z.string().min(1).max(256),
+      label: z.string().min(1).max(512),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+  z
+    .object({
+      source: z.literal("everyone"),
+      id: z.literal("everyone"),
+      label: z.literal("everybody"),
+      iconKey: z.literal("agent"),
+    })
+    .strict(),
+]);
+
+export const TaskCreateSchema = z
+  .object({
+    submissionId: z.string().uuid().optional(),
+    title: z.string().min(1).max(MAX_TITLE_LENGTH),
+    prompt: z.string().min(1).max(MAX_PROMPT_LENGTH),
+    workspaceId: WorkspaceIdSchema,
+    generateTitle: z.boolean().optional(),
+    assignedAgentRoleId: z.string().uuid().optional(),
+    agentMentions: z.array(AgentMentionSchema).max(64).optional(),
+    budgetTokens: z.number().int().positive().optional(),
+    budgetCost: z.number().positive().optional(),
+    agentConfig: AgentConfigSchema.optional(),
+    images: z.array(ImageAttachmentSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+  })
+  .refine(
+    (request) =>
+      !request.submissionId ||
+      (!request.images?.length &&
+        !request.agentConfig?.botConversation &&
+        !request.assignedAgentRoleId &&
+        !request.agentMentions?.length &&
+        !request.agentConfig?.temporary),
+    {
+      message: "Only a first-task text request can use an onboarding submission ID.",
+      path: ["submissionId"],
+    },
+  );
 
 export const TaskRenameSchema = z.object({
   id: z.string().uuid(),
@@ -555,7 +621,7 @@ export const AgentRoleModelFieldsSchema = z.object({
 export const TaskConnectorOffSchema = z
   .object({
     taskId: z.string().uuid(),
-    connectorId: z.string().trim().min(1).max(200),
+    connectorId: z.string().trim().min(1).max(MAX_CONNECTOR_ID_LENGTH),
     off: z.boolean(),
   })
   .strict();
@@ -572,6 +638,26 @@ export const TaskModelSelectionSchema = z
     reasoningEffort: ProviderReasoningEffortSchema,
   })
   .strict();
+
+const runReference = {
+  taskId: z.string().uuid(),
+  runId: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i),
+  runRevision: z.number().int().nonnegative().safe(),
+};
+export const TaskRecoverySchema = z.discriminatedUnion("action", [
+  z.object({ ...runReference, action: z.literal("inspect") }).strict(),
+  z.object({ ...runReference, action: z.literal("finish_review") }).strict(),
+  z.object({ ...runReference, action: z.literal("retry_verification") }).strict(),
+  z
+    .object({
+      ...runReference,
+      action: z.literal("resolve"),
+      attemptId: z.string().uuid(),
+      operationId: z.string().uuid(),
+      decision: z.enum(["observed", "not_applied"]),
+    })
+    .strict(),
+]);
 
 export const DiscardInterruptedTaskSchema = z
   .object({
@@ -719,6 +805,7 @@ export const FileImportDataSchema = z.object({
 });
 
 export const DocumentEditorOpenSessionSchema = z.object({
+  artifactId: z.string().trim().min(1).max(256).optional(),
   filePath: z
     .string()
     .min(1)
@@ -2686,6 +2773,34 @@ export const MCPRegistrySearchSchema = z.object({
   offset: z.number().int().min(0).default(0),
 });
 
+export const SalesforceSetupSchema = z
+  .object({
+    provider: z.literal("salesforce"),
+    serverId: UUIDSchema,
+    clientId: z.string().trim().min(1).max(500),
+    clientSecret: z.string().trim().max(500),
+    loginUrl: z.string().url().max(500),
+    scopes: z.array(z.string().max(200)).max(50),
+    accessMode: z.enum(["guided", "read", "write"]),
+    customObjects: z
+      .string()
+      .max(500)
+      .refine((value) => {
+        try {
+          parseSalesforceMappings(value);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid Salesforce custom objects.")
+      .optional(),
+    objects: z.array(z.enum(SALESFORCE_OBJECTS)).max(SALESFORCE_OBJECTS.length),
+  })
+  .refine(
+    (value) => value.accessMode !== "guided" || value.objects.length > 0,
+    "Select a Salesforce object.",
+  );
+
 export const MCPConnectorOAuthSchema = z.object({
   provider: z.enum([
     "box",
@@ -2962,7 +3077,7 @@ export const CronScheduleSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("cron"),
-      expr: z.string().trim().min(1).max(120),
+      expr: z.string().trim().min(1).max(MAX_CRON_EXPRESSION_LENGTH),
       tz: z.string().trim().max(100).optional(),
       endAtMs: CronTimestampMsSchema.optional(),
     })

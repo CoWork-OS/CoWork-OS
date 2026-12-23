@@ -286,6 +286,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "floo",
+    name: "Floo",
+    description:
+      "Floo: build and run production web apps with hosting, Postgres, auth, scheduled jobs, and storage. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Floo",
+    homepage: "https://getfloo.com/docs/guides/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://api.getfloo.com/mcp",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["floo", "hosting", "deployment", "oauth", "streamable-http"],
+    category: "devtools",
+    verified: true,
+  },
+  {
     id: "gamma",
     name: "Gamma",
     description: "Gamma: generate and edit AI presentations, docs, and sites. Sign in with OAuth.",

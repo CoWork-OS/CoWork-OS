@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { sanitizeTimelineEventForStorage } from "../../agent/timeline-payload-sanitizer";
 import type { Task, TaskEvent } from "../../../shared/types";
 import {
   buildTaskEventDetailForTransport,
@@ -38,6 +40,24 @@ function makeEvent(
 }
 
 describe("task-event transport", () => {
+  it.each([18_000, 75_000])("binds a wire preview to the original %i character answer", (size) => {
+    const message = "é".repeat(size);
+    const stored = sanitizeTimelineEventForStorage(
+      makeEvent("evt", "timeline_step_updated", 1, {
+        legacyType: "assistant_message",
+        payload: { message, taskRunId: "r" },
+      }),
+    );
+    const sent = serializeTaskEventForTransport(stored, () => ({
+      ...stored.payload,
+      message: message.slice(0, 12_000) + "...",
+    }));
+    expect(sent.payload.__coworkAnswerSha256).toBe(
+      createHash("sha256").update(message).digest("hex"),
+    );
+    expect(sent.payload.message.length).toBeLessThan(message.length);
+  });
+
   it("preserves verbose timeline metadata when serializing remote history", () => {
     const event = makeEvent("evt-1", "timeline_step_updated", 10, {
       legacyType: "tool_call",

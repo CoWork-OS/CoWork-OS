@@ -1,12 +1,14 @@
 import {
   GEMINI_NEON_MODEL,
   isGeminiNeonModel,
+  isGpt6FixedEffortModel,
   isQwen4MaxModel,
 } from "../../../shared/llm-provider-catalog";
 import type { LLMProviderType } from "../../../shared/types";
 import { resolveModelMetadata } from "../../../shared/model-metadata";
 import { getAnthropicModelCapabilities } from "../../../shared/anthropic-model-capabilities";
-import { estimateTotalTokens } from "../context-manager";
+import { getRequestPricing } from "./pricing";
+import { estimateToolSchemaTokens, estimateTotalTokens } from "../context-manager";
 import type { ContextManager } from "../context-manager";
 import type { LLMContent, LLMMessage } from "./types";
 import {
@@ -31,13 +33,26 @@ export type OutputBudgetProviderFamily =
 export type OutputTokenParamName = "max_tokens" | "max_completion_tokens" | "max_output_tokens";
 export type OutputTruncationClassification = "visible_partial_output" | "reasoning_exhausted";
 
-export interface OutputTokenPolicyInput {
+export interface OutputBudgetLimits {
+  /** Remaining task/turn allowance, including the next input. Zero is a hard stop. */
+  remainingTokens?: number;
+  remainingCostUsd?: number;
+  costCeilingSource?: "global" | "task";
+  tokenCeilingSource?: "global" | "task";
+  requirePricedRoute?: boolean;
+  /** A lower deployment-specific ceiling may be known independently of the catalog. */
+  endpointMaxOutputTokens?: number;
+  reasoningEffort?: string;
+}
+
+export interface OutputTokenPolicyInput extends OutputBudgetLimits {
   providerType: LLMProviderType | string;
   modelId: string;
   messages: LLMMessage[];
   system: string;
   contextManager?: ContextManager | null;
   taskMaxTokens?: number | null;
+  apiMode?: "chat_completions" | "responses";
   requestKind: OutputBudgetRequestKind;
   phase: "initial" | "escalated";
   /** Explicit opt-in profile; otherwise COWORK_LOCAL_MODEL_PROFILE is read. */
@@ -62,11 +77,32 @@ export interface ResolvedOutputTokenBudget {
   };
   requestedBudget: number;
   chosenBudget: number;
+  modelIdentity: string;
+  reasoning: "standard" | "reasoning";
+  inputEstimateTokens: number;
+  priceStatus: "priced" | "free" | "unpriced";
+  costCeilingSource?: "global" | "task";
+  tokenCeilingSource?: "global" | "task";
+  estimatedCostUsd: number | null;
+  costLimit: number | null;
+  remainingTokenLimit: number | null;
+  endpointLimit: number | null;
+  limitingFactor:
+    | "task"
+    | "env"
+    | "policy"
+    | "model"
+    | "endpoint"
+    | "context"
+    | "cost"
+    | "token_budget";
   contextLimit: number | null;
   taskLimit: number | null;
   envLimit: number | null;
   policyDefault: number;
   knownHardCap: number | null;
+  /** Hard limit for reasoning or side calls, excluding the default soft request size. */
+  hardOutputLimit: number | null;
   capSource: "task" | "env" | "policy";
   localProfileId?: string;
   localProfileVersion?: number;
@@ -139,7 +175,7 @@ function isOpenAIReasoningModel(modelId: string): boolean {
     .replace(/^(?:openai-codex|openai)\//, "")
     .split("@", 1)[0];
   return (
-    /^gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?$/.test(normalized) ||
+    isGpt6FixedEffortModel(normalized) ||
     normalized === "gpt-6-astra" ||
     normalized === "gpt-6.1-sol" ||
     normalized === "gpt-6.1-terra" ||
@@ -153,7 +189,6 @@ function isOpenAIReasoningModel(modelId: string): boolean {
 }
 
 const OPENAI_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
-  { pattern: /(?:^|[/:])gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6-astra(?:@|$)/i, limit: 128_000 },
   { pattern: /(?:^|[/:])gpt-6(?:\.1)?-(?:sol|terra|luna)(?:@|$)/i, limit: 128_000 },
 ];
@@ -211,11 +246,12 @@ function estimateContextLimit(
   contextManager: ContextManager | null | undefined,
   messages: LLMMessage[],
   system: string,
+  messageAndSystemTokens: number,
 ): number | null {
   const manager = contextManager as Any;
   if (manager && typeof manager.estimateMaxOutputTokens === "function") {
-    const estimated = normalizePositiveInteger(manager.estimateMaxOutputTokens(messages, system));
-    if (estimated !== null) return estimated;
+    const estimated = manager.estimateMaxOutputTokens(messages, system, messageAndSystemTokens);
+    if (Number.isFinite(estimated)) return Math.max(0, Math.floor(estimated));
   }
 
   const modelLimit = normalizePositiveInteger(
@@ -225,8 +261,8 @@ function estimateContextLimit(
   );
   if (modelLimit === null) return null;
 
-  const remaining = modelLimit - estimateTotalTokens(messages, system);
-  return Math.max(1, remaining);
+  const remaining = modelLimit - messageAndSystemTokens;
+  return Math.max(0, remaining);
 }
 
 function getKnownHardCap(
@@ -239,6 +275,7 @@ function getKnownHardCap(
   if (isGeminiNeonModel(modelId)) {
     return Math.min(catalogLimit ?? Infinity, GEMINI_NEON_MODEL.maxOutputTokens);
   }
+  if (isGpt6FixedEffortModel(modelId)) return Math.min(catalogLimit ?? Infinity, 128_000);
   if (catalogLimit !== null && providerFamily !== "bedrock-claude") return catalogLimit;
   const normalized = String(modelId || "").toLowerCase();
   const patterns =
@@ -280,8 +317,7 @@ function getPolicyDefault(
   routedFamily: Exclude<OutputBudgetProviderFamily, "openrouter"> | null,
   phase: "initial" | "escalated",
   localProfile?: LocalModelExecutionProfile | null,
-  modelId = "",
-  providerType = "",
+  thinkingByDefault = false,
 ): number {
   if (localProfile) {
     if (phase === "escalated") return localProfile.finalOutputTokens;
@@ -290,15 +326,14 @@ function getPolicyDefault(
     return localProfile.actionOutputTokens;
   }
 
-  const initialOverride = readEnvLimit("COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS");
-  const escalatedOverride = readEnvLimit("COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS");
-  const effectiveFamily = routedFamily ?? providerFamily;
-  const thinkingByDefault = isThinkingByDefaultModel(modelId, providerType);
+  // An unrecognized route prefix is a transport detail, not evidence that the
+  // underlying model needs more reasoning tokens than the direct endpoint.
+  const effectiveFamily =
+    routedFamily ?? (providerFamily === "openrouter" ? "generic" : providerFamily);
 
   // The request after a max_tokens truncation retries with the escalated budget
   // so the same output does not get cut off again.
   if (phase === "escalated" || requestKind === "continuation") {
-    if (escalatedOverride !== null) return escalatedOverride;
     if (effectiveFamily === "anthropic") return DEFAULT_ANTHROPIC_ESCALATED_MAX_TOKENS;
     if (effectiveFamily === "generic" && !thinkingByDefault) {
       return DEFAULT_GENERIC_ESCALATED_MAX_TOKENS;
@@ -306,7 +341,6 @@ function getPolicyDefault(
     return DEFAULT_AGENTIC_ESCALATED_MAX_TOKENS;
   }
 
-  if (initialOverride !== null) return initialOverride;
   const reasoningFloor = thinkingByDefault ? DEFAULT_REASONING_INITIAL_MAX_TOKENS : 0;
   if (requestKind === "tool_followup") {
     return Math.max(DEFAULT_TOOL_FOLLOW_UP_INITIAL_MAX_TOKENS, reasoningFloor);
@@ -371,9 +405,13 @@ const SMALL_REASONING_OUTPUT_BUDGET_TOKENS = 4_096;
  * "incomplete" with no text, so small caps get headroom sized to the effort.
  * Caps of 4K and above are left unchanged.
  */
-export function withReasoningOutputHeadroom(maxTokens: number, effort?: string): number {
+export function withReasoningOutputHeadroom(
+  maxTokens: number,
+  effort?: string,
+  cap = Infinity,
+): number {
   if (!Number.isFinite(maxTokens) || maxTokens <= 0) return maxTokens;
-  if (maxTokens >= SMALL_REASONING_OUTPUT_BUDGET_TOKENS) return maxTokens;
+  if (maxTokens >= SMALL_REASONING_OUTPUT_BUDGET_TOKENS) return Math.min(cap, maxTokens);
   const normalized = String(effort || "medium").toLowerCase();
   const headroom =
     normalized === "none" || normalized === "minimal"
@@ -385,7 +423,7 @@ export function withReasoningOutputHeadroom(maxTokens: number, effort?: string):
           : normalized === "high"
             ? 4_096
             : 8_192;
-  return maxTokens + headroom;
+  return Math.min(cap, maxTokens + headroom);
 }
 
 export function resolveOutputTokenParamName(opts: {
@@ -402,11 +440,65 @@ export function resolveOutputTokenParamName(opts: {
   const apiMode = opts.apiMode;
 
   if (providerType === "gemini") return "max_output_tokens";
-  if (providerType === "azure" && apiMode === "responses") return "max_output_tokens";
+  if ((providerType === "azure" || providerType === "openai") && apiMode === "responses")
+    return "max_output_tokens";
   if ((providerType === "openai" || providerType === "azure") && apiMode !== "responses") {
     return isOpenAIReasoningModel(modelId) ? "max_completion_tokens" : "max_tokens";
   }
   return "max_tokens";
+}
+
+function minimumLimit(...values: Array<number | null>): number | null {
+  const limits = values.filter((value): value is number => value !== null);
+  return limits.length ? Math.min(...limits) : null;
+}
+
+export function outputBudgetDiagnostics(budget: ResolvedOutputTokenBudget) {
+  return {
+    family: budget.providerFamily,
+    routedFamily: budget.routedFamily,
+    requestKind: budget.requestKind,
+    tokenParam: budget.transport.paramName,
+    modelIdentity: budget.modelIdentity,
+    reasoning: budget.reasoning,
+    requestedBudget: budget.requestedBudget,
+    policyDefault: budget.policyDefault,
+    chosenBudget: budget.chosenBudget,
+    limitingFactor: budget.limitingFactor,
+    capSource: budget.capSource,
+    taskLimit: budget.taskLimit,
+    envLimit: budget.envLimit,
+    contextLimit: budget.contextLimit,
+    knownHardCap: budget.knownHardCap,
+    endpointLimit: budget.endpointLimit,
+    inputEstimateTokens: budget.inputEstimateTokens,
+    remainingTokenLimit: budget.remainingTokenLimit,
+    tokenCeilingSource: budget.tokenCeilingSource,
+    costLimit: budget.costLimit,
+    costCeilingSource: budget.costCeilingSource,
+    estimatedCostUsd: budget.estimatedCostUsd,
+    priceStatus: budget.priceStatus,
+    ...(budget.localProfileId
+      ? {
+          localProfileId: budget.localProfileId,
+          localProfileVersion: budget.localProfileVersion,
+          localProfileTraceKey: budget.localProfileTrace?.traceKey,
+          localRequestBudget: budget.localRequestBudget,
+        }
+      : {}),
+  };
+}
+
+export function assertOutputBudgetAvailable(budget: ResolvedOutputTokenBudget): void {
+  if (budget.chosenBudget > 0) return;
+  const reason =
+    budget.limitingFactor === "cost" && budget.priceStatus === "unpriced"
+      ? "No model price is available to enforce this task's spending limit."
+      : `No output tokens remain after reserving the estimated ${budget.inputEstimateTokens.toLocaleString("en-US")} input tokens.`;
+  throw Object.assign(new Error(`Output budget exceeded (${budget.limitingFactor}). ${reason}`), {
+    code: "output_budget_exhausted",
+    retryable: false,
+  });
 }
 
 export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): ResolvedOutputTokenBudget {
@@ -422,21 +514,64 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
     providerType: input.providerType,
     modelId: input.modelId,
   });
-  const contextLimit = estimateContextLimit(input.contextManager, input.messages, input.system);
+  const modelIdentity = input.modelId
+    .trim()
+    .toLowerCase()
+    .replace(/^[^/]+\//, "")
+    .split("@", 1)[0]
+    .replace(/:(?:free|latest|online|nitro)$/, "");
+  const catalog = resolveModelMetadata(input.modelId);
+  const model = resolveModelMetadata(modelIdentity);
+  const otherInput =
+    estimateToolSchemaTokens(input.tools || []) +
+    (normalizePositiveInteger(input.evidenceTokens) ?? 0) +
+    (normalizePositiveInteger(input.attachmentTokens) ?? 0) +
+    (normalizePositiveInteger(input.memoryTokens) ?? 0);
+  const messageAndSystemTokens = estimateTotalTokens(input.messages, input.system);
+  const inputEstimateTokens = messageAndSystemTokens + otherInput;
+  const runtimeContext = estimateContextLimit(
+    input.contextManager,
+    input.messages,
+    input.system,
+    messageAndSystemTokens,
+  );
+  // A window the task gave for this model wins over the catalogue's.
+  const knownContext = normalizePositiveInteger(
+    input.contextManager?.declaredContextWindow ?? catalog?.context ?? model?.context,
+  );
+  const contextLimit = minimumLimit(
+    runtimeContext === null ? null : Math.max(0, runtimeContext - otherInput),
+    knownContext === null ? null : Math.max(0, knownContext - inputEstimateTokens),
+  );
+  const thinkingByDefault = input.reasoningEffort
+    ? input.reasoningEffort !== "none"
+    : isThinkingByDefaultModel(input.modelId, String(input.providerType).toLowerCase());
   const taskLimit = normalizePositiveInteger(input.taskMaxTokens);
-  const envLimit = readEnvLimit("COWORK_LLM_MAX_OUTPUT_TOKENS");
+  const envLimit =
+    readEnvLimit("COWORK_LLM_MAX_OUTPUT_TOKENS") ??
+    (localProfile
+      ? null
+      : readEnvLimit(
+          input.phase === "escalated" || input.requestKind === "continuation"
+            ? "COWORK_LLM_AGENTIC_ESCALATED_MAX_TOKENS"
+            : "COWORK_LLM_AGENTIC_INITIAL_MAX_TOKENS",
+        ));
   const policyDefault = getPolicyDefault(
     input.requestKind,
     providerFamily,
     routedFamily,
     input.phase,
     localProfile,
-    input.modelId,
-    String(input.providerType || "")
-      .toLowerCase()
-      .trim(),
+    thinkingByDefault,
   );
-  const knownHardCap = getKnownHardCap(providerFamily, routedFamily, input.modelId);
+  const knownHardCap = minimumLimit(
+    getKnownHardCap(providerFamily, routedFamily, input.modelId),
+    normalizePositiveInteger(model?.maxOutput),
+  );
+  const endpointLimit = minimumLimit(
+    normalizePositiveInteger(input.endpointMaxOutputTokens),
+    normalizePositiveInteger(catalog?.maxOutput),
+  );
 
   let requestedBudget = policyDefault;
   let capSource: ResolvedOutputTokenBudget["capSource"] = "policy";
@@ -448,15 +583,48 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
     capSource = "env";
   }
 
-  let chosenBudget = requestedBudget;
-  if (knownHardCap !== null) {
-    chosenBudget = Math.min(chosenBudget, knownHardCap);
-  }
-  if (contextLimit !== null) {
-    chosenBudget = Math.min(chosenBudget, contextLimit);
+  const remainingTokenLimit = Number.isFinite(input.remainingTokens)
+    ? Math.max(0, Math.floor(input.remainingTokens!) - inputEstimateTokens)
+    : null;
+  const rates = getRequestPricing(input.modelId, inputEstimateTokens, input.providerType);
+  const priceStatus = !rates
+    ? "unpriced"
+    : rates.inputPer1M || rates.outputPer1M
+      ? "priced"
+      : "free";
+  // A preflight estimate cannot assume that this particular prompt will hit the cache.
+  const estimatedInput = (rates?.inputPer1M ?? 0) * inputEstimateTokens;
+  let costLimit: number | null = null;
+  if (Number.isFinite(input.remainingCostUsd)) {
+    const available = input.remainingCostUsd! * 1_000_000 - estimatedInput;
+    if (
+      available < 0 ||
+      input.remainingCostUsd! <= 0 ||
+      (!rates && (input.requirePricedRoute || input.costCeilingSource === "task"))
+    ) {
+      costLimit = 0;
+    } else if (rates && rates.outputPer1M > 0) {
+      costLimit = Math.floor(available / rates.outputPer1M);
+    }
   }
 
-  const finalBudget = Math.max(1, chosenBudget);
+  let finalBudget = requestedBudget;
+  let limitingFactor: ResolvedOutputTokenBudget["limitingFactor"] = capSource;
+  for (const [source, limit] of [
+    ["endpoint", endpointLimit],
+    ["model", knownHardCap],
+    ["context", contextLimit],
+    ["token_budget", remainingTokenLimit],
+    ["cost", costLimit],
+  ] as const) {
+    if (limit !== null && limit < finalBudget) {
+      finalBudget = limit;
+      limitingFactor = source;
+    }
+  }
+  const estimatedCostUsd = rates
+    ? (estimatedInput + rates.outputPer1M * finalBudget) / 1_000_000
+    : null;
   const localRequestBudget = localProfile
     ? estimateLocalRequestTokenBudget(
         {
@@ -481,16 +649,36 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
       paramName: resolveOutputTokenParamName({
         providerType: input.providerType,
         modelId: input.modelId,
+        apiMode: input.apiMode,
       }),
       value: finalBudget,
     },
     requestedBudget,
     chosenBudget: finalBudget,
+    modelIdentity,
+    reasoning: thinkingByDefault ? "reasoning" : "standard",
+    inputEstimateTokens,
+    priceStatus,
+    costCeilingSource: input.costCeilingSource,
+    tokenCeilingSource: input.tokenCeilingSource,
+    estimatedCostUsd,
+    costLimit,
+    remainingTokenLimit,
+    endpointLimit,
+    limitingFactor,
     contextLimit,
     taskLimit,
     envLimit,
     policyDefault,
     knownHardCap,
+    hardOutputLimit: minimumLimit(
+      taskLimit ?? envLimit,
+      endpointLimit,
+      knownHardCap,
+      contextLimit,
+      remainingTokenLimit,
+      costLimit,
+    ),
     capSource,
     ...(localProfile
       ? {

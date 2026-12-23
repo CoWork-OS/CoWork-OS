@@ -326,7 +326,7 @@ describe("AgentDaemon agent-message receipts", () => {
     const update = vi.fn();
     const logEvent = vi.fn();
     const daemonLike = {
-      taskRepo: { update },
+      taskRepo: { update, findById: (id: string) => makeTask({ id }) },
       logEvent,
     };
     Object.setPrototypeOf(daemonLike, AgentDaemon.prototype);
@@ -615,7 +615,7 @@ describe("AgentDaemon agent-message receipts", () => {
     });
     const update = vi.fn();
     const daemonLike = {
-      taskRepo: { findByStatus: vi.fn().mockReturnValue([task]), update },
+      taskRepo: { findByStatus: vi.fn().mockReturnValue([task]), findById: () => task, update },
       eventRepo: { findByTaskId: vi.fn().mockReturnValue([]) },
       logEvent: vi.fn(),
     };
@@ -659,7 +659,9 @@ describe("AgentDaemon agent-message receipts", () => {
     const daemonLike = {
       taskRepo: {
         update,
-        findById: vi.fn().mockReturnValue({ id: "scribe-task", status: "completed" }),
+        findById: vi.fn((id: string) =>
+          makeTask({ id, status: id === "scribe-task" ? "completed" : "executing" }),
+        ),
       },
       eventRepo: { updatePayloadById },
       logEvent: vi.fn(),
@@ -757,11 +759,7 @@ describe("AgentDaemon agent-message receipts", () => {
     const daemonLike = {
       taskRepo: {
         update,
-        findById: vi.fn().mockReturnValue({
-          id: "scribe-task",
-          status: "executing",
-          completedAt: undefined,
-        }),
+        findById: vi.fn((id: string) => makeTask({ id })),
       },
       eventRepo: { updatePayloadById },
       emitTaskEvent,

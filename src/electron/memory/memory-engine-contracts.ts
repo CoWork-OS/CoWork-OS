@@ -12,9 +12,16 @@ import type {
 
 /**
  * Lanes recall can fuse; `memory` is memory_items, `repo` the memory repo's markdown entries
- * (docs/memory-repo-phase1-design.md §6.3), the others are existing stores.
+ * (docs/memory-repo-phase1-design.md §6.3), `linked` the user's linked notes, read-only
+ * (docs/linked-memory-design.md §3.1), the others are existing stores.
  */
-export type MemoryRecallLane = "memory" | "repo" | "archive" | "conversations" | "knowledge";
+export type MemoryRecallLane =
+  | "memory"
+  | "repo"
+  | "archive"
+  | "conversations"
+  | "knowledge"
+  | "linked";
 
 /** Where a request comes from; drives privacy and channel rules in the injection policy. */
 export type MemorySurface =
@@ -43,6 +50,12 @@ export interface MemoryRecallQuery {
   surface: MemorySurface;
   /** Trusted persisted sender authority. A private-channel transport alone is insufficient. */
   gatewaySenderIsOwner?: boolean;
+  /**
+   * The task came from a gateway channel (its `originChannel` is set), even when the owner
+   * sent it. Remote linked sources are skipped then unless they opt in
+   * (docs/linked-memory-design.md §4 "Surfaces").
+   */
+  fromGatewayChannel?: boolean;
   /** `index`: ids, titles and scores; `full`: content. */
   detail?: "index" | "full";
   ids?: string[];
@@ -123,6 +136,12 @@ export interface MemoryInjectionContext {
   surface: MemorySurface;
   /** Trusted persisted sender authority. A private-channel transport alone is insufficient. */
   gatewaySenderIsOwner?: boolean;
+  /**
+   * The task came from a gateway channel (its `originChannel` is set), even when the owner
+   * sent it. Remote linked sources are skipped then unless they opt in
+   * (docs/linked-memory-design.md §4 "Surfaces").
+   */
+  fromGatewayChannel?: boolean;
   /** The task or message opted out with `<no-memory>`. */
   noMemory?: boolean;
   /** Contact the surface is handling, when any (allows that contact's items). */

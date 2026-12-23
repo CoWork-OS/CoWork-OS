@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { Task } from "../../../shared/types";
 
 export function isTurnThisIntoRoutinePrompt(value: string): boolean {
@@ -8,7 +9,5 @@ export function isTurnThisIntoRoutinePrompt(value: string): boolean {
 }
 
 export function taskCanBecomeRoutineFromFollowUp(task: Task | null | undefined): boolean {
-  if (!task) return false;
-  if (task.status !== "completed") return false;
-  return !task.terminalStatus || task.terminalStatus === "ok";
+  return !!task && classifyRunOutcome(task).canAdvance;
 }

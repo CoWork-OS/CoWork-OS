@@ -21,6 +21,7 @@ const task: Task = {
   prompt: "private raw prompt",
   resultSummary: "private result data",
   status: "completed",
+  terminalStatus: "ok",
   createdAt: 10,
   updatedAt: 20,
   completedAt: 20,

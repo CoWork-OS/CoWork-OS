@@ -1,3 +1,4 @@
+import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
   CompletedTaskSkillDraft,
@@ -7,6 +8,20 @@ import type {
   MissionBoardWorkflowDetails,
 } from "../shared/mission-board-workflow";
 import type { ComputerViewState } from "../shared/computer-view";
+import type {
+  WorkspaceProjectEnableRequest,
+  WorkspaceProjectOverview,
+  WorkspaceProjectPlan,
+  WorkspaceProjectSavePlanRequest,
+  WorkspaceProjectStartRequest,
+  WorkspaceProjectStartResult,
+} from "../shared/workspace-project";
+import type {
+  ProjectAcceptance,
+  ProjectAcceptRequest,
+  ProjectPreview,
+  ProjectPreviewRequest,
+} from "../shared/project-delivery";
 import {
   BROWSER_TOOLBAR_MENU_POPUP,
   type BrowserToolbarMenuAction,
@@ -37,6 +52,15 @@ import type {
   WatchdogSettings,
 } from "../shared/types";
 import type { AlwaysAllowedComputerUseApp } from "../shared/computer-use-contract";
+import type { LiveSessionStatus } from "../shared/live-session";
+import type { OpenAISpeechVoice } from "../shared/openai-voices";
+import type {
+  LiveReadinessResult,
+  LiveSessionActionResult,
+  LiveSessionOptions,
+  LiveSessionSettingsPatch,
+  LiveSessionSettingsResult,
+} from "../shared/live-session-ipc";
 import type {
   StorageBreakdown,
   StorageClearCacheResult,
@@ -92,6 +116,11 @@ import { contextBridge, ipcRenderer } from "electron";
 import * as fs from "fs";
 import * as os from "os";
 import { randomBytes } from "crypto";
+import type {
+  ConnectorPauseRequest,
+  ConnectorResumeRequest,
+  ConnectorPauseStatus,
+} from "../shared/connector-pause";
 import { IPC_CHANNELS as SHARED_IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
 import type {
   SecurityFindingsResult,
@@ -160,6 +189,22 @@ import type {
   MemoryRepoLine,
   MemoryRepoStatusReport,
 } from "../shared/memory-repo-types";
+import type {
+  LinkedMemoryActionResult,
+  LinkedMemoryAddRequest,
+  LinkedMemoryAddResult,
+  LinkedMemoryListResult,
+  LinkedMemoryMcpServersResult,
+  LinkedMemoryTestSearchRequest,
+  LinkedMemoryTestSearchResult,
+  LinkedMemoryUpdateRequest,
+} from "../shared/linked-memory-types";
+import type {
+  MemoryHostCreateRequest,
+  MemoryHostCreateResult,
+  MemoryHostListResult,
+  MemoryHostRevokeRequest,
+} from "../shared/memory-host-types";
 import type {
   PactAuthorizationSignIn,
   PactAuthorizationView,
@@ -302,7 +347,7 @@ import type {
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallResponse,
-  UnifiedRecallSourceType,
+  UnifiedRecallQuery,
   ChronicleSettings,
   ChronicleCaptureStatus,
   ChronicleTimelineFrame,
@@ -1509,6 +1554,7 @@ interface UpdateChannelSpecializationData {
 }
 
 interface ReadFileForViewerOptions {
+  artifactId?: string;
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
@@ -1650,12 +1696,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FILES, defaultPath),
 
   // File APIs
-  openFile: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath),
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN, filePath, workspacePath, artifactId),
   openFileWithApp: (filePath: string, workspacePath: string | undefined, appName: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN_WITH_APP, filePath, workspacePath, appName),
-  showInFinder: (filePath: string, workspacePath?: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath),
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILE_SHOW_IN_FINDER, filePath, workspacePath, artifactId),
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -2358,7 +2404,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     workspaceId: string;
     files: Array<{ name: string; data: string; mimeType?: string }>;
   }) => ipcRenderer.invoke(IPC_CHANNELS.FILE_IMPORT_DATA_TO_WORKSPACE, data),
-  openDocumentEditorSession: (data: { filePath: string; workspacePath?: string }) =>
+  openDocumentEditorSession: (data: {
+    filePath: string;
+    workspacePath?: string;
+    artifactId?: string;
+  }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.DOCUMENT_OPEN_EDITOR_SESSION,
       data,
@@ -2842,6 +2892,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   wrapUpTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_WRAP_UP, id),
   pauseTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_PAUSE, id),
   resumeTask: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.TASK_RESUME, id),
+  recoverTaskRun: (command: RecoveryCommand) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_RECOVER_RUN, command),
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -3522,6 +3574,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(IPC_CHANNELS.MEETINGS_CHANGED, listener);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.MEETINGS_CHANGED, listener);
   },
+  // Live session: talk to CoWork while it works in the app in front.
+  getLiveSessionSettings: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_SETTINGS),
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SAVE_SETTINGS, patch),
+  setLiveSessionTypesafeKey: (apiKey: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_SET_TYPESAFE_KEY, { apiKey }),
+  clearLiveSessionTypesafeKey: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_CLEAR_TYPESAFE_KEY),
+  getLiveSessionReadiness: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_READINESS),
+  getLiveSessionOptions: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_GET_OPTIONS),
+  startLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_START),
+  stopLiveSession: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STOP),
+  getLiveSessionStatus: () => ipcRenderer.invoke(IPC_CHANNELS.LIVE_SESSION_STATUS),
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => {
+    const listener = (_: Any, status: LiveSessionStatus) => callback(status);
+    ipcRenderer.on(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.LIVE_SESSION_STATUS_CHANGED, listener);
+  },
   getGatewayUsers: (channelId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.GATEWAY_GET_USERS, channelId),
   getGatewayChats: (channelId: string) =>
@@ -3829,6 +3899,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.removeListener(IPC_CHANNELS.PERSONALITY_SETTINGS_CHANGED, subscription);
   },
 
+  // Taste profile APIs
+  getTasteProfile: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_GET),
+  saveTasteProfile: (update: import("../shared/taste").TasteProfileUpdate) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASTE_SAVE, update),
+  addTasteImages: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_ADD_IMAGES),
+  describeTaste: () => ipcRenderer.invoke(IPC_CHANNELS.TASTE_DESCRIBE),
+  onTasteChanged: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on(IPC_CHANNELS.TASTE_CHANGED, subscription);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.TASTE_CHANGED, subscription);
+  },
+
+  // Bot reference examples APIs
+  getBotExamples: (roleId: string) => ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_GET, roleId),
+  saveBotExamples: (roleId: string, examples: import("../shared/bot-examples").BotExampleDraft[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_SAVE, { roleId, examples }),
+  importBotExample: () => ipcRenderer.invoke(IPC_CHANNELS.BOT_EXAMPLES_IMPORT),
+
   // Queue APIs
   getQueueStatus: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_STATUS),
   getQueueSettings: () => ipcRenderer.invoke(IPC_CHANNELS.QUEUE_GET_SETTINGS),
@@ -3881,6 +3969,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSkillStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SKILL_REGISTRY_GET_STATUS),
 
   // MCP (Model Context Protocol) APIs
+  getIncidentCoverage: (input: { workspaceId: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_COVERAGE, input),
+  getIncidentReport: (input: import("../shared/incident-recovery").IncidentQuery) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REPORT, input),
+  reviewIncidentCall: (input: import("../shared/incident-recovery").IncidentAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.INCIDENT_REVIEW, input),
+  getConnectorPauseStatus: (input: { workspaceId: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_CONNECTOR_PAUSE_STATUS, input),
+  pauseConnectorWrites: (input: ConnectorPauseRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_PAUSE_CONNECTOR_WRITES, input),
+  resumeConnectorWrites: (input: ConnectorResumeRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_RESUME_CONNECTOR_WRITES, input),
   getMCPSettings: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SETTINGS),
   saveMCPSettings: (settings: Any) => ipcRenderer.invoke(IPC_CHANNELS.MCP_SAVE_SETTINGS, settings),
   addMCPServer: (config: Any) => ipcRenderer.invoke(IPC_CHANNELS.MCP_ADD_SERVER, config),
@@ -3892,6 +3992,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   disconnectMCPServer: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_DISCONNECT_SERVER, serverId),
   getMCPStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_STATUS),
+  getMCPConnectorChoices: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_CONNECTOR_CHOICES),
   getMCPServerStatus: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_SERVER_STATUS, serverId),
   getMCPAllTools: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_GET_ALL_TOOLS),
@@ -3902,10 +4003,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   testMCPServer: (serverId: string) => ipcRenderer.invoke(IPC_CHANNELS.MCP_TEST_SERVER, serverId),
 
   // MCP Connector OAuth
+  authorizeSalesforce: (input: import("../shared/salesforce").SalesforceSetup) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_CONNECTOR_OAUTH_START, {
+      ...input,
+      provider: "salesforce",
+    }),
   startConnectorOAuth: (payload: {
     provider:
       | "box"
-      | "salesforce"
       | "jira"
       | "hubspot"
       | "zendesk"
@@ -3983,8 +4088,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   fetchMCPRegistry: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_FETCH),
   searchMCPRegistry: (query: string, tags?: string[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_SEARCH, { query, tags }),
-  installMCPServer: (entryId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_INSTALL, entryId),
+  installMCPServer: (entryId: string, salesforceOrg?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_INSTALL, entryId, salesforceOrg),
   uninstallMCPServer: (serverId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_UNINSTALL, serverId),
   checkMCPUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.MCP_REGISTRY_CHECK_UPDATES),
@@ -4145,6 +4250,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Cron (Scheduled Tasks) APIs
   getCronStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_STATUS),
+  previewCronSchedule: (schedule: CronSchedule) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CRON_PREVIEW_SCHEDULE, schedule),
   listCronJobs: (opts?: { includeDisabled?: boolean }) =>
     ipcRenderer.invoke(IPC_CHANNELS.CRON_LIST_JOBS, opts),
   getCronJob: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CRON_GET_JOB, id),
@@ -4564,6 +4671,28 @@ contextBridge.exposeInMainWorld("electronAPI", {
   }) => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_REPO_KEEP_ENTRY, data),
   // Main opens the folder picker; no path is sent from here.
   importMemoryRepoFolder: () => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_REPO_IMPORT_FOLDER),
+  // Linked memory: main opens the file or folder picker; no path is sent from here.
+  listLinkedMemorySources: () => ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_LIST),
+  addLinkedMemorySource: (request: LinkedMemoryAddRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_ADD, request),
+  updateLinkedMemorySource: (request: LinkedMemoryUpdateRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_UPDATE, request),
+  removeLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_REMOVE, data),
+  refreshLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_REFRESH, data),
+  testSearchLinkedMemorySource: (request: LinkedMemoryTestSearchRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_TEST_SEARCH, request),
+  openLinkedMemorySource: (data: { id: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_OPEN, data),
+  // Configured MCP servers and their tool names for the add form; no config or secrets.
+  listLinkedMemoryMcpServers: () => ipcRenderer.invoke(IPC_CHANNELS.LINKED_MEMORY_MCP_SERVERS),
+  // Memory for other agents: the token secret comes back once, from create; never the hash.
+  listMemoryHostTokens: () => ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_LIST),
+  createMemoryHostToken: (request: MemoryHostCreateRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_CREATE_TOKEN, request),
+  revokeMemoryHostToken: (request: MemoryHostRevokeRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEMORY_HOST_REVOKE_TOKEN, request),
   // Hermes / OpenClaw import: main resolves the home folder; only the source is sent.
   detectAgentImports: () => ipcRenderer.invoke(IPC_CHANNELS.AGENT_IMPORT_DETECT),
   previewAgentImport: (request: { source: AgentImportSource; withSecrets?: boolean }) =>
@@ -5006,6 +5135,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_GET_WORKFLOW, taskId),
   cancelMissionBoardWorkflow: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MISSION_BOARD_CANCEL_WORKFLOW, taskId),
+
+  // Workspace projects
+  getWorkspaceProject: (workspaceId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_GET, workspaceId),
+  enableWorkspaceProject: (request: WorkspaceProjectEnableRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ENABLE, request),
+  saveWorkspaceProjectPlan: (request: WorkspaceProjectSavePlanRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_SAVE_PLAN, request),
+  startWorkspaceProject: (request: WorkspaceProjectStartRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_START, request),
+  stopWorkspaceProject: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_STOP, projectId),
+  getWorkspaceProjectOverview: (projectId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_OVERVIEW, projectId),
+  previewProjectRevision: (request: ProjectPreviewRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_PREVIEW, request),
+  acceptProjectRevision: (request: ProjectAcceptRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKSPACE_PROJECT_ACCEPT, request),
   moveTaskToColumn: (taskId: string, column: TaskBoardColumn) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_MOVE_COLUMN, taskId, column),
   setTaskPriority: (taskId: string, priority: number) =>
@@ -5025,12 +5172,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 
   // Unified recall
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) =>
+  queryUnifiedRecall: (query: UnifiedRecallQuery) =>
     ipcRenderer.invoke(IPC_CHANNELS.UNIFIED_RECALL_QUERY, query) as Promise<UnifiedRecallResponse>,
 
   // LLM routing observability
@@ -5111,6 +5253,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     periodDays?: number,
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_GET, workspaceId, periodDays, range),
+
+  getPilotReport: (request: import("../shared/pilot-report").PilotRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.USAGE_PILOT_REPORT, request),
 
   getUsageInsightsEarliest: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.USAGE_INSIGHTS_EARLIEST, workspaceId),
@@ -5255,6 +5400,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // File Hub
   listHubFiles: (options: Any) => ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_LIST, options),
+  listLibraryArtifacts: (request: import("../shared/file-hub").LibraryArtifactRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_ARTIFACTS, request),
   searchHubFiles: (query: string, sources?: string[], workspaceId?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.FILEHUB_SEARCH, { query, sources, workspaceId }),
   searchWorkspaceFiles: (
@@ -5736,6 +5883,9 @@ export interface BrowserWorkbenchInspectTarget {
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
 export interface ElectronAPI {
+  listLibraryArtifacts: (
+    request: import("../shared/file-hub").LibraryArtifactRequest,
+  ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
   personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
@@ -5778,13 +5928,13 @@ export interface ElectronAPI {
       thumbnailDataUrl?: string;
     }>
   >;
-  openFile: (filePath: string, workspacePath?: string) => Promise<string>;
+  openFile: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<string>;
   openFileWithApp: (
     filePath: string,
     workspacePath: string | undefined,
     appName: string,
   ) => Promise<string>;
-  showInFinder: (filePath: string, workspacePath?: string) => Promise<void>;
+  showInFinder: (filePath: string, workspacePath?: string, artifactId?: string) => Promise<void>;
   readFileForViewer: (
     filePath: string,
     workspacePath?: string,
@@ -6226,6 +6376,7 @@ export interface ElectronAPI {
   openDocumentEditorSession: (data: {
     filePath: string;
     workspacePath?: string;
+    artifactId?: string;
   }) => Promise<DocumentEditorSession>;
   startDocumentEditTask: (data: DocumentEditRequest) => Promise<Any>;
   getMailboxSyncStatus: () => Promise<MailboxSyncStatus>;
@@ -6527,6 +6678,7 @@ export interface ElectronAPI {
   wrapUpTask: (id: string) => Promise<void>;
   pauseTask: (id: string) => Promise<void>;
   resumeTask: (id: string) => Promise<void>;
+  recoverTaskRun: (command: RecoveryCommand) => Promise<RecoveryResult>;
   forkTaskSession: (data: {
     taskId: string;
     prompt?: string;
@@ -6653,12 +6805,7 @@ export interface ElectronAPI {
     action: "retry" | "skip" | "stop" | "drift",
     message?: string,
   ) => Promise<void>;
-  queryUnifiedRecall: (query: {
-    workspaceId?: string;
-    query: string;
-    limit?: number;
-    sourceTypes?: UnifiedRecallSourceType[];
-  }) => Promise<UnifiedRecallResponse>;
+  queryUnifiedRecall: (query: UnifiedRecallQuery) => Promise<UnifiedRecallResponse>;
   listTerminalTabs: (workspaceId: string, taskId?: string) => Promise<ShellSessionInfo[]>;
   createTerminalTab: (data: {
     workspaceId: string;
@@ -7148,6 +7295,18 @@ export interface ElectronAPI {
   writeMeetingNotes: (artifactId: string) => Promise<{ taskId: string } | null>;
   onMeetingRecorderChanged: (callback: (status: MeetingRecorderStatus) => void) => () => void;
   onMeetingArtifactsChanged: (callback: () => void) => () => void;
+  getLiveSessionSettings: () => Promise<LiveSessionSettingsResult>;
+  saveLiveSessionSettings: (patch: LiveSessionSettingsPatch) => Promise<LiveSessionSettingsResult>;
+  /** Stores the TypeSafe key (or a vault reference) encrypted; it is never read back. */
+  setLiveSessionTypesafeKey: (apiKey: string) => Promise<LiveSessionSettingsResult>;
+  clearLiveSessionTypesafeKey: () => Promise<LiveSessionSettingsResult>;
+  getLiveSessionReadiness: () => Promise<LiveReadinessResult>;
+  getLiveSessionOptions: () => Promise<LiveSessionOptions>;
+  /** Starts a session with the app in front. */
+  startLiveSession: () => Promise<LiveSessionActionResult>;
+  stopLiveSession: () => Promise<LiveSessionActionResult>;
+  getLiveSessionStatus: () => Promise<LiveSessionStatus>;
+  onLiveSessionStatusChanged: (callback: (status: LiveSessionStatus) => void) => () => void;
   getGatewayUsers: (channelId: string) => Promise<Any[]>;
   getGatewayChats: (channelId: string) => Promise<Array<{ chatId: string; lastTimestamp: number }>>;
   sendGatewayTestMessage: (data: {
@@ -7776,6 +7935,27 @@ export interface ElectronAPI {
   getPersonalityPreview: (draft: Any, contextMode?: string) => Promise<Any>;
   getPersonalityTraitPresets: () => Promise<Any>;
   onPersonalitySettingsChanged: (callback: (settings: Any) => void) => () => void;
+  // Taste profile APIs
+  getTasteProfile: () => Promise<import("../shared/taste").TasteProfileView>;
+  saveTasteProfile: (
+    update: import("../shared/taste").TasteProfileUpdate,
+  ) => Promise<import("../shared/taste").TasteProfileView>;
+  /** Opens an image picker; adds the chosen images as references. */
+  addTasteImages: () => Promise<{
+    view: import("../shared/taste").TasteProfileView;
+    added: number;
+    skipped: Array<{ name: string; reason: string }>;
+  }>;
+  describeTaste: () => Promise<import("../shared/taste").TasteDescribeResult>;
+  onTasteChanged: (callback: () => void) => () => void;
+  // Bot reference examples APIs
+  getBotExamples: (roleId: string) => Promise<import("../shared/bot-examples").BotExample[]>;
+  saveBotExamples: (
+    roleId: string,
+    examples: import("../shared/bot-examples").BotExampleDraft[],
+  ) => Promise<import("../shared/bot-examples").BotExample[]>;
+  /** Opens a file picker and returns the chosen file's text as a draft example. */
+  importBotExample: () => Promise<import("../shared/bot-examples").BotExampleImportResult>;
   // Queue APIs
   getQueueStatus: () => Promise<{
     runningCount: number;
@@ -7872,6 +8052,18 @@ export interface ElectronAPI {
   ) => Promise<import("../shared/types").RetryQuarantinedImportResult>;
   removeQuarantinedImport: (recordId: string) => Promise<{ success: boolean; error?: string }>;
   // MCP (Model Context Protocol)
+  getIncidentCoverage: (input: {
+    workspaceId: string;
+  }) => Promise<import("../shared/incident-coverage").IncidentCoverage>;
+  getIncidentReport: (
+    input: import("../shared/incident-recovery").IncidentQuery,
+  ) => Promise<import("../shared/incident-recovery").IncidentReport | null>;
+  reviewIncidentCall: (
+    input: import("../shared/incident-recovery").IncidentAction,
+  ) => Promise<boolean>;
+  getConnectorPauseStatus: (input: { workspaceId: string }) => Promise<ConnectorPauseStatus>;
+  pauseConnectorWrites: (input: ConnectorPauseRequest) => Promise<ConnectorPauseStatus>;
+  resumeConnectorWrites: (input: ConnectorResumeRequest) => Promise<ConnectorPauseStatus>;
   getMCPSettings: () => Promise<MCPSettings>;
   saveMCPSettings: (settings: MCPSettings) => Promise<{ success: boolean }>;
   addMCPServer: (config: Omit<MCPServerConfig, "id">) => Promise<MCPServerConfig>;
@@ -7880,6 +8072,7 @@ export interface ElectronAPI {
   connectMCPServer: (serverId: string) => Promise<void>;
   disconnectMCPServer: (serverId: string) => Promise<void>;
   getMCPStatus: () => Promise<MCPServerStatus[]>;
+  getMCPConnectorChoices: () => Promise<import("./mcp/types").MCPConnectorChoice[]>;
   getMCPServerStatus: (serverId: string) => Promise<MCPServerStatus | null>;
   getMCPAllTools: () => Promise<MCPTool[]>;
   getMCPServerTools: (serverId: string) => Promise<MCPTool[]>;
@@ -7922,10 +8115,10 @@ export interface ElectronAPI {
     payload: WorkdayAgentSearchRequest,
   ) => Promise<WorkdayAgentSearchResult>;
   saveWorkdayAgent: (payload: WorkdayAgentSaveRequest) => Promise<WorkdayAgentSaveResult>;
+  authorizeSalesforce: (input: import("../shared/salesforce").SalesforceSetup) => Promise<void>;
   startConnectorOAuth: (payload: {
     provider:
       | "box"
-      | "salesforce"
       | "jira"
       | "hubspot"
       | "zendesk"
@@ -7973,7 +8166,7 @@ export interface ElectronAPI {
   // MCP Registry
   fetchMCPRegistry: () => Promise<MCPRegistry>;
   searchMCPRegistry: (query: string, tags?: string[]) => Promise<MCPRegistryEntry[]>;
-  installMCPServer: (entryId: string) => Promise<MCPServerConfig>;
+  installMCPServer: (entryId: string, salesforceOrg?: string) => Promise<MCPServerConfig>;
   uninstallMCPServer: (serverId: string) => Promise<void>;
   checkMCPUpdates: () => Promise<MCPUpdateInfo[]>;
   updateMCPServerFromRegistry: (serverId: string) => Promise<MCPServerConfig>;
@@ -8115,6 +8308,9 @@ export interface ElectronAPI {
   onTrayOpenAbout: (callback: () => void) => () => void;
   // Cron (Scheduled Tasks)
   getCronStatus: () => Promise<CronStatusSummary>;
+  previewCronSchedule: (
+    schedule: CronSchedule,
+  ) => Promise<import("./cron/types").CronSchedulePreview>;
   listCronJobs: (opts?: { includeDisabled?: boolean }) => Promise<CronJob[]>;
   getCronJob: (id: string) => Promise<CronJob | null>;
   addCronJob: (
@@ -8611,6 +8807,21 @@ export interface ElectronAPI {
     target: MemoryRepoKeepTarget;
   }) => Promise<MemoryRepoEntryActionResult>;
   importMemoryRepoFolder: () => Promise<MemoryRepoImportResult>;
+  listLinkedMemorySources: () => Promise<LinkedMemoryListResult>;
+  addLinkedMemorySource: (request: LinkedMemoryAddRequest) => Promise<LinkedMemoryAddResult>;
+  updateLinkedMemorySource: (
+    request: LinkedMemoryUpdateRequest,
+  ) => Promise<LinkedMemoryActionResult>;
+  removeLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
+  refreshLinkedMemorySource: (data: { id: string }) => Promise<LinkedMemoryActionResult>;
+  testSearchLinkedMemorySource: (
+    request: LinkedMemoryTestSearchRequest,
+  ) => Promise<LinkedMemoryTestSearchResult>;
+  openLinkedMemorySource: (data: { id: string }) => Promise<{ success: true }>;
+  listLinkedMemoryMcpServers: () => Promise<LinkedMemoryMcpServersResult>;
+  listMemoryHostTokens: () => Promise<MemoryHostListResult>;
+  createMemoryHostToken: (request: MemoryHostCreateRequest) => Promise<MemoryHostCreateResult>;
+  revokeMemoryHostToken: (request: MemoryHostRevokeRequest) => Promise<{ success: boolean }>;
   detectAgentImports: () => Promise<AgentImportDetection[]>;
   previewAgentImport: (request: {
     source: AgentImportSource;
@@ -9055,6 +9266,20 @@ export interface ElectronAPI {
   createMissionBoardWorkflow: (input: CreateMissionBoardWorkflow) => Promise<Task>;
   getMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
   cancelMissionBoardWorkflow: (taskId: string) => Promise<MissionBoardWorkflowDetails>;
+  getWorkspaceProject: (workspaceId: string) => Promise<WorkspaceProjectOverview | null>;
+  enableWorkspaceProject: (
+    request: WorkspaceProjectEnableRequest,
+  ) => Promise<WorkspaceProjectOverview>;
+  saveWorkspaceProjectPlan: (
+    request: WorkspaceProjectSavePlanRequest,
+  ) => Promise<WorkspaceProjectPlan>;
+  startWorkspaceProject: (
+    request: WorkspaceProjectStartRequest,
+  ) => Promise<WorkspaceProjectStartResult>;
+  stopWorkspaceProject: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  getWorkspaceProjectOverview: (projectId: string) => Promise<WorkspaceProjectOverview>;
+  previewProjectRevision: (request: ProjectPreviewRequest) => Promise<ProjectPreview>;
+  acceptProjectRevision: (request: ProjectAcceptRequest) => Promise<ProjectAcceptance>;
   onTaskBoardEvent: (callback: (event: TaskBoardEvent) => void) => () => void;
   // Task Label APIs
   listTaskLabels: (query: TaskLabelListQuery) => Promise<TaskLabelData[]>;
@@ -9079,7 +9304,7 @@ export interface ElectronAPI {
   saveVoiceSettings: (settings: Partial<VoiceSettingsData>) => Promise<VoiceSettingsData>;
   voiceSpeak: (
     text: string,
-  ) => Promise<{ success: boolean; audioData?: number[] | null; error?: string }>;
+  ) => Promise<{ success: boolean; audioData?: Uint8Array | null; error?: string }>;
   voiceStopSpeaking: () => Promise<{ success: boolean }>;
   voiceTranscribe: (audioData: ArrayBuffer) => Promise<{ text: string; error?: string }>;
   getElevenLabsVoices: () => Promise<ElevenLabsVoiceData[]>;
@@ -9107,6 +9332,9 @@ export interface ElectronAPI {
     periodDays?: number,
     range?: import("../shared/usageInsightsDates").UsageInsightsDateRange,
   ) => Promise<Any>;
+  getPilotReport: (
+    request: import("../shared/pilot-report").PilotRequest,
+  ) => Promise<import("../shared/pilot-report").PilotSnapshot>;
   getUsageInsightsEarliest: (workspaceId: string) => Promise<number | null>;
 
   // CoWork Pulse
@@ -9217,7 +9445,7 @@ export interface VoiceSettingsData {
   elevenLabsVoiceId?: string;
   elevenLabsAgentId?: string;
   elevenLabsAgentPhoneNumberId?: string;
-  openaiVoice?: "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer";
+  openaiVoice?: OpenAISpeechVoice;
   /** Azure OpenAI endpoint URL */
   azureEndpoint?: string;
   /** Azure OpenAI API key */

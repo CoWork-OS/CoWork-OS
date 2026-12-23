@@ -10,6 +10,8 @@ import {
 import { BotMascot } from "./bot-mascot/BotMascot";
 import { BotIconPicker } from "./bot-mascot/BotIconPicker";
 import { BotModelField } from "./BotModelField";
+import { BotExamplesField } from "./BotExamplesField";
+import type { BotExampleDraft } from "../../shared/bot-examples";
 import {
   BOT_DESKTOP_NETWORK_OPTIONS,
   BOT_WORKS_ON_OPTIONS,
@@ -83,6 +85,9 @@ export interface BotFormDialogProps {
   onDelete?: () => void;
   /** Offers More settings: the agent's full settings (seniority, capabilities, tools, model). */
   onMoreSettings?: () => void;
+  /** Finished work the bot should match; the section shows only with `onExamplesChange`. */
+  examples?: BotExampleDraft[];
+  onExamplesChange?: (examples: BotExampleDraft[]) => void;
 }
 
 /** The create and edit dialog for a bot: its character, name, purpose and instructions. */
@@ -103,6 +108,8 @@ export function BotFormDialog({
   error = null,
   onDelete,
   onMoreSettings,
+  examples,
+  onExamplesChange,
 }: BotFormDialogProps) {
   const dialogRef = useRef<HTMLFormElement>(null);
   const requestClose = () => {
@@ -246,6 +253,13 @@ export function BotFormDialog({
                   rows={4}
                 />
               </label>
+              {onExamplesChange ? (
+                <BotExamplesField
+                  examples={examples ?? []}
+                  onChange={onExamplesChange}
+                  disabled={busy}
+                />
+              ) : null}
               <BotModelField
                 value={{ providerType: values.providerType, modelKey: values.modelKey }}
                 onChange={(model) => set(model)}

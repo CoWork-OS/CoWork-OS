@@ -86,7 +86,7 @@ interface Fence extends Span {
   contentEnd: number;
 }
 
-const TAG_OPENER = /<tool_call>|<function=([A-Za-z_][\w.-]*)>|<\|python_tag\|>|\[TOOL_CALLS\]/gi;
+const TAG_OPENER = /<tool_call>|<function=([A-Za-z_][\w.-]*)>|<\|python_tag\|>|\[TOOL_CALLS\]/i;
 const STRONG_FENCE_LANGS = new Set([
   "tool_call",
   "tool_calls",
@@ -471,7 +471,9 @@ function parseMistralToolCalls(
 }
 
 function lineStartOf(text: string, index: number): number {
-  return text.lastIndexOf("\n", Math.max(0, index - 1)) + 1;
+  // lastIndexOf clamps a negative position to zero. A leading newline would
+  // otherwise send the previous-line scan back to the same position forever.
+  return index <= 0 ? 0 : text.lastIndexOf("\n", index - 1) + 1;
 }
 
 /**
@@ -570,6 +572,18 @@ function userAskedAboutToolSyntax(userText: string | undefined): boolean {
 
 function findCandidates(text: string, userText: string | undefined): Candidate[] {
   const fences = findFences(text);
+  // Code masking is only needed for a possible tag, a supported fence or a
+  // standalone JSON reply. Ordinary code examples can be large.
+  if (!TAG_OPENER.test(text)) {
+    if (fences.length === 0) {
+      const first = text.trimStart()[0];
+      if (first !== "{" && first !== "[") return [];
+    } else if (
+      !fences.some(({ lang }) => STRONG_FENCE_LANGS.has(lang) || WEAK_FENCE_LANGS.has(lang))
+    ) {
+      return [];
+    }
+  }
   const masked = maskCode(text, fences);
   const candidates = scanTaggedCalls(text, masked, 0, text.length);
   const syntaxQuestion = userAskedAboutToolSyntax(userText);
@@ -700,6 +714,8 @@ export function parseTextToolCalls(
   if (!source.trim() || !Array.isArray(tools) || tools.length === 0) return empty;
   if (!/[{[<]/.test(source)) return empty;
 
+  const candidates = findCandidates(source, options.userText);
+  if (!candidates.length) return empty;
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
   const maxCalls = Math.max(1, Math.floor(options.maxCalls ?? DEFAULT_MAX_TEXT_TOOL_CALLS));
   const toolUses: LLMToolUse[] = [];
@@ -707,7 +723,7 @@ export function parseTextToolCalls(
   const formats: TextToolCallFormat[] = [];
   const rejected: TextToolCallRejection[] = [];
 
-  for (const candidate of findCandidates(source, options.userText)) {
+  for (const candidate of candidates) {
     if (!candidate.calls) {
       rejected.push({ format: candidate.format, reason: "malformed_json" });
       continue;
@@ -829,7 +845,12 @@ export function applyTextToolCallFallback(
   if (!Array.isArray(tools) || tools.length === 0 || request.toolChoice === "none") {
     return response;
   }
-  if (!Array.isArray(response.content) || response.stopReason === "refusal") return response;
+  if (
+    !Array.isArray(response.content) ||
+    !["end_turn", "stop_sequence"].includes(response.stopReason)
+  ) {
+    return response;
+  }
   if (response.content.some((block) => block.type === "tool_use")) return response;
   const textBlocks = response.content.filter(
     (block): block is Extract<LLMContent, { type: "text" }> => block.type === "text",

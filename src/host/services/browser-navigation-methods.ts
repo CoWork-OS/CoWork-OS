@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import { PluginRegistry } from "../../electron/extensions/registry";
 import {
@@ -12,7 +13,13 @@ import {
 import type { HeartbeatService } from "../../electron/agents/HeartbeatService";
 import { AgentDaemon } from "../../electron/agent/daemon";
 import { CronService, getCronService } from "../../electron/cron";
-import type { CronJob, CronJobCreate, CronJobPatch, CronSchedule } from "../../electron/cron/types";
+import {
+  MAX_CRON_EXPRESSION_LENGTH,
+  type CronJob,
+  type CronJobCreate,
+  type CronJobPatch,
+  type CronSchedule,
+} from "../../electron/cron/types";
 import { CHANNEL_TYPES, type ChannelType } from "../../electron/gateway/channels/types";
 import {
   BotNotificationPreferenceRepository,
@@ -261,6 +268,7 @@ function publicForkTask(task: Task): RecordLike {
     id: task.id,
     title: task.title,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -1154,7 +1162,7 @@ function validateCronSchedule(value: unknown): CronSchedule {
     requireRecord(input, ["kind", "expr", "tz"]);
     return {
       kind: "cron",
-      expr: textArg(input.expr, 120),
+      expr: textArg(input.expr, MAX_CRON_EXPRESSION_LENGTH),
       ...(input.tz === undefined ? {} : { tz: textArg(input.tz, 100) }),
     };
   }
@@ -1438,6 +1446,10 @@ function parseSessionListParams(value: unknown): RecordLike | undefined {
     "pending",
     "running",
     "awaiting_input",
+    "partial_success",
+    "needs_user_action",
+    "verification_failed",
+    "unverified",
     "interrupted",
     "completed",
     "failed",
@@ -1709,6 +1721,7 @@ function validateAgentUpdate(value: unknown): RecordLike {
 
 function validateRoutineCreate(value: unknown): RecordLike {
   const input = requireRecord(value, [
+    "expectedNextRunAtMs",
     "name",
     "description",
     "enabled",
@@ -1725,6 +1738,8 @@ function validateRoutineCreate(value: unknown): RecordLike {
     "workflow",
     "activeWorkflowVersionId",
   ]);
+  if (input.expectedNextRunAtMs !== undefined)
+    integerArg(input.expectedNextRunAtMs, 1, Number.MAX_SAFE_INTEGER);
   textArg(input.name, 200);
   stringArg(input.workspaceId);
   if (input.description !== undefined) textArg(input.description, 4_000, true);
@@ -1840,7 +1855,8 @@ function validateRoutineExecutionTarget(value: unknown): RecordLike {
 }
 
 function validateRoutineContextBindings(value: unknown): RecordLike {
-  const input = requireRecord(value, ["chatContext", "metadata"]);
+  const input = requireRecord(value, ["chatContext", "metadata", "connectorsOff"]);
+  if (input.connectorsOff !== undefined) stringArray(input.connectorsOff);
   if (input.chatContext !== undefined) {
     const chat = requireRecord(input.chatContext, ["channelType", "channelId"]);
     if (chat.channelType !== undefined) textArg(chat.channelType, 100);
@@ -2339,7 +2355,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
               status: task.status,
               error: task.error || undefined,
               resultSummary: task.resultSummary || undefined,
-              terminalStatus: task.terminalStatus || undefined,
+              ...taskRunSummaryFields(task),
               completedAt: task.completedAt || undefined,
             }
           : null;
@@ -4042,6 +4058,17 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
     options.getCronService ? options.getCronService() : getCronService(),
   );
   if (cronAvailable) {
+    definitions.previewCronSchedule = definition(
+      automation,
+      ([input]) => {
+        const preview = cronService()!.previewSchedule(validateCronSchedule(input));
+        if (!preview.scheduler) return preview;
+        const { runnerHost: _host, ...scheduler } = preview.scheduler;
+        return { ...preview, scheduler };
+      },
+      { minArgs: 1, maxArgs: 1, validate: (args) => [validateCronSchedule(args[0])] },
+    );
+
     async function readableCronJob(
       id: string,
       key: ManagedPermission = "canViewAgents",

@@ -21,10 +21,36 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe("VerificationRuntime", () => {
+  it("scopes answer-only review to low-risk text without a required action", async () => {
+    const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
+      childTaskId: "child",
+      status: "completed",
+      terminalStatus: "ok",
+      summary: "VERDICT: PASS\n6 × 7 = 42.",
+    });
+    const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
+    const parentTask = makeTask({
+      title: "Answer",
+      prompt: "What is six times seven?",
+      agentConfig: { executionMode: "chat" },
+    });
+    const request = { parentTask, explicit: true, parentSummary: "42" };
+    await runtime.run(request);
+    await runtime.run({
+      ...request,
+      outputSummary: { created: ["a.md"], folders: [], outputCount: 1 },
+    });
+    await runtime.run({ ...request, highRisk: true });
+    await runtime.run({ ...request, parentTask: makeTask() });
+    expect(
+      runReadOnlyChildTaskAndWait.mock.calls.map(([call]) => call.agentConfig.verificationInput),
+    ).toEqual(["answer", "work", "work", "work"]);
+  });
   it("runs a verifier child task and passes on PASS verdicts", async () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "child-1",
       status: "completed" as const,
+      terminalStatus: "ok" as const,
       summary: "VERDICT: PASS\nLooks good",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -51,6 +77,7 @@ describe("VerificationRuntime", () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "child-1",
       status: "completed" as const,
+      terminalStatus: "ok" as const,
       summary: "VERDICT: PASS\nLooks good",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -78,6 +105,7 @@ describe("VerificationRuntime", () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "child-evidence",
       status: "completed" as const,
+      terminalStatus: "ok" as const,
       summary: "VERDICT: PASS",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -141,6 +169,7 @@ describe("VerificationRuntime", () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "child-large",
       status: "completed" as const,
+      terminalStatus: "ok" as const,
       summary: "VERDICT: PASS",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -185,6 +214,7 @@ describe("VerificationRuntime", () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "unexpected-child",
       status: "completed" as const,
+      terminalStatus: "ok" as const,
       summary: "VERDICT: PASS",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -227,6 +257,7 @@ describe("VerificationRuntime", () => {
       runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
         childTaskId: "child-2",
         status: "completed" as const,
+        terminalStatus: "ok" as const,
         summary: "VERDICT: PARTIAL\nEnvironment limited checks",
       }),
     });
@@ -272,13 +303,13 @@ describe("VerificationRuntime", () => {
       expect(result.status).toBe(status);
       expect(result.verdict).toBe("PARTIAL");
       expect(result.incomplete).toBe(true);
-      expect(result.shouldBlock).toBe(false);
+      expect(result.shouldBlock).toBe(true);
       expect(result.report).toMatch(/^Independent verification did not complete/);
     },
   );
 
   it.each(["timeout", "cancelled", "missing"] as const)(
-    "reports a %s verifier without output as incomplete instead of failing the task",
+    "blocks success for a required %s verifier without output",
     async (status) => {
       const runtime = new VerificationRuntime({
         runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
@@ -298,13 +329,13 @@ describe("VerificationRuntime", () => {
         status,
         verdict: "PARTIAL",
         incomplete: true,
-        shouldBlock: false,
+        shouldBlock: true,
       });
       expect(result.report).toContain("unverified");
     },
   );
 
-  it("keeps a timed-out verifier non-blocking for high-risk tasks", async () => {
+  it("blocks high-risk work when its verifier times out", async () => {
     const runtime = new VerificationRuntime({
       runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
         childTaskId: "child-timeout-risk",
@@ -318,7 +349,7 @@ describe("VerificationRuntime", () => {
       highRisk: true,
     });
     expect(result.verdict).toBe("PARTIAL");
-    expect(result.shouldBlock).toBe(false);
+    expect(result.shouldBlock).toBe(true);
     expect(result.report).toContain("timed out");
   });
 
@@ -327,13 +358,14 @@ describe("VerificationRuntime", () => {
       runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
         childTaskId: "child-empty",
         status: "completed",
+        terminalStatus: "ok",
         summary: "   ",
       }),
     });
     const result = await runtime.run({ parentTask: makeTask(), explicit: true });
     expect(result.verdict).toBe("PARTIAL");
     expect(result.incomplete).toBe(true);
-    expect(result.shouldBlock).toBe(false);
+    expect(result.shouldBlock).toBe(true);
   });
 
   it.each(["timeout", "failed"] as const)(
@@ -359,6 +391,7 @@ describe("VerificationRuntime", () => {
       runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
         childTaskId: "child-malformed",
         status: "completed",
+        terminalStatus: "ok",
         summary: "Looks mostly fine, PASSING overall",
       }),
     });
@@ -371,6 +404,7 @@ describe("VerificationRuntime", () => {
     const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
       childTaskId: "child-risk",
       status: "completed",
+      terminalStatus: "ok",
       summary: "VERDICT: PARTIAL\nUnable to verify all results",
     });
     const runtime = new VerificationRuntime({ runReadOnlyChildTaskAndWait });
@@ -392,6 +426,7 @@ describe("VerificationRuntime", () => {
       runReadOnlyChildTaskAndWait: vi.fn().mockResolvedValue({
         childTaskId: "child-low-risk",
         status: "completed",
+        terminalStatus: "ok",
         summary: "VERDICT: PARTIAL\nOne optional check unavailable",
       }),
     });
@@ -401,6 +436,18 @@ describe("VerificationRuntime", () => {
     });
     expect(result.verdict).toBe("PARTIAL");
     expect(result.shouldBlock).toBe(false);
+  });
+  it("does not use a legacy child to verify new work", async () => {
+    const runtime = new VerificationRuntime({
+      runReadOnlyChildTaskAndWait: vi
+        .fn()
+        .mockResolvedValue({ status: "completed", summary: "VERDICT: PASS" }),
+    });
+    expect(await runtime.run({ parentTask: makeTask(), explicit: true })).toMatchObject({
+      incomplete: true,
+      shouldBlock: true,
+      verdict: "PARTIAL",
+    });
   });
   it.each(["partial_success", "failed", "needs_user_action"] as const)(
     "does not certify a completed child whose terminal outcome is %s",
@@ -416,7 +463,7 @@ describe("VerificationRuntime", () => {
       const result = await runtime.run({ parentTask: makeTask(), explicit: true });
       expect(result.verdict).toBe("PARTIAL");
       expect(result.incomplete).toBe(true);
-      expect(result.shouldBlock).toBe(false);
+      expect(result.shouldBlock).toBe(true);
       expect(result.report).toContain(terminalStatus);
     },
   );

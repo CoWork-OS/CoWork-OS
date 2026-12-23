@@ -255,6 +255,41 @@ export function instrumentDatabase<T extends Database.Database>(db: T): T {
   return db;
 }
 
+/** Consume a bounded prefix, including the stop row. Time the read itself, since
+ * Statement.iterate() only creates the iterator and does not fetch any rows. */
+export function readSqliteRowsUntil<Row>(
+  statement: Database.Statement<unknown[], Row>,
+  args: unknown[],
+  stop: (row: Row, count: number) => boolean,
+): Row[] {
+  const rows: Row[] = [];
+  visitSqliteRowsUntil(statement, args, (row, count) => {
+    rows.push(row);
+    return stop(row, count);
+  });
+  return rows;
+}
+
+/** Like readSqliteRowsUntil, but don't retain skipped rows during a filtered scan. */
+export function visitSqliteRowsUntil<Row>(
+  statement: Database.Statement<unknown[], Row>,
+  args: unknown[],
+  stop: (row: Row, count: number) => boolean,
+): void {
+  let count = 0;
+  const read = () => {
+    for (const row of statement.iterate(...args)) {
+      count++;
+      if (stop(row, count)) break;
+    }
+  };
+  if ((statement.database as unknown as MutableDatabase)?.[INSTRUMENTED]) {
+    measure(fingerprintSql(statement.source), "read", read, args, () => count);
+  } else {
+    read();
+  }
+}
+
 function instrumentStatement(statement: MutableStatement, source: string): void {
   const label = fingerprintSql(source);
   const kind: SqliteOperationKind = statement.reader ? "read" : "write";

@@ -1,5 +1,15 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import { useEffect, useMemo, useState } from "react";
 import type { Task } from "../../shared/types";
+
+export function isPulseFirstSuccess(task: Task): boolean {
+  return (
+    !task.parentTaskId &&
+    !task.evalCaseId &&
+    String(task.source) !== "sample" &&
+    classifyRunOutcome(task).successful
+  );
+}
 
 /**
  * Ask for CoWork Pulse consent once, right after the user's first successful real task,
@@ -11,19 +21,7 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
   const [dismissed, setDismissed] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const hasFirstSuccess = useMemo(
-    () =>
-      tasks.some(
-        (task) =>
-          task.status === "completed" &&
-          !task.parentTaskId &&
-          (task.terminalStatus === undefined ||
-            task.terminalStatus === null ||
-            task.terminalStatus === "ok" ||
-            task.terminalStatus === "partial_success"),
-      ),
-    [tasks],
-  );
+  const hasFirstSuccess = useMemo(() => tasks.some(isPulseFirstSuccess), [tasks]);
 
   useEffect(() => {
     if (!hasFirstSuccess || dismissed) return;

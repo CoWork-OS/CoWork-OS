@@ -3,6 +3,18 @@
  * (`agentConfig.connectorsOff`). The list only ever narrows what a task may call.
  */
 
+export const MAX_CONNECTORS_OFF = 256;
+export const MAX_CONNECTOR_ID_LENGTH = 200;
+
+/** A configured MCP server as the new-task composer lists it. */
+export interface MCPConnectorChoice {
+  id: string;
+  name: string;
+  status: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+  enabled: boolean;
+  blockedByPolicy: boolean;
+}
+
 /** Union of lists, in first-seen order, without blanks or repeats. */
 export function mergeConnectorsOff(
   ...lists: ReadonlyArray<readonly string[] | undefined | null>

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import { ConnectorSetupModal, ConnectorProvider } from "./ConnectorSetupModal";
 import { ConnectorEnvModal, ConnectorEnvField } from "./ConnectorEnvModal";
+import { otherSalesforceConnections } from "./salesforce-task";
 import { ConnectorProfileView } from "./ConnectorProfileView";
 import { NotionSettings } from "./NotionSettings";
 import { BoxSettings } from "./BoxSettings";
@@ -26,6 +27,8 @@ import type { MCPLaunchPlanPreview } from "./MCPLaunchPlanReview";
 type MCPConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 
 type MCPServerConfig = {
+  registryId?: string;
+  disabledTools?: string[];
   id: string;
   name: string;
   description?: string;
@@ -69,6 +72,7 @@ interface ConnectorDefinition {
 }
 
 interface ConnectorsSettingsProps {
+  onCreateTask?: (title: string, prompt: string, connectorsOff?: string[]) => void;
   initialSelection?: AddToolsSelection;
   onSetupClosed?: () => void;
 }
@@ -142,7 +146,7 @@ const CONNECTORS: ConnectorDefinition[] = [
     key: "salesforce",
     name: "Salesforce",
     registryId: "salesforce",
-    description: "CRM (accounts, cases, opportunities).",
+    description: "Account briefs, pipeline, support cases and follow-ups.",
     supportsOAuth: true,
     provider: "salesforce",
   },
@@ -841,6 +845,8 @@ const getStatusText = (status: MCPConnectionStatus): string => {
 };
 
 function matchConnector(config: MCPServerConfig, connector: ConnectorDefinition): boolean {
+  if (config.registryId && connector.key === "salesforce")
+    return config.registryId === connector.registryId;
   const nameMatch = config.name.toLowerCase().includes(connector.key);
   const argsMatch = (config.args || []).some((arg) => arg.toLowerCase().includes(connector.key));
   const commandMatch = (config.command || "").toLowerCase().includes(connector.key);
@@ -940,6 +946,7 @@ function normalizeConnectorSearch(value: string): string {
 }
 
 export function ConnectorsSettings({
+  onCreateTask,
   initialSelection,
   onSetupClosed,
 }: ConnectorsSettingsProps = {}) {
@@ -1020,10 +1027,23 @@ export function ConnectorsSettings({
   const connectorRows = useMemo(() => {
     if (!settings) return [];
     return CONNECTORS.filter((connector) => SHIPPED_CONNECTOR_IDS.has(connector.registryId))
-      .map((connector) => {
-        const config = settings.servers.find((server) => matchConnector(server, connector));
-        const status = config ? serverStatuses.find((s) => s.id === config.id) : undefined;
-        return { connector, config, status };
+      .flatMap((connector) => {
+        const matches = settings.servers.filter((server) => matchConnector(server, connector));
+        const salesforce = connector.key === "salesforce";
+        return (salesforce && matches.length ? matches : [matches[0]]).map(
+          (config: MCPServerConfig | undefined) => ({
+            connector:
+              salesforce && config
+                ? {
+                    ...connector,
+                    name: config.name,
+                    description: config.env?.SALESFORCE_INSTANCE_URL || connector.description,
+                  }
+                : connector,
+            config,
+            status: config ? serverStatuses.find((s) => s.id === config.id) : undefined,
+          }),
+        );
       })
       .filter(({ connector, config }) => {
         // Always show already-installed connectors.
@@ -1038,13 +1058,17 @@ export function ConnectorsSettings({
   // Sync detail view when underlying data changes (e.g. after MCP update)
   useEffect(() => {
     if (!detailConnector || !connectorRows.length) return;
-    const row = connectorRows.find((r) => r.connector.key === detailConnector.connector.key);
+    const row = connectorRows.find(
+      (r) =>
+        r.connector.key === detailConnector.connector.key &&
+        (!detailConnector.config || r.config?.id === detailConnector.config.id),
+    );
     if (row && (row.config !== detailConnector.config || row.status !== detailConnector.status)) {
       setDetailConnector({ connector: row.connector, config: row.config, status: row.status });
     }
   }, [connectorRows, detailConnector]);
 
-  const handleInstall = async (connector: ConnectorDefinition) => {
+  const handleInstall = async (connector: ConnectorDefinition, orgLabel?: string) => {
     try {
       setInstallingId(connector.registryId);
       if (window.coworkBrowserHost === true) {
@@ -1055,8 +1079,25 @@ export function ConnectorsSettings({
         setPendingInstall({ registryId: connector.registryId, preview });
         return;
       }
-      await invokeMcpApi("installMCPServer", connector.registryId);
+      const installed = await invokeMcpApi<MCPServerConfig>(
+        "installMCPServer",
+        connector.registryId,
+        ...(orgLabel ? [orgLabel] : []),
+      );
       await loadData();
+      if (connector.key === "salesforce" && installed?.id) {
+        setDetailConnector({
+          connector: { ...connector, name: installed.name },
+          config: installed,
+          status: undefined,
+        });
+        setConnectorSetup({
+          provider: "salesforce",
+          serverId: installed.id,
+          serverName: installed.name,
+          env: installed.env,
+        });
+      }
     } catch (error: Any) {
       alert(`Failed to install ${connector.name}: ${error.message}`);
     } finally {
@@ -1326,7 +1367,7 @@ export function ConnectorsSettings({
             const serverStatus = status?.status || "disconnected";
             return (
               <button
-                key={connector.key}
+                key={connector.key + (config?.id ?? "")}
                 className={`cm-card${isConnected ? " cm-card--connected" : ""}`}
                 onClick={() => setDetailConnector({ connector, config, status })}
               >
@@ -1428,6 +1469,19 @@ export function ConnectorsSettings({
             onSetupClosed?.();
           }}
           onInstall={handleInstall}
+          onStartTask={
+            onCreateTask && detailConnector.config
+              ? (title, prompt) => {
+                  const selected = detailConnector.config;
+                  if (selected)
+                    onCreateTask(
+                      title,
+                      prompt,
+                      otherSalesforceConnections(connectorRows, selected.id),
+                    );
+                }
+              : undefined
+          }
           onConnect={handleConnectServer}
           onDisconnect={handleDisconnectServer}
           onOpenSetup={(p, id, name, env) =>

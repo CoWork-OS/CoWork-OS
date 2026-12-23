@@ -142,7 +142,7 @@
 
 .task-diagnostics-report {
   max-height: 320px;
-  margin: 0 0 14px;
+  margin: 12px 0 14px;
   padding: 12px 14px;
   overflow: auto;
   border: 1px solid var(--color-border-subtle, var(--color-border));

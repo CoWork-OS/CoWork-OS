@@ -12,7 +12,9 @@ import {
   LLMImageContent,
 } from "./types";
 import { OpenAICompatibleProvider } from "./openai-compatible-provider";
-import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
+import { fromResponsesApiOutput } from "./openai-compatible";
+import { throwIfProviderBlocked } from "./provider-error-classifier";
+import { providerSdkFetch } from "./provider-sdk-fetch";
 import { XAIOAuth, XAIOAuthTokens, isXAIAccessTokenExpiring } from "./xai-oauth";
 import { lazyClient, loadOpenAISdk } from "./sdk-loaders";
 
@@ -115,7 +117,9 @@ export class XAIProvider implements LLMProvider {
 
   private createResponsesClient(apiKey: string): () => Promise<OpenAI> {
     const baseURL = this.baseUrl;
-    return lazyClient(async () => new (await loadOpenAISdk())({ apiKey, baseURL }));
+    return lazyClient(
+      async () => new (await loadOpenAISdk())({ apiKey, baseURL, fetch: providerSdkFetch }),
+    );
   }
 
   private buildResponsesInput(request: LLMRequest): Any[] {
@@ -193,35 +197,8 @@ export class XAIProvider implements LLMProvider {
   }
 
   private convertResponsesResponse(response: Any): LLMResponse {
-    const content: LLMContent[] = [];
-    for (const item of response?.output || []) {
-      if (item?.type === "message") {
-        for (const part of item.content || []) {
-          const text = part?.text || part?.content || "";
-          if (text) content.push({ type: "text", text });
-        }
-      } else if (item?.type === "function_call") {
-        const parsedArguments = parseOpenAICompatibleToolArguments(item.arguments);
-        content.push({
-          type: "tool_use",
-          id: item.call_id || item.id,
-          name: item.name,
-          input: parsedArguments.input,
-          ...(parsedArguments.inputError ? { inputError: parsedArguments.inputError } : {}),
-        });
-      } else if (item?.type === "output_text" && item.text) {
-        content.push({ type: "text", text: item.text });
-      }
-    }
-
-    const hasToolUse = content.some((item) => item.type === "tool_use");
     return {
-      content,
-      stopReason: hasToolUse
-        ? "tool_use"
-        : response?.status === "incomplete"
-          ? "max_tokens"
-          : "end_turn",
+      ...fromResponsesApiOutput(response),
       usage: response?.usage
         ? {
             inputTokens: response.usage.input_tokens || 0,
@@ -236,20 +213,25 @@ export class XAIProvider implements LLMProvider {
     await this.refreshOAuthIfNeeded();
     const tools = request.tools ? this.toResponsesTools(request.tools) : undefined;
     const responsesClient = (await this.responsesClient?.()) as Any;
-    const response = await responsesClient.responses.create(
-      {
-        model: request.model || this.model,
-        input: this.buildResponsesInput(request),
-        max_output_tokens: request.maxTokens,
-        ...(tools?.length
-          ? {
-              tools,
-              tool_choice: request.toolChoice || "auto",
-            }
-          : {}),
-      },
-      request.signal ? { signal: request.signal } : undefined,
-    );
-    return this.convertResponsesResponse(response);
+    try {
+      const response = await responsesClient.responses.create(
+        {
+          model: request.model || this.model,
+          input: this.buildResponsesInput(request),
+          max_output_tokens: request.maxTokens,
+          ...(tools?.length
+            ? {
+                tools,
+                tool_choice: request.toolChoice || "auto",
+              }
+            : {}),
+        },
+        request.signal ? { signal: request.signal } : undefined,
+      );
+      return this.convertResponsesResponse(response);
+    } catch (error) {
+      throwIfProviderBlocked(error);
+      throw error;
+    }
   }
 }

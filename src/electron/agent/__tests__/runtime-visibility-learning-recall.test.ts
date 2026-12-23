@@ -313,6 +313,42 @@ describe("RuntimeVisibilityService learning + recall", () => {
     expect(noWorkspace.results).toEqual([]);
   });
 
+  it("gives message search a visible session title and the exact event identity, without activity rows", async () => {
+    mockSources();
+    const search = vi.fn(async () => []);
+    const visibleConversationTasks = vi.fn(async () => [
+      { id: "task-1", title: "Alpha workspace" },
+    ]);
+    const query = { workspaceId: "workspace-1", query: "alpha", conversationOnly: true };
+    const response = await RuntimeVisibilityService.collectUnifiedRecall(
+      { ...deps, activityRepo: { search } as Any, visibleConversationTasks },
+      query,
+    );
+    expect(visibleConversationTasks).toHaveBeenCalledWith("workspace-1", ["task-1"]);
+    expect(search).not.toHaveBeenCalled();
+    expect(response.results.map((hit) => hit.metadata)).toEqual([
+      expect.objectContaining({
+        eventId: "event-1",
+        role: "assistant",
+        sessionTitle: "Alpha workspace",
+      }),
+      expect.objectContaining({
+        eventId: "event-3",
+        role: "tool",
+        sessionTitle: "Alpha workspace",
+      }),
+    ]);
+    visibleConversationTasks.mockResolvedValue([]);
+    expect(
+      (
+        await RuntimeVisibilityService.collectUnifiedRecall(
+          { ...deps, visibleConversationTasks },
+          query,
+        )
+      ).results,
+    ).toEqual([]);
+  });
+
   it("searches every task and activity of the workspace, not a recent window", async () => {
     mockSources();
     const old = Date.now() - 400 * 24 * 60 * 60 * 1000;

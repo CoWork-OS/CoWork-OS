@@ -13,6 +13,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { getCapabilityBundleSecurityService } from "../security/capability-bundle-security";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { getInstallRoot } from "../utils/install-root";
+import { relativePathEscapes } from "../utils/path-containment";
 import {
   PluginManifest,
   Plugin,
@@ -69,7 +71,7 @@ const getDefaultExtensionsDirs = (): string[] => {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const pluginPacksDir = electronApp?.isPackaged
     ? path.join(resourcesPath || "", "plugin-packs")
-    : path.join(process.cwd(), "resources", "plugin-packs");
+    : path.join(getInstallRoot(), "resources", "plugin-packs");
   if (fs.existsSync(pluginPacksDir)) {
     dirs.push(pluginPacksDir);
   }
@@ -310,7 +312,7 @@ export async function loadPlugin(pluginPath: string): Promise<PluginLoadResult> 
     const packRoot = path.resolve(pluginPath);
     const entryPoint = path.resolve(packRoot, normalizedManifest.main);
     const relativeEntry = path.relative(packRoot, entryPoint);
-    if (!relativeEntry || relativeEntry.startsWith("..") || path.isAbsolute(relativeEntry)) {
+    if (!relativeEntry || relativePathEscapes(relativeEntry)) {
       return {
         success: false,
         error: new Error(

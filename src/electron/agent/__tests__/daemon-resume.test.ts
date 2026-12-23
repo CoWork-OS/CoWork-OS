@@ -4,7 +4,8 @@ import { TranscriptStore } from "../../memory/TranscriptStore";
 import { AgentDaemon, orphanedTaskRecovery } from "../daemon";
 
 function createDaemonLike(overrides?: Partial<Any>) {
-  return {
+  return Object.assign(Object.create(AgentDaemon.prototype), {
+    attemptStore: { openForTask: () => [] },
     activeTasks: new Map([
       [
         "task-1",
@@ -18,6 +19,7 @@ function createDaemonLike(overrides?: Partial<Any>) {
       ],
     ]),
     taskRepo: {
+      update: vi.fn(),
       findById: vi.fn().mockReturnValue({
         id: "task-1",
         status: "paused",
@@ -28,11 +30,118 @@ function createDaemonLike(overrides?: Partial<Any>) {
     updateTaskStatus: vi.fn(),
     logEvent: vi.fn(),
     ...overrides,
-  } as Any;
+  }) as Any;
 }
 
 describe("AgentDaemon bounded resume history", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("uses the supplied checkpoint result even when the guarded read returned null", () => {
+    const read = vi.spyOn(TranscriptStore, "loadCheckpointSync").mockReturnValue(null);
+    const daemon = createDaemonLike({
+      eventRepo: {
+        findLatestConversationSnapshot: () => undefined,
+        findByTaskIdAndTypes: () => [],
+      },
+    });
+    expect(daemon.getTaskEventsForResume("task-1", "/workspace", () => true, null)).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("backfills inclusive completion boundaries once and reloads only after rewriting payloads", () => {
+    const events = [
+      {
+        id: "end",
+        seq: 4,
+        timestamp: 2,
+        type: "timeline_step_finished",
+        legacyType: "task_completed",
+        payload: {},
+      },
+      { id: "start", seq: 1, timestamp: 10, type: "timeline_step_started", stepId: "s" },
+      {
+        id: "first",
+        seq: 2,
+        timestamp: 11,
+        type: "timeline_step_finished",
+        payload: { legacyType: "task_completed" },
+      },
+      { id: "error", seq: 2, timestamp: 12, type: "timeline_error", payload: { rejectedSeq: 1 } },
+      { id: "finish", seq: 3, timestamp: 13, type: "timeline_step_finished", stepId: "s" },
+      {
+        id: "extra",
+        seq: 4,
+        timestamp: 14,
+        type: "timeline_step_updated",
+        status: "blocked",
+        payload: { gate: "key_claim_evidence_gate" },
+      },
+    ];
+    const findByTaskId = vi.fn(() => events);
+    const updatePayloadById = vi.fn((id, payload) => {
+      events.find((event) => event.id === id)!.payload = payload;
+    });
+    const daemon = createDaemonLike({
+      eventRepo: { findByTaskId, updatePayloadById },
+      completionTelemetryBackfilledTaskIds: new Set(),
+    });
+    daemon.getTaskEventsForReplay("task-1");
+    expect(findByTaskId).toHaveBeenCalledTimes(2);
+    expect(updatePayloadById).toHaveBeenCalledTimes(2);
+    expect(updatePayloadById).toHaveBeenCalledWith(
+      "first",
+      expect.objectContaining({
+        telemetry: expect.objectContaining({
+          timeline_event_drop_rate: 1 / 3,
+          evidence_gate_fail_count: 0,
+        }),
+      }),
+    );
+    expect(updatePayloadById).toHaveBeenCalledWith(
+      "end",
+      expect.objectContaining({
+        telemetry: expect.objectContaining({
+          timeline_event_drop_rate: 1 / 6,
+          step_state_mismatch_rate: 0,
+          evidence_gate_fail_count: 1,
+        }),
+      }),
+    );
+    daemon.completionTelemetryBackfilledTaskIds.clear();
+    expect(daemon.getTaskEventsForReplay("task-1")).toEqual(events);
+    expect(findByTaskId).toHaveBeenCalledTimes(3);
+    expect(updatePayloadById).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the timestamp boundary for rows missing sequence numbers", () => {
+    const updatePayloadById = vi.fn();
+    const daemon = createDaemonLike({
+      eventRepo: {
+        updatePayloadById,
+        findByTaskId: () => [
+          {
+            id: "a",
+            seq: 2,
+            timestamp: 10,
+            type: "timeline_step_finished",
+            legacyType: "task_completed",
+          },
+          { id: "missing", timestamp: 11, type: "timeline_error", payload: { rejectedSeq: 1 } },
+          {
+            id: "b",
+            seq: 3,
+            timestamp: 12,
+            type: "timeline_step_finished",
+            legacyType: "task_completed",
+          },
+        ],
+      },
+    });
+    daemon.backfillTaskCompletionTelemetry("task-1");
+    expect(
+      updatePayloadById.mock.calls.map(([, p]) => p.telemetry.timeline_event_drop_rate),
+    ).toEqual([0, 1 / 3]);
+  });
 
   it.each([
     ["pruned", null, 18],
@@ -100,7 +209,10 @@ describe("AgentDaemon.resumeTask", () => {
       const task = { id: "task-1", status, terminalStatus: "resume_available" };
       const daemon = createDaemonLike({
         activeTasks: new Map(),
-        taskRepo: { findById: vi.fn(() => task), update: vi.fn() },
+        taskRepo: {
+          findById: vi.fn(() => ({ ...task })),
+          update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
+        },
         resumeInterruptedTask: vi.fn().mockResolvedValue(undefined),
       });
       expect(await AgentDaemon.prototype.resumeTask.call(daemon, task.id)).toBe(true);
@@ -116,6 +228,7 @@ describe("AgentDaemon.resumeTask", () => {
     };
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       shutdownRequested: false,
+      attemptStore: { openForTask: () => [], hasUncheckpointedEffect: () => false },
       taskRepo: { findById: vi.fn().mockReturnValue(task), update: vi.fn() },
       workspaceRepo: {
         findById: vi
@@ -213,7 +326,7 @@ describe("AgentDaemon.resumeTask", () => {
     const resumed = await AgentDaemon.prototype.resumeTask.call(daemonLike, "task-1");
 
     expect(resumed).toBe(true);
-    expect(daemonLike.updateTaskStatus).toHaveBeenCalledWith("task-1", "executing");
+    expect(daemonLike.taskRepo.update).toHaveBeenCalledWith("task-1", { status: "executing" });
     expect(daemonLike.logEvent).toHaveBeenCalledWith("task-1", "task_resumed", {
       message: "Task resumed",
     });
@@ -225,8 +338,8 @@ describe("AgentDaemon.resumeTask", () => {
     const daemonLike = createDaemonLike({
       activeTasks: new Map(),
       taskRepo: {
-        findById: vi.fn().mockReturnValue(task),
-        update: vi.fn(),
+        findById: vi.fn(() => ({ ...task })),
+        update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
       },
       resumeInterruptedTask: vi.fn().mockResolvedValue(undefined),
     });
@@ -246,8 +359,8 @@ describe("AgentDaemon.resumeTask", () => {
     const daemonLike = createDaemonLike({
       activeTasks: new Map(),
       taskRepo: {
-        findById: vi.fn().mockReturnValue(task),
-        update: vi.fn(),
+        findById: vi.fn(() => ({ ...task })),
+        update: vi.fn((_id: string, updates: Any) => Object.assign(task, updates)),
       },
       resumeInterruptedTask: vi.fn().mockRejectedValue(new Error("checkpoint unavailable")),
     });
@@ -346,5 +459,18 @@ describe("orphaned task recovery after a crash", () => {
     expect(
       orphanedTaskRecovery({ hasSavedState: false, resumesOnStartup: false, task: typed }),
     ).toBe("fail");
+  });
+
+  it("never resumes the task of a live session", () => {
+    const daemon = Object.create(AgentDaemon.prototype) as Any;
+    const live = {
+      id: "live-1",
+      status: "interrupted",
+      source: "manual",
+      title: "Live · Notes",
+      promptProvenance: "user_spoken",
+      agentConfig: { liveSession: true },
+    };
+    expect(daemon.shouldResumeTaskOnStartup(live)).toBe(false);
   });
 });

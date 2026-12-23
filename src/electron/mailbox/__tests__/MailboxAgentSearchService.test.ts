@@ -51,4 +51,12 @@ describe("MailboxAgentSearchService non-Latin queries", () => {
     const plan = planMailboxSearchQuery("ödeme tarihi");
     expect(plan.tokens).toContain("odeme");
   });
+
+  it("folds dotless ı for ranking but keeps it in the FTS query", () => {
+    const plan = planMailboxSearchQuery("çalışan ığdır");
+    expect(plan.tokens).toEqual(["calisan", "igdir"]);
+    expect(planMailboxSearchQuery("Çalışan IĞDIR").tokens).toEqual(plan.tokens);
+    // FTS5 unicode61 indexes "çalışan" as "calısan", so the MATCH term keeps ı.
+    expect(plan.ftsQuery).toBe('"calısan" OR "ıgdır"');
+  });
 });

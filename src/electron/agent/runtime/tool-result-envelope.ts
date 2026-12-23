@@ -69,9 +69,8 @@ function stringifyModelPayload(params: BuildToolResultEnvelopeParams): string {
 
 function buildUserSummary(params: BuildToolResultEnvelopeParams): string {
   if (params.userSummary) return params.userSummary;
-  if (params.error) {
-    return `${params.toolName} failed`;
-  }
+  if (params.error || params.status === "error") return `${params.toolName} failed`;
+  if (params.status !== "success") return `${params.toolName} ${params.status}`;
   return `${params.toolName} completed`;
 }
 
@@ -157,9 +156,21 @@ function buildDefaultEvidence(params: BuildToolResultEnvelopeParams): ToolResult
 
   const artifactPath =
     stringValue(result.path) || stringValue(result.filepath) || stringValue(result.filename);
+  if (
+    (params.toolName === "generate_video" || params.toolName === "get_video_generation_job") &&
+    params.status === "success" &&
+    !result.pending &&
+    Array.isArray(result.outputPaths)
+  ) {
+    for (const output of result.outputPaths) {
+      const local = stringValue(output);
+      if (local && !/^\w+:\/\//.test(local)) {
+        push({ type: "artifact", label: "Video", value: local, extra: { mimeType: "video/mp4" } });
+      }
+    }
+  }
   const artifactTool =
     params.toolName === "generate_image" ||
-    params.toolName === "generate_video" ||
     params.toolName === "compile_latex" ||
     params.toolName === "generate_document" ||
     params.toolName === "generate_presentation" ||

@@ -2,44 +2,82 @@
   position: fixed;
   inset: 0;
   z-index: var(--layer-modal);
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  margin: 0;
+  padding: clamp(8px, 2.5vw, 32px);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-ui);
+}
+
+.use-cases-overlay[open] {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px;
-  background: color-mix(in srgb, var(--color-bg-primary, #1e1e22) 35%, transparent);
-  backdrop-filter: blur(14px) saturate(120%);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
+}
+
+.use-cases-overlay::backdrop {
+  background: rgb(18 22 28 / 30%);
+  backdrop-filter: blur(7px);
+}
+
+.use-cases-overlay-contained:not([data-expanded]) {
+  inset: var(--pane-top) auto auto var(--pane-left);
+  width: var(--pane-width);
+  height: var(--pane-height);
+  padding: clamp(8px, 2vw, 24px);
+}
+
+.use-cases-overlay[data-expanded] .use-cases-dialog {
+  width: min(1320px, 100%);
+  height: 100%;
+}
+
+.use-cases-overlay[data-expanded] .use-cases-header {
+  display: none;
 }
 
 .use-cases-dialog {
+  container: examples / inline-size;
+  --examples-nav: clamp(176px, 22cqi, 210px);
+  --examples-pad: clamp(16px, 3cqi, 32px);
   display: flex;
   flex-direction: column;
-  width: min(1100px, 100%);
-  max-height: min(820px, 100%);
+  width: min(1060px, 100%);
+  height: min(820px, 100%);
   border: 1px solid var(--color-border);
-  border-radius: 22px;
-  background: var(--color-bg-primary, #1e1e22);
-  color: var(--color-text-primary);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+  border-radius: 20px;
+  background: var(--color-bg-primary);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 22%);
   overflow: hidden;
 }
 
 .use-cases-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 24px 28px 12px;
+  gap: clamp(16px, 4cqi, 54px);
+  padding: 0 22px;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .use-cases-header h2 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
+  flex-basis: calc(
+    var(--examples-nav) + var(--examples-pad) - 22px - clamp(16px, 4cqi, 54px) - 8px
+  );
+  font: 600 18px/1.3 var(--font-ui);
+  letter-spacing: -0.02em;
 }
 
 .use-cases-close {
   display: inline-flex;
-  padding: 6px;
+  margin-left: auto;
+  padding: 7px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -54,41 +92,102 @@
 
 .use-cases-tabs {
   display: flex;
-  gap: 6px;
-  padding: 0 28px 12px;
+  gap: clamp(2px, 1.5cqi, 18px);
+  overflow-x: auto;
 }
 
-.use-cases-tabs button {
-  padding: 6px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
+.use-cases-dialog .use-cases-tabs button {
+  position: relative;
+  padding: 19px 8px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font: 500 14px/1.5 var(--font-ui);
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.use-cases-tabs button.active {
-  border-color: var(--color-text-primary);
+.use-cases-dialog .use-cases-tabs button:hover,
+.use-cases-dialog .use-cases-tabs button[aria-selected="true"] {
   color: var(--color-text-primary);
+}
+
+.use-cases-tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  background: currentColor;
+}
+
+.use-cases-dialog .use-cases-tabs button:focus-visible {
+  outline: 0;
+}
+
+.use-cases-tabs button:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset: 9px 0;
+  border: 2px solid currentColor;
+  border-radius: 7px;
+}
+
+.use-cases-dialog :is(button, a, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 .use-cases-grid {
   column-count: 4;
   column-gap: 14px;
-  padding: 4px 16px 20px;
+  padding: 16px;
   overflow-y: auto;
 }
 
-@media (max-width: 1000px) {
+.use-cases-examples {
+  flex: 1;
+  min-height: 0;
+}
+
+.use-cases-examples > [role="status"] {
+  padding: 24px;
+}
+
+@container examples (width < 940px) {
   .use-cases-grid {
     column-count: 3;
   }
 }
 
-@media (max-width: 720px) {
+@container examples (width < 700px) {
   .use-cases-grid {
     column-count: 2;
+  }
+  .use-cases-header {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .use-cases-header h2 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .use-cases-dialog .use-cases-tabs button {
+    padding: 13px 6px;
+    font-size: 13px;
+  }
+}
+
+@container examples (width < 430px) {
+  .use-cases-tabs {
+    gap: 0;
+  }
+  .use-cases-header {
+    padding: 0 4px;
+    gap: 2px;
+  }
+  .use-cases-grid {
+    column-count: 1;
   }
 }
 
@@ -147,14 +246,4 @@
 .use-cases-welcome-link {
   display: block;
   margin: 16px auto 0;
-}
-
-/* Centered over the main content pane (where the composer lives), not the whole window. */
-.main-content:has(> .use-cases-overlay-contained) {
-  position: relative;
-}
-
-.use-cases-overlay.use-cases-overlay-contained {
-  position: absolute;
-  padding: 24px;
 }

@@ -59,20 +59,14 @@ describe("FileTools write_file line stats", () => {
     });
   });
 
-  it("reports a write over the task's own bootstrap stub as creating the file", async () => {
-    const target = path.join(tmpDir, "notes.md");
-    fs.writeFileSync(target, "# Draft\n\nBootstrap artifact stub.\n");
-    (fileTools as Any).daemon.getUnchangedProvisionalBootstrapArtifact = vi.fn((taskId, file) =>
-      taskId === "task-1" && path.basename(file) === "notes.md" ? { previousContent: null } : null,
-    );
-
+  it("preserves the real baseline even when an existing file looks like a legacy placeholder", async () => {
+    fs.writeFileSync(path.join(tmpDir, "notes.md"), "# Draft\n\nBootstrap artifact stub.\n");
     await fileTools.writeFile("notes.md", "one\ntwo\nthree\n");
-
     expect(fileCreatedPayload()).toMatchObject({
       path: "notes.md",
-      existed: false,
+      existed: true,
       linesAdded: 3,
-      linesRemoved: 0,
+      linesRemoved: 3,
     });
   });
 

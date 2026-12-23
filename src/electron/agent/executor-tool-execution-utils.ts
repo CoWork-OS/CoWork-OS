@@ -895,6 +895,21 @@ function buildComputerUseCompanionContent(
   };
 }
 
+/** A job acknowledgement is useful for the next poll but cannot prove artifact delivery. */
+export function isPendingVideoJob(toolName: string, result: Any): boolean {
+  return (
+    (toolName === "generate_video" || toolName === "get_video_generation_job") &&
+    result?.pending === true &&
+    !result.error &&
+    !result.blocked &&
+    ["queued", "pending", "running"].includes(result.status) &&
+    typeof result.jobId === "string" &&
+    !!result.jobId.trim() &&
+    typeof result.provider === "string" &&
+    !!result.provider.trim()
+  );
+}
+
 export function buildNormalizedToolResult(opts: {
   toolName: string;
   toolUseId: string;
@@ -907,7 +922,9 @@ export function buildNormalizedToolResult(opts: {
   /** Keeps what truncation omits, so the model can page it with tool_result_read. */
   spill?: ToolResultSpillSink;
 }): { toolResult: LLMToolResult; resultIsError: boolean; toolFailureReason: string } {
-  const resultIsError = Boolean(opts.result && opts.result.success === false);
+  const resultIsError = Boolean(
+    opts.result && opts.result.success === false && !isPendingVideoJob(opts.toolName, opts.result),
+  );
   const advisoryFallbackFailure = isAdvisoryToolFailureResult(opts.result);
   const normalizedFailure = resultIsError
     ? normalizeToolFailureReason(opts.result, "Tool execution failed")

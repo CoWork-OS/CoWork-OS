@@ -63,41 +63,39 @@ function getPayloadText(payload: Record<string, unknown>): string {
 
 export function getLiveTaskEventCoalesceFingerprint(event: TaskEvent): string | null {
   const effectiveType = getEffectiveTaskEventType(event);
+  const isFailure =
+    effectiveType === "error" ||
+    effectiveType === "timeline_error" ||
+    effectiveType === "follow_up_failed";
+  const isProgress =
+    effectiveType === "progress_update" || effectiveType === "timeline_step_updated";
+  // Most events, including long assistant replies, never participate in failure coalescing.
+  if (!isFailure && !isProgress && effectiveType !== "tool_result") return null;
+
   const payload = asObject(event.payload);
   const text = getPayloadText(payload);
+  const toolFailed =
+    effectiveType === "tool_result" && (payload.success === false || payload.isError === true);
+  if (!isFailure && !toolFailed && !NETWORK_FAILURE_RE.test(text)) return null;
+
   const tool = typeof payload.tool === "string" ? payload.tool.trim() : "";
   const provider = typeof payload.provider === "string" ? payload.provider.trim() : "";
   const code = typeof payload.code === "string" ? payload.code.trim() : "";
   const failureClass = typeof payload.failureClass === "string" ? payload.failureClass.trim() : "";
   const normalizedText = text.replace(/\s+/g, " ").slice(0, 180);
 
-  if (
-    effectiveType === "error" ||
-    effectiveType === "timeline_error" ||
-    event.type === "timeline_error" ||
-    effectiveType === "follow_up_failed"
-  ) {
+  if (isFailure) {
     if (!normalizedText && !code && !failureClass) return null;
     return [event.taskId, effectiveType, provider, tool, code, failureClass, normalizedText]
       .filter(Boolean)
       .join(":");
   }
 
-  if (
-    effectiveType === "tool_result" &&
-    (payload.success === false || payload.isError === true || NETWORK_FAILURE_RE.test(text))
-  ) {
+  if (effectiveType === "tool_result") {
     return [event.taskId, effectiveType, tool, code, normalizedText].filter(Boolean).join(":");
   }
 
-  if (
-    (effectiveType === "progress_update" || effectiveType === "timeline_step_updated") &&
-    NETWORK_FAILURE_RE.test(text)
-  ) {
-    return [event.taskId, effectiveType, code, normalizedText].filter(Boolean).join(":");
-  }
-
-  return null;
+  return [event.taskId, effectiveType, code, normalizedText].filter(Boolean).join(":");
 }
 
 export function classifyLiveTaskEvent(event: TaskEvent): LiveTaskEventLane {

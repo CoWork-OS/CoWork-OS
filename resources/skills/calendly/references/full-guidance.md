@@ -413,6 +413,16 @@ The response includes `pagination.next_page_token` — pass it as `page_token` f
 
 ## Common Workflows
 
+### Before any change
+
+Reads (listing events, invitees, availability, links) need no confirmation. Anything that changes Calendly needs one: cancelling an event, marking or unmarking a no-show, creating a scheduling link, and creating or deleting a webhook subscription.
+
+1. Show exactly what was matched: for an event, its name, start and end time in the user's timezone, and invitees; for a webhook, its callback URL, events and scope (user or organization).
+2. Show the exact change: the endpoint, and the values you will send (cancellation reason, `max_event_count`, webhook events and callback URL).
+3. If more than one item matches, or none does, ask which one; never pick for the user.
+4. Wait for an explicit yes before the POST or DELETE. Cancellations notify invitees and can't be undone.
+5. Organization-scoped webhooks affect everyone in the organization: say so before asking.
+
 ### "What meetings do I have this week?"
 
 1. Get user URI from `/users/me`
@@ -429,14 +439,16 @@ The response includes `pagination.next_page_token` — pass it as `page_token` f
 ### "Cancel my 3pm meeting tomorrow"
 
 1. Query events for tomorrow
-2. Find the one at 3pm
-3. POST to `/scheduled_events/{uuid}/cancellation` with a reason
+2. Find the one at 3pm. If several match, or none does, ask which one
+3. Show the event (name, time in the user's timezone, invitees) and the cancellation reason, and say invitees will be notified
+4. After the user confirms, POST to `/scheduled_events/{uuid}/cancellation` with that reason
 
 ### "Create a one-time booking link for John"
 
 1. List event types to find the right one
-2. POST to `/scheduling_links` with `max_event_count: 1`
-3. Return the `booking_url`
+2. Show the event type you picked and that the link allows one booking; ask the user to confirm
+3. POST to `/scheduling_links` with `max_event_count: 1`
+4. Return the `booking_url`
 
 ### "When am I free this week?"
 
@@ -459,8 +471,9 @@ The response includes `pagination.next_page_token` — pass it as `page_token` f
 ### "Set up a webhook for new bookings"
 
 1. Get org URI from `/users/me`
-2. POST to `/webhook_subscriptions` with `invitee.created` event
-3. Return the webhook UUID for management
+2. Show the callback URL, the `invitee.created` event and the scope (user, or organization, which covers everyone in it); ask the user to confirm
+3. POST to `/webhook_subscriptions` with `invitee.created` event
+4. Return the webhook UUID for management
 
 ---
 

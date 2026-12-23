@@ -1,3 +1,5 @@
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { matchesRunEvent } from "../../../shared/run-outcome-presentation";
 import { createHash } from "node:crypto";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { InputSanitizer } from "../../agent/security/input-sanitizer";
@@ -77,9 +79,7 @@ export function extractDreamExecutionEvidence(
     events.some((event) => event.taskId === task.id && !Number.isFinite(event.timestamp)) ||
     !Number.isFinite(task.createdAt) ||
     !task.workspaceId ||
-    task.status !== "completed" ||
-    task.terminalStatus !== "ok" ||
-    task.failureClass ||
+    !classifyRunOutcome(task).canAdvance ||
     (task.verificationVerdict !== undefined && task.verificationVerdict !== "PASS") ||
     taskDisablesMemoryCapture(task) ||
     task.parentTaskId ||
@@ -111,7 +111,13 @@ export function extractDreamExecutionEvidence(
   if (completionIndex < 0) return null;
   const completion = ordered[completionIndex];
   const payload = payloadOf(completion);
-  if (!completion.id || payload.terminalStatus !== "ok" || !verificationAllows(payload))
+  if (
+    !completion.id ||
+    !matchesRunEvent(task, payload) ||
+    (task.runId && task.runId !== task.id && !payload.runId) ||
+    !classifyRunOutcome({ ...payload, status: "completed" }).canAdvance ||
+    !verificationAllows(payload)
+  )
     return null;
 
   let latestOwnerMessageAt = task.createdAt;

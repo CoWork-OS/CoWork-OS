@@ -2,6 +2,47 @@ import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 
 describe("TaskExecutor tool allow-list semantics", () => {
+  function reviewExecutor(agentConfig: Record<string, unknown> = {}, policy: unknown = null) {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { id: "test", agentConfig };
+    executor.agentPolicyConfig = policy;
+    executor.getToolPolicyContext = () => ({});
+    executor.toolRegistry = { canReviewLocalArtifact: vi.fn(async () => true) };
+    return executor;
+  }
+  it.each([
+    { allowedTools: ["write_file"] },
+    { allowedTools: [] },
+    { allowedTools: ["write_file", "read_file"] },
+    { toolRestrictions: ["*"] },
+    { toolRestrictions: ["get_file_info"] },
+    { allowedTools: ["*"], toolRestrictions: ["read_file"] },
+  ])("does not grant automated artifact reads beyond the active task %o", async (config) => {
+    const executor = reviewExecutor(config);
+    expect(await executor.authorizeArtifactReview("order.csv")).toBe(false);
+    expect(executor.toolRegistry.canReviewLocalArtifact).not.toHaveBeenCalled();
+  });
+  it.each([
+    { toolDenylist: ["read_file"] },
+    { toolDenylist: [], toolAllowlist: ["write_file"] },
+    {
+      toolDenylist: [],
+      hooks: { on_pre_tool_use: [{ whenTool: "get_file_info", action: "block_with_feedback" }] },
+    },
+  ])("respects agent read restrictions %o", async (policy) => {
+    const executor = reviewExecutor({ allowedTools: ["*"] }, policy);
+    expect(await executor.authorizeArtifactReview("order.csv")).toBe(false);
+    expect(executor.toolRegistry.canReviewLocalArtifact).not.toHaveBeenCalled();
+  });
+  it.each([["*"], ["write_file", "read_file", "get_file_info"]])(
+    "still checks per-file permission for allowed reads %s",
+    async (...allowedTools) => {
+      const executor = reviewExecutor({ allowedTools });
+      expect(await executor.authorizeArtifactReview("order.csv")).toBe(true);
+      expect(executor.toolRegistry.canReviewLocalArtifact).toHaveBeenCalledWith("order.csv", {});
+    },
+  );
+
   function nativeGuiPreflight(guest: boolean) {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { title: "Build dashboard", agentConfig: {} };
@@ -208,10 +249,15 @@ describe("TaskExecutor tool allow-list semantics", () => {
       agentConfig: { botConversation: true, executionMode: "execute", taskIntent: "execution" },
     };
     executor.lastUserMessage = "Read my notes yourself and give a sourced answer.";
+    executor.userAuthoredTaskText = executor.task.prompt;
+    executor.lastUserTypedText = executor.lastUserMessage;
     executor.daemon = { logEvent: vi.fn() };
     expect(executor.getAvailableTools().map((tool: Any) => tool.name)).toContain("read_file");
     expect(executor.hasExplicitBotTeamDelegationRequest("Delegate work to a teammate")).toBe(false);
     executor.lastUserMessage = "Please delegate this research to another bot.";
+    executor.lastUserTypedText = "";
+    expect(executor.hasExplicitBotTeamDelegationRequest()).toBe(false);
+    executor.lastUserTypedText = executor.lastUserMessage;
     expect(executor.hasExplicitBotTeamDelegationRequest()).toBe(true);
   });
 

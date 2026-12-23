@@ -1,4 +1,5 @@
 import "./utils/node-tls-bootstrap";
+import "./utils/direct-run-stdio";
 import { createRequire } from "node:module";
 import {
   configureBrowserCredentialService,
@@ -49,13 +50,13 @@ import {
 import { ChannelRepository, ChannelUserRepository } from "./database/repository-facades";
 import {
   AnnotationRepository,
-  ArtifactRepository,
   ChannelMessageRepository,
   TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
 } from "./database/repository-facades";
 import path from "path";
+import { isPathInside } from "./utils/path-containment";
 import os from "os";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
@@ -116,6 +117,8 @@ import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
+import { matchesRunEvent, taskRunSummaryFields } from "../shared/run-outcome-presentation";
+import { formatCronChannelMessage } from "./cron/task-result";
 import { SLIDE_ELEMENT_KINDS } from "../shared/presentation-elements";
 import { PulseService } from "./telemetry/pulse-service";
 import {
@@ -235,6 +238,7 @@ import {
 import { PermissionSettingsManager } from "./security/permission-settings-manager";
 import { openExternalIfSafe } from "./security/safe-external-url";
 import { MCPRegistryManager } from "./mcp/registry/MCPRegistryManager";
+import { shutdownMemoryHostEndpoint } from "./mcp/host/memory-host-endpoint";
 import {
   ChronicleCaptureService,
   ChronicleMemoryService,
@@ -363,8 +367,6 @@ import { setupBriefingHandlers } from "./ipc/briefing-handlers";
 import { setupMeetingArtifactHandlers } from "./ipc/meeting-artifacts-handlers";
 import { MeetingArtifactsService } from "./meetings/meeting-artifacts-service";
 import { setupSubconsciousHandlers } from "./ipc/subconscious-handlers";
-import { FileHubService } from "./file-hub/FileHubService";
-import { setupFileHubHandlers } from "./ipc/file-hub-handlers";
 import { HooksSettingsManager } from "./hooks/settings";
 import { WebAccessServer } from "./web-server/WebAccessServer";
 import { DEFAULT_WEB_ACCESS_CONFIG, type WebAccessConfig } from "./web-server/types";
@@ -1322,8 +1324,7 @@ function isAppOwnedUrl(url: string): boolean {
     return false;
   }
   const rendererRoot = path.resolve(__dirname, "../../renderer");
-  const relative = path.relative(rendererRoot, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return isPathInside(rendererRoot, target);
 }
 
 function applyStableUserDataPath(): string {
@@ -3314,13 +3315,16 @@ if (isMacSafeStorageMigrationWorker) {
                         : "task_failed",
                   title: `${statusEmoji} ${jobName} ${statusText}`,
                   message:
-                    evt.error ||
-                    taskResult ||
-                    (evt.status === "ok"
-                      ? "Task completed successfully."
-                      : evt.status === "needs_user_action"
-                        ? "Task completed but is waiting on user action."
-                        : "Task did not complete."),
+                    [
+                      evt.outcomeDetail || (evt.status === "ok" ? "" : statusLabel.sentence),
+                      evt.status === "ok" ||
+                      evt.status === "partial_success" ||
+                      evt.status === "needs_user_action"
+                        ? taskResult
+                        : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join("\n") || statusLabel.sentence,
                   taskId: evt.taskId,
                   cronJobId: evt.jobId,
                   workspaceId: job?.workspaceId,
@@ -3544,21 +3548,22 @@ if (isMacSafeStorageMigrationWorker) {
             if (!task) return null;
             return {
               status: task.status,
+              ...taskRunSummaryFields(task),
               error: task.error ?? null,
               resultSummary: task.resultSummary ?? null,
-              terminalStatus: task.terminalStatus ?? null,
-              failureClass: task.failureClass ?? null,
               budgetUsage: task.budgetUsage ?? null,
             };
           },
-          getTaskResultText: async (taskId) => {
+          getTaskResultText: async (taskId, expected) => {
             const managedRun = managedBriefingRuns.get(taskId);
             if (managedRun) {
               return managedRun.text;
             }
             const task = taskRepo.findById(taskId);
+            if (!task || (expected && !matchesRunEvent(task, expected))) return undefined;
             const events = taskEventRepo.findByTaskId(taskId);
             return resolveTaskResultText({
+              task,
               summary: task?.resultSummary,
               semanticSummary: task?.semanticSummary,
               verificationVerdict: task?.verificationVerdict,
@@ -3609,49 +3614,7 @@ if (isMacSafeStorageMigrationWorker) {
               throw new Error("Cannot deliver to channel - gateway not initialized");
             }
 
-            const resultAvailable =
-              typeof params.resultText === "string" && params.resultText.trim().length > 0;
-            const hasFullResult =
-              (params.status === "ok" ||
-                params.status === "partial_success" ||
-                params.status === "needs_user_action") &&
-              !params.summaryOnly &&
-              resultAvailable;
-
-            console.log(
-              `[Cron] Delivery for "${params.jobName}": hasFullResult=${hasFullResult}, ` +
-                `resultTextLength=${params.resultText?.length ?? 0}, summaryOnly=${params.summaryOnly}`,
-            );
-
-            // Build the message
-            const statusLabel = describeCronRunStatus(params.status);
-            const statusEmoji = statusLabel.emoji;
-            let message: string;
-
-            if (hasFullResult) {
-              // Full result mode — send the complete task output
-              message = `**${params.jobName}**\n\n${params.resultText!.trim()}`;
-            } else if (params.summaryOnly && resultAvailable) {
-              // Summary-only mode but result exists — include a truncated preview
-              const preview = params.resultText!.trim();
-              const truncated = preview.length > 500 ? `${preview.slice(0, 500)}…` : preview;
-              message = `${statusEmoji} **${params.jobName}**\n\n${truncated}`;
-            } else {
-              // No result text or error/timeout — generic status message
-              let msg = `${statusEmoji} **Scheduled Task: ${params.jobName}**\n\n`;
-
-              msg += `${statusLabel.sentence}\n`;
-
-              if (params.error) {
-                msg += `\n**Error:** ${params.error}\n`;
-              }
-
-              if (params.taskId) {
-                msg += `\n_Task ID: ${params.taskId}_`;
-              }
-
-              message = msg;
-            }
+            const message = formatCronChannelMessage(params);
 
             try {
               // Resolve the actual channel type when a specific channel DB ID is provided
@@ -3857,7 +3820,7 @@ if (isMacSafeStorageMigrationWorker) {
                 t.assignedAgentRoleId === agentRoleId && !t.heartbeatRunId,
             );
           },
-          getTaskStatus: (taskId) => taskRepo.findById(taskId)?.status,
+          getTaskStatus: (taskId) => taskRepo.findById(taskId),
           getDefaultWorkspaceId: () => {
             const fallbackTemp = workspaceRepo
               .findAll()
@@ -4554,6 +4517,7 @@ if (isMacSafeStorageMigrationWorker) {
             if (!task) return null;
             return {
               status: task.status,
+              ...taskRunSummaryFields(task),
               resultSummary: task.resultSummary,
               semanticSummary: task.semanticSummary,
               error: task.error,
@@ -4646,7 +4610,7 @@ if (isMacSafeStorageMigrationWorker) {
               status: task.status,
               error: task.error || undefined,
               resultSummary: task.resultSummary || undefined,
-              terminalStatus: task.terminalStatus || undefined,
+              ...taskRunSummaryFields(task),
               completedAt: task.completedAt || undefined,
             };
           },
@@ -4885,38 +4849,6 @@ if (isMacSafeStorageMigrationWorker) {
             }
           });
         }
-
-        // File Hub
-        const fileHubArtifacts = new ArtifactRepository(db);
-        const fileHubService = new FileHubService(
-          {
-            getWorkspacePath: (wsId) => {
-              try {
-                const wsRepo = new WorkspaceStore(db);
-                const ws =
-                  (wsId ? wsRepo.findById(wsId) : null) ||
-                  wsRepo
-                    .findAll()
-                    .find((workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id)) ||
-                  wsRepo.findAll()[0];
-                return ws?.path || "";
-              } catch {
-                return "";
-              }
-            },
-            findWorkspacePath: (wsId) => {
-              try {
-                return new WorkspaceStore(db).findById(wsId)?.path || null;
-              } catch {
-                return null;
-              }
-            },
-            getArtifacts: ({ limit }) => fileHubArtifacts.findRecent(limit),
-            getConnectedSources: () => [],
-          },
-          db,
-        );
-        setupFileHubHandlers(fileHubService);
 
         // Web Access
         const loadWebAccessSettings = (): WebAccessConfig => {
@@ -5386,6 +5318,7 @@ if (isMacSafeStorageMigrationWorker) {
           },
         },
         { name: "control plane", run: () => shutdownControlPlane() },
+        { name: "memory endpoint", run: () => shutdownMemoryHostEndpoint() },
         {
           name: "MCP Events",
           run: async () => {

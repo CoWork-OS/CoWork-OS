@@ -27,6 +27,13 @@ export const MEMORY_CONTEXT_MIN_TOKENS = 400;
 export const DESIGN_SYSTEM_SECTION_TOKENS = 1200;
 export const DESIGN_SYSTEM_MIN_TOKENS = 400;
 
+/** Workspace game brief (`.cowork/GAME.md`) section cap, for game tasks only. */
+export const GAME_BRIEF_SECTION_TOKENS = 900;
+/** Smallest useful game brief section; below this the composer drops it. */
+export const GAME_BRIEF_MIN_TOKENS = 300;
+/** The rendered game brief text is clamped to this many characters, keeping the start. */
+export const GAME_BRIEF_SOURCE_MAX_CHARS = 3200;
+
 /** Repo-root AGENTS.md / CLAUDE.md plus docs map files. */
 export const PROJECT_GUIDANCE_SECTION_TOKENS = 1000;
 export const PROJECT_GUIDANCE_MIN_TOKENS = 300;
@@ -50,16 +57,24 @@ export const MEMORY_L1_COMPACT_TOKENS = 250;
  * The `<cowork_memory_repo>` block (docs/memory-repo-phase1-design.md §6.1): the memory
  * folder's MEMORY.md (500) plus the current workspace's file (300) and, in a bot's tasks, the
  * bot's own file (300), then the MEMORY.md of up to 3 team memory repos (300 each,
- * docs/memory-repo-phase4-design.md §2): 2,000 at most.
+ * docs/memory-repo-phase4-design.md §2), then linked memory (950): 2,950 at most.
  */
 export const MEMORY_REPO_ENTRY_FILE_TOKENS = 500;
 export const MEMORY_REPO_WORKSPACE_FILE_TOKENS = 300;
 /** A bot's own file (`bots/<slug>.md`), in that bot's tasks only. */
 export const MEMORY_REPO_BOT_FILE_TOKENS = 300;
 export const MEMORY_REPO_TEAM_FILE_TOKENS = 300;
+/**
+ * Linked Markdown files pinned in the memory folder block (docs/linked-memory-design.md §3.2),
+ * shared by all pinned files, plus the one-line-per-source list of linked sources.
+ */
+export const MEMORY_LINKED_PINNED_FILE_TOKENS = 800;
+export const MEMORY_LINKED_SOURCE_LIST_TOKENS = 150;
 export const MEMORY_REPO_MAX_TEAM_REPOS = 3;
 export const MEMORY_REPO_TOKENS =
   MEMORY_REPO_ENTRY_FILE_TOKENS +
   MEMORY_REPO_WORKSPACE_FILE_TOKENS +
   MEMORY_REPO_BOT_FILE_TOKENS +
-  MEMORY_REPO_TEAM_FILE_TOKENS * MEMORY_REPO_MAX_TEAM_REPOS;
+  MEMORY_REPO_TEAM_FILE_TOKENS * MEMORY_REPO_MAX_TEAM_REPOS +
+  MEMORY_LINKED_PINNED_FILE_TOKENS +
+  MEMORY_LINKED_SOURCE_LIST_TOKENS;

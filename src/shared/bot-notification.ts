@@ -57,7 +57,7 @@ export interface BotNotificationReceipt {
   id: string;
   scope: BotNotificationScope;
   taskId: string;
-  kind: "decision" | "result" | "failure";
+  kind: "decision" | "result" | "review" | "failure";
   state: "queued" | "delivering" | "stored_in_inbox" | "delivery_unknown" | "cancelled";
   destination: "inbox" | "desktop";
   dueAt: number;

@@ -19,11 +19,8 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline/promises";
-import {
-  ControlPlaneClient,
-  ControlPlaneRequestError,
-  type ControlPlaneFrame,
-} from "./control-plane-client";
+import { API_KEY_STDIN_FLAG, sendApiKey } from "./api-key-handoff";
+import { ControlPlaneClient, ControlPlaneRequestError } from "./control-plane-client";
 import {
   createDefaultConfig,
   loadCliConfig,
@@ -39,16 +36,21 @@ import {
   extractArrayPayload,
   formatApproval,
   formatTask,
-  formatTaskEventFrame,
   formatWorkspace,
-  isTerminalTaskFrame,
-  matchesTask,
   printJson,
+  printJsonLine,
   type ApprovalLike,
   type TaskLike,
   type WorkspaceLike,
 } from "./format";
+import { classifyRunOutcome } from "../shared/run-outcome";
+import { followRemoteTask } from "./follow-task";
 import { buildRemoteRunModelPin } from "./run-model-pin";
+import {
+  assertEffortSupported,
+  resolveRunModelSettings,
+  type RunModelFlags,
+} from "./run-model-options";
 import { discoverLocalControlPlane } from "./local-control-plane-discovery";
 import { loadDrillFixture, replayInterruptDrill, runLiveInterruptDrill } from "./drill";
 import {
@@ -101,6 +103,10 @@ const VALUE_FLAGS = new Set([
   "--workspace",
   "--cwd",
   "--timeout-ms",
+  "--effort",
+  "--context-window",
+  "--max-output-tokens",
+  "--trajectory",
   "--limit",
   "--model",
   "--api-key",
@@ -143,8 +149,6 @@ const METHODS = {
   TASK_CREATE: "task.create",
   TASK_CANCEL: "task.cancel",
   TASK_LIST: "task.list",
-  TASK_EVENTS: "task.events",
-  TASK_GET: "task.get",
   APPROVAL_LIST: "approval.list",
   APPROVAL_RESPOND: "approval.respond",
   AGENT_SECURITY_STATUS: "security.status",
@@ -260,6 +264,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return await tools(ctx);
       case "mcp":
         return await mcp(ctx);
+      case "memory":
+        return await memoryCommand(ctx);
       case "skills":
       case "skill":
         return await skills(ctx);
@@ -770,6 +776,17 @@ async function runTask(ctx: CommandContext): Promise<number> {
     provider: getFlag(ctx.parsed, "--provider"),
     model: getFlag(ctx.parsed, "--model"),
   });
+  if (hasFlag(ctx.parsed, "--trajectory")) {
+    throw new Error("--trajectory records a local run. Leave out --remote to use it.");
+  }
+  const modelSettings = resolveRunModelSettings(readRunModelFlags(ctx.parsed));
+  const noStepLimit = hasFlag(ctx.parsed, "--no-step-limit") ? { noStepLimit: true } : undefined;
+  if (modelSettings?.modelOptions && !modelPin) {
+    throw new Error(
+      "With --remote, --effort, --context-window and --replay-reasoning need --model too.",
+    );
+  }
+  if (modelPin?.providerType) assertEffortSupported(modelSettings, modelPin.providerType);
   const client = await connectedClient(ctx);
   try {
     const cwd = path.resolve(getFlag(ctx.parsed, "--cwd") || process.cwd());
@@ -786,12 +803,22 @@ async function runTask(ctx: CommandContext): Promise<number> {
       ...(getFlag(ctx.parsed, "--permission-mode")
         ? { permissionMode: getFlag(ctx.parsed, "--permission-mode") }
         : {}),
-      ...(modelPin ? { agentConfig: modelPin } : {}),
+      ...(modelPin || modelSettings || noStepLimit
+        ? { agentConfig: { ...modelPin, ...modelSettings, ...noStepLimit } }
+        : {}),
     };
     const created = await client.request(METHODS.TASK_CREATE, params, 30000);
-    const task = ((created as Payload).task || {}) as TaskLike;
-    const taskId = String((created as Payload).taskId || task.id || "");
-    if (ctx.json || hasFlag(ctx.parsed, "--no-follow")) {
+    const receipt = created as Payload | null;
+    const task = (receipt?.task || {}) as TaskLike;
+    const id = receipt?.taskId ?? task.id;
+    if (typeof id !== "string" || !id.trim() || (task.id && task.id !== id))
+      return unconfirmedSubmission(ctx);
+    const taskId = id.trim();
+    if (ctx.json) {
+      printJsonLine(created);
+      return 0;
+    }
+    if (hasFlag(ctx.parsed, "--no-follow")) {
       printJson(created);
       return 0;
     }
@@ -805,7 +832,7 @@ async function runTask(ctx: CommandContext): Promise<number> {
     }
     process.stdout.write(`Created task: ${formatTask(task)}\n`);
     process.stdout.write(`Tail: cowork tail ${taskId}\n\n`);
-    return await streamTask(client, taskId, Number(getFlag(ctx.parsed, "--limit") || 200));
+    return await streamTask(client, taskId, ctx);
   } finally {
     client.close();
   }
@@ -813,6 +840,14 @@ async function runTask(ctx: CommandContext): Promise<number> {
 
 function runDirectTaskProcess(ctx: CommandContext, prompt: string): Promise<number> {
   return runDirectCommandProcess(ctx, buildDirectTaskArgs(ctx.parsed, prompt));
+}
+
+function unconfirmedSubmission(ctx: CommandContext): number {
+  const message = "Could not confirm a task ID. Check the task list before retrying.";
+  if (ctx.json)
+    printJsonLine({ type: "error", code: "submission_unconfirmed", exitCode: 1, message });
+  else process.stderr.write(message + "\n");
+  return 1;
 }
 
 async function runDirectDetachedTaskProcess(ctx: CommandContext, prompt: string): Promise<number> {
@@ -833,22 +868,41 @@ async function runDirectDetachedTaskProcess(ctx: CommandContext, prompt: string)
     stdio: "ignore",
     env: launch.env,
   });
+  let spawnFailed = false;
+  child.once("error", () => {
+    spawnFailed = true;
+  });
   child.unref();
-  const ready = await waitForDetachedReadyFile(readyFile, 30000);
+  const ready = await waitForDetachedReadyFile(
+    readyFile,
+    30000,
+    () => spawnFailed || child.exitCode !== null || child.signalCode !== null,
+  );
+  if (typeof ready?.taskId !== "string" || !ready.taskId.trim()) return unconfirmedSubmission(ctx);
   if (ctx.json) {
-    printJson({ type: "detached_task", ...ready, pid: child.pid || null });
+    printJsonLine({ type: "detached_task", ...ready, pid: child.pid || null });
     return 0;
   }
-  if (ready?.taskId) {
-    process.stdout.write(`Created detached task: ${ready.taskId}  ${ready.title || prompt}\n`);
-    process.stdout.write(`Tail: cowork tasks attach ${ready.taskId}\n`);
-    process.stdout.write(`Cancel: cowork tasks cancel ${ready.taskId}\n`);
-  } else {
-    process.stdout.write(
-      "Started detached task runner. Task id was not available before timeout.\n",
-    );
-  }
+  process.stdout.write(`Created detached task: ${ready.taskId}  ${ready.title || prompt}\n`);
+  process.stdout.write(`Tail: cowork tasks attach ${ready.taskId}\n`);
+  process.stdout.write(`Cancel: cowork tasks cancel ${ready.taskId}\n`);
   return 0;
+}
+
+function trajectoryPath(parsed: ParsedArgs): string {
+  const file = getFlag(parsed, "--trajectory");
+  return file ? path.resolve(file) : "";
+}
+
+function readRunModelFlags(parsed: ParsedArgs): RunModelFlags {
+  const read = (flag: string) =>
+    hasFlag(parsed, flag) ? (getFlag(parsed, flag) ?? "") : undefined;
+  return {
+    effort: read("--effort"),
+    contextWindow: read("--context-window"),
+    maxOutputTokens: read("--max-output-tokens"),
+    replayReasoning: hasFlag(parsed, "--replay-reasoning"),
+  };
 }
 
 /** Arguments for the local direct runner (`direct-run.ts`) behind `cowork run`. */
@@ -872,8 +926,16 @@ export function buildDirectTaskArgs(parsed: ParsedArgs, prompt: string): string[
     // Pins this run's model on the task; the global default model stays as it is.
     ...(getFlag(parsed, "--provider") ? ["--provider", getFlag(parsed, "--provider")!] : []),
     ...(getFlag(parsed, "--model") ? ["--model", getFlag(parsed, "--model")!] : []),
+    // Request settings for that model. A flag without a value is forwarded, so the runner
+    // refuses it instead of running with the default.
+    ...["--effort", "--context-window", "--max-output-tokens"].flatMap((flag) =>
+      hasFlag(parsed, flag) ? [flag, getFlag(parsed, flag) ?? ""] : [],
+    ),
+    ...(hasFlag(parsed, "--replay-reasoning") ? ["--replay-reasoning"] : []),
+    ...(hasFlag(parsed, "--trajectory") ? ["--trajectory", trajectoryPath(parsed)] : []),
     // Stop with exit code 3 when a person must act (e.g. a PACT sign-in) instead of waiting.
     ...(hasFlag(parsed, "--exit-on-input") ? ["--exit-on-input"] : []),
+    ...(hasFlag(parsed, "--no-step-limit") ? ["--no-step-limit"] : []),
     // Cancel the task and exit 1 when it runs past this limit. Forwarded even without a
     // value, so the runner rejects it instead of running with no limit.
     ...(hasFlag(parsed, "--timeout-ms")
@@ -885,37 +947,55 @@ export function buildDirectTaskArgs(parsed: ParsedArgs, prompt: string): string[
 async function waitForDetachedReadyFile(
   readyFile: string,
   timeoutMs: number,
+  stopped: () => boolean,
 ): Promise<{ taskId?: string; title?: string; status?: string; workspaceId?: string } | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    // A fast worker may finish before the first poll. Read its final receipt
+    // even after exit and leave an in-progress write intact for the next poll.
+    const lastRead = stopped();
     try {
       const text = await fs.readFile(readyFile, "utf8");
-      await fs.unlink(readyFile).catch(() => {});
       const parsed = JSON.parse(text) as {
         taskId?: string;
         title?: string;
         status?: string;
         workspaceId?: string;
       };
+      await fs.unlink(readyFile).catch(() => {});
       return parsed && typeof parsed === "object" ? parsed : null;
     } catch {
+      if (lastRead) {
+        await fs.unlink(readyFile).catch(() => {});
+        return null;
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
   return null;
 }
 
-function runDirectCommandProcess(ctx: CommandContext, directArgs: string[]): Promise<number> {
+/** `apiKey` goes to the runner on stdin: other local accounts can read its arguments. */
+function runDirectCommandProcess(
+  ctx: CommandContext,
+  directArgs: string[],
+  apiKey?: string,
+): Promise<number> {
   const runtime = resolveDirectRuntime();
-  const directRunArgs = [...directArgs, ...(ctx.json ? ["--json"] : [])];
+  const directRunArgs = [
+    ...directArgs,
+    ...(apiKey ? [API_KEY_STDIN_FLAG] : []),
+    ...(ctx.json ? ["--json"] : []),
+  ];
   const launch = buildDirectRuntimeLaunch(runtime, directRunArgs, process.env);
 
   return new Promise((resolve, reject) => {
     const child = spawn(launch.executable, launch.args, {
       cwd: launch.cwd,
-      stdio: "inherit",
+      stdio: apiKey ? ["pipe", "inherit", "inherit"] : "inherit",
       env: launch.env,
     });
+    if (apiKey) sendApiKey(child, apiKey);
     // A `kill <cli pid>` must stop the runner too, not leave it running without the CLI.
     const forwarding = forwardSignalsToChild(child);
     child.on("error", (error) => {
@@ -967,12 +1047,7 @@ async function tail(ctx: CommandContext): Promise<number> {
 
   const client = await connectedClient(ctx);
   try {
-    return await streamTask(
-      client,
-      taskId,
-      Number(getFlag(ctx.parsed, "--limit") || 200),
-      ctx.json,
-    );
+    return await streamTask(client, taskId, ctx);
   } finally {
     client.close();
   }
@@ -1289,18 +1364,20 @@ async function providers(ctx: CommandContext): Promise<number> {
       );
       return 1;
     }
-    return runDirectCommandProcess(ctx, [
-      "--providers-configure",
-      "--provider",
-      providerType,
-      ...(getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)
-        ? ["--api-key", getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)]
-        : []),
-      ...(getFlag(ctx.parsed, "--model") ? ["--model", getFlag(ctx.parsed, "--model")!] : []),
-      ...(getFlag(ctx.parsed, "--base-url")
-        ? ["--base-url", getFlag(ctx.parsed, "--base-url")!]
-        : []),
-    ]);
+    const apiKey = (getFlag(ctx.parsed, "--api-key") || providerEnvKey(providerType)).trim();
+    return runDirectCommandProcess(
+      ctx,
+      [
+        "--providers-configure",
+        "--provider",
+        providerType,
+        ...(getFlag(ctx.parsed, "--model") ? ["--model", getFlag(ctx.parsed, "--model")!] : []),
+        ...(getFlag(ctx.parsed, "--base-url")
+          ? ["--base-url", getFlag(ctx.parsed, "--base-url")!]
+          : []),
+      ],
+      apiKey,
+    );
   }
 
   const client = await connectedClient(ctx);
@@ -1560,6 +1637,7 @@ async function tasks(ctx: CommandContext): Promise<number> {
       if (!taskId) return usageError("Usage: cowork tasks attach <taskId>");
       return runDirectCommandProcess(ctx, [
         "--tasks-attach",
+        ...(hasFlag(ctx.parsed, "--exit-on-input") ? ["--exit-on-input"] : []),
         "--task-id",
         taskId,
         "--limit",
@@ -1609,12 +1687,18 @@ async function tasks(ctx: CommandContext): Promise<number> {
       const rows = extractArrayPayload<TaskLike>(payload, "tasks");
       const filtered = hasFlag(ctx.parsed, "--active")
         ? rows.filter(
-            (task) => !["completed", "failed", "cancelled"].includes(String(task.status || "")),
+            (task) =>
+              !!task.status &&
+              classifyRunOutcome({ ...task, status: task.status }).exitCode === null,
           )
         : rows;
       printLinesOrJson(
         ctx,
-        payload,
+        filtered === rows
+          ? payload
+          : Array.isArray(payload)
+            ? filtered
+            : { ...(payload as Payload), tasks: filtered },
         filtered.length ? filtered.map(formatTask) : ["No matching remote tasks found."],
       );
       return 0;
@@ -1629,7 +1713,7 @@ async function tasks(ctx: CommandContext): Promise<number> {
     if (sub === "attach") {
       const taskId = ctx.parsed.rest[1] || getFlag(ctx.parsed, "--task-id");
       if (!taskId) return usageError("Usage: cowork tasks attach <taskId> --remote");
-      return await streamTask(client, taskId, parseLimit(ctx, 200), ctx.json);
+      return await streamTask(client, taskId, ctx);
     }
     return usageError("Remote usage: cowork tasks list|cancel|attach --remote");
   } finally {
@@ -1685,9 +1769,47 @@ async function tools(ctx: CommandContext): Promise<number> {
   return 1;
 }
 
+/**
+ * Direct runner arguments of the read-only memory commands (docs/linked-memory-design.md §5):
+ * `cowork mcp serve --memory [--workspace <id|name>] [--history]` and
+ * `cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]`.
+ * Returns a usage message instead when the command line is incomplete.
+ */
+export function buildMemoryDirectArgs(parsed: ParsedArgs): string[] | { usage: string } {
+  const workspace = getFlag(parsed, "--workspace") || getFlag(parsed, "--workspace-id");
+  const scope = workspace ? ["--workspace-id", workspace] : [];
+  if (parsed.command === "mcp") {
+    if (parsed.rest[0] !== "serve" || !hasFlag(parsed, "--memory")) {
+      return { usage: MCP_SERVE_USAGE };
+    }
+    return ["--memory-mcp-serve", ...scope, ...(hasFlag(parsed, "--history") ? ["--history"] : [])];
+  }
+  const query = parsed.rest.slice(1).join(" ").trim() || getFlag(parsed, "--query") || "";
+  if (parsed.rest[0] !== "search" || !query) return { usage: MEMORY_SEARCH_USAGE };
+  const limit = getFlag(parsed, "--limit");
+  return ["--memory-search", "--query", query, ...scope, ...(limit ? ["--limit", limit] : [])];
+}
+
+const MCP_SERVE_USAGE =
+  "Usage: cowork mcp serve --memory [--workspace <id|name>] [--history]   (read-only memory over stdio)";
+const MEMORY_SEARCH_USAGE =
+  'Usage: cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]';
+
+async function memoryCommand(ctx: CommandContext): Promise<number> {
+  const args = buildMemoryDirectArgs(ctx.parsed);
+  if (!Array.isArray(args)) return usageError(args.usage);
+  return runDirectCommandProcess(ctx, args);
+}
+
 async function mcp(ctx: CommandContext): Promise<number> {
   const sub = ctx.parsed.rest[0] || "list";
   if (sub === "list") return runDirectCommandProcess(ctx, ["--mcp-list"]);
+  if (sub === "serve") {
+    const args = buildMemoryDirectArgs(ctx.parsed);
+    if (!Array.isArray(args)) return usageError(args.usage);
+    // stdout carries MCP messages: no --json and nothing else printed there.
+    return runDirectCommandProcess({ ...ctx, json: false }, args);
+  }
   if (sub === "add") {
     const name = getFlag(ctx.parsed, "--name") || ctx.parsed.rest[1];
     if (!name)
@@ -1710,7 +1832,7 @@ async function mcp(ctx: CommandContext): Promise<number> {
     if (!id && sub !== "test") return usageError(`Usage: cowork mcp ${sub} <serverId>`);
     return runDirectCommandProcess(ctx, [`--mcp-${sub}`, ...(id ? ["--name", id] : [])]);
   }
-  process.stderr.write("Usage: cowork mcp list|add|remove|enable|disable|test\n");
+  process.stderr.write("Usage: cowork mcp list|add|remove|enable|disable|test|serve\n");
   return 1;
 }
 
@@ -2181,54 +2303,19 @@ async function resolveWorkspaceId(
   const workspace = (created as Payload).workspace as WorkspaceLike | undefined;
   if (!workspace?.id)
     throw new Error("Workspace creation succeeded but no workspace id was returned.");
-  process.stdout.write(`Created workspace: ${formatWorkspace(workspace)}\n`);
+  if (!ctx.json) process.stdout.write(`Created workspace: ${formatWorkspace(workspace)}\n`);
   return workspace.id;
 }
 
-async function streamTask(
+function streamTask(
   client: ControlPlaneClient,
   taskId: string,
-  limit: number,
-  json = false,
+  ctx: CommandContext,
 ): Promise<number> {
-  const history = await client.request(METHODS.TASK_EVENTS, {
-    taskId,
-    limit: sanitizeLimit(limit, 200),
-  });
-  const events = extractArrayPayload<ControlPlaneFrame>(history, "events");
-  for (const event of events) {
-    if (json) {
-      printJson(event);
-      continue;
-    }
-    const line = formatTaskEventFrame({ type: "event", event: "task.event", payload: event });
-    if (line) process.stdout.write(`${line}\n`);
-  }
-  const existingTerminal = events.some((event) =>
-    isTerminalTaskFrame({ type: "event", event: "task.event", payload: event }, taskId),
-  );
-  if (existingTerminal) return 0;
-
-  return new Promise((resolve) => {
-    const cleanup = client.onEvent((frame) => {
-      if (!matchesTask(frame, taskId)) return;
-      if (json) {
-        printJson(frame);
-      } else {
-        const line = formatTaskEventFrame(frame);
-        if (line) process.stdout.write(`${line}\n`);
-      }
-      if (isTerminalTaskFrame(frame, taskId)) {
-        cleanup();
-        resolve(frame.event === "task.failed" ? 1 : 0);
-      }
-    });
-    const onSignal = () => {
-      cleanup();
-      resolve(130);
-    };
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
+  return followRemoteTask(client, taskId, {
+    limit: parseLimit(ctx, 200),
+    json: ctx.json,
+    exitOnInput: hasFlag(ctx.parsed, "--exit-on-input"),
   });
 }
 
@@ -2265,8 +2352,10 @@ function parseLimit(ctx: CommandContext, fallback: number, flag = "--limit"): nu
 function sessionPruneDirectArgs(ctx: CommandContext): string[] {
   const out: string[] = [];
   const pushValue = (flag: string, directFlag = flag) => {
+    if (!hasFlag(ctx.parsed, flag)) return;
     const value = getFlag(ctx.parsed, flag);
-    if (!value) return;
+    // Dropping a filter typed without a value would widen what the prune deletes.
+    if (!value) throw new Error(`Missing value for ${flag}.`);
     out.push(directFlag, value);
   };
 
@@ -2322,6 +2411,7 @@ const RESERVED_RUN_PROMPTS = new Set([
   "tools",
   "tool",
   "mcp",
+  "memory",
   "skills",
   "skill",
   "models",
@@ -2384,6 +2474,7 @@ function renderCompletions(shell: string): string {
     "logs",
     "tools",
     "mcp",
+    "memory",
     "skills",
     "models",
     "backup",
@@ -2455,8 +2546,8 @@ function usage(): void {
       "  cowork daemon start [--background]",
       "  cowork workspace list",
       "  cowork workspace create [path]",
-      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--detach] [--force] [--exit-on-input] [--timeout-ms <ms>]',
-      '  cowork run "task prompt" --remote [--url <ws-url>] [--token <token>] [--access-profile <id>] [--provider <type>] [--model <id>]',
+      '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--trajectory <file>] [--detach] [--force] [--exit-on-input] [--no-step-limit] [--timeout-ms <ms>]',
+      '  cowork run "task prompt" --remote [--url <ws-url>] [--token <token>] [--access-profile <id>] [--provider <type>] [--model <id>] [--no-step-limit]',
       "  cowork tail <taskId>",
       "  cowork tasks list [--active] [--cli]",
       "  cowork tasks cancel <taskId>",
@@ -2477,6 +2568,8 @@ function usage(): void {
       "  cowork logs latest|tail|grep",
       "  cowork tools list|info|enable|disable",
       "  cowork mcp list|add|remove|enable|disable|test",
+      "  cowork mcp serve --memory [--workspace <id|name>] [--history]   Read-only CoWork memory for other agents (MCP over stdio)",
+      '  cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]',
       "  cowork skills list|info|audit",
       "  cowork agent-card [publish on|off]",
       "  cowork models list",
@@ -2496,7 +2589,7 @@ function usage(): void {
       "  cowork web [open|link|status|sign-out] [--print]   Open the app in a browser; link prints a one-use sign-in link",
       "  cowork pact status|discover|send|grants|disconnect|authorizations|authorization|conversation|receipt",
       "",
-      "Exit codes: 0 ok, 1 failed, 3 needs user action (e.g. a business sign-in), 130 interrupted",
+      "Exit codes: 0 ok, 1 partial or unsuccessful, 3 needs user action, 130 client interrupted",
       "",
       "Global flags:",
       "  --profile <name>       Use a saved CLI profile",

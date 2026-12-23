@@ -1,3 +1,4 @@
+import { dispatchExternal, assertExternalActionCurrent } from "../agent/runtime/external-action";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -444,6 +445,7 @@ export class ExecutionEnvironmentController {
     }
     const mutating = !READ_TOOLS.has(name);
     try {
+      assertExternalActionCurrent();
       // Authority may have narrowed while another task held this physical computer's lease.
       this.assertPolicy(binding.selection);
       this.assertCommandPolicy(name, input);
@@ -465,12 +467,8 @@ export class ExecutionEnvironmentController {
           300,
           Number(input.timeout_seconds || (input.timeout ? input.timeout / 1000 : 60)),
         );
-      const result = await this.getBackend(binding).request(
-        binding,
-        name,
-        request,
-        operation,
-        operationSignal,
+      const result = await dispatchExternal(() =>
+        this.getBackend(binding).request(binding, name, request, operation, operationSignal),
       );
       if (typeof result?.process_id === "string") {
         binding.processIds ??= [];
@@ -692,6 +690,39 @@ export class ExecutionEnvironmentController {
     return (await this.getBackend(binding).screenshot?.(binding)) ?? null;
   }
 
+  /** Send Stop once. A busy guest can acknowledge it before its monitor
+   * publishes the exit receipt. Only observe that exact handle afterwards. */
+  private async stopAndConfirm(
+    binding: ExecutionEnvironmentBinding,
+    processId: string,
+  ): Promise<void> {
+    const backend = this.getBackend(binding);
+    const input = { process_id: processId };
+    let result = await backend.request(binding, "stop_process", input, randomUUID());
+    for (const wait of [100, 250, 500, 1000]) {
+      if (
+        result?.success !== true ||
+        result.process_id !== processId ||
+        result.status !== "running"
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (this.read()?.id !== binding.id)
+        throw new Error("Computer binding changed during cleanup.");
+      result = await backend.request(binding, "process_output", input, randomUUID());
+    }
+    if (
+      result?.success !== true ||
+      result.process_id !== processId ||
+      result.status !== "completed" ||
+      !Number.isInteger(result.exitCode) ||
+      this.read()?.id !== binding.id
+    )
+      throw new Error("A background process has not confirmed termination; computer retained.");
+    binding.processIds = binding.processIds?.filter((id) => id !== processId);
+    this.save(binding);
+  }
+
   async stopProcesses(): Promise<number> {
     let binding = this.read();
     if (!binding) return 0;
@@ -700,16 +731,7 @@ export class ExecutionEnvironmentController {
     if (!binding) return 0;
     let stopped = 0;
     for (const processId of binding.processIds || []) {
-      const result = await this.getBackend(binding).request(
-        binding,
-        "stop_process",
-        { process_id: processId },
-        randomUUID(),
-      );
-      if (result.status !== "completed")
-        throw new Error("A background process has not confirmed termination; computer retained.");
-      binding.processIds = binding.processIds?.filter((id) => id !== processId);
-      this.save(binding);
+      await this.stopAndConfirm(binding, processId);
       stopped += 1;
     }
     return stopped;
@@ -748,16 +770,7 @@ export class ExecutionEnvironmentController {
     }
     try {
       for (const processId of binding.processIds || []) {
-        const result = await this.getBackend(binding).request(
-          binding,
-          "stop_process",
-          { process_id: processId },
-          randomUUID(),
-        );
-        if (result.status !== "completed")
-          throw new Error("A background process has not confirmed termination; computer retained.");
-        binding.processIds = binding.processIds?.filter((id) => id !== processId);
-        this.save(binding);
+        await this.stopAndConfirm(binding, processId);
       }
       // Delegated tasks share their ancestor's files and result manifest. The ancestor
       // publishes those results after all delegated work has finished.

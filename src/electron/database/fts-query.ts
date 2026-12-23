@@ -64,12 +64,35 @@ function cutCodePoints(value: string, max: number): string {
   return Array.from(value).slice(0, max).join("");
 }
 
-/** Case- and accent-insensitive key, for de-duplication and JS-side matching. */
-export function foldForMatch(text: string): string {
+/**
+ * Turkish dotless `ı` folded to `i`, so I, İ, ı and i all compare equal. Case folding alone
+ * maps `I` and `İ` to `i` but keeps `ı`, so "IĞDIR" and "ığdır" got different keys. This
+ * merges a few distinct Turkish words (`sıkıcı`, `sikici`), the usual trade-off for search.
+ */
+function foldDotlessI(text: string): string {
+  return text.replace(/\u0131/g, "i");
+}
+
+/** Lower-cased, every combining mark stripped; keeps `ı` as the FTS5 `unicode61` tokenizer does. */
+function foldCaseAndMarks(text: string): string {
   return String(text || "")
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase();
+}
+
+/** Case- and accent-insensitive key, for de-duplication and JS-side matching. */
+export function foldForMatch(text: string): string {
+  return foldDotlessI(foldCaseAndMarks(text));
+}
+
+/**
+ * De-duplication key for terms sent to an FTS5 `MATCH`. The `unicode61` tokenizer keeps
+ * `ı` distinct from `i`, so `Iğdır` and `ığdır` are different searches there and both
+ * are kept.
+ */
+export function ftsTermKey(term: string): string {
+  return foldCaseAndMarks(term);
 }
 
 /**
@@ -135,8 +158,9 @@ export function extractFtsTerms(text: string, options: FtsQueryOptions = {}): st
     const term = cutCodePoints(match[0], maxTermLength);
     if (codePointLength(term) < minTermLength) continue;
     const key = foldForMatch(term);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
+    const termKey = ftsTermKey(term);
+    if (!key || seen.has(termKey)) continue;
+    seen.add(termKey);
     if (FTS_OPERATOR_WORDS.has(key)) {
       operators.push(term);
       continue;
@@ -157,10 +181,20 @@ export function extractFtsTerms(text: string, options: FtsQueryOptions = {}): st
 
 /**
  * Lower-case `text` and strip combining accents of Latin letters (`ö` → `o`, `é` → `e`),
- * recomposing everything else (Hangul, kana with voicing marks stay intact). The key used
- * by search lanes that fold accents themselves before matching (mailbox, markdown index).
+ * recomposing everything else (Hangul, kana with voicing marks stay intact), and fold
+ * dotless `ı` to `i`. The key used by search lanes that fold text themselves before
+ * comparing it in JS (mailbox, markdown index, local embeddings).
  */
 export function foldSearchText(text: string): string {
+  return foldDotlessI(foldSearchTextForFts(text));
+}
+
+/**
+ * `foldSearchText` without the dotless `ı` fold, for terms handed to an FTS5 `unicode61`
+ * index or a SQL `LIKE` over stored text. Both keep `ı` distinct from `i`, so a folded
+ * `calisan` would no longer find the stored `çalışan`.
+ */
+export function foldSearchTextForFts(text: string): string {
   return String(text || "")
     .toLowerCase()
     .normalize("NFKD")

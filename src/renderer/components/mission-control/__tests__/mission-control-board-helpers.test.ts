@@ -1,3 +1,4 @@
+import { stoppedRunCases } from "../../../../shared/__tests__/run-outcome-cases";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,23 +12,13 @@ import {
 } from "../useMissionControlData";
 
 describe("Mission Control board helpers", () => {
-  it("routes terminal tasks into the done/history lane", () => {
-    expect(
-      resolveMissionColumnForTask({
-        status: "failed",
-        boardColumn: "in_progress",
-        assignedAgentRoleId: "agent-1",
-      }),
-    ).toBe("done");
-
-    expect(
-      resolveMissionColumnForTask({
-        status: "cancelled",
-        boardColumn: "todo",
-        assignedAgentRoleId: "agent-1",
-      }),
-    ).toBe("done");
-  });
+  it.each(stoppedRunCases)(
+    "routes $label from the durable result even when a board column is stale",
+    ({ snapshot, kind }) => {
+      const task = { ...snapshot, boardColumn: "done" as const, assignedAgentRoleId: "agent-1" };
+      expect(resolveMissionColumnForTask(task)).toBe(kind === "verified" ? "done" : "review");
+    },
+  );
 
   it("keeps backlog tasks split between inbox and assigned", () => {
     expect(
@@ -87,13 +78,15 @@ describe("Mission Control board helpers", () => {
     const dueSoon = now + 2 * 60 * 60 * 1000;
 
     for (const status of ["completed", "cancelled"] as const) {
-      expect(resolveTaskDueInfo({ status, dueDate: pastDue }, now)).toEqual({
+      expect(resolveTaskDueInfo({ status, terminalStatus: "ok", dueDate: pastDue }, now)).toEqual({
         label: new Date(pastDue).toLocaleDateString(),
         tone: "muted",
         isOverdue: false,
         isDueSoon: false,
       });
-      expect(resolveTaskDueInfo({ status, dueDate: dueSoon }, now)).toMatchObject({
+      expect(
+        resolveTaskDueInfo({ status, terminalStatus: "ok", dueDate: dueSoon }, now),
+      ).toMatchObject({
         tone: "muted",
         isDueSoon: false,
       });
@@ -158,6 +151,7 @@ describe("Mission Control board helpers", () => {
           resolveTaskAttentionReason(
             {
               status,
+              terminalStatus: "ok",
               assignedAgentRoleId: undefined,
               boardColumn: "review",
               dueDate: now - 2 * 24 * 60 * 60 * 1000,
@@ -171,14 +165,14 @@ describe("Mission Control board helpers", () => {
       }
     });
 
-    it("ignores the outcome left on a run finalized as completed", () => {
+    it("routes a closed approval to review without implying a live prompt", () => {
       expect(
         resolveTaskAttentionReason(
           { ...base, status: "completed", terminalStatus: "needs_user_action" },
           null,
           now,
         ),
-      ).toBeNull();
+      ).toBe("Needs attention");
       expect(
         resolveTaskAttentionReason(
           { ...base, status: "cancelled", failureClass: "user_blocker" },
@@ -201,13 +195,18 @@ describe("Mission Control board helpers", () => {
       );
     });
 
-    it("lets a pending approval or question from the queue win", () => {
+    it("lets a pending approval or question from the queue win only on open work", () => {
+      expect(resolveTaskAttentionReason(base, "Approval needed", now)).toBe("Approval needed");
       expect(
-        resolveTaskAttentionReason({ ...base, status: "completed" }, "Approval needed", now),
-      ).toBe("Approval needed");
+        resolveTaskAttentionReason(
+          { ...base, status: "completed", terminalStatus: "ok" },
+          "Approval needed",
+          now,
+        ),
+      ).toBeNull();
       expect(
         resolveTaskAttentionReason({ ...base, status: "failed" }, "Response needed", now),
-      ).toBe("Response needed");
+      ).toBe("Run failed");
     });
 
     it("flags open work without an owner, past due, in review or stale", () => {

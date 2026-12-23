@@ -12,6 +12,7 @@ import path from "path";
 import {
   MCPServerConfig,
   MCPServerStatus,
+  MCPConnectorChoice,
   MCPTool,
   MCPCallResult,
   MCPClientEvent,
@@ -308,6 +309,8 @@ export class MCPClientManager extends EventEmitter {
 
     // Create connection
     const connection = new MCPServerConnection(config, {
+      currentConfig: () => MCPSettingsManager.getServer(serverId),
+      pauseServers: () => MCPSettingsManager.loadSettings().servers,
       maxReconnectAttempts: settings.maxReconnectAttempts,
       reconnectDelayMs: settings.reconnectDelayMs,
     });
@@ -459,6 +462,10 @@ export class MCPClientManager extends EventEmitter {
     return this.toolServerMap.get(toolName) || null;
   }
 
+  hasConnectedServerRoute(serverId: string, route: string) {
+    return this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
+  }
+
   hasConnectedReadReviewRoute(toolName: string, route?: string): boolean {
     const serverId = this.getServerIdForTool(toolName);
     return !!serverId && this.connections.get(serverId)?.hasReadReviewRoute(route) === true;
@@ -582,6 +589,7 @@ export class MCPClientManager extends EventEmitter {
     serverId: string,
     toolName: string,
     args: Record<string, Any> = {},
+    workspaceId?: string,
   ): Promise<MCPCallResult> {
     this.assertServerNotBlocked(serverId);
     // A tool the person turned off is refused here too, for background callers (Box Brain).
@@ -596,6 +604,7 @@ export class MCPClientManager extends EventEmitter {
 
     try {
       return await connection.callTool(toolName, args, {
+        workspaceId,
         beforeSend: this.policyCheckedBeforeSend(serverId),
       });
     } catch (error) {
@@ -607,6 +616,18 @@ export class MCPClientManager extends EventEmitter {
 
   getToolCatalogVersion(): number {
     return this.toolCatalogSnapshot.version;
+  }
+
+  getConnectorChoices(): MCPConnectorChoice[] {
+    const { servers } = MCPSettingsManager.loadSettings();
+    const policies = loadPolicies();
+    return servers.map((server) => ({
+      id: server.id,
+      name: server.name,
+      status: this.connections.get(server.id)?.getStatus().status ?? "disconnected",
+      enabled: server.enabled !== false,
+      blockedByPolicy: findBlockedConnectorId(server, policies) !== null,
+    }));
   }
 
   /**
@@ -913,16 +934,18 @@ export class MCPClientManager extends EventEmitter {
     for (const [serverId, connection] of this.connections) {
       if (connection.getStatus().status !== "connected") continue;
       let serverName = serverId;
+      let qualify = false;
       try {
         const config = MCPSettingsManager.getServer(serverId);
         serverName = config?.name || serverId;
+        qualify = config?.registryId === "salesforce" && Boolean(config.env?.SALESFORCE_ORG_LABEL);
         if (config?.disabledTools?.length) {
           disabledByServer.set(serverId, new Set(config.disabledTools));
         }
       } catch {
         /* Settings unavailable: the id still yields a stable prefix. */
       }
-      catalogs.push({ serverId, serverName, tools: connection.getTools() });
+      catalogs.push({ serverId, serverName, qualify, tools: connection.getTools() });
     }
     // Names are given with every tool, so turning one off never renames another server's tool;
     // then the tools the person turned off are left out: never offered, and a call finds none.

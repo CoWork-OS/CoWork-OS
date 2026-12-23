@@ -87,6 +87,19 @@ describe("integration auth notifications", () => {
     );
   });
 
+  it("removes a hyphenated API key from the reason it shows", async () => {
+    const add = vi.fn().mockResolvedValue({ id: "notification-1" });
+    setIntegrationAuthNotificationServiceProvider(() => ({ add }) as Any);
+    await notifyIntegrationAuthIssue({
+      integrationId: "google-workspace",
+      integrationName: "Google Workspace",
+      settingsPath: "Settings > Integrations > Google Workspace",
+      reason: `Rejected ${"sk-ant-api03-" + "aB3-dE5_gH7"} as invalid.`,
+      dedupeKey: "auth",
+    });
+    expect(add.mock.calls[0][0].message).toContain("Rejected [redacted-token] as invalid.");
+  });
+
   it("suppresses reconnect warnings while an earlier matching notification is still stored", async () => {
     const add = vi.fn().mockResolvedValue({ id: "notification-2" });
     const list = vi.fn(() => [

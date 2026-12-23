@@ -41,6 +41,24 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "morse::deepseek-ai/deepseek-v4.1-flash-uncensored": "Morse route, not in the catalogue",
   "morse::qwen/qwen3.8-27b-uncensored": "Morse route, not in the catalogue",
   "morse::moonshotai/kimi-k3.1-pro-uncensored": "Morse route, not in the catalogue",
+  "bf16::deepseek/deepseek-v4.1-flash-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::deepseek/deepseek-v4.1-flash-uncensored-fast": "bf16.ai route, not in the catalogue",
+  "bf16::zai-org/glm-5.3-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::zai-org/glm-5.3-flash-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::qwen/qwen4-35b-a3b-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::moonshotai/kimi-k3.1-pro-uncensored": "bf16.ai route, not in the catalogue",
+  "bf16::bf16/auto": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:fast": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:coding": "bf16.ai router alias; the routed model is not known ahead of time",
+  "bf16::bf16/auto:reasoning": "bf16.ai router alias; the routed model is not known ahead of time",
+  "scrokroad::deepseek-v4.1-flash-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::deepseek-v4.1-flash-uncensored-turbo": "Scrokroad route, not in the catalogue",
+  "scrokroad::glm-5.3-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::glm-5.3-flash-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::kimi-k3.1-pro-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::qwen4-35b-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::deepseek-v4.1-flash-1214": "Scrokroad route, not in the catalogue",
+  "scrokroad::kimi-k3.1-pro-turbo": "Scrokroad route, not in the catalogue",
 };
 
 function offeredModelIds(): string[] {
@@ -106,6 +124,7 @@ describe("catalogue prices for current models", () => {
     ["claude-sonnet-5", 2, 10],
     ["claude-fable-5-1", 10, 50],
     ["claude-fable-5-2", 8, 40],
+    ["gpt-6.3-astra", 8, 40],
     ["gpt-6.2-astra", 8, 40],
     ["gpt-6.2-sol", 2, 10],
     ["claude-opus-4-6", 5, 25],
@@ -135,6 +154,21 @@ describe("catalogue prices for current models", () => {
     expect(getModelPricing("claude-opus-4-6")?.inputPer1M).toBe(5);
   });
 
+  it("keeps the retired OpenRouter Mistral Large price off current Mistral Large ids", () => {
+    expect(getModelPricing("mistralai/mistral-large", "openrouter")).toMatchObject({
+      inputPer1M: 2,
+      outputPer1M: 6,
+    });
+    expect(getModelPricing("mistral-large-latest", "mistral")).toMatchObject({
+      inputPer1M: 0.7,
+      outputPer1M: 2.1,
+    });
+    expect(getModelPricing("mistralai/mistral-large-2512", "openrouter")).toMatchObject({
+      inputPer1M: 0.5,
+      outputPer1M: 1.5,
+    });
+  });
+
   it("matches exact ids only, so gpt-4.1 never inherits gpt-4's price", () => {
     expect(getModelPricing("gpt-4.1")?.inputPer1M).not.toBe(getModelPricing("gpt-4")?.inputPer1M);
   });
@@ -153,6 +187,7 @@ describe("catalogue prices for current models", () => {
   });
 
   it.each([
+    ["gpt-6.3-astra", 16, 60],
     ["gpt-6.2-astra", 16, 60],
     ["gpt-6.2-sol", 4, 15],
   ] as const)("prices %s long-context requests at published rates", (model, input, output) => {

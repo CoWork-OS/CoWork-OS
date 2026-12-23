@@ -38,25 +38,39 @@ export function collapseArchivedSessions(tasks: readonly Task[]): Task[] {
 
 /** When a session was archived, short enough for the row's second line. */
 export function formatArchivedAt(archivedAt: number | undefined, now = Date.now()): string {
-  if (!archivedAt) return "";
-  const elapsed = Math.max(0, now - archivedAt);
+  return createArchiveFormatter(now)(archivedAt);
+}
+
+// All rows share a clock and at most two locale formatters per render.
+function createArchiveFormatter(now: number) {
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
-  if (elapsed < minute) return "just now";
-  if (elapsed < hour) return `${Math.floor(elapsed / minute)} min ago`;
-  if (elapsed < day) return `${Math.floor(elapsed / hour)} h ago`;
-  const date = new Date(archivedAt);
-  const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-      ...(sameYear ? {} : { year: "numeric" }),
-    }).format(date);
-  } catch {
-    return "";
-  }
+  const year = new Date(now).getFullYear();
+  let short: Intl.DateTimeFormat | undefined;
+  let withYear: Intl.DateTimeFormat | undefined;
+  return (archivedAt: number | undefined): string => {
+    if (!archivedAt) return "";
+    const elapsed = Math.max(0, now - archivedAt);
+    if (elapsed < minute) return "just now";
+    if (elapsed < hour) return `${Math.floor(elapsed / minute)} min ago`;
+    if (elapsed < day) return `${Math.floor(elapsed / hour)} h ago`;
+    const date = new Date(archivedAt);
+    try {
+      if (date.getFullYear() === year) {
+        short ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+        return short.format(date);
+      }
+      withYear ??= new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+      return withYear.format(date);
+    } catch {
+      return "";
+    }
+  };
 }
 
 function matchesArchivedSearch(task: Task, title: string, normalizedSearch: string): boolean {
@@ -112,6 +126,7 @@ export function SidebarArchivedSessionsView({
   const rows = sessions
     .map((task) => ({ task, title: titleFor(task) }))
     .filter(({ task, title }) => matchesArchivedSearch(task, title, normalizedSearch));
+  const archivedAtLabel = createArchiveFormatter(Date.now());
 
   return (
     <section className="sidebar-archived" aria-label="Archived sessions">
@@ -179,7 +194,7 @@ export function SidebarArchivedSessionsView({
                 ? workspaceNames.get(task.workspaceId)
                 : undefined;
             const restoring = restoringTaskId === task.id;
-            const archivedWhen = formatArchivedAt(task.sessionArchivedAt);
+            const archivedWhen = archivedAtLabel(task.sessionArchivedAt);
             const meta = [workspaceName, archivedWhen].filter(Boolean).join(" · ");
             return (
               <li key={task.sessionId || task.id} className="sidebar-archived-row">

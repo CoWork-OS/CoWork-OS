@@ -20,6 +20,20 @@ import {
   type OnboardingTimeDrainId,
 } from "../../shared/onboarding";
 
+/** Describe the taste saved during onboarding, if there is anything to describe. */
+async function describeOnboardingTaste(): Promise<void> {
+  const api = window.electronAPI;
+  if (!api?.getTasteProfile || !api.describeTaste) return;
+  try {
+    const { profile } = await api.getTasteProfile();
+    if (profile.references.length === 0 && profile.vibes.length === 0) return;
+    if (profile.summary) return;
+    await api.describeTaste();
+  } catch {
+    // The summary can be written later from Settings; onboarding must not fail over it.
+  }
+}
+
 // Onboarding conversation states
 export type OnboardingState =
   | "first_result"
@@ -32,6 +46,8 @@ export type OnboardingState =
   | "confirm_assistant_traits"
   | "ask_user_profile"
   | "confirm_user_profile"
+  | "ask_taste"
+  | "confirm_taste"
   | "ask_time_drains"
   | "confirm_time_drains"
   | "ask_priorities"
@@ -76,6 +92,9 @@ const SCRIPT = {
     "Good. I have the shape of the role now. Let me understand who I'm working with.",
   ask_user_profile: "And what should I call you?",
   confirm_user_profile: "Got it. I'll use that so this feels personal from the start.",
+  ask_taste: "Show me what you like: pick what you make and save three references.",
+  confirm_taste_saved: "Noted. Your designs will start from that taste.",
+  confirm_taste_skipped: "No problem. You can add your taste later in Settings.",
   ask_time_drains:
     "Where does your time disappear most often? Pick the things that actually drag on your day.",
   confirm_time_drains:
@@ -251,6 +270,10 @@ const getFallbackTextForState = (
       return SCRIPT.ask_user_profile;
     case "confirm_user_profile":
       return SCRIPT.confirm_user_profile;
+    case "ask_taste":
+      return SCRIPT.ask_taste;
+    case "confirm_taste":
+      return SCRIPT.confirm_taste_saved;
     case "ask_time_drains":
       return SCRIPT.ask_time_drains;
     case "confirm_time_drains":
@@ -515,6 +538,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
   const invalidateAsyncMutations = useCallback(() => {
     asyncMutationTokenRef.current += 1;
+    if (preparingFirstResultRef.current) {
+      preparingFirstResultRef.current = false;
+      setPreparingFirstResult(false);
+    }
   }, []);
 
   const isActiveAsyncMutation = useCallback((token: number) => {
@@ -608,6 +635,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         break;
 
       case "confirm_user_profile":
+        timeoutRef.current = setTimeout(() => {
+          setState("ask_taste");
+          setCurrentText(SCRIPT.ask_taste);
+        }, 1200);
+        break;
+
+      case "confirm_taste":
         timeoutRef.current = setTimeout(() => {
           setState("transition_setup");
           setCurrentText(SCRIPT.transition_setup);
@@ -843,6 +877,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setCurrentText(SCRIPT.confirm_user_profile);
   }, []);
 
+  /** The taste step saves as you go; this only moves on. */
+  const submitTaste = useCallback((skipped: boolean) => {
+    setState("confirm_taste");
+    setCurrentText(skipped ? SCRIPT.confirm_taste_skipped : SCRIPT.confirm_taste_saved);
+  }, []);
+
   const submitTimeDrains = useCallback((timeDrains: OnboardingTimeDrainId[], other: string) => {
     setData((d) => ({
       ...d,
@@ -992,6 +1032,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       ) {
         setState("completion");
         setCurrentText("Starting your task…");
+        return config;
       } else {
         setState("transition_setup");
         setCurrentText("Connect AI access to run your task. Your request is ready to continue.");
@@ -1001,10 +1042,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       setState("transition_setup");
       setCurrentText("Choose AI access for your first task. Your request is ready to continue.");
     } finally {
-      preparingFirstResultRef.current = false;
-      setPreparingFirstResult(false);
+      if (isActiveAsyncMutation(token)) {
+        preparingFirstResultRef.current = false;
+        setPreparingFirstResult(false);
+      }
     }
-  }, [preparingFirstResult, clearPendingTransition, beginAsyncMutation, isActiveAsyncMutation]);
+  }, [clearPendingTransition, beginAsyncMutation, isActiveAsyncMutation]);
 
   const personalizeFirst = useCallback(() => {
     firstResultModeRef.current = false;
@@ -1024,13 +1067,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     resetViewState();
     clearResumeSnapshot();
     setState("transitioning");
-    timeoutRef.current = setTimeout(() => {
-      void Promise.resolve(onComplete(true)).catch((error) => {
-        resetViewState();
-        setState("recap");
-        setCurrentText(error instanceof Error ? error.message : SCRIPT.save_error);
-      });
-    }, 250);
+    // Skip must invalidate a pending submit synchronously. An animation delay here lets
+    // a slow settings save finish and dispatch the abandoned task before the exit.
+    void Promise.resolve(onComplete(true)).catch((error) => {
+      resetViewState();
+      setState(firstResultModeRef.current ? "first_result" : "recap");
+      setCurrentText(error instanceof Error ? error.message : SCRIPT.save_error);
+    });
   }, [
     clearPendingTransition,
     clearStyleCountdownInterval,
@@ -1118,6 +1161,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     "ask_name",
     "ask_assistant_traits",
     "ask_user_profile",
+    "ask_taste",
     "ask_time_drains",
     "ask_priorities",
     "ask_tools",
@@ -1166,6 +1210,11 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setState("ask_name");
         setCurrentText(SCRIPT.ask_name);
         setShowInput(true);
+        return;
+
+      case "ask_taste":
+        setState("ask_user_profile");
+        setCurrentText(SCRIPT.ask_user_profile);
         return;
 
       case "ask_time_drains":
@@ -1230,8 +1279,8 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
           setState("ask_memory_trust");
           setCurrentText(SCRIPT.ask_memory_trust);
         } else {
-          setState("ask_user_profile");
-          setCurrentText(SCRIPT.ask_user_profile);
+          setState("ask_taste");
+          setCurrentText(SCRIPT.ask_taste);
         }
         return;
 
@@ -1981,6 +2030,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
           data,
         });
       }
+      // The model is connected now: write the taste summary from the references saved in
+      // the taste step. It runs in the background; Settings > Personality > Taste shows it.
+      void describeOnboardingTaste();
       return { success: true };
     } catch (error) {
       console.error("Failed to save onboarding settings:", error);
@@ -2097,6 +2149,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     submitName,
     submitAssistantTraits,
     submitUserProfile,
+    submitTaste,
     submitTimeDrains,
     submitPriorities,
     submitWorkflowTools,

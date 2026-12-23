@@ -1,7 +1,8 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as pinnedTransport from "../../../security/pinned-fetch";
 import {
   buildOutputPath,
   normalizeOpenAICompatibleVideoBaseUrl,
@@ -10,7 +11,11 @@ import {
 import { LLMProviderFactory } from "../../llm/provider-factory";
 
 const fetchMock = vi.fn();
-(global as Any).fetch = fetchMock;
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(pinnedTransport, "pinnedFetch").mockImplementation(fetchMock);
+});
 
 let tempDir = "";
 
@@ -29,7 +34,7 @@ function jsonResponse(data: Any, status = 200): Response {
 }
 
 function mp4Response(): Response {
-  return new Response(Uint8Array.from([0, 1, 2, 3]), {
+  return new Response(Uint8Array.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]), {
     status: 200,
     headers: { "Content-Type": "video/mp4" },
   });
@@ -51,6 +56,7 @@ function makeGenerator(permissions: Record<string, boolean> = { write: true }): 
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   fetchMock.mockReset();
   if (tempDir) {
@@ -60,6 +66,81 @@ afterEach(() => {
 });
 
 describe("VideoGenerator", () => {
+  it("does not export a prompt to a different provider when an explicit choice is unavailable", async () => {
+    mockSettings({ openaiCompatible: COMPAT });
+    expect(await makeGenerator().generate({ prompt: "A bird", provider: "gemini" })).toMatchObject({
+      success: false,
+      error: expect.stringContaining("gemini"),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a local default local unless a fallback is configured", async () => {
+    mockSettings({
+      defaultProvider: "local",
+      openaiCompatible: COMPAT,
+      local: { pythonPath: "/invalid", modelDir: "/invalid" },
+    });
+    expect(await makeGenerator().generate({ prompt: "A bird", provider: "auto" })).toMatchObject({
+      success: false,
+      error: expect.stringContaining("local"),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows an explicitly configured fallback before dispatch", async () => {
+    mockSettings({
+      defaultProvider: "vertex",
+      fallbackProvider: "openai-compatible",
+      openaiCompatible: COMPAT,
+    });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "fallback", status: "queued" }));
+    expect(await makeGenerator().generate({ prompt: "A bird" })).toMatchObject({
+      success: true,
+      provider: "openai-compatible",
+      pending: true,
+      jobId: "fallback",
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(["disconnect", "service unavailable", "missing job ID", "malformed response"])(
+    "does not submit a second render after a %s",
+    async (kind) => {
+      mockSettings(
+        {
+          defaultProvider: "openai-compatible",
+          fallbackProvider: "gemini",
+          openaiCompatible: COMPAT,
+        },
+        { gemini: { apiKey: "fake" } },
+      );
+      if (kind === "disconnect") fetchMock.mockRejectedValueOnce(new Error("fetch failed"));
+      if (kind === "service unavailable") fetchMock.mockResolvedValueOnce(jsonResponse({}, 503));
+      if (kind === "missing job ID")
+        fetchMock.mockResolvedValueOnce(jsonResponse({ status: "queued" }));
+      if (kind === "malformed response")
+        fetchMock.mockResolvedValueOnce(new Response("Bad response"));
+      expect(await makeGenerator().generate({ prompt: "A bird" })).toMatchObject({
+        success: false,
+        status: "unknown",
+        provider: "openai-compatible",
+      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("returns an immediately completed job ID before requesting its separate download", async () => {
+    mockSettings({ openaiCompatible: COMPAT });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "rapid", status: "completed" }));
+    expect(await makeGenerator().generate({ prompt: "A bird" })).toMatchObject({
+      success: true,
+      status: "queued",
+      pending: true,
+      jobId: "rapid",
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
   it("rejects absolute and parent-directory output paths while preserving safe subdirectories", () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-video-"));
 
@@ -81,7 +162,7 @@ describe("VideoGenerator", () => {
     );
   });
 
-  it("submits text-to-video to the Videos API, ignores an unconfigured override, and writes the completed MP4", async () => {
+  it("submits text-to-video to the Videos API and prepares a completed MP4 without writing", async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-video-"));
     mockSettings({
       defaultProvider: "openai-compatible",
@@ -116,7 +197,7 @@ describe("VideoGenerator", () => {
     const generator = makeGenerator();
     const submitted = await generator.generate({
       prompt: "A realistic armadillo walking through a sunlit desert.",
-      provider: "gemini",
+      provider: "auto",
       filename: "outputs/armadillo.mp4",
     });
 
@@ -129,8 +210,8 @@ describe("VideoGenerator", () => {
     const status = await generator.pollJob("job-123", "openai-compatible", "outputs/armadillo.mp4");
 
     expect(status.status).toBe("succeeded");
-    expect(status.outputPaths).toEqual([path.join(tempDir, "outputs", "armadillo.mp4")]);
-    expect(fs.existsSync(path.join(tempDir, "outputs", "armadillo.mp4"))).toBe(true);
+    expect(status.downloads?.[0].path).toEqual(path.join(tempDir, "outputs", "armadillo.mp4"));
+    expect(fs.existsSync(path.join(tempDir, "outputs"))).toBe(false);
   });
 
   it("sends image-to-video as a multipart input_reference with bearer auth", async () => {
@@ -194,7 +275,8 @@ describe("VideoGenerator", () => {
     const status = await makeGenerator().pollJob("job-url", "openai-compatible", "clip");
 
     expect(status.status).toBe("succeeded");
-    expect(status.outputPaths).toEqual([path.join(tempDir, "clip.mp4")]);
+    expect(status.downloads?.[0].path).toEqual(path.join(tempDir, "clip.mp4"));
+    expect(fs.existsSync(path.join(tempDir, "clip.mp4"))).toBe(false);
     expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain(
       `${COMPAT_BASE}/videos/job-url/content?variant=video`,
     );

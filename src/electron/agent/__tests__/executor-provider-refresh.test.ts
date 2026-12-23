@@ -599,8 +599,17 @@ describe("TaskExecutor provider refresh", () => {
     let reportPrompt = "";
     const response = { content: [{ type: "text", text: report }] };
     const executor = Object.assign(Object.create(TaskExecutor.prototype), {
+      daemon: {
+        getTask: () => ({
+          id: "auto-re",
+          runId: "run-1",
+          status: "completed",
+          terminalStatus: "ok",
+        }),
+      },
       task: {
         id: "auto-re",
+        runId: "run-1",
         title: "Attendee Summary Report",
         prompt: "Read the CSV and summarize attendee totals.",
         resultSummary: "Created attendees-summary.md and verified the read-back.",

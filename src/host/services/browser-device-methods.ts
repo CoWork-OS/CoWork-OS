@@ -1,3 +1,4 @@
+import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import type Database from "better-sqlite3";
@@ -684,11 +685,11 @@ function safeTask(task: Task): Partial<Task> {
     id: task.id,
     title: task.title,
     status: task.status,
+    ...taskRunSummaryFields(task),
     workspaceId: task.workspaceId,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
-    ...(task.terminalStatus ? { terminalStatus: task.terminalStatus } : {}),
     ...(task.targetNodeId ? { targetNodeId: task.targetNodeId } : {}),
     ...(task.error ? { error: "Task reported an error." } : {}),
   };

@@ -66,6 +66,7 @@ describe("BotCollaborationHeader", () => {
       React.createElement(BotCollaborationHeader, {
         task: {
           status: "completed",
+          terminalStatus: "ok",
           error: null,
           resultSummary: "We should turn bug triage into one concrete fix.",
         },
@@ -354,7 +355,7 @@ describe("BotCollaborationHeader", () => {
       }),
     );
     expect(markup).toContain('data-bot-state="partial"');
-    expect(markup).toContain("Partial result");
+    expect(markup).toContain("Partly done");
     expect(markup).not.toContain("Finished");
     expect(markup).not.toContain("Your latest result is ready");
   });
@@ -364,6 +365,7 @@ describe("BotCollaborationHeader", () => {
       React.createElement(BotCollaborationHeader, {
         task: {
           status: "completed",
+          terminalStatus: "partial_success",
           error: null,
           resultSummary: "Partial repository inspection is available.",
         },
@@ -388,8 +390,8 @@ describe("BotCollaborationHeader", () => {
       }),
     );
 
-    expect(markup).toContain('data-bot-state="completed"');
-    expect(markup).toContain("No reply from Forge; partial result available");
+    expect(markup).toContain('data-bot-state="partial"');
+    expect(markup).toContain("Partly done");
     expect(markup).not.toContain("Waiting on a teammate");
   });
 });

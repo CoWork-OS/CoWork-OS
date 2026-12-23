@@ -1,9 +1,11 @@
+import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { describe, expect, it } from "vitest";
 
 import type { Task, TaskEvent } from "../../../shared/types";
 import {
   buildAgentLifecycleRows,
   describeAgentStatus,
+  getAgentGlyphState,
   resolveAgentDisplayName,
   withoutCoveredAgentLifecycleEvents,
 } from "../agent-lifecycle-rows";
@@ -54,8 +56,8 @@ describe("buildAgentLifecycleRows", () => {
 
   it("adds end rows split by outcome, after the start row", () => {
     const rows = buildAgentLifecycleRows([
-      makeTask("a", { status: "completed", completedAt: T0 + 30_000 }),
-      makeTask("b", { status: "completed", completedAt: T0 + 31_000 }),
+      makeTask("a", { status: "completed", terminalStatus: "ok", completedAt: T0 + 30_000 }),
+      makeTask("b", { status: "completed", terminalStatus: "ok", completedAt: T0 + 31_000 }),
       makeTask("c", { status: "failed", completedAt: T0 + 32_000 }),
       makeTask("d", { status: "executing" }),
     ]);
@@ -96,11 +98,26 @@ describe("resolveAgentDisplayName", () => {
 });
 
 describe("describeAgentStatus", () => {
+  it.each(stoppedRunCases)("retains $label for each child result", ({ snapshot, kind, label }) => {
+    const row = makeTask("child", snapshot);
+    expect(describeAgentStatus(row).label).toBe(label);
+    expect(getAgentGlyphState(row) === "done").toBe(kind === "verified");
+    expect(buildAgentLifecycleRows([row]).at(-1)?.state === "finished").toBe(kind === "verified");
+  });
   it("maps task statuses to chip tones", () => {
-    expect(describeAgentStatus("executing")).toEqual({ tone: "running", label: "Working" });
-    expect(describeAgentStatus("completed")).toEqual({ tone: "done", label: "Done" });
-    expect(describeAgentStatus("cancelled")).toEqual({ tone: "failed", label: "Stopped" });
-    expect(describeAgentStatus("queued")).toEqual({ tone: "queued", label: "Queued" });
+    expect(describeAgentStatus({ status: "executing" })).toEqual({
+      tone: "running",
+      label: "Working",
+    });
+    expect(describeAgentStatus({ status: "completed", terminalStatus: "ok" })).toEqual({
+      tone: "done",
+      label: "Completed",
+    });
+    expect(describeAgentStatus({ status: "cancelled" })).toEqual({
+      tone: "failed",
+      label: "Cancelled",
+    });
+    expect(describeAgentStatus({ status: "queued" })).toEqual({ tone: "queued", label: "Queued" });
   });
 });
 

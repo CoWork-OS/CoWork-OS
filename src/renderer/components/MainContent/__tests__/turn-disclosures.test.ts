@@ -73,6 +73,17 @@ describe("applyTurnDisclosures", () => {
     eventRow("answer-2", 400, "assistant_message", { message: "Fixed." }),
   ];
 
+  it("reveals only the folded turn containing the selected search message", () => {
+    const { rows, turns } = applyTurnDisclosures([...firstTurn, ...secondTurn], {
+      isTaskWorking: false,
+      taskStartedAt: 100,
+      isTurnExpanded: () => false,
+      revealRowKey: "event:commentary-1",
+    });
+    expect(keysOf(rows)).toContain("event:commentary-1");
+    expect(turns.map((turn) => turn.expanded)).toEqual([true, false]);
+  });
+
   // Live 2026-11-09: "Show a sales dashboard in the canvas" finished with only "The dashboard is
   // in the canvas." The canvas card was folded behind "Worked for ..." with the tool rows.
   it("keeps a folded turn's latest canvas in view", () => {
@@ -374,6 +385,25 @@ describe("turn disclosure helpers", () => {
 });
 
 describe("mergeAdjacentActivityBlockRows", () => {
+  it("merges long runs without modifying source blocks or crossing a message", () => {
+    const rows = Array.from({ length: 100 }, (_, i) =>
+      blockRow(String(i), [makeEvent(String(i), i, "tool_call")]),
+    );
+    const message = eventRow("answer", 100, "assistant_message", { message: "Done." });
+    const snapshot = structuredClone(rows);
+    const merged = mergeAdjacentActivityBlockRows([...rows, message, rows[0]]);
+    expect(rows).toEqual(snapshot);
+    expect(merged).toHaveLength(3);
+    expect(merged[0]).toMatchObject({
+      key: "action-block:0",
+      revision: rows.map((row) => row.revision).join("+"),
+      timelineIndex: 99,
+      item: { eventIndices: rows.map((_, i) => i) },
+    });
+    expect(merged[1]).toBe(message);
+    expect(merged[2]).toBe(rows[0]);
+  });
+
   it("joins neighbouring activity blocks and keeps the first block's identity", () => {
     const rows = [
       blockRow("block-1", [makeEvent("call-1", 10, "tool_call", { tool: "write_file" })]),

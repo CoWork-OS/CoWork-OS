@@ -1,3 +1,4 @@
+import { classifyRunOutcome } from "../../shared/run-outcome";
 /**
  * DailyBriefingService — generates unified morning briefings by composing
  * data from tasks, memory, suggestions, priorities, cron jobs, and daily logs.
@@ -404,10 +405,21 @@ export class DailyBriefingService {
     const since = Date.now() - TWENTY_FOUR_HOURS_MS;
     const tasks = await this.deps.getRecentTasks(workspaceId, since);
 
-    const completed = tasks.filter((t: Any) => t.status === "completed");
-    const failed = tasks.filter((t: Any) => t.status === "failed");
+    const results = tasks.map((task) => ({ task, outcome: classifyRunOutcome(task) }));
+    const completed = results.filter(({ outcome }) => outcome.successful).map(({ task }) => task);
+    const failed = results
+      .filter(({ outcome }) => outcome.kind === "failed" || outcome.kind === "verification_failed")
+      .map(({ task }) => task);
     const pending = tasks.filter((t: Any) => t.status === "pending" || t.status === "queued");
-    const running = tasks.filter((t: Any) => t.status === "running" || t.status === "executing");
+    const running = results.filter(
+      ({ outcome, task }) =>
+        outcome.kind === "active" && !["pending", "queued"].includes(task.status),
+    );
+    const remaining = new Map<string, number>();
+    for (const { outcome } of results) {
+      if (["active", "verified", "failed", "verification_failed"].includes(outcome.kind)) continue;
+      remaining.set(outcome.label, (remaining.get(outcome.label) || 0) + 1);
+    }
     const notableFailed = failed.filter((task: Any) => !this.isBackgroundTask(task.title));
     const backgroundFailedCount = failed.length - notableFailed.length;
     const workspaceCount = new Set(
@@ -423,6 +435,9 @@ export class DailyBriefingService {
     if (running.length > 0)
       items.push({ label: `${running.length} in progress`, status: "running" });
     if (pending.length > 0) items.push({ label: `${pending.length} pending`, status: "pending" });
+    for (const [label, count] of remaining) {
+      items.push({ label: `${label} (${count})`, status: "info" });
+    }
     if (failed.length > 0)
       items.push({
         label: `${failed.length} failed`,

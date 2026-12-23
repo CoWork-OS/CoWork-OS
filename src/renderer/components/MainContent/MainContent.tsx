@@ -1,3 +1,7 @@
+import { RunRecoveryPanel } from "../RunRecoveryPanel";
+import { canRetryVerification } from "../../../shared/run-recovery";
+import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { GoalEvidencePanel } from "./GoalEvidencePanel";
 import { canSaveCompletedTaskAsSkill } from "../../../shared/completed-task-skill";
@@ -67,7 +71,20 @@ import {
 } from "../../../shared/access-profiles";
 import { resolveBotMascot } from "../../../shared/bot-mascots";
 import { isCliAgentChildTask } from "../../../shared/cli-agent-detection";
-import type { ComposerDraft, DraftAttachmentRef } from "../../../shared/composer-drafts";
+import {
+  isComposerAgentMention,
+  selectedAgentMentions,
+  type ComposerDraft,
+  type ComposerDraftPatch,
+  type DraftAttachmentRef,
+} from "../../../shared/composer-drafts";
+import { withConnectorOff } from "../../../shared/connectors-off";
+import { NewTaskConnectors } from "./NewTaskConnectors";
+import {
+  readTaskConnectorSelection,
+  type SubmittedConnectorDraftMessage,
+  withTaskConnectorSelection,
+} from "./task-connector-submission";
 import { createComposerSubmissionAcceptance } from "../../utils/composer-submission-acceptance";
 import { predictionRevision } from "../../../shared/composer-predictions";
 import {
@@ -128,7 +145,8 @@ import {
 import { parseUserMessageAttachmentMetadata } from "../../../shared/user-message-attachments";
 import { useAgentContext } from "../../hooks/useAgentContext";
 import { useComposerPrediction } from "../../hooks/useComposerPredictions";
-import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
+import { HomeHeading, HomeWork } from "./WorkHome";
+import { useVisualStyle } from "../../hooks/useIsCalmTheme";
 import { usePositionUpdates } from "../../hooks/usePositionUpdates";
 import type { ReplayControls } from "../../hooks/useReplayMode";
 import { formatDuration, useTaskDuration } from "../../hooks/useTaskDuration";
@@ -185,6 +203,11 @@ import { shouldShowPersistentNeedsUserActionBanner } from "../../utils/task-comp
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { buildTaskTranscriptMarkdown } from "./task-transcript-markdown";
 import { announceSessionArchived } from "../../utils/session-archive-events";
+import {
+  findTranscriptSearchEvent,
+  isTranscriptOpeningPrompt,
+  type TranscriptSearchJump,
+} from "./transcript-search-jump";
 import { SESSION_FIND_PROMPT_KEY, requestSessionFind } from "../../utils/session-find";
 import { publishSessionCommands, type SessionCommand } from "../../utils/session-commands";
 import {
@@ -243,7 +266,7 @@ import {
   shouldShowTaskEventInSummaryMode,
 } from "../../utils/task-event-visibility";
 import { hasTaskOutputs, resolveTaskOutputSummaryFromTask } from "../../utils/task-outputs";
-import { isTaskActivelyWorking } from "../../utils/task-working-state";
+import { getFollowUpHold, isTaskActivelyWorking } from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
@@ -280,14 +303,7 @@ import {
 import { resolveDisclosureExpanded } from "../../utils/disclosure-state";
 import { replaceEmojisInChildren } from "../../utils/emoji-replacer";
 import { EMPTY_HOME_SESSIONS, type HomeSessions } from "../../utils/home-sessions";
-import {
-  EMPTY_HOME_TODAY,
-  buildHomeToday,
-  homeCheckedLine,
-  formatHomeDate,
-  homeGreeting,
-  homeStatusLine,
-} from "../../utils/home-today";
+import { EMPTY_HOME_TODAY, buildHomeToday, homeCheckedLine } from "../../utils/home-today";
 import {
   forgetRememberedAccessProfileId,
   getAccessProfileIdForPermissionMode,
@@ -359,7 +375,7 @@ import {
   expandSkillPrompt,
   type SkillParameterFormValues,
 } from "../skill-parameter-utils";
-import { isFileEventCoveredByToolCall } from "../timeline/file-change-row";
+import { buildFileEventCoverage } from "../timeline/file-change-row";
 import {
   buildParallelGroupProjection,
   getEventGroupId,
@@ -380,6 +396,7 @@ import { getInlinePreviewKindForTaskEvent } from "./artifact-logic";
 import {
   composeMessageWithAttachments,
   createPendingAttachmentOwnerFence,
+  draftAttachmentsToHydrate,
   guessVisualAttachmentMimeType,
   isVideoVisualAttachmentMimeType,
   joinWorkspaceRelativePath,
@@ -403,7 +420,7 @@ import {
   MAX_ATTACHMENTS,
   PermissionAccessMode,
 } from "./main-content-constants";
-import type { CreateTaskOptions, FocusedCard, SettingsTab } from "./main-content-types";
+import type { CreateTaskOptions, SettingsTab } from "./main-content-types";
 import "./main-content.css";
 import {
   indexLegacyInitialAnswerCitations,
@@ -425,8 +442,9 @@ import {
   deriveTaskHeaderPresentation,
   getAssistantOrCompletionText,
   getBotTranscriptSpeaker,
-  getCompletionSummaryText,
+  formatTranscriptTime,
   getUserEventDisplayMessage,
+  isAssistantMessageInLatestTurn,
   isChatExecutionTask,
   isLowSignalPauseMessage,
   isVerificationNoiseEvent,
@@ -440,8 +458,9 @@ import {
 import {
   getAutoScrollTargetTop,
   getDefaultTranscriptMode,
-  isCompletionSummaryCoveredByAssistantEvent,
-  isRedundantTimelineEvidenceEvent,
+  findLastAssistantResponse,
+  findLastPublicAssistantMessage,
+  buildTimelineEvidenceCoverage,
   shouldScheduleAutoScrollWrite,
   shouldUseTurnDisclosures,
   type CanvasTimelineItem,
@@ -460,10 +479,10 @@ import {
   shouldHideApprovalEventInStepFeed,
 } from "./timeline-event-classification";
 import {
+  buildArtifactEventCoverage,
   buildWrittenFileResolver,
   collectWrittenFilePaths,
   getFinishedTurnAutoOpen,
-  isArtifactEventCoveredByFileWrite,
   stepTurnAutoOpenWatch,
 } from "./turn-outputs";
 import {
@@ -562,8 +581,9 @@ function extractInboxAskQuery(
   value: string,
   mentionSpans: IntegrationMentionSpan[],
 ): string | null {
+  if (mentionSpans.some((span) => isComposerAgentMention(span.mention))) return null;
   const inboxSpans = mentionSpans
-    .filter((span) => isInboxAgentMention(span.mention))
+    .filter((span) => !isComposerAgentMention(span.mention) && isInboxAgentMention(span.mention))
     .sort((a, b) => b.start - a.start);
   const rawStartsWithInbox = /^\s*@inbox(?:\s+agent)?\b/i.test(value);
   if (inboxSpans.length === 0 && !rawStartsWithInbox) return null;
@@ -638,11 +658,8 @@ interface MainContentProps {
     submittedDraft?: ComposerDraft | null,
   ) => void | boolean | Promise<void | boolean>;
   draftSnapshot?: ComposerDraft | null;
-  onDraftPatch?: (
-    patch: Partial<
-      Pick<ComposerDraft, "interactionMode" | "mentions" | "quotedAssistantMessage" | "attachments">
-    >,
-  ) => ComposerDraft | void;
+  onReadDraftForSubmission?: () => Promise<ComposerDraft | null>;
+  onDraftPatch?: (patch: Omit<ComposerDraftPatch, "text">) => ComposerDraft | void;
   onStageDraftAttachment?: (attachment: {
     name: string;
     size: number;
@@ -744,6 +761,9 @@ interface MainContentProps {
   onWindowCaptureConsumed?: (id: number) => void;
   rendererPerfLoggingEnabled?: boolean;
   taskSwitchId?: string | null;
+  transcriptSearchJump?: TranscriptSearchJump | null;
+  onReturnToLatestMessages?: () => void;
+  onTranscriptSearchJumpResult?: (requestId: number, found: boolean) => void;
   hasMoreTimelineHistory?: boolean;
   isLoadingTimelineHistory?: boolean;
   timelineHistoryError?: string | null;
@@ -922,17 +942,6 @@ const TypewriterPlaceholder = memo(function TypewriterPlaceholder({
   );
 });
 
-let calmSuggestionCardsCache: FocusedCard[] | null = null;
-function getCalmSuggestionCards(): FocusedCard[] {
-  calmSuggestionCardsCache ??= pickFocusedCards(
-    // Task starters only: their titles are verbs ("Draft an email"), which reads as one
-    // set; the "I can …" discover cards stay in the quick-start grid.
-    FOCUSED_CARD_POOL.filter((card) => card.action.type === "prompt" && card.category === "task"),
-    8,
-  );
-  return calmSuggestionCardsCache;
-}
-
 const FOCUSED_CARD_ICONS: Record<string, (props: IconProps) => React.ReactElement> = {
   edit: EditIcon,
   search: SearchIcon,
@@ -978,6 +987,7 @@ function MainContentComponent({
   onDraftValueChange,
   onDraftAccepted,
   draftSnapshot = null,
+  onReadDraftForSubmission,
   onDraftPatch,
   onStageDraftAttachment,
   onResolveDraftAttachment,
@@ -988,7 +998,7 @@ function MainContentComponent({
   onStartOnboarding,
   onStartFreshSession,
   onOpenPersonalAppBuilder,
-  onCreateTask,
+  onCreateTask: createTask,
   onAskInbox,
   onChangeWorkspace,
   onSelectWorkspace,
@@ -1029,6 +1039,9 @@ function MainContentComponent({
   onWindowCaptureConsumed,
   rendererPerfLoggingEnabled = false,
   taskSwitchId = null,
+  transcriptSearchJump,
+  onReturnToLatestMessages,
+  onTranscriptSearchJumpResult,
   hasMoreTimelineHistory = false,
   isLoadingTimelineHistory = false,
   timelineHistoryError = null,
@@ -1069,13 +1082,34 @@ function MainContentComponent({
     });
   }, [markStartupOnce, selectedTaskId, task?.id]);
 
+  const [dismissedSearchRequest, setDismissedSearchRequest] = useState<number | null>(null);
+  const requestedSearchJump =
+    transcriptSearchJump?.taskId === task?.id &&
+    transcriptSearchJump?.requestId !== dismissedSearchRequest
+      ? (transcriptSearchJump ?? null)
+      : null;
+  const searchEvent = useMemo(
+    () =>
+      requestedSearchJump ? findTranscriptSearchEvent(rawEvents, requestedSearchJump) : undefined,
+    [requestedSearchJump, rawEvents],
+  );
+  const activeSearchJump = searchEvent ? requestedSearchJump : null;
+  useEffect(() => {
+    if (requestedSearchJump && !searchEvent)
+      onTranscriptSearchJumpResult?.(requestedSearchJump.requestId, false);
+  }, [requestedSearchJump, searchEvent, onTranscriptSearchJumpResult]);
+  const dismissSearchJump = useCallback(
+    () => setDismissedSearchRequest(requestedSearchJump?.requestId ?? null),
+    [requestedSearchJump],
+  );
   const [transcriptModeOverride, setTranscriptModeOverride] = useState<TranscriptMode | null>(null);
   useEffect(() => {
     setTranscriptModeOverride(null);
   }, [task?.id]);
   const isReplayMode = replayControls?.isReplayMode ?? false;
   const baseSharedTaskEventUi =
-    sharedTaskEventUi?.projectionMode === "live" && transcriptModeOverride === "inspect"
+    sharedTaskEventUi?.projectionMode === "live" &&
+    (activeSearchJump || onReturnToLatestMessages || transcriptModeOverride === "inspect")
       ? null
       : sharedTaskEventUi;
   const effectiveSharedTaskEventUi = useMemo(
@@ -1229,6 +1263,7 @@ function MainContentComponent({
   const lastDraftAttachmentSyncRef = useRef("");
   const previousTaskIdRef = useRef<string | undefined>(undefined);
   const previousDraftKeyRef = useRef<string | undefined>(undefined);
+  const previousDraftAttachmentsRef = useRef<DraftAttachmentRef[]>([]);
   const draftRevisionRef = useRef(draftRevision);
   const draftKeyRef = useRef<string | undefined>(draftSnapshot?.draftKey);
   const draftSnapshotRef = useRef<ComposerDraft | null>(draftSnapshot);
@@ -1306,7 +1341,17 @@ function MainContentComponent({
     }
     const taskChanged = previousTaskIdRef.current !== task?.id;
     const draftChanged = previousDraftKeyRef.current !== draftKey;
-    const restoredAttachments = (draftSnapshot?.attachments ?? []).map((attachment) => ({
+    const ownerChanged = taskChanged || draftChanged;
+    const draftAttachments = draftSnapshot?.attachments ?? [];
+    // The library can add a staged ref to the composer that is already on screen. Only
+    // hydrate newly arriving refs for the same owner so a local chip removal stays removed.
+    const incoming = draftAttachmentsToHydrate(
+      draftAttachments,
+      ownerChanged ? null : previousDraftAttachmentsRef.current,
+      pendingAttachmentsRef.current,
+    );
+    previousDraftAttachmentsRef.current = draftAttachments;
+    const restoredAttachments = incoming.map((attachment) => ({
       id: attachment.refId,
       draftRefId: attachment.refId,
       draftSha256: attachment.sha256,
@@ -1316,7 +1361,7 @@ function MainContentComponent({
       status: "unavailable" as const,
     }));
 
-    if (taskChanged || draftChanged) {
+    if (ownerChanged) {
       // Creating the first draft during file staging must not erase the local file
       // before the staging reply can attach its durable reference.
       const preserveStaging =
@@ -1355,7 +1400,17 @@ function MainContentComponent({
       setSlashQuery("");
       setSlashTarget(null);
       setModeSuggestions([]);
-      if (restoredAttachments.length > 0 && onResolveDraftAttachment && draftSnapshot?.draftKey) {
+    } else {
+      if (draftValue !== undefined && draftValue !== inputValueRef.current) {
+        setInputValue(draftValue);
+      }
+      if (restoredAttachments.length > 0) {
+        pendingAttachmentsRef.current = [...pendingAttachmentsRef.current, ...restoredAttachments];
+        setPendingAttachments(pendingAttachmentsRef.current);
+      }
+    }
+    if (restoredAttachments.length > 0) {
+      if (onResolveDraftAttachment && draftSnapshot?.draftKey) {
         const draftKeyAtRestore = draftSnapshot.draftKey;
         void Promise.all(
           restoredAttachments.map(async (attachment) => ({
@@ -1388,7 +1443,7 @@ function MainContentComponent({
             recordDraftMutation(onDraftPatch?.({ attachments: restored.draftAttachments }));
           }
         });
-      } else if (restoredAttachments.length > 0) {
+      } else {
         onDraftPatch?.({
           attachments: (draftSnapshot?.attachments ?? []).map((attachment) => ({
             ...attachment,
@@ -1396,10 +1451,6 @@ function MainContentComponent({
           })),
         });
       }
-    } else if (draftValue !== undefined && draftValue !== inputValueRef.current) {
-      // Draft hydration is asynchronous. Restore it only when the composer
-      // has not diverged locally, so a late response cannot overwrite typing.
-      setInputValue(draftValue);
     }
     previousTaskIdRef.current = task?.id;
     previousDraftKeyRef.current = draftKey;
@@ -1413,23 +1464,83 @@ function MainContentComponent({
     task?.id,
   ]);
 
-  // Focused mode card pool - pick random cards on mount
+  const visualStyle = useVisualStyle();
+  const isCalm = visualStyle === "calm";
+  const isTerminal = visualStyle === "terminal";
+  // Terminal retains the original quick-start cards.
   const focusedCards = useMemo(
     () =>
-      pickFocusedCards(
-        window.coworkBrowserHost
-          ? FOCUSED_CARD_POOL.filter(
-              (card) => card.action.type === "prompt" && card.id !== "discover-images",
-            )
-          : FOCUSED_CARD_POOL,
-        CARDS_TO_SHOW,
-      ),
-    [],
+      isTerminal
+        ? pickFocusedCards(
+            window.coworkBrowserHost
+              ? FOCUSED_CARD_POOL.filter(
+                  (card) => card.action.type === "prompt" && card.id !== "discover-images",
+                )
+              : FOCUSED_CARD_POOL,
+            CARDS_TO_SHOW,
+          )
+        : [],
+    [isTerminal],
   );
   const isBrowserHost = window.coworkBrowserHost === true;
-  const isCalm = useIsCalmTheme();
-  // Picked once per app session so the chips don't reshuffle on every visit.
-  const calmSuggestionCards = useMemo(getCalmSuggestionCards, []);
+  const newLocalWorkspaceId =
+    !isBrowserHost && !remoteSession && !task && !selectedTaskId ? workspace?.id : undefined;
+  const supportsTaskConnectors = typeof window.electronAPI?.getMCPConnectorChoices === "function";
+  const captureTaskConnectorSelection = useCallback(
+    async (message?: SubmittedConnectorDraftMessage) => {
+      if (!newLocalWorkspaceId) return undefined;
+      return readTaskConnectorSelection({
+        workspaceId: newLocalWorkspaceId,
+        currentDraft: draftSnapshotRef.current,
+        readDraft: onReadDraftForSubmission,
+        supported: supportsTaskConnectors,
+        isCurrentOwner: attachmentOwnerFenceRef.current.capture(),
+        message,
+      });
+    },
+    [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
+  );
+  const startComposerTask = useCallback(
+    async (
+      title: string,
+      prompt: string,
+      options?: CreateTaskOptions,
+      images?: ImageAttachment[],
+      selection?: Awaited<ReturnType<typeof readTaskConnectorSelection>>,
+    ) => {
+      if (!createTask) return false;
+      let snapshot;
+      try {
+        snapshot = selection ?? (await captureTaskConnectorSelection());
+      } catch (error) {
+        setAttachmentError(
+          error instanceof Error ? error.message : "Couldn’t load the draft. Try again.",
+        );
+        return false;
+      }
+      if (!snapshot?.isCurrentOwner()) return false;
+      const scopedOptions = withTaskConnectorSelection(options, snapshot.connectorsOff);
+      const result = await createTask(title, prompt, scopedOptions, images);
+      // Voice and skill shortcuts submit their own prompt. Retire a connector-only draft
+      // after acceptance; a separately composed message still owns its choices.
+      const draft = snapshot.draft;
+      if (
+        !selection &&
+        isTaskCreationAccepted(result) &&
+        snapshot.connectorsOff.length &&
+        draft &&
+        !draft.text.trim() &&
+        !draft.attachments.length &&
+        !draft.mentions.length &&
+        !draft.quotedAssistantMessage
+      ) {
+        await onDraftAccepted?.(draft.revision, draft);
+      }
+      return result;
+    },
+    [createTask, captureTaskConnectorSelection, onDraftAccepted],
+  );
+  const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   // The Calm home's Today stack: the shared "needs you" queue (approvals, questions, waiting
   // sessions, flow steps, due commitments, suggestions), each as one prepared decision, then
   // what was handled without the user.
@@ -1478,8 +1589,9 @@ function MainContentComponent({
     return () => document.removeEventListener("click", handleClickOutside);
   }, [showTaskHeaderMenu]);
 
-  // Gather all user signals, run persona detection, and build the playlist
+  // Only Terminal uses the animated prompt playlist.
   useEffect(() => {
+    if (!isTerminal || task) return;
     let cancelled = false;
     const workspaceId = workspace?.id;
     const cacheKey = workspaceId ?? "global";
@@ -1599,7 +1711,7 @@ function MainContentComponent({
         placeholderDebounceRef.current = null;
       }
     };
-  }, [workspace?.id]);
+  }, [isTerminal, task, workspace?.id]);
 
   // Track dismissed command outputs by command session ID (persisted in localStorage)
   const [dismissedCommandOutputs, setDismissedCommandOutputs] = useState<Set<string>>(() => {
@@ -1746,9 +1858,10 @@ function MainContentComponent({
     () => ({
       state: taskProposals,
       optionsContext: suggestedTaskOptionsContext,
+      doHereAvailable: !task?.agentConfig?.liveSession,
       ...(onSelectTask ? { onOpenTask: (taskId: string) => onSelectTask(taskId) } : {}),
     }),
-    [taskProposals, suggestedTaskOptionsContext, onSelectTask],
+    [taskProposals, suggestedTaskOptionsContext, onSelectTask, task?.agentConfig?.liveSession],
   );
   const selectedAccessProfilePresentation = getAccessProfilePresentation(
     selectedAccessProfile,
@@ -2250,10 +2363,17 @@ function MainContentComponent({
 
   // Keyed by the written paths, not the event list, so streaming events do not rebuild
   // (and remount) every rendered markdown component.
-  const writtenFilePathsKey = useMemo(() => collectWrittenFilePaths(events).join("\n"), [events]);
+  const writtenFilePathsKey = useMemo(
+    () => collectWrittenFilePaths(events, workspace?.path).join("\n"),
+    [events, workspace?.path],
+  );
   const resolveInlineCodeFilePath = useMemo(
-    () => buildWrittenFileResolver(writtenFilePathsKey ? writtenFilePathsKey.split("\n") : []),
-    [writtenFilePathsKey],
+    () =>
+      buildWrittenFileResolver(
+        writtenFilePathsKey ? writtenFilePathsKey.split("\n") : [],
+        workspace?.path,
+      ),
+    [writtenFilePathsKey, workspace?.path],
   );
   const markdownOptions = useMemo(
     () => ({
@@ -2519,10 +2639,7 @@ function MainContentComponent({
   const hasActiveChildren = useMemo(
     () =>
       childTasks.some(
-        (childTask) =>
-          childTask.status === "executing" ||
-          childTask.status === "planning" ||
-          childTask.status === "interrupted",
+        (childTask) => childTask.status === "executing" || childTask.status === "planning",
       ),
     [childTasks],
   );
@@ -2533,10 +2650,28 @@ function MainContentComponent({
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
   );
+  const followUpHold = getFollowUpHold(task);
+  // Commands that navigate or create a separate task do not submit a follow-up.
+  const composerHold = useMemo(() => {
+    if (!followUpHold) return null;
+    const value = inputValue.trim();
+    const shortcut = value.startsWith("/") ? parseLeadingMessageAppShortcut(value).shortcut : null;
+    if (shortcut && shortcut.action !== "insert") return null;
+    if (
+      value.startsWith("/") &&
+      (parseLeadingGoalSlashCommand(value).action === "start" ||
+        parseOnboardingSlashCommand(value).matched)
+    )
+      return null;
+    if (onAskInbox && extractInboxAskQuery(inputValue, integrationMentionSpans) !== null)
+      return null;
+    return followUpHold;
+  }, [followUpHold, inputValue, integrationMentionSpans, onAskInbox]);
   const alternateSendRef = useRef(false);
   const backgroundSendRef = useRef(false);
   // Send in background: while this session works, in the desktop app, for your own sessions.
   const canSendInBackground =
+    !followUpHold &&
     isTaskWorking &&
     Boolean(onSendInBackground && task?.id) &&
     !remoteSession &&
@@ -2548,7 +2683,8 @@ function MainContentComponent({
   const composerPrediction = useComposerPrediction(
     task?.id,
     composerPredictionRevision,
-    task?.status === "completed" &&
+    !!task &&
+      classifyRunOutcome(task).canAdvance &&
       !isTaskWorking &&
       !isReplayMode &&
       !inputValue &&
@@ -2736,26 +2872,32 @@ function MainContentComponent({
       getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
     [attentionLabel, childTasks, isBotConversation, task],
   );
-  const defaultTranscriptMode = getDefaultTranscriptMode({
-    isTaskWorking,
-    isReplayMode,
-    verboseSteps,
-    isChatTask,
-    taskStatus: task?.status,
-  });
-  const transcriptMode = transcriptModeOverride ?? defaultTranscriptMode;
+  const defaultTranscriptMode = onReturnToLatestMessages
+    ? "inspect"
+    : getDefaultTranscriptMode({
+        isTaskWorking,
+        isReplayMode,
+        verboseSteps,
+        isChatTask,
+        taskStatus: task?.status,
+      });
+  const transcriptMode = activeSearchJump
+    ? "inspect"
+    : (transcriptModeOverride ?? defaultTranscriptMode);
   useEffect(() => {
     if (defaultTranscriptMode === "inspect" && transcriptModeOverride !== null) {
       setTranscriptModeOverride(null);
     }
   }, [defaultTranscriptMode, transcriptModeOverride]);
   const returnToDefaultTranscript = useCallback(() => {
+    dismissSearchJump();
     setTranscriptModeOverride(null);
-  }, []);
+  }, [dismissSearchJump]);
   const toggleCompletedTranscriptMode = useCallback(() => {
     if (defaultTranscriptMode !== "delivery") return;
-    setTranscriptModeOverride((current) => (current === "inspect" ? null : "inspect"));
-  }, [defaultTranscriptMode]);
+    dismissSearchJump();
+    setTranscriptModeOverride(transcriptMode === "inspect" ? null : "inspect");
+  }, [defaultTranscriptMode, transcriptMode, dismissSearchJump]);
   const canToggleCompletedTranscript = defaultTranscriptMode === "delivery";
   const initialTurnTiming = useMemo(
     () =>
@@ -2935,16 +3077,14 @@ function MainContentComponent({
             (t) => !isCliAgentChildTask(t, childEventsByTaskId.get(t.id) || []),
           );
 
-          if (cliChildTasks.length > 0) {
-            // Each CLI agent gets its own frame in the timeline
-            for (const ct of cliChildTasks) {
-              specialItems.push({
-                kind: "cli-agent-frame" as const,
-                timestamp: ct.createdAt,
-                childTask: ct,
-                childTaskEvents: childEventsByTaskId.get(ct.id) || [],
-              });
-            }
+          // Each CLI agent gets its own frame in the timeline
+          for (const ct of cliChildTasks) {
+            specialItems.push({
+              kind: "cli-agent-frame" as const,
+              timestamp: ct.createdAt,
+              childTask: ct,
+              childTaskEvents: childEventsByTaskId.get(ct.id) || [],
+            });
           }
 
           if (nonCliChildTasks.length > 0) {
@@ -3239,12 +3379,8 @@ function MainContentComponent({
   useEffect(() => {
     if (!voiceEnabled || voiceResponseMode === "manual") return;
 
-    const assistantMessages = events.filter(
-      (e) => getEffectiveTaskEventType(e) === "assistant_message" && e.payload?.internal !== true,
-    );
-    if (assistantMessages.length === 0) return;
-
-    const lastMessage = assistantMessages[assistantMessages.length - 1];
+    const lastMessage = findLastPublicAssistantMessage(events);
+    if (!lastMessage) return;
     const messageText = lastMessage.payload?.message || "";
 
     // Skip if already spoken
@@ -3414,7 +3550,7 @@ function MainContentComponent({
   const selectedIntegrationMentions = useMemo<IntegrationMentionSelection[]>(() => {
     const byId = new Map<string, IntegrationMentionSelection>();
     for (const span of integrationMentionSpans) {
-      byId.set(span.mention.id, span.mention);
+      if (!isComposerAgentMention(span.mention)) byId.set(span.mention.id, span.mention);
     }
     return Array.from(byId.values());
   }, [integrationMentionSpans]);
@@ -4005,6 +4141,12 @@ function MainContentComponent({
     return getInlinePreviewKindForTaskEvent(event) === "video";
   }, []);
 
+  const isFileCovered = useMemo(
+    () => buildFileEventCoverage(events, workspace?.path),
+    [events, workspace?.path],
+  );
+  const isArtifactCovered = useMemo(() => buildArtifactEventCoverage(events), [events]);
+  const isEvidenceCovered = useMemo(() => buildTimelineEvidenceCoverage(events), [events]);
   const shouldRenderTimelineEventInStepFeed = useCallback(
     (event: TaskEvent): boolean => {
       const effectiveType = getEffectiveTaskEventType(event);
@@ -4024,7 +4166,7 @@ function MainContentComponent({
       if (shouldHideApprovalEventInStepFeed(event)) {
         return false;
       }
-      if (isRedundantTimelineEvidenceEvent(event, events)) {
+      if (isEvidenceCovered(event)) {
         return false;
       }
       // Suppress tool_result events that are paired with their tool_call (shown inline)
@@ -4041,16 +4183,23 @@ function MainContentComponent({
         !verboseSteps &&
         filePreviewKind !== "image" &&
         filePreviewKind !== "video" &&
-        isFileEventCoveredByToolCall(event, events, workspace?.path)
+        isFileCovered(event)
       ) {
         return false;
       }
-      if (isArtifactEventCoveredByFileWrite(event, events)) {
+      if (isArtifactCovered(event)) {
         return false;
       }
       return true;
     },
-    [toolCallPairing.claimedResultIds, events, verboseSteps, workspace?.path],
+    [
+      toolCallPairing.claimedResultIds,
+      events,
+      verboseSteps,
+      isFileCovered,
+      isArtifactCovered,
+      isEvidenceCovered,
+    ],
   );
 
   // Verbose mode keeps the detailed action header (including its duration metadata) as the
@@ -4235,6 +4384,7 @@ function MainContentComponent({
   // An answer surface's approved action (SurfaceActions): sent like a message the user typed.
   const handleSurfaceActionPrompt = useCallback(
     async (text: string, origin: SurfaceActionOrigin) => {
+      if (followUpHold) throw new Error(followUpHold);
       if (!task?.id || !permissionSettingsLoaded) throw new Error("No conversation to send to");
       const messageId =
         globalThis.crypto?.randomUUID?.() ||
@@ -4250,6 +4400,7 @@ function MainContentComponent({
       if (result === false) throw new Error("The message was not sent");
     },
     [
+      followUpHold,
       onSendMessage,
       permissionSettingsLoaded,
       selectedInteractionMode,
@@ -4329,10 +4480,8 @@ function MainContentComponent({
   // that has not reached inputValue yet.
   const hasCliInputContent =
     inputValue.trim().length > 0 || (hasCliInputDomContent && inputValue.length === 0);
-  // Calm keeps the rotating placeholder while the empty composer has focus and uses the
-  // native caret; other themes swap the placeholder for their own cursor.
-  const showCliPlaceholder = !hasCliInputContent && (isCalm || !isCliInputFocused);
-  const showCliEmptyCursor = !hasCliInputContent && isCliInputFocused && !isCalm;
+  const showCliPlaceholder = !hasCliInputContent && (!isTerminal || !isCliInputFocused);
+  const showCliEmptyCursor = !hasCliInputContent && isCliInputFocused && isTerminal;
   const placeholderPlaylist = useMemo(
     () => (rotatingPlaceholders.length > 0 ? rotatingPlaceholders : [personalityPlaceholder]),
     [personalityPlaceholder, rotatingPlaceholders],
@@ -4472,7 +4621,7 @@ function MainContentComponent({
 
   // Auto-scroll to bottom when visible transcript rows materially change.
   useEffect(() => {
-    if (!autoScroll || !mainBodyRef.current) return;
+    if (!autoScroll || !pinnedToLatestRef.current || !mainBodyRef.current) return;
     const container = mainBodyRef.current;
     if (
       !shouldScheduleAutoScrollWrite({
@@ -4490,6 +4639,7 @@ function MainContentComponent({
     }
     autoScrollFrameRef.current = window.requestAnimationFrame(() => {
       autoScrollFrameRef.current = null;
+      if (!pinnedToLatestRef.current) return;
       const nextTargetTop = getAutoScrollTargetTop(container.scrollHeight, container.clientHeight);
       const stillAtTarget = Math.abs(container.scrollTop - nextTargetTop) < 2;
       lastAutoScrollTargetRef.current = nextTargetTop;
@@ -4518,13 +4668,16 @@ function MainContentComponent({
     rendererPerfLoggingEnabled,
   ]);
 
-  // Reset auto-scroll when task changes
-  useEffect(() => {
-    setAutoScroll(true);
-    setPinnedToLatest(true);
+  // Opening a search hit releases the latest-message pin before the virtual list reveals it.
+  const scrollSearchRequestId =
+    transcriptSearchJump?.taskId === task?.id ? transcriptSearchJump?.requestId : undefined;
+  useLayoutEffect(() => {
+    const followLatest = scrollSearchRequestId === undefined;
+    setPinnedToLatest(followLatest);
+    setAutoScroll(followLatest);
     lastReaderScrollTopRef.current = 0;
     lastAutoScrollTargetRef.current = null;
-  }, [task?.id]);
+  }, [task?.id, scrollSearchRequestId, setPinnedToLatest]);
 
   // Opening a bot chat: the transcript renders hidden, lands on its newest message and only
   // then appears, so the reader never sees it scroll. Earlier messages load only after the
@@ -4564,6 +4717,10 @@ function MainContentComponent({
     const container = mainBodyRef.current;
     if (!isBotConversation || !task?.id || botRevealed || !container) return;
     const taskId = task.id;
+    if (activeSearchJump) {
+      setBotRevealedTaskId(taskId);
+      return;
+    }
     const reveal = () => {
       container.scrollTop = container.scrollHeight;
       setBotRevealedTaskId(taskId);
@@ -4577,7 +4734,7 @@ function MainContentComponent({
     // Never leave the chat hidden if something above stalls.
     const timer = window.setTimeout(reveal, 3000);
     return () => window.clearTimeout(timer);
-  }, [botReadyToReveal, botRevealed, isBotConversation, task?.id]);
+  }, [activeSearchJump, botReadyToReveal, botRevealed, isBotConversation, task?.id]);
   // Only the reader's own scroll-up gesture opens the older history.
   useEffect(() => {
     const container = mainBodyRef.current;
@@ -4764,6 +4921,9 @@ function MainContentComponent({
 
   useEffect(() => {
     if (!onDraftPatch || !draftSnapshot?.draftKey) return;
+    // Owner changes and external additions hydrate pending state in an earlier effect
+    // in this commit. Its previous render must not write an empty attachment list back.
+    if (pendingAttachmentsRef.current !== pendingAttachments) return;
     const activeRefIds = new Set(
       pendingAttachments
         .map((attachment) => attachment.draftRefId)
@@ -5237,17 +5397,22 @@ function MainContentComponent({
       return;
     }
 
+    // Keep the draft and attachments intact on both Enter and button activation.
+    if (composerHold) return;
     let importedAttachments: ImportedAttachment[] = [];
     setIsPreparingMessage(true);
     setAttachmentError(null);
     let sendFailed = false;
     const submittedInputValue = inputValue;
-    const submittedDraftKey = draftKeyRef.current;
-    const submittedDraftRevision = draftRevisionRef.current;
-    const submittedDraft = draftSnapshotRef.current;
+    let submittedDraftKey = draftKeyRef.current;
+    let submittedDraftRevision = draftRevisionRef.current;
+    let submittedDraft = draftSnapshotRef.current;
     const submittedTaskId = task?.id;
     const submittedPendingAttachments = pendingAttachments;
     const submittedIntegrationMentionSpans = integrationMentionSpans;
+    const agentMentions = newLocalWorkspaceId
+      ? selectedAgentMentions(submittedInputValue, submittedIntegrationMentionSpans)
+      : [];
     const submittedQuotedAssistantMessage = quotedAssistantMessage;
     const submittedWelcomeSuggestionDraft = activeWelcomeSuggestionDraft;
     const isSubmittedDraftCurrent = () =>
@@ -5360,6 +5525,22 @@ function MainContentComponent({
     }
 
     try {
+      const taskConnectorSelection =
+        newLocalWorkspaceId && onCreateTask
+          ? await captureTaskConnectorSelection({
+              text: submittedInputValue,
+              agentMentions,
+              attachmentRefIds: submittedPendingAttachments.map((item) => item.draftRefId),
+            })
+          : undefined;
+      const restoredDraft = taskConnectorSelection?.draft;
+      if (restoredDraft) {
+        // The first host read can merge saved choices into a newer revision.
+        // Retire that exact revision after creation, preserving edits made during the send.
+        submittedDraftKey = restoredDraft.draftKey;
+        submittedDraftRevision = restoredDraft.revision;
+        submittedDraft = restoredDraft;
+      }
       if (hasAttachments) {
         importedAttachments = await importAttachmentsToWorkspace();
       }
@@ -5410,10 +5591,14 @@ function MainContentComponent({
         );
       }
       const message = composeResult.message;
-      const createIntegrationMentionOptions =
-        selectedIntegrationMentions.length > 0
+      const createMentionOptions = {
+        ...(selectedIntegrationMentions.length
           ? { integrationMentions: selectedIntegrationMentions }
-          : {};
+          : {}),
+        ...(agentMentions.length
+          ? { agentMentions, isSubmissionCurrent: taskConnectorSelection?.isCurrentOwner }
+          : {}),
+      };
 
       if (goalSlashCommand.matched && goalSlashCommand.action === "start" && onCreateTask) {
         const objective = String(goalSlashCommand.objective || "").trim();
@@ -5445,9 +5630,10 @@ function MainContentComponent({
             taskDomain,
             agentConfig: goalAgentConfig,
             ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-            ...createIntegrationMentionOptions,
+            ...createMentionOptions,
           },
           imagePayload,
+          taskConnectorSelection,
         );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
@@ -5517,7 +5703,7 @@ function MainContentComponent({
                 executionMode: "plan",
                 taskDomain,
                 ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                ...createIntegrationMentionOptions,
+                ...createMentionOptions,
               }
             : shortcut.action === "review"
               ? {
@@ -5528,22 +5714,28 @@ function MainContentComponent({
                   multitaskLaneCount: 4,
                   multitaskAssignmentMode: "auto_split",
                   ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                  ...createIntegrationMentionOptions,
+                  ...createMentionOptions,
                 }
               : shortcut.action === "cost" || shortcut.action === "diagnostic"
                 ? {
                     executionMode: "analyze",
                     taskDomain,
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                    ...createIntegrationMentionOptions,
+                    ...createMentionOptions,
                   }
                 : {
                     executionMode: "plan",
                     taskDomain,
                     ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
-                    ...createIntegrationMentionOptions,
+                    ...createMentionOptions,
                   };
-        const created = await onCreateTask(title, prompt, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          prompt,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         if (!isTaskCreationAccepted(created)) {
           sendFailed = true;
           return;
@@ -5582,7 +5774,7 @@ function MainContentComponent({
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
           },
-          ...createIntegrationMentionOptions,
+          ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
         };
         const baseOptions: CreateTaskOptions = collaborativeModeEnabled
@@ -5595,7 +5787,13 @@ function MainContentComponent({
           generateTitle: true,
           ...(verificationAgentEnabled ? { verificationAgent: true } : {}),
         };
-        const created = await onCreateTask(title, message, options, imagePayload);
+        const created = await onCreateTask(
+          title,
+          message,
+          options,
+          imagePayload,
+          taskConnectorSelection,
+        );
         // Each temporary session is chosen on purpose: the next new one starts normal again.
         if (temporarySession) setTemporarySession(false);
         if (!isTaskCreationAccepted(created)) {
@@ -5646,6 +5844,10 @@ function MainContentComponent({
           workspace?.path
         ) {
           onOpenBrowserWorkbenchSidebar?.();
+        }
+        if (followUpHold) {
+          setAttachmentError(followUpHold);
+          return;
         }
         const submission = onSendMessage(
           message,
@@ -5813,13 +6015,15 @@ function MainContentComponent({
     const query = normalizeMentionSearch(mentionQuery);
     const options: MentionOption[] = [];
     const includeEveryone =
-      query.length > 0 && ["everybody", "everyone", "all"].some((alias) => alias.startsWith(query));
+      newLocalWorkspaceId &&
+      query.length > 0 &&
+      ["everybody", "everyone", "all"].some((alias) => alias.startsWith(query));
     if (includeEveryone) {
       options.push({
         type: "everyone",
         id: "everyone",
         label: "Everybody",
-        description: "Auto-pick the best agents for this task",
+        description: "Choose up to four active agents for this task",
         icon: "👥",
         color: "#64748b",
       });
@@ -5844,7 +6048,7 @@ function MainContentComponent({
         type: "agent",
         id: role.id,
         label: role.displayName,
-        description: role.description,
+        description: newLocalWorkspaceId ? role.description : "Mention by name in this message",
         icon: role.icon,
         color: role.color,
       });
@@ -5899,6 +6103,7 @@ function MainContentComponent({
     mentionOpen,
     mentionQuery,
     agentRoles,
+    newLocalWorkspaceId,
     normalizedRoleIndex,
     integrationMentionOptions,
     normalizedIntegrationMentionIndex,
@@ -6227,7 +6432,7 @@ function MainContentComponent({
     const after = inputValue.slice(mentionTarget.end);
     const needsSpace = after.length === 0 ? true : !after.startsWith(" ");
     const nextValue = `${before}${insertText}${needsSpace ? " " : ""}${after}`;
-    const nextSpan =
+    const nextSpan: IntegrationMentionSpan | undefined =
       option.type === "integration" && option.integration
         ? {
             spanId: `${option.integration.id}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
@@ -6243,18 +6448,30 @@ function MainContentComponent({
               promptHint: option.integration.promptHint,
             },
           }
-        : undefined;
+        : newLocalWorkspaceId && (option.type === "agent" || option.type === "everyone")
+          ? {
+              spanId: crypto.randomUUID(),
+              start: mentionTarget.start,
+              end: mentionTarget.start + insertText.length,
+              mention: {
+                source: option.type,
+                id: option.id,
+                label: insertText.slice(1),
+                iconKey: "agent",
+              },
+            }
+          : undefined;
     const nextMentionSpans = replaceIntegrationMentionRange(
       mentionTarget.start,
       mentionTarget.end,
-      insertText,
+      insertText + (needsSpace ? " " : ""),
       nextSpan,
     );
-    setIntegrationMentionSpans(nextMentionSpans);
-    recordDraftMutation(onDraftPatch?.({ mentions: nextMentionSpans }));
     pendingProgrammaticResizeRef.current = true;
     setInputValue(nextValue);
     recordDraftMutation(onDraftValueChange?.(nextValue));
+    setIntegrationMentionSpans(nextMentionSpans);
+    recordDraftMutation(onDraftPatch?.({ mentions: nextMentionSpans }));
     setMentionOpen(false);
     setMentionQuery("");
     setMentionTarget(null);
@@ -6512,6 +6729,24 @@ function MainContentComponent({
     setIntegrationMentionSpans([]);
     recordDraftMutation(onDraftPatch?.({ mentions: [] }));
     setActiveWelcomeSuggestionDraft(null);
+  };
+
+  const startExampleDraft = async (prompt: string, fromGallery = false) => {
+    const isCurrentOwner = attachmentOwnerFenceRef.current.capture();
+    try {
+      // A saved Home draft can still be loading when the starter is first painted.
+      const saved = await onReadDraftForSubmission?.();
+      if (!isCurrentOwner()) return;
+      if (inputValueRef.current || saved?.text || draftSnapshotRef.current?.text) {
+        if (!fromGallery || !window.confirm("Replace your current draft with this example?"))
+          return;
+      }
+      handleQuickAction(prompt);
+      promptInputRef.current?.focus();
+    } catch {
+      if (isCurrentOwner())
+        setAttachmentError("Could not check the saved draft. Please try again.");
+    }
   };
 
   const handleWelcomeTaskSuggestion = (suggestion: WelcomeTaskSuggestion) => {
@@ -6853,10 +7088,13 @@ function MainContentComponent({
 
   // A new session (sidebar New, File > New Task, the tray) opens with the cursor in the
   // composer, so typing goes into the first message. A text field or dialog keeps its focus.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (task?.id) return;
+    const focusAtOpen = document.activeElement;
     const frame = window.requestAnimationFrame(() => {
       const active = document.activeElement as HTMLElement | null;
+      // A user may already have moved to a Home action before the first frame.
+      if (active && active !== document.body && active !== focusAtOpen) return;
       const editing =
         active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
       if (editing || active?.closest("[role='dialog'], dialog")) return;
@@ -6865,48 +7103,21 @@ function MainContentComponent({
     return () => window.cancelAnimationFrame(frame);
   }, [task?.id]);
 
-  const formatTime = useCallback((timestamp: number) => {
-    return new Date(timestamp).toLocaleTimeString(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }, []);
-
-  // Get the last assistant message to always show the response
-  const lastAssistantMessage = useMemo(() => {
-    const assistantMessages = filteredEvents.filter((event) => {
-      const effectiveType = getEffectiveTaskEventType(event);
-      if (effectiveType === "assistant_message") return true;
-      return getCompletionSummaryText(event).length > 0;
-    });
-    const latest =
-      assistantMessages.length > 0 ? assistantMessages[assistantMessages.length - 1] : null;
-    if (!latest || getEffectiveTaskEventType(latest) !== "task_completed") return latest;
-
-    const completionIndex = filteredEvents.lastIndexOf(latest);
-    for (let index = completionIndex - 1; index >= 0; index -= 1) {
-      const candidate = filteredEvents[index];
-      if (
-        getEffectiveTaskEventType(candidate) !== "assistant_message" ||
-        candidate.payload?.internal === true
-      ) {
-        continue;
-      }
-      if (isCompletionSummaryCoveredByAssistantEvent(latest, candidate)) return candidate;
-      break;
-    }
-    return latest;
-  }, [filteredEvents]);
+  const lastAssistantMessage = useMemo(
+    () => findLastAssistantResponse(filteredEvents),
+    [filteredEvents],
+  );
   // The suggested next step is live only under the reply the conversation shows last,
   // once the run has stopped and before the user has said anything else.
   const nextActionMessageKey = useMemo(() => {
-    if (!task?.id || isTaskWorking || isReplayMode || !lastAssistantMessage?.id) return null;
+    if (!task?.id || followUpHold || isTaskWorking || isReplayMode || !lastAssistantMessage?.id)
+      return null;
     const index = filteredEvents.lastIndexOf(lastAssistantMessage);
-    const answeredSince = filteredEvents
-      .slice(index + 1)
-      .some((event) => getEffectiveTaskEventType(event) === "user_message");
-    return answeredSince ? null : lastAssistantMessage.id;
-  }, [filteredEvents, isReplayMode, isTaskWorking, lastAssistantMessage, task?.id]);
+    for (let i = index + 1; i < filteredEvents.length; i++) {
+      if (getEffectiveTaskEventType(filteredEvents[i]) === "user_message") return null;
+    }
+    return lastAssistantMessage.id;
+  }, [filteredEvents, followUpHold, isReplayMode, isTaskWorking, lastAssistantMessage, task?.id]);
   const nextActionScope = useMemo<NextActionScope>(
     () => ({
       activeMessageKey: nextActionMessageKey,
@@ -7545,19 +7756,22 @@ function MainContentComponent({
   }, [events, initialPromptEventId]);
 
   const latestPauseEvent = useMemo(() => {
+    if (task?.status !== "paused") return undefined;
     for (let i = events.length - 1; i >= 0; i -= 1) {
-      if (getEffectiveTaskEventType(events[i]) === "task_paused") {
-        return events[i];
-      }
+      if (events[i].taskId !== task.id) continue;
+      const type = getEffectiveTaskEventType(events[i]);
+      if (type === "user_message") break;
+      if (type === "task_paused") return events[i];
     }
     return undefined;
-  }, [events]);
+  }, [events, task?.id, task?.status]);
   const effectivePauseReasonCode =
     task?.awaitingUserInputReasonCode ||
     (typeof latestPauseEvent?.payload?.reason === "string"
       ? latestPauseEvent.payload.reason
       : undefined);
   const effectivePauseMessage = useMemo(() => {
+    if (task?.status !== "paused") return "";
     const pauseMessage =
       typeof latestPauseEvent?.payload?.message === "string"
         ? latestPauseEvent.payload.message.trim()
@@ -7568,6 +7782,8 @@ function MainContentComponent({
     const assistantFallback = getAssistantOrCompletionText(lastAssistantMessage);
     if (
       assistantFallback &&
+      lastAssistantMessage &&
+      isAssistantMessageInLatestTurn(lastAssistantMessage, events) &&
       !isLowSignalPauseMessage(assistantFallback, effectivePauseReasonCode)
     ) {
       return assistantFallback;
@@ -7575,7 +7791,7 @@ function MainContentComponent({
     const eventFallback = buildPauseDecisionFallbackFromRecentEvents(events, latestPauseEvent);
     if (eventFallback) return eventFallback;
     return isLowSignalPauseMessage(pauseMessage, effectivePauseReasonCode) ? "" : pauseMessage;
-  }, [effectivePauseReasonCode, events, lastAssistantMessage, latestPauseEvent]);
+  }, [effectivePauseReasonCode, events, lastAssistantMessage, latestPauseEvent, task?.status]);
   const fullAccessConfirmation = useFullAccessConfirmation();
   const applyPermissionProfileSelect = useCallback(
     (profileId: AccessProfileId) => {
@@ -7629,18 +7845,13 @@ function MainContentComponent({
       permissionDropdownRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     });
   }, []);
+  // The status projection pairs requests with their resolutions. The last raw
+  // request may already have been approved, denied or dismissed.
   const latestApprovalEvent = useMemo(() => {
-    for (let i = events.length - 1; i >= 0; i -= 1) {
-      const event = events[i];
-      if (
-        getEffectiveTaskEventType(event) === "approval_requested" &&
-        event.payload?.autoApproved !== true
-      ) {
-        return event;
-      }
-    }
-    return undefined;
-  }, [events]);
+    const id = taskStatusStripModel.blockingEventId;
+    if (!id || taskStatusStripModel.state !== "waiting_for_approval") return undefined;
+    return events.find((event) => event.id === id);
+  }, [events, taskStatusStripModel.blockingEventId, taskStatusStripModel.state]);
   const latestCompletionEvent = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i -= 1) {
       const event = events[i];
@@ -7661,8 +7872,14 @@ function MainContentComponent({
       return effectiveType !== "user_message" && effectiveType !== "assistant_message";
     });
   }, [events, isChatTask]);
+  const openingPromptInView = useMemo(
+    () =>
+      !onReturnToLatestMessages ||
+      rawEvents.some((event) => isTranscriptOpeningPrompt(event, trimmedPrompt)),
+    [onReturnToLatestMessages, rawEvents, trimmedPrompt],
+  );
   const initialPromptBubble = useMemo(() => {
-    if (!trimmedPrompt || isBotConversation) return null;
+    if (!trimmedPrompt || isBotConversation || !openingPromptInView) return null;
     const initialIntegrationMentions = task?.agentConfig?.integrationMentions;
     const nonImageAttachmentNames = getAttachmentNamesWithoutImagePreviews(
       promptAttachmentNames,
@@ -7716,6 +7933,7 @@ function MainContentComponent({
       </div>
     );
   }, [
+    openingPromptInView,
     isBotConversation,
     sessionTurnBookmarks.isBookmarked,
     sessionTurnBookmarks.toggle,
@@ -7742,6 +7960,28 @@ function MainContentComponent({
     onSubmitInputRequest &&
     onDismissInputRequest,
   );
+  const pauseMessageInChat = Boolean(
+    lastAssistantMessage &&
+    effectivePauseMessage &&
+    effectivePauseMessage === getAssistantOrCompletionText(lastAssistantMessage),
+  );
+  const showTaskStrip =
+    taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible;
+  // An ordinary pause already has the assistant's explanation and a reply field.
+  // Keep the remaining action beside its status. Specific recovery steps get their own banner.
+  const pauseInStrip =
+    showTaskStrip &&
+    taskStatusStripModel.state === "paused" &&
+    task?.status === "paused" &&
+    !effectivePauseReasonCode &&
+    pauseMessageInChat &&
+    !hasActiveStructuredInputRequest &&
+    !followUpHold &&
+    !isBuildTaskView &&
+    !showSubAgentsStripButton &&
+    !isReplayMode &&
+    !remoteSession;
+  const stopPausedTask = pauseInStrip ? (onWrapUpTask ?? onStopTask) : undefined;
   const [dismissedLegalWorkflowTaskId, setDismissedLegalWorkflowTaskId] = useState<string | null>(
     null,
   );
@@ -7785,10 +8025,6 @@ function MainContentComponent({
     onSelect: (id) => handlePermissionProfileSelect(id as AccessProfileId),
     onConfigure: () => onOpenSettings?.("system"),
   };
-
-  const calmHomeNow = new Date();
-  const calmGreeting = homeGreeting(calmHomeNow, agentContext.userName);
-  const calmStatusLine = homeStatusLine(homeToday);
 
   // The welcome composer's "More options" menu. Calm places it right after the access
   // shield; other themes keep it later in the left action group.
@@ -7987,51 +8223,33 @@ function MainContentComponent({
     </div>
   );
 
-  // Three starters and one way into the full gallery; the gallery replaces the old
-  // inline "…" expansion and the separate "See how people use" link.
-  const renderCalmSuggestionChips = () => (
-    <div className="calm-chips" aria-label="Suggestions">
-      {calmSuggestionCards.slice(0, 3).map((card) => (
-        <button
-          key={card.id}
-          type="button"
-          className="calm-chip"
-          title={card.desc}
-          onClick={() => {
-            if (card.action.type === "prompt") handleQuickAction(card.action.prompt);
-            else onOpenSettings?.(card.action.tab);
-            promptInputRef.current?.focus();
-          }}
-        >
-          <span className="calm-chip-icon">{renderFocusedCardIcon(card.iconName, 15)}</span>
-          {card.title}
-        </button>
-      ))}
-      <button
-        type="button"
-        className="calm-chip calm-chip-more"
-        onClick={() => setUseCasesOpen(true)}
-        title="See how people use CoWork OS"
-      >
-        More ideas
-      </button>
-    </div>
-  );
-
   if (!task) {
+    const hasToday = isCalm && homeToday !== EMPTY_HOME_TODAY;
+    const modelOnLeft = isTerminal && uiDensity !== "focused";
+    const welcomeModel = (
+      <ModelDropdown
+        models={availableModels}
+        selectedModel={selectedModel}
+        selectedProvider={selectedProvider}
+        selectedReasoningEffort={selectedReasoningEffort}
+        providers={availableProviders}
+        onModelChange={onModelChange}
+        onOpenSettings={onOpenSettings}
+        variant={modelOnLeft ? "button" : "label"}
+        align={modelOnLeft ? "left" : "right"}
+      />
+    );
     return (
-      <div className={`main-content${isCalm ? " calm-main calm-welcome" : ""}`}>
+      <div
+        className={`main-content${isCalm ? " calm-main calm-welcome" : ""}${isTerminal ? "" : " work-home"}`}
+      >
         {useCasesOpen && (
           <Suspense fallback={null}>
             <UseCasesGallery
               open={useCasesOpen}
               contained
               onClose={() => setUseCasesOpen(false)}
-              onSelect={(prompt) => {
-                pendingProgrammaticResizeRef.current = true;
-                setInputValue(prompt);
-                recordDraftMutation(onDraftValueChange?.(prompt));
-              }}
+              onSelect={(prompt) => void startExampleDraft(prompt, true)}
             />
           </Suspense>
         )}
@@ -8040,60 +8258,13 @@ function MainContentComponent({
           <div
             className={`welcome-content cli-style${uiDensity === "focused" ? " welcome-content-focused" : ""}`}
           >
-            {isCalm && (
-              <div className="calm-hero">
-                {calmStatusLine ? (
-                  <>
-                    <p className="calm-hero-eyebrow">{formatHomeDate(calmHomeNow)}</p>
-                    <h1 className="calm-greeting">{calmGreeting}</h1>
-                    <p className="calm-hero-status">{calmStatusLine}</p>
-                  </>
-                ) : (
-                  <>
-                    <p className="calm-hero-eyebrow">{calmGreeting}</p>
-                    <h1 className="calm-greeting">How can I help today?</h1>
-                  </>
-                )}
-              </div>
-            )}
-            {/* Logo */}
-            {isCalm ? null : uiDensity === "focused" ? (
-              <div className="welcome-header-focused modern-only">
-                <img
-                  src="./cowork-os-sl-dark-logo.png"
-                  alt="CoWork OS"
-                  className="modern-logo-text logo-for-dark"
-                />
-                <img
-                  src="./cowork-os-sl-color-logo.png"
-                  alt="CoWork OS"
-                  className="modern-logo-text logo-for-light"
-                />
-                <h1 className="focused-greeting">{agentContext.getMessage("welcomeSubtitle")}</h1>
-              </div>
-            ) : (
-              <div className="welcome-header-modern modern-only">
-                <div className="modern-logo-container">
-                  <img
-                    src="./cowork-os-sl-dark-logo.png"
-                    alt="CoWork OS"
-                    className="modern-logo-text logo-for-dark"
-                  />
-                  <img
-                    src="./cowork-os-sl-color-logo.png"
-                    alt="CoWork OS"
-                    className="modern-logo-text logo-for-light"
-                  />
-                  <span className="modern-version">{appVersion ? `v${appVersion}` : ""}</span>
-                </div>
-                <p className="modern-subtitle">{agentContext.getMessage("welcomeSubtitle")}</p>
-              </div>
-            )}
-
-            {!isCalm && (
-              <p className="welcome-positioning modern-only">
-                Rent the model. Own everything else.
-              </p>
+            {!isTerminal && (
+              <HomeHeading
+                name={agentContext.userName}
+                returning={
+                  hasToday || homeSessions.recent.length > 0 || homeSessions.needsYou.length > 0
+                }
+              />
             )}
 
             <div className="terminal-only">
@@ -8147,155 +8318,159 @@ function MainContentComponent({
             </div>
 
             {/* Quick Start */}
-            <div className="cli-commands" hidden={isCalm}>
-              {uiDensity !== "focused" && (
-                <div className="cli-commands-header">
-                  <span className="cli-prompt">&gt;</span>
-                  <span className="terminal-only">QUICK START</span>
-                  <span className="modern-only">Quick start</span>
-                </div>
-              )}
-              {uiDensity === "focused" ? (
-                <div className="quick-start-grid focused-cards">
-                  {focusedCards.map((card) => {
-                    const handleClick = () => {
-                      if (card.action.type === "prompt") {
-                        handleQuickAction(card.action.prompt);
-                      } else {
-                        onOpenSettings?.(card.action.tab);
+            {isTerminal && (
+              <div className="cli-commands">
+                {uiDensity !== "focused" && (
+                  <div className="cli-commands-header">
+                    <span className="cli-prompt">&gt;</span>
+                    <span className="terminal-only">QUICK START</span>
+                    <span className="modern-only">Quick start</span>
+                  </div>
+                )}
+                {uiDensity === "focused" ? (
+                  <div className="quick-start-grid focused-cards">
+                    {focusedCards.map((card) => {
+                      const handleClick = () => {
+                        if (card.action.type === "prompt") {
+                          handleQuickAction(card.action.prompt);
+                        } else {
+                          onOpenSettings?.(card.action.tab);
+                        }
+                      };
+                      return (
+                        <button
+                          key={card.id}
+                          className={`quick-start-card ${card.category !== "task" ? "card-" + card.category : ""}`}
+                          onClick={handleClick}
+                          title={card.desc}
+                        >
+                          <ThemeIcon
+                            className="quick-start-icon"
+                            emoji={card.emoji}
+                            icon={renderFocusedCardIcon(card.iconName, 22)}
+                          />
+                          <span className="quick-start-title">{card.title}</span>
+                          <span className="quick-start-desc">{card.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="quick-start-grid">
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
+                        )
                       }
-                    };
-                    return (
-                      <button
-                        key={card.id}
-                        className={`quick-start-card ${card.category !== "task" ? "card-" + card.category : ""}`}
-                        onClick={handleClick}
-                        title={card.desc}
-                      >
-                        <ThemeIcon
-                          className="quick-start-icon"
-                          emoji={card.emoji}
-                          icon={renderFocusedCardIcon(card.iconName, 22)}
-                        />
-                        <span className="quick-start-title">{card.title}</span>
-                        <span className="quick-start-desc">{card.desc}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="quick-start-grid">
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
-                      )
-                    }
-                    title="Let's sort and tidy up the workspace"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📁"
-                      icon={<FolderIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Organize files</span>
-                    <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's write a document together. I'll describe what I need and we can create it.",
-                      )
-                    }
-                    title="Co-create reports, summaries, or notes"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📝"
-                      icon={<EditIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Write together</span>
-                    <span className="quick-start-desc">Co-create reports, summaries, or notes</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
-                      )
-                    }
-                    title="Work through spreadsheets or data files"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📊"
-                      icon={<ChartIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Analyze data</span>
-                    <span className="quick-start-desc">
-                      Work through spreadsheets or data files
-                    </span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
-                      )
-                    }
-                    title="Build documentation for the project"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="📖"
-                      icon={<BookIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Generate docs</span>
-                    <span className="quick-start-desc">Build documentation for the project</span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
-                      )
-                    }
-                    title="Analyze a market and find opportunities"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="🏁"
-                      icon={<SearchIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Research competitors</span>
-                    <span className="quick-start-desc">
-                      Analyze a market and find opportunities
-                    </span>
-                  </button>
-                  <button
-                    className="quick-start-card"
-                    onClick={() =>
-                      handleQuickAction(
-                        "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
-                      )
-                    }
-                    title="Market size, competitors, and a go/no-go call"
-                  >
-                    <ThemeIcon
-                      className="quick-start-icon"
-                      emoji="💡"
-                      icon={<ZapIcon size={22} />}
-                    />
-                    <span className="quick-start-title">Validate an idea</span>
-                    <span className="quick-start-desc">
-                      Market size, competitors, and a go/no-go call
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
+                      title="Let's sort and tidy up the workspace"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📁"
+                        icon={<FolderIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Organize files</span>
+                      <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's write a document together. I'll describe what I need and we can create it.",
+                        )
+                      }
+                      title="Co-create reports, summaries, or notes"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📝"
+                        icon={<EditIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Write together</span>
+                      <span className="quick-start-desc">
+                        Co-create reports, summaries, or notes
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
+                        )
+                      }
+                      title="Work through spreadsheets or data files"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📊"
+                        icon={<ChartIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Analyze data</span>
+                      <span className="quick-start-desc">
+                        Work through spreadsheets or data files
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
+                        )
+                      }
+                      title="Build documentation for the project"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="📖"
+                        icon={<BookIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Generate docs</span>
+                      <span className="quick-start-desc">Build documentation for the project</span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
+                        )
+                      }
+                      title="Analyze a market and find opportunities"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="🏁"
+                        icon={<SearchIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Research competitors</span>
+                      <span className="quick-start-desc">
+                        Analyze a market and find opportunities
+                      </span>
+                    </button>
+                    <button
+                      className="quick-start-card"
+                      onClick={() =>
+                        handleQuickAction(
+                          "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
+                        )
+                      }
+                      title="Market size, competitors, and a go/no-go call"
+                    >
+                      <ThemeIcon
+                        className="quick-start-icon"
+                        emoji="💡"
+                        icon={<ZapIcon size={22} />}
+                      />
+                      <span className="quick-start-title">Validate an idea</span>
+                      <span className="quick-start-desc">
+                        Market size, competitors, and a go/no-go call
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {renderLlmWikiVaultPanel()}
 
@@ -8369,7 +8544,18 @@ function MainContentComponent({
               >
                 <span className="cli-input-prompt">~$</span>
                 <div className="mention-autocomplete-wrapper" ref={mentionContainerRef}>
-                  {showCliPlaceholder && <TypewriterPlaceholder phrases={placeholderPlaylist} />}
+                  {showCliPlaceholder &&
+                    (isTerminal ? (
+                      <TypewriterPlaceholder phrases={placeholderPlaylist} />
+                    ) : (
+                      <span className="work-home-placeholder" aria-hidden="true">
+                        {displayedInteractionMode.mode === "chat"
+                          ? "Ask a question or share an idea…"
+                          : displayedInteractionMode.executionOverride === "plan"
+                            ? "What would you like to plan?"
+                            : "Describe a task, drop files or type / for skills…"}
+                      </span>
+                    ))}
                   <PromptComposerInput
                     ref={promptInputRef}
                     className={`welcome-input cli-input input-textarea${
@@ -8430,6 +8616,27 @@ function MainContentComponent({
                   >
                     <Plus size={24} aria-hidden="true" />
                   </button>
+                  {newLocalWorkspaceId && supportsTaskConnectors && onDraftPatch && createTask && (
+                    <NewTaskConnectors
+                      key={newLocalWorkspaceId}
+                      disabled={isPreparingMessage}
+                      connectorsOff={draftSnapshot?.connectorsOff ?? []}
+                      onToggle={(id, off) =>
+                        recordDraftMutation(
+                          onDraftPatch({
+                            connectorsOff: withConnectorOff(
+                              draftSnapshotRef.current?.connectorsOff,
+                              id,
+                              off,
+                            ),
+                          }),
+                        )
+                      }
+                      onReset={() => recordDraftMutation(onDraftPatch({ connectorsOff: [] }))}
+                      onRestoreDraft={onReadDraftForSubmission}
+                      onOpenSettings={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
+                    />
+                  )}
                   {/* Calm keeps the task controls (mode, access, options) together on the
                       left; the right side holds only model, voice and send. */}
                   {isCalm && (
@@ -8560,7 +8767,7 @@ function MainContentComponent({
                       </div>
                     )}
                   </div>
-                  {uiDensity === "focused" && !isCalm ? null : (
+                  {uiDensity !== "focused" && (
                     <>
                       {!isCalm && (
                         <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
@@ -8615,15 +8822,7 @@ function MainContentComponent({
                         </div>
                       )}
                       {!isCalm && renderWelcomeOverflowMenu()}
-                      <ModelDropdown
-                        models={availableModels}
-                        selectedModel={selectedModel}
-                        selectedProvider={selectedProvider}
-                        selectedReasoningEffort={selectedReasoningEffort}
-                        providers={availableProviders}
-                        onModelChange={onModelChange}
-                        onOpenSettings={onOpenSettings}
-                      />
+                      {modelOnLeft && welcomeModel}
                     </>
                   )}
                 </div>
@@ -8654,17 +8853,7 @@ function MainContentComponent({
                           </svg>
                         </button>
                       )}
-                      <ModelDropdown
-                        models={availableModels}
-                        selectedModel={selectedModel}
-                        selectedProvider={selectedProvider}
-                        selectedReasoningEffort={selectedReasoningEffort}
-                        providers={availableProviders}
-                        onModelChange={onModelChange}
-                        onOpenSettings={onOpenSettings}
-                        variant="label"
-                        align="right"
-                      />
+                      {welcomeModel}
                       <button
                         className={`voice-input-btn ${voiceInput.state}`}
                         onClick={voiceInput.toggleRecording}
@@ -8725,6 +8914,7 @@ function MainContentComponent({
                     </>
                   ) : (
                     <>
+                      {!modelOnLeft && welcomeModel}
                       {/* Skills Menu Button */}
                       <div className="skills-menu-container" ref={skillsMenuRef}>
                         <button
@@ -9114,69 +9304,74 @@ function MainContentComponent({
                 </div>
               </div>
             )}
-            {isCalm &&
-              (homeToday !== EMPTY_HOME_TODAY ? (
-                <CalmHomeToday
-                  today={homeToday}
-                  signals={homeTodaySignals}
-                  onOpenSession={(taskId) => onSelectTask?.(taskId)}
-                  onReviewApproval={onReviewApproval}
-                  onOpenRoutine={onViewRoutine}
-                  onStartTask={async (title, prompt) =>
-                    onCreateTask
-                      ? (await onCreateTask(
-                          title,
-                          prompt,
-                          newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {},
-                        )) !== false
-                      : false
-                  }
-                  onDraftPrompt={(prompt) => {
-                    handleQuickAction(prompt);
-                    promptInputRef.current?.focus();
-                  }}
-                  onEditSuggestion={(prompt, workspaceId, suggestionId) => {
-                    // Same tracking as a welcome suggestion: sending records it as acted on,
-                    // and as edited when the prompt changed.
-                    handleQuickAction(prompt);
-                    setActiveWelcomeSuggestionDraft({
-                      workspaceId,
-                      suggestionId,
-                      originalPrompt: prompt,
-                    });
-                    promptInputRef.current?.focus();
-                  }}
-                  onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
-                  feedEnabled={todayFeedEnabled}
-                  checkedLine={
-                    todayFeedEnabled
-                      ? homeCheckedLine({
-                          checkedSources: homeTodaySignals.checkedSources,
-                          failedSources: homeTodaySignals.failedSources,
-                          checkedAt: homeTodaySignals.checkedAt,
-                        })
-                      : null
-                  }
-                  onStartInBackground={async (title, prompt) => {
-                    if (!onCreateTask) return null;
-                    let createdId: string | null = null;
-                    const created = await onCreateTask(title, prompt, {
-                      ...(newTaskAccessProfileId
-                        ? { accessProfileId: newTaskAccessProfileId }
-                        : {}),
-                      openAfterCreate: false,
-                      onCreated: (taskId) => {
-                        createdId = taskId;
-                      },
-                    });
-                    return created === false ? null : createdId;
-                  }}
-                />
-              ) : (
-                renderCalmSuggestionChips()
-              ))}
+            {hasToday && (
+              <CalmHomeToday
+                today={homeToday}
+                signals={homeTodaySignals}
+                onOpenSession={(taskId) => onSelectTask?.(taskId)}
+                onReviewApproval={onReviewApproval}
+                onOpenRoutine={onViewRoutine}
+                onStartTask={async (title, prompt) =>
+                  onCreateTask
+                    ? (await onCreateTask(
+                        title,
+                        prompt,
+                        newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {},
+                      )) !== false
+                    : false
+                }
+                onDraftPrompt={(prompt) => {
+                  handleQuickAction(prompt);
+                  promptInputRef.current?.focus();
+                }}
+                onEditSuggestion={(prompt, workspaceId, suggestionId) => {
+                  // Same tracking as a welcome suggestion: sending records it as acted on,
+                  // and as edited when the prompt changed.
+                  handleQuickAction(prompt);
+                  setActiveWelcomeSuggestionDraft({
+                    workspaceId,
+                    suggestionId,
+                    originalPrompt: prompt,
+                  });
+                  promptInputRef.current?.focus();
+                }}
+                onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
+                feedEnabled={todayFeedEnabled}
+                checkedLine={
+                  todayFeedEnabled
+                    ? homeCheckedLine({
+                        checkedSources: homeTodaySignals.checkedSources,
+                        failedSources: homeTodaySignals.failedSources,
+                        checkedAt: homeTodaySignals.checkedAt,
+                      })
+                    : null
+                }
+                onStartInBackground={async (title, prompt) => {
+                  if (!onCreateTask) return null;
+                  let createdId: string | null = null;
+                  const created = await onCreateTask(title, prompt, {
+                    ...(newTaskAccessProfileId ? { accessProfileId: newTaskAccessProfileId } : {}),
+                    openAfterCreate: false,
+                    onCreated: (taskId) => {
+                      createdId = taskId;
+                    },
+                  });
+                  return created === false ? null : createdId;
+                }}
+              />
+            )}
+            {!isTerminal && onSelectTask && (
+              <HomeWork
+                sessions={homeSessions}
+                hasToday={hasToday}
+                hasDraft={hasCliInputContent}
+                onOpen={onSelectTask}
+                onExamples={() => setUseCasesOpen(true)}
+                onDraft={startExampleDraft}
+              />
+            )}
             {renderWelcomeTaskSuggestions()}
-            {!isCalm && (
+            {isTerminal && (
               <button
                 type="button"
                 className="use-cases-link use-cases-welcome-link"
@@ -9189,7 +9384,7 @@ function MainContentComponent({
         </div>
 
         {/* Suggestion hint in focused mode */}
-        {uiDensity === "focused" && !task && !isCalm && (
+        {uiDensity === "focused" && isTerminal && (
           <p className="welcome-hint">
             Try: &quot;Help me organize my project files&quot; or &quot;Write a summary report
             about...&quot;
@@ -9225,6 +9420,10 @@ function MainContentComponent({
   const conversationFlow = (
     <SuggestedTasksContext.Provider value={suggestedTasksContextValue}>
       <TaskConversationFlow
+        searchJump={activeSearchJump}
+        searchEvent={searchEvent}
+        onSearchJumpResult={onTranscriptSearchJumpResult}
+        onDismissSearchJump={dismissSearchJump}
         suggestedTasksEnabled={taskProposals.available}
         agentContext={agentContext}
         codeBlockRunTarget={codeBlockRunTarget}
@@ -9236,8 +9435,8 @@ function MainContentComponent({
         commandOutputSessionsByInsertIndex={commandOutputSessionsByInsertIndex}
         currentStep={currentStep}
         lastAssistantMessage={lastAssistantMessage}
-        initialPromptEventId={initialPromptEventId}
-        trimmedPrompt={trimmedPrompt}
+        initialPromptEventId={openingPromptInView ? initialPromptEventId : null}
+        trimmedPrompt={openingPromptInView ? trimmedPrompt : ""}
         eventTitleMarkdownComponents={eventTitleMarkdownComponents}
         events={events}
         disclosureIntents={disclosureIntents}
@@ -9285,7 +9484,7 @@ function MainContentComponent({
         setStepFeedbackOpen={setStepFeedbackOpen}
         setStepFeedbackText={setStepFeedbackText}
         setViewerFilePath={setViewerFilePath}
-        formatTime={formatTime}
+        formatTime={formatTranscriptTime}
         shouldRenderTimelineEventInStepFeed={shouldRenderTimelineEventInStepFeed}
         toolCallPairing={toolCallPairing}
         hasEventDetails={hasEventDetails}
@@ -10005,10 +10204,18 @@ function MainContentComponent({
         onOpenLink={handleSurfaceActionOpen}
         nextAction={nextActionScope}
       >
+        {onReturnToLatestMessages && (
+          <div className="message-search-context-banner">
+            <span>Showing messages around this result</span>
+            <button type="button" onClick={onReturnToLatestMessages}>
+              Return to latest
+            </button>
+          </div>
+        )}
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
-          {!isBotConversation && (
+          {!isBotConversation && !followUpHold && (
             <SelectionReplyPopover
               containerRef={mainBodyRef}
               agentName={agentContext.agentName || "CoWork"}
@@ -10019,7 +10226,7 @@ function MainContentComponent({
             className={`task-content${botRevealed ? "" : " bot-transcript-pending"}`}
             ref={taskContentRef}
           >
-            {isBotConversation && task && !remoteSession && (
+            {isBotConversation && task && !remoteSession && !onReturnToLatestMessages && (
               <BotEarlierConversations
                 key={task.id}
                 currentTask={task}
@@ -10275,11 +10482,10 @@ function MainContentComponent({
               onOpenFile={(path) => {
                 setBuildChangesOpen(false);
                 const absolute =
-                  buildWorkspacePath && !path.startsWith("/")
+                  buildWorkspacePath && !/^(?:[a-z]:)?[\\/]/i.test(path)
                     ? `${buildWorkspacePath.replace(/\/+$/, "")}/${path}`
                     : path;
-                if (onViewTaskOutputs) onViewTaskOutputs(task.id, absolute);
-                else setViewerFilePath(absolute);
+                openFileInPanel(absolute);
               }}
             />
           </Suspense>
@@ -10287,7 +10493,7 @@ function MainContentComponent({
         {/* The run's status sits above the composer as its own bar. The wrapper tucks
             under the composer with a negative margin, so render it only when the strip
             shows; an empty wrapper lifts the composer under the footer fade. */}
-        {taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible && (
+        {showTaskStrip && (
           <div className="composer-status-strip">
             <TaskStatusStrip
               failureDiagnosis={
@@ -10295,7 +10501,11 @@ function MainContentComponent({
                   <ErrorDiagnosisStrip
                     facts={latestErrorFacts}
                     taskId={task.id}
-                    canRetry={!remoteSession}
+                    canRetry={
+                      !remoteSession &&
+                      !canRetryVerification(task) &&
+                      classifyRunOutcome(task).nextAction !== "reconcile"
+                    }
                   />
                 ) : undefined
               }
@@ -10305,19 +10515,23 @@ function MainContentComponent({
               markdownComponents={markdownComponents}
               leading={isBuildTaskView ? <BuildStripBadge /> : undefined}
               actions={
-                (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
-                showSubAgentsStripButton ? (
+                stopPausedTask ? (
+                  <button type="button" className="task-status-strip-stop" onClick={stopPausedTask}>
+                    Stop task
+                  </button>
+                ) : (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
+                  showSubAgentsStripButton ? (
                   <>
                     {showSubAgentsStripButton && onViewSubAgents && (
                       <SubAgentsStripButton count={childTasks.length} onOpen={onViewSubAgents} />
                     )}
-                    {isBuildTaskView && buildChangedPaths.size > 0 && (
+                    {!remoteSession && isBuildTaskView && buildChangedPaths.size > 0 && (
                       <BuildChangesButton
                         count={buildChangedPaths.size}
                         onOpen={() => setBuildChangesOpen(true)}
                       />
                     )}
-                    {isBuildTaskView && buildPreviewPath && (
+                    {!remoteSession && isBuildTaskView && buildPreviewPath && (
                       <BuildPreviewButton path={buildPreviewPath} onOpen={openWebArtifact} />
                     )}
                   </>
@@ -10331,13 +10545,10 @@ function MainContentComponent({
               telemetryEnabled={rendererPerfLoggingEnabled}
               // RightPanel only renders its Files section when it has file rows, and it
               // never shows Impact, so only defer Outputs when those rows exist.
-              hideOutputs={rightPanelOpen && statusTaskEventUi.files.length > 0}
+              hideOutputs={Boolean(remoteSession) || rightPanelOpen}
+              availableFiles={statusTaskEventUi.files}
               onOpenOutput={(outputPath) => {
-                if (onViewTaskOutputs) {
-                  onViewTaskOutputs(task.id, outputPath);
-                } else if (outputPath) {
-                  setViewerFilePath(outputPath);
-                }
+                if (outputPath) openFileInPanel(outputPath);
               }}
             />
           </div>
@@ -10472,48 +10683,59 @@ function MainContentComponent({
               </div>
             </div>
           )}
-          {task.status === "paused" && !hasActiveStructuredInputRequest && (
-            <TaskPauseBanner
-              message={effectivePauseMessage}
-              reasonCode={effectivePauseReasonCode}
-              markdownComponents={markdownComponents}
-              onStopTask={onWrapUpTask ?? onStopTask}
-              onResumeTask={
-                remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)
-              }
-              onOpenAccessProfilePicker={remoteSession ? undefined : handleOpenAccessProfilePicker}
-              onContinueWithoutCommands={
-                remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
-              }
-            />
-          )}
-          {task.status === "blocked" && (
-            <div className="task-status-banner task-status-banner-blocked">
-              <div className="task-status-banner-content">
-                <strong>
-                  {isBotHandoffWaiting
-                    ? "Waiting on a teammate"
-                    : task.terminalStatus === "awaiting_approval"
-                      ? "Blocked - needs approval"
-                      : task.terminalStatus === "awaiting_verification"
-                        ? "Verifying before completion"
-                        : "Blocked - waiting on you"}
-                </strong>
-                {isBotHandoffWaiting ? (
-                  <span className="task-status-banner-detail">
-                    The conversation will continue when the teammate replies.
-                  </span>
-                ) : (
-                  latestApprovalEvent?.payload?.approval?.description &&
-                  task.terminalStatus === "awaiting_approval" && (
+          {task.status === "paused" &&
+            !pauseInStrip &&
+            !followUpHold &&
+            !hasActiveStructuredInputRequest && (
+              <TaskPauseBanner
+                message={effectivePauseMessage}
+                messageInConversation={pauseMessageInChat}
+                reasonCode={effectivePauseReasonCode}
+                markdownComponents={markdownComponents}
+                onStopTask={onWrapUpTask ?? onStopTask}
+                onResumeTask={
+                  remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)
+                }
+                onOpenAccessProfilePicker={
+                  remoteSession ? undefined : handleOpenAccessProfilePicker
+                }
+                onContinueWithoutCommands={
+                  remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
+                }
+              />
+            )}
+          {task.status === "blocked" &&
+            (isBotHandoffWaiting ||
+              remoteSession ||
+              isReplayMode ||
+              (!hasActiveStructuredInputRequest &&
+                classifyRunOutcome(task).nextAction !== "reconcile")) && (
+              <div className="task-status-banner task-status-banner-blocked">
+                <div className="task-status-banner-content">
+                  <strong>
+                    {isBotHandoffWaiting
+                      ? "Waiting on a teammate"
+                      : task.terminalStatus === "awaiting_approval"
+                        ? "Blocked - needs approval"
+                        : task.terminalStatus === "awaiting_verification"
+                          ? "Verifying before completion"
+                          : "Blocked - waiting on you"}
+                  </strong>
+                  {isBotHandoffWaiting ? (
                     <span className="task-status-banner-detail">
-                      {latestApprovalEvent.payload.approval.description}
+                      The conversation will continue when the teammate replies.
                     </span>
-                  )
-                )}
+                  ) : (
+                    latestApprovalEvent?.payload?.approval?.description &&
+                    task.terminalStatus === "awaiting_approval" && (
+                      <span className="task-status-banner-detail">
+                        {latestApprovalEvent.payload.approval.description}
+                      </span>
+                    )
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
           {shouldShowCancelledTaskBanner({
             taskStatus: task.status,
             isBotConversation,
@@ -10522,12 +10744,23 @@ function MainContentComponent({
               <div className="task-status-banner-content">
                 <strong>Cancelled</strong>
                 <span className="task-status-banner-detail">
-                  The task was stopped by you. No further work is running.
+                  {classifyRunOutcome(task).nextAction === "reconcile"
+                    ? "The task stopped. A change still needs to be checked."
+                    : "The task stopped."}
                 </span>
               </div>
             </div>
           )}
-          {!remoteSession && task.status === "interrupted" ? (
+          {!remoteSession && !isReplayMode && (
+            <RunRecoveryPanel
+              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
+              task={task}
+              onChanged={onTasksChanged}
+            />
+          )}
+          {!remoteSession &&
+          task.status === "interrupted" &&
+          classifyRunOutcome(task).nextAction !== "reconcile" ? (
             <SessionProgressCard
               key={`session-recovery:${task.id}`}
               task={task}
@@ -10536,7 +10769,8 @@ function MainContentComponent({
             />
           ) : (
             task.status === "interrupted" &&
-            task.terminalStatus === "resume_available" && (
+            task.terminalStatus === "resume_available" &&
+            classifyRunOutcome(task).nextAction !== "reconcile" && (
               <div className="task-status-banner task-status-banner-paused">
                 <div className="task-status-banner-content">
                   <strong>Resume available</strong>
@@ -10549,15 +10783,18 @@ function MainContentComponent({
           )}
           {task.status === "completed" &&
             task.terminalStatus === "needs_user_action" &&
-            showPersistentNeedsUserActionBanner && (
+            classifyRunOutcome(task).nextAction !== "reconcile" &&
+            (task.outcomeReason === "review_before_replay" ||
+              showPersistentNeedsUserActionBanner) && (
               <div className="task-status-banner task-status-banner-blocked">
                 <div className="task-status-banner-content">
-                  <strong>Completed - action required</strong>
+                  <strong>Needs attention</strong>
                   <span className="task-status-banner-detail">
-                    {typeof latestCompletionEvent?.payload?.verificationMessage === "string" &&
+                    {task.outcomeReason !== "review_before_replay" &&
+                    typeof latestCompletionEvent?.payload?.verificationMessage === "string" &&
                     latestCompletionEvent.payload.verificationMessage.trim().length > 0
                       ? latestCompletionEvent.payload.verificationMessage
-                      : "Verification is pending user evidence before this can be fully marked done."}
+                      : describeOutcomeFollowUp(task, classifyRunOutcome(task))}
                   </span>
                 </div>
               </div>
@@ -10638,9 +10875,15 @@ function MainContentComponent({
                 ref={promptInputRef}
                 className="input-field input-textarea"
                 placeholder={
-                  isBotConversation
-                    ? `Message ${botName}`
-                    : agentContext.getMessage("placeholderActive")
+                  composerHold
+                    ? "Draft a follow-up…"
+                    : isBotConversation
+                      ? `Message ${botName}`
+                      : task.status === "paused"
+                        ? "Reply to continue…"
+                        : !isTaskWorking && !remoteSession
+                          ? "Ask a follow-up…"
+                          : agentContext.getMessage("placeholderActive")
                 }
                 value={inputValue}
                 mentions={integrationMentionSpans}
@@ -10714,7 +10957,8 @@ function MainContentComponent({
                   />
                 )}
               </button>
-              {(isTaskWorking || hasActiveStructuredInputRequest) && onStopTask ? (
+              {((isTaskWorking && !followUpHold) || hasActiveStructuredInputRequest) &&
+              onStopTask ? (
                 <div className="task-control-buttons">
                   <button
                     className="stop-btn-simple"
@@ -10730,19 +10974,25 @@ function MainContentComponent({
                   className="lets-go-btn lets-go-btn-sm"
                   onClick={handleSend}
                   disabled={
+                    Boolean(composerHold) ||
                     (!inputValue.trim() && pendingAttachments.length === 0) ||
                     isUploadingAttachments ||
                     isPreparingMessage
                   }
                   aria-label="Send message"
-                  title="Send message"
+                  title={composerHold ?? "Send message"}
                 >
                   <ArrowUp size={16} aria-hidden="true" />
                 </button>
               )}
             </div>
           </div>
-          {isTaskWorking && !isBrowserHost && (
+          {composerHold && (
+            <div className="composer-follow-up-hold" role="status">
+              {composerHold}
+            </div>
+          )}
+          {isTaskWorking && !followUpHold && !isBrowserHost && (
             <div className="composer-running-send-hint">
               {runningSendHint(runningSendMode, isMacPlatform, canSendInBackground)}
             </div>
@@ -10809,15 +11059,17 @@ function MainContentComponent({
                 </div>
               </>
             )}
-            <span className="keyboard-hint">
-              {isPreparingMessage ? (
-                <span>Preparing your message...</span>
-              ) : (
-                <span>
-                  <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
-                </span>
-              )}
-            </span>
+            {!composerHold && (
+              <span className="keyboard-hint">
+                {isPreparingMessage ? (
+                  <span>Preparing your message...</span>
+                ) : (
+                  <span>
+                    <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         </div>
         <div className="input-status-text">
@@ -10995,6 +11247,11 @@ function getMainContentTaskSignature(task: Task | undefined): string {
     task.title,
     task.status,
     task.terminalStatus ?? "",
+    task.outcomeReason ?? "",
+    task.failureClass ?? "",
+    task.verificationVerdict ?? "",
+    task.runId ?? "",
+    task.runRevision ?? "",
     task.updatedAt,
     task.completedAt ?? "",
     task.pinned ? "pinned" : "unpinned",
@@ -11048,6 +11305,7 @@ function getRemoteSessionSignature(
 
 function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps): boolean {
   return (
+    prev.homeSessions === next.homeSessions &&
     prev.headerPlacement === next.headerPlacement &&
     prev.rightPanelOpen === next.rightPanelOpen &&
     getMainContentTaskSignature(prev.task) === getMainContentTaskSignature(next.task) &&
@@ -11069,6 +11327,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.draftValue === next.draftValue &&
     prev.draftRevision === next.draftRevision &&
     prev.draftSnapshot === next.draftSnapshot &&
+    prev.onReadDraftForSubmission === next.onReadDraftForSubmission &&
     prev.onDraftValueChange === next.onDraftValueChange &&
     prev.onDraftAccepted === next.onDraftAccepted &&
     prev.onDraftPatch === next.onDraftPatch &&
@@ -11090,6 +11349,9 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled &&
     prev.taskSwitchId === next.taskSwitchId &&
+    prev.transcriptSearchJump === next.transcriptSearchJump &&
+    prev.onReturnToLatestMessages === next.onReturnToLatestMessages &&
+    prev.onTranscriptSearchJumpResult === next.onTranscriptSearchJumpResult &&
     prev.hasMoreTimelineHistory === next.hasMoreTimelineHistory &&
     prev.isLoadingTimelineHistory === next.isLoadingTimelineHistory &&
     prev.timelineHistoryError === next.timelineHistoryError &&

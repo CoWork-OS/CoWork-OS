@@ -49,6 +49,7 @@ export const TASK_EVENT_STATUS_MAP: Readonly<Partial<Record<string, Task["status
   task_list_updated: "executing",
   task_list_verification_nudged: "executing",
   task_completed: "completed",
+  task_failed: "failed",
   task_paused: "paused",
   approval_requested: "blocked",
   approval_granted: "executing",
@@ -86,5 +87,26 @@ export function getTaskEventStatus(
   if (progressType === "progress_update" && payload?.message === "Paused - awaiting user input") {
     return "paused";
   }
-  return type === "task_status" ? payload?.status : TASK_EVENT_STATUS_MAP[type];
+  if (type === "task_status" || type === "follow_up_completed") {
+    const status = payload?.status;
+    if (
+      [
+        "pending",
+        "queued",
+        "planning",
+        "executing",
+        "paused",
+        "blocked",
+        "completed",
+        "failed",
+        "cancelled",
+        "interrupted",
+      ].includes(status)
+    )
+      return status;
+    if (type === "follow_up_completed" && typeof payload?.terminalStatus === "string")
+      return payload.terminalStatus === "failed" ? "failed" : "completed";
+    return undefined;
+  }
+  return TASK_EVENT_STATUS_MAP[type];
 }

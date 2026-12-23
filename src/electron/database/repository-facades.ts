@@ -47,9 +47,11 @@ import type { TaskLabelStore } from "./TaskLabelRepository";
 import type { BrowserHistoryStore } from "./BrowserHistoryRepository";
 import type { DeviceProfileStore } from "./DeviceProfileRepository";
 import type { ThreadSubscriptionStore } from "./thread-subscriptions-sql";
+import type { TaskSubmissionStore } from "./task-submission-sql";
 import type { ToolAttemptStore } from "./tool-attempt-sql";
 import type { LifecycleMetaStore } from "./lifecycle-meta-sql";
 import type { ResourceClaimStore } from "./resource-claims-sql";
+import type { WorkspaceProjectStore } from "./workspace-project-sql";
 import type { WorkSessionProtocolRepository } from "./WorkSessionProtocolRepository";
 import type { STORAGE_UNITS } from "./storage-units";
 
@@ -75,12 +77,21 @@ export function storageStatements(db: Database.Database): StorageStatementPort {
   return port;
 }
 
+// Every unit name a facade below can call, so a test can check each one exists in
+// STORAGE_UNITS. A method listed here without a unit fails only when it is first called.
+const facadeUnitNames = new Set<string>();
+
+export function repositoryFacadeUnitNames(): readonly string[] {
+  return [...facadeUnitNames];
+}
+
 function repositoryFacade<S, K extends keyof S & string>(
   prefix: string,
   methods: readonly K[],
   // Host-side work around some methods, for state only the host holds.
   hooks?: (facade: AsyncStore<S, K>, db: Database.Database) => void,
 ): new (db: Database.Database) => AsyncStore<S, K> {
+  for (const method of methods) facadeUnitNames.add(`${prefix}${method}`);
   return class {
     constructor(db: Database.Database) {
       const sql = storageStatements(db);
@@ -113,8 +124,20 @@ export const TaskSessionMetadataRepository = repositoryFacade<
 
 const TOOL_ATTEMPT_METHODS = [
   "begin",
+  "markDispatched",
+  "bindPilotCase",
+  "bindJob",
+  "hasPendingJob",
+  "settleJob",
+  "settleApplication",
+  "reconcileApplications",
   "finish",
   "listForTask",
+  "unresolvedTaskIds",
+  "inFlightAt",
+  "openForTask",
+  "confirmFile",
+  "resolveAttempt",
   "markStartedUnknown",
   "recoverStartedAttempts",
 ] as const;
@@ -157,6 +180,30 @@ export const ResourceClaimRepository = repositoryFacade<
   ResourceClaimStore,
   (typeof RESOURCE_CLAIM_METHODS)[number]
 >("resourceClaim_", RESOURCE_CLAIM_METHODS);
+
+const WORKSPACE_PROJECT_METHODS = [
+  "findById",
+  "findByWorkspace",
+  "enable",
+  "latestPlan",
+  "findPlan",
+  "savePlan",
+  "findRun",
+  "latestRun",
+  "startRun",
+  "overviewRecords",
+  "revisionContext",
+  "acceptRevision",
+] as const;
+export type WorkspaceProjectRepository = AsyncStore<
+  WorkspaceProjectStore,
+  (typeof WORKSPACE_PROJECT_METHODS)[number]
+>;
+/** Workspace projects: plan revisions and the runs started from them. */
+export const WorkspaceProjectRepository = repositoryFacade<
+  WorkspaceProjectStore,
+  (typeof WORKSPACE_PROJECT_METHODS)[number]
+>("workspaceProject_", WORKSPACE_PROJECT_METHODS);
 
 const TASK_ADMISSION_METHODS = ["admit", "findByOperationKey"] as const;
 export type TaskAdmissionRepository = AsyncStore<
@@ -732,6 +779,8 @@ export const WorkSessionProtocolReader = repositoryFacade<
 
 const TASK_METHODS = [
   "create",
+  "createOnce",
+  "transition",
   "update",
   "updateTitleIfUnchanged",
   "togglePin",
@@ -740,6 +789,7 @@ const TASK_METHODS = [
   "findAll",
   "findBotConversations",
   "search",
+  "findTitlesByIds",
   "findSidebarSummaries",
   "findByStatus",
   "findByWorkspace",
@@ -767,8 +817,9 @@ const TASK_METHODS = [
   "removeLabel",
   "assignAgentRole",
 ] as const;
-export type TaskRepository = AsyncStore<TaskStore, (typeof TASK_METHODS)[number]>;
-export const TaskRepository = repositoryFacade<TaskStore, (typeof TASK_METHODS)[number]>(
+type TaskCommands = TaskStore & Pick<TaskSubmissionStore, "createOnce">;
+export type TaskRepository = AsyncStore<TaskCommands, (typeof TASK_METHODS)[number]>;
+export const TaskRepository = repositoryFacade<TaskCommands, (typeof TASK_METHODS)[number]>(
   "task_",
   TASK_METHODS,
   (facade, db) => {

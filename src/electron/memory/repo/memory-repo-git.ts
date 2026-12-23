@@ -5,6 +5,8 @@
  * - `execFile` without a shell; every inherited `GIT_*` variable removed;
  * - hooks never run (`core.hooksPath` points at an empty directory), no GPG signing, no
  *   fsmonitor, no line-ending conversion;
+ * - automatic maintenance finishes before the command that started it, so no git process is still
+ *   writing to the repo once a command resolves;
  * - CoWork's own author and committer, never the user's global identity;
  * - no network commands of its own: callers (sync, team repos, linked Git sources) pass
  *   fetch, pull, push or clone, which get a longer timeout and never prompt.
@@ -72,6 +74,10 @@ function hardeningArgs(): string[] {
     "tag.gpgsign=false",
     "-c",
     "core.fsmonitor=false",
+    "-c",
+    "gc.autoDetach=false",
+    "-c",
+    "maintenance.autoDetach=false",
     "-c",
     "core.autocrlf=false",
     "-c",

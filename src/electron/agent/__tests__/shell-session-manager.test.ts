@@ -174,13 +174,20 @@ describe("ShellSessionManager", () => {
       title: "Test tab",
     });
 
-    const running = manager.runInTab({
-      tabId: tab.id,
-      workspacePath: workspaceDir,
-      command: "sleep 10",
-      timeoutMs: 20_000,
+    let running!: ReturnType<typeof manager.runInTab>;
+    await new Promise<void>((resolve) => {
+      let output = "";
+      running = manager.runInTab({
+        tabId: tab.id,
+        workspacePath: workspaceDir,
+        command: "echo command-is-running; sleep 10",
+        timeoutMs: 20_000,
+        onOutput: (event) => {
+          output += event.output;
+          if (output.includes("command-is-running")) resolve();
+        },
+      });
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
 
     const interrupted = await manager.writeToSession(tab.id, "\x03");
     expect(interrupted.status).toBe("inactive");
@@ -191,6 +198,47 @@ describe("ShellSessionManager", () => {
 
     const restarted = await manager.writeToSession(tab.id, "");
     expect(restarted.status).toBe("active");
+  });
+
+  it("reports a command as stopped when ctrl-c arrives while its shell is starting", async () => {
+    const { ShellSessionManager } = await import("../tools/shell-session-manager");
+    const manager = ShellSessionManager.getInstance();
+    const tab = await manager.createTab({
+      workspaceId: "workspace-tabs",
+      workspacePath: workspaceDir,
+      title: "Test tab",
+    });
+
+    // Hold the save that follows the shell's start, as a slow disk would.
+    let finishSave!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    let shellStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      shellStarted = resolve;
+    });
+    vi.spyOn(
+      manager as unknown as { persistState: () => Promise<void> },
+      "persistState",
+    ).mockImplementationOnce(() => {
+      shellStarted();
+      return saving;
+    });
+    const running = manager.runInTab({
+      tabId: tab.id,
+      workspacePath: workspaceDir,
+      command: "sleep 10",
+      timeoutMs: 20_000,
+    });
+    await started;
+
+    expect((await manager.writeToSession(tab.id, "\x03")).status).toBe("inactive");
+    finishSave();
+    await expect(running).resolves.toMatchObject({
+      success: false,
+      terminationReason: "user_stopped",
+    });
   });
 
   it("limits retained terminal tabs per workspace", async () => {

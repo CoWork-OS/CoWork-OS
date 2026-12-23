@@ -11060,6 +11060,7 @@ ${transcript}
     // checked" into "no file contents were supplied".
     if (resolveWorkerRoleKind(this.task?.workerRole) === "verifier") return opts.response;
     const draftStop = this.task?.providerStop;
+    const expectedRunId = this.task?.runId ?? this.task?.id;
     const result = await maybeApplyQualityPassesUtil({
       ...opts,
       getQualityPassCount: () => this.getQualityPassCount(),
@@ -11068,8 +11069,13 @@ ${transcript}
         this.applyQualityPassesToDraft({ passes, contextLabel, userIntent, draft, maxTokens }),
     });
     // The rewrite is optional. When the draft is kept, an empty or cut-off rewrite says nothing
-    // about the finished answer and must not fail the run. A refusal still ends it.
-    if (result === opts.response && this.task?.providerStop !== "refusal")
+    // about the finished answer and must not fail the run. A refusal still ends it, and a
+    // rewrite that outlives its run leaves the next run's stop alone.
+    if (
+      result === opts.response &&
+      this.task?.providerStop !== "refusal" &&
+      this.isCurrentProviderRun(expectedRunId)
+    )
       this.setProviderStop(draftStop);
     return result;
   }

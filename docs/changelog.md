@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.66]
+
+See [Release Notes 0.5.66](release-notes-0.5.66.md) for highlights and upgrade notes.
+
+### Added
+
+- `cowork run --no-step-limit` lets one step of a plan run as long as the task needs, instead of stopping after 15 minutes or 32 model turns. See [Task results and exit codes](cli.md#task-results-and-exit-codes).
+
 ## [0.5.65]
 
 See [Release Notes 0.5.65](release-notes-0.5.65.md) for highlights and upgrade notes.

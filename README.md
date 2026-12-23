@@ -152,7 +152,7 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 | [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage, post-quantum status |
 | [Self-Hosting](docs/self-hosting.md) | Linux server, Docker and remote access |
 | [Development](docs/development.md) | Build from source and run the tests |
-| [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.65](docs/release-notes-0.5.65.md) | |
+| [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.66](docs/release-notes-0.5.66.md) | |
 
 ## Community
 

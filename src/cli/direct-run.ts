@@ -118,6 +118,8 @@ const payloadRecord = (value: unknown): Payload => (isPayload(value) ? value : {
 interface DirectRunArgs extends PactDirectArgs {
   /** `cowork run`: stop with exit code 3 instead of waiting when a person must act. */
   exitOnInput?: boolean;
+  /** Let one plan step run as long as the task's own limits allow. */
+  noStepLimit?: boolean;
   /** `cowork run`: cancel the task and exit 1 when it hasn't finished after this long. */
   timeoutMs?: number;
   /** `cowork run`: request settings for the run's model, as typed. */
@@ -439,6 +441,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       ...modelPin?.agentConfig,
       ...modelSettings,
+      ...(args.noStepLimit ? { noStepLimit: true } : {}),
       cli: cliOwnership,
     };
 
@@ -1226,6 +1229,9 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--exit-on-input":
         args.exitOnInput = true;
+        break;
+      case "--no-step-limit":
+        args.noStepLimit = true;
         break;
       case "--trajectory":
         args.trajectory = next ?? "";

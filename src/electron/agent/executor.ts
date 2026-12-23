@@ -250,7 +250,11 @@ import {
   type SessionRuntimeState,
   type SessionRuntimeTaskProjection,
 } from "./runtime/SessionRuntime";
-import { defaultStepLoopBudget, type LoopBudgetStopReason } from "./runtime/LoopBudgetPolicy";
+import {
+  defaultStepLoopBudget,
+  taskWideStepLoopBudget,
+  type LoopBudgetStopReason,
+} from "./runtime/LoopBudgetPolicy";
 import { createTerminalState, type TerminalState } from "./runtime/TerminalState";
 import type { TaskStrategySnapshot } from "./strategy/TaskStrategySnapshot";
 import type {
@@ -1616,8 +1620,9 @@ export class TaskExecutor {
   private journalEntryCount = 0;
   private readonly JOURNAL_INTERVAL_MS = 3 * 60 * 1000; // Every 3 minutes
 
-  /** Effective per-step timeout: uses extended timeout for deep work mode */
+  /** Effective per-step timeout: longer in deep work mode, infinite without a step limit. */
   private get effectiveStepTimeoutMs(): number {
+    if (this.task.agentConfig?.noStepLimit) return Number.POSITIVE_INFINITY;
     return this.task.agentConfig?.deepWorkMode ? DEEP_WORK_STEP_TIMEOUT_MS : STEP_TIMEOUT_MS;
   }
 
@@ -35790,13 +35795,17 @@ Return ONLY a JSON object:
       // Create a step-specific timeout that will abort ongoing LLM requests
       let stepSoftTimedOut = false;
       const stepTimeout = this.effectiveStepTimeoutMs;
+      // Node fires a timer with an infinite delay at once, so a step without a limit gets none.
+      const stepHasTimeLimit = Number.isFinite(stepTimeout);
       const softStepTimeoutMs = Math.max(
         20_000,
         Math.min(stepTimeout - 10_000, Math.floor(stepTimeout * 0.9)),
       );
       this.stepSoftDeadlineReached = false;
       this.stepSoftDeadlineWrapUpUsed = false;
-      const stepSoftTimeoutId = setTimeout(() => {
+      const startStepTimer = (onElapsed: () => void, delayMs: number) =>
+        stepHasTimeLimit ? setTimeout(onElapsed, delayMs) : undefined;
+      const stepSoftTimeoutId = startStepTimer(() => {
         stepSoftTimedOut = true;
         logger.info(
           `${this.logTag} Step "${step.description}" reached soft deadline after ${Math.round(softStepTimeoutMs / 1000)}s - finishing the current turn, then summarizing`,
@@ -35809,7 +35818,7 @@ Return ONLY a JSON object:
         // timeout below still aborts a turn that runs past the step limit.
         this.stepSoftDeadlineReached = true;
       }, softStepTimeoutMs);
-      const stepTimeoutId = setTimeout(() => {
+      const stepTimeoutId = startStepTimer(() => {
         logger.info(
           `${this.logTag} Step "${step.description}" timed out after ${stepTimeout / 1000}s - aborting`,
         );
@@ -37208,7 +37217,9 @@ Return ONLY a JSON object:
       let foundPlayEvidence = false;
       const gameFull = this.getGameActivation().tier === "full";
       let currentStepTargetVerificationObserved = false;
-      const stepLoopBudget = defaultStepLoopBudget();
+      const stepLoopBudget = this.task.agentConfig?.noStepLimit
+        ? taskWideStepLoopBudget(this.maxLifetimeTurns)
+        : defaultStepLoopBudget();
       const maxIterations = stepLoopBudget.maxIterations;
       const maxEmptyResponses = 3;
       const maxMaxTokensRecoveries = stepLoopBudget.maxMaxTokenRecoveries;

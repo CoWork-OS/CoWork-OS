@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
+- Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
+- On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
 
 ## [0.5.66]
 

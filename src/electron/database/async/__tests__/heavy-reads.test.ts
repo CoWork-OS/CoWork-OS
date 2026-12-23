@@ -75,23 +75,6 @@ afterAll(() => {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Longest gap between host timer ticks while `work` runs. */
-const maxHostStall = async (work: () => Promise<unknown>) => {
-  let last = Date.now();
-  let maxGap = 0;
-  const ticker = setInterval(() => {
-    const now = Date.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-  }, 5);
-  try {
-    await work();
-  } finally {
-    clearInterval(ticker);
-  }
-  return maxGap;
-};
-
 const waitFor = async (predicate: () => boolean, timeoutMs = 15_000) => {
   const startedAt = Date.now();
   while (!predicate()) {
@@ -703,7 +686,11 @@ describe("heavy reads and maintenance in the database worker", () => {
 
     seedMaintenance(db);
     const writer = await startWriter();
-    const stall = await maxHostStall(() => manager.runPostStartupMaintenance({ client: writer }));
+    // On the host, each chunk opens a transaction on the host's own connection.
+    const hostTransactions = vi.spyOn(db, "transaction");
+    await manager.runPostStartupMaintenance({ client: writer });
+    expect(hostTransactions).not.toHaveBeenCalled();
+    hostTransactions.mockRestore();
     const viaWorker = snapshot(db);
 
     // Same seed, host path, separate profile.
@@ -727,6 +714,5 @@ describe("heavy reads and maintenance in the database worker", () => {
     expect(viaWorker.bigPayloadBytes).toBeLessThan(900_000);
     expect(viaWorker.orphans).toBe(0);
     expect(viaWorker.sanitizerDone).toBe("1");
-    expect(stall).toBeLessThan(100);
   });
 });

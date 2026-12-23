@@ -32,6 +32,19 @@ export const MAX_MATCH_FIELD_CHARS = 20_000;
  */
 export const MATCH_TIME_LIMIT_MS = 50;
 
+/**
+ * The limit above is wall-clock time, so on an overloaded computer a check can run out of it while
+ * waiting for a CPU. A text stopped after less than half its turn in CPU time gets another turn,
+ * at most this many times, instead of being reported as no match.
+ */
+const MAX_STARVED_RETRIES = 3;
+
+/** CPU time this thread has used, in milliseconds. */
+function threadCpuMs(): number {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+}
+
 /** Time a series of checks may spend together; each check subtracts what it used. */
 export interface MatchTimeBudget {
   readonly totalMs: number;
@@ -121,11 +134,13 @@ export function matchesPatternEach(
   context.results = results;
   try {
     let start = 0;
+    let starvedRetries = 0;
     while (start < texts.length) {
       if (budget && budget.remainingMs <= 0) throw new MatchTimeBudgetError(budget.totalMs);
       const limitMs = Math.min(MATCH_TIME_LIMIT_MS, budget?.remainingMs ?? MATCH_TIME_LIMIT_MS);
       context.index = start;
       const startedAt = performance.now();
+      const cpuStartedAt = threadCpuMs();
       let finished = false;
       try {
         matchScript.runInContext(context, { timeout: Math.max(1, Math.ceil(limitMs)) });
@@ -135,10 +150,16 @@ export function matchesPatternEach(
       }
       if (budget) budget.remainingMs -= performance.now() - startedAt;
       if (finished) break;
+      const starved = threadCpuMs() - cpuStartedAt < limitMs / 2;
       if (budget && budget.remainingMs <= 0) throw new MatchTimeBudgetError(budget.totalMs);
       const stopped = context.index as number;
       // When earlier texts used part of the turn, the stopped text gets a full turn of its own.
       // When it had the whole turn to itself, it is too slow: no match, move past it.
+      if (stopped === start && starved && starvedRetries < MAX_STARVED_RETRIES) {
+        starvedRetries += 1;
+        continue;
+      }
+      starvedRetries = 0;
       start = stopped > start ? stopped : stopped + 1;
     }
   } finally {

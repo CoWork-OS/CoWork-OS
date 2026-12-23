@@ -56,6 +56,33 @@ describe("matchesPatternEach", () => {
     }
   });
 
+  it("gives a text another turn when the computer was too busy to run its check", () => {
+    // The watchdog fires while the thread is waiting for a CPU, so the check used almost none.
+    const runInContext = vi.spyOn(vm.Script.prototype, "runInContext");
+    runInContext.mockImplementationOnce(() => {
+      throw new Error("Script execution timed out");
+    });
+    try {
+      expect(matchesPatternEach("^ok$", ["OK", "other"])).toEqual([true, false]);
+      expect(runInContext).toHaveBeenCalledTimes(2);
+    } finally {
+      runInContext.mockRestore();
+    }
+  });
+
+  it("stops retrying a text that never gets to run", () => {
+    const runInContext = vi.spyOn(vm.Script.prototype, "runInContext");
+    runInContext.mockImplementation(() => {
+      throw new Error("Script execution timed out");
+    });
+    try {
+      expect(matchesPattern("^ok$", "OK")).toBe(false);
+      expect(runInContext).toHaveBeenCalledTimes(4);
+    } finally {
+      runInContext.mockRestore();
+    }
+  });
+
   it("throws once a shared budget is spent and stays within it", () => {
     const budget = createMatchTimeBudget(120);
     let thrown: unknown;

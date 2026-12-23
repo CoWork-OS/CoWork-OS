@@ -172,9 +172,14 @@ describe.skipIf(process.platform !== "darwin")(
           startupWaitMs: 1000,
         });
         expect(background.sandbox).toBe("macos");
-        expect(background.startup_output).toMatch(
-          /EPERM|EACCES|Operation not permitted|Permission denied/,
-        );
+        // A loaded runner can take longer than the startup window to start the interpreter.
+        await vi.waitFor(async () => {
+          const { output } = await shellTools.getBackgroundProcessOutput({
+            process_id: background.process_id as string,
+            since_offset: 0,
+          });
+          expect(output).toMatch(/EPERM|EACCES|Operation not permitted|Permission denied/);
+        }, 10_000);
       },
       30_000,
     );

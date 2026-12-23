@@ -18,9 +18,12 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
+# GitHub runs at most about 20 of our jobs at once, and macOS jobs waiting for a runner seem to
+# count. A pull request that needs every job below uses 18, so short checks share a job and the
+# shard counts stay low: past the limit, a job only waits for another one to finish.
 jobs:
   registry-publication-tests:
-    name: Registry publication recovery tests
+    name: Release & Documentation Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -28,15 +31,6 @@ jobs:
         with:
           node-version: "24"
       - run: node --test scripts/release/*.test.mjs
-
-  documentation-versions:
-    name: Documentation Version Policy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
       - run: node --test scripts/qa/validate-doc-versions.test.mjs
       - run: node scripts/qa/validate-doc-links.mjs
       - run: node --test scripts/qa/validate-doc-links.test.mjs
@@ -45,7 +39,7 @@ jobs:
       - run: npm run qa:positioning-copy
 
   secret-scan:
-    name: Secret Scan
+    name: Secret Scan & Regression Policy
     runs-on: ubuntu-latest
 
     steps:
@@ -98,26 +92,19 @@ jobs:
       - name: Run gitleaks on new commits
         run: gitleaks git --no-banner --redact --log-opts="${{ steps.range.outputs.log_opts }}"
 
-  regression-policy:
-    name: Regression Policy Gate
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
+      # These run after a failed scan too, so that one failure doesn't hide the other.
       - name: Setup Node.js
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/setup-node@v7
         with:
           node-version: "24"
 
       - name: Test regression policy classification
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: node --test scripts/qa/enforce_eval_regression_policy.test.cjs
 
       - name: Enforce production-failure eval regression policy
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: npm run qa:eval:enforce-regressions
 
   lint-and-typecheck:
@@ -176,13 +163,14 @@ jobs:
         run: npm run test:node
 
   test:
-    # The vitest files are split across four runners; one runner took ~9 minutes.
-    name: Tests (${{ matrix.shard }}/4)
+    # The vitest files are split across runners; one runner took ~9 minutes. With four or
+    # five, the slowest shard plus its wait for a runner could still pass 5 minutes.
+    name: Tests (${{ matrix.shard }}/6)
     runs-on: ubuntu-24.04 # Playwright has no Chromium build for the ubuntu-latest 26.04 image yet
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout code
@@ -221,13 +209,41 @@ jobs:
           path: ${{ runner.temp }}/electron-cache
           key: ${{ steps.electron-cache.outputs.cache-primary-key }}
 
+      - name: Resolve Playwright version and browser path
+        id: playwright
+        run: |
+          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+
+      # The Ubuntu mirror sometimes takes minutes to send these ~20 packages. Pushes to main
+      # save them per runner image; other runs install the saved copies without the network.
+      - name: Restore Chromium system packages
+        id: chromium-debs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: chromium-debs-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install saved Chromium system packages
+        id: saved-debs
+        if: steps.chromium-debs.outputs.cache-hit == 'true'
+        continue-on-error: true # the next step then installs them from the mirror
+        timeout-minutes: 2
+        run: sudo dpkg --install --skip-same-version "$RUNNER_TEMP"/chromium-debs/*.deb
+
       - name: Install Chromium system dependencies
+        if: steps.saved-debs.outcome != 'success'
         timeout-minutes: 9
         run: |
           # A download that stops sending data gives up and moves to the next mirror, and apt
           # waits for the dpkg lock instead of failing while another apt process finishes.
           printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'DPkg::Lock::Timeout "60";' \
+            'Binary::apt-get::APT::Keep-Downloaded-Packages "true";' 'APT::Keep-Downloaded-Packages "true";' \
             | sudo tee /etc/apt/apt.conf.d/99ci-install-deps > /dev/null
+          # Nothing here comes from packages.microsoft.com, and apt-get update fails when it
+          # answers 403.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           # Retry on Ubuntu's main archive if the runner's cloud mirror (Azure or EC2) stalls.
           if ! timeout --verbose --kill-after=10s 180s npx playwright install-deps chromium; then
             # timeout stops npx but not the apt-get it started as root, which keeps the apt
@@ -244,12 +260,15 @@ jobs:
             fi
             timeout --verbose --kill-after=10s 240s npx playwright install-deps chromium
           fi
+          mkdir -p "$RUNNER_TEMP/chromium-debs"
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} "$RUNNER_TEMP/chromium-debs/" \;
 
-      - name: Resolve Playwright version and browser path
-        id: playwright
-        run: |
-          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+      - name: Save Chromium system packages
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.chromium-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
 
       - name: Restore Chromium download
         id: chromium-cache
@@ -271,12 +290,175 @@ jobs:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
           key: ${{ steps.chromium-cache.outputs.cache-primary-key }}
 
+      # node-gyp otherwise downloads the Node headers, and that download has been cut off
+      # mid-run. setup-node already installed the same headers next to the binary.
+      - name: Use the installed Node headers
+        run: echo "npm_config_nodedir=$(dirname "$(dirname "$(command -v node)")")" >> "$GITHUB_ENV"
+
       - name: Rebuild node-pty for tests
         run: npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
 
       # Building the Numbat runtime downloads a Go SDK and compiles pinned sources
       # (~35 s). Pushes to main save the result; other runs restore it and verify
       # the checksums instead of rebuilding.
+      - name: Restore Numbat runtime
+        id: numbat-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/numbat
+          key: numbat-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/numbat/**', 'scripts/build_numbat_runtime.mjs') }}
+
+      - name: Build Numbat runtime
+        if: steps.numbat-cache.outputs.cache-hit != 'true'
+        run: npm run numbat:build
+
+      - name: Verify restored Numbat runtime
+        if: steps.numbat-cache.outputs.cache-hit == 'true'
+        run: node scripts/build_numbat_runtime.mjs --verify-only
+
+      - name: Save Numbat runtime
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.numbat-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/numbat
+          key: ${{ steps.numbat-cache.outputs.cache-primary-key }}
+
+      - name: Setup Python for Android worker guard tests
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Android worker test image dependency
+        run: python -m pip install pillow==12.3.0
+
+      - name: Run tests
+        run: npx vitest run --shard=${{ matrix.shard }}/6
+
+      - name: Check renderer performance budgets
+        if: matrix.shard == 1
+        env:
+          COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
+        run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
+
+  test-macos-scope:
+    # Decides whether the macOS jobs run, on a cheap Linux runner. Pushes to main and
+    # manual runs always run it. Pull requests run it only when they touch what the
+    # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
+    # dev servers, background shell processes, macOS app workers), the native macOS helpers,
+    # the connector pause journal, whose lock waits depend on timers macOS can delay, or the
+    # test setup.
+    # #878 and #1153 changed such code with the job skipped and broke tests on main.
+    name: Tests (macOS) scope
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+
+    steps:
+      # Pull requests list their files through the API, so no checkout is needed.
+      - name: Detect macOS-sensitive changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            macos:
+              - 'src/electron/agent/sandbox/**'
+              - 'src/electron/agent/qa/**'
+              - 'src/electron/agent/tools/shell-tools.ts'
+              - 'src/electron/agent/tools/background-processes.ts'
+              - 'src/electron/agent/tools/__tests__/shell-tools-background*.test.ts'
+              - 'src/electron/security/**'
+              - 'src/electron/admin/policies.ts'
+              - 'src/shared/shell-network.ts'
+              - 'src/electron/applications/**'
+              - 'src/electron/mcp/connector-pause*.ts'
+              - 'src/electron/mcp/__tests__/connector-pause*.test.ts'
+              - 'src/electron/mcp/__tests__/affected-records.test.ts'
+              - 'src/electron/utils/document-generators/latex-compiler.ts'
+              - 'tests/security/**'
+              - 'native/**'
+              - 'scripts/build_location_helper_macos.mjs'
+              - 'scripts/build-native-session-probe.mjs'
+              - 'vitest.config.mts'
+              - '.github/workflows/ci.yml'
+
+      - name: Decide whether to run
+        id: decide
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ steps.changes.outputs.macos }}" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS-sensitive changes in this pull request; the macOS jobs are skipped."
+          fi
+
+  test-macos:
+    # The release workflow runs the suite on macOS too (sandbox-exec, Keychain and slower
+    # runners); run it on every push to main (and on manual runs) so macOS-only failures
+    # surface right after merge, not mid-release. Few macOS runners are available at once,
+    # so pull requests run it only when test-macos-scope says they need it. One runner took
+    # ~14 minutes. The four shards and test-macos-node use five runners, which is as many as
+    # we have seen run together, so more shards would only wait for each other.
+    name: Tests (macOS ${{ matrix.shard }}/4)
+    needs: [test-macos-scope]
+    if: needs.test-macos-scope.outputs.run == 'true'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The Electron zip comes from a GitHub release, and a 504 there failed run
+      # 42584233276 before any test ran. Pushes to main save the zip per version; other
+      # runs restore it, and install.js checks it against the checksums.json bundled
+      # in the electron package without touching the network.
+      - name: Resolve Electron version
+        id: electron
+        run: echo "version=$(node -p "require('electron/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron download
+        id: electron-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+
+      - name: Install Electron binary
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron-cache
+        run: node node_modules/electron/install.js
+
+      - name: Save Electron download
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
+      - name: Install Chromium for browser integration tests
+        run: npx playwright install chromium
+
+      # node-gyp otherwise downloads the Node headers, and that download has been cut off
+      # mid-run. setup-node already installed the same headers next to the binary.
+      - name: Use the installed Node headers
+        run: echo "npm_config_nodedir=$(dirname "$(dirname "$(command -v node)")")" >> "$GITHUB_ENV"
+
+      - name: Rebuild node-pty for tests
+        run: npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
+
       - name: Restore Numbat runtime
         id: numbat-cache
         uses: actions/cache/restore@v6
@@ -316,60 +498,9 @@ jobs:
           COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
         run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
 
-  test-macos-scope:
-    # Decides whether Tests (macOS) runs, on a cheap Linux runner. Pushes to main and
-    # manual runs always run it. Pull requests run it only when they touch what the
-    # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
-    # dev servers, background shell processes, macOS app workers), the connector pause
-    # journal, whose lock waits depend on timers macOS can delay, or the test setup.
-    # #878 and #1153 changed such code with the job skipped and broke tests on main.
-    name: Tests (macOS) scope
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.decide.outputs.run }}
-
-    steps:
-      # Pull requests list their files through the API, so no checkout is needed.
-      - name: Detect macOS-sensitive changes
-        id: changes
-        if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            macos:
-              - 'src/electron/agent/sandbox/**'
-              - 'src/electron/agent/qa/**'
-              - 'src/electron/agent/tools/shell-tools.ts'
-              - 'src/electron/agent/tools/background-processes.ts'
-              - 'src/electron/agent/tools/__tests__/shell-tools-background*.test.ts'
-              - 'src/electron/security/**'
-              - 'src/electron/admin/policies.ts'
-              - 'src/shared/shell-network.ts'
-              - 'src/electron/applications/**'
-              - 'src/electron/mcp/connector-pause*.ts'
-              - 'src/electron/mcp/__tests__/connector-pause*.test.ts'
-              - 'src/electron/mcp/__tests__/affected-records.test.ts'
-              - 'src/electron/utils/document-generators/latex-compiler.ts'
-              - 'tests/security/**'
-              - 'vitest.config.mts'
-              - '.github/workflows/ci.yml'
-
-      - name: Decide whether to run
-        id: decide
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ steps.changes.outputs.macos }}" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "No macOS-sensitive changes in this pull request; Tests (macOS) is skipped."
-          fi
-
-  test-macos:
-    # The release workflow runs the suite on macOS too (sandbox-exec, Keychain and slower
-    # runners); run it on every push to main (and on manual runs) so macOS-only failures
-    # surface right after merge, not mid-release. It takes longer than the Linux shards,
-    # so pull requests run it only when test-macos-scope says they need it.
-    name: Tests (macOS)
+  test-macos-node:
+    # The rest of `npm test` on macOS, and the native helpers, which only compile there.
+    name: Native Helpers & Node Tests (macOS)
     needs: [test-macos-scope]
     if: needs.test-macos-scope.outputs.run == 'true'
     runs-on: macos-latest
@@ -387,56 +518,17 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # The Electron zip comes from a GitHub release, and a 504 there failed run
-      # 42584233276 before any test ran. Pushes to main save the zip per version; other
-      # runs restore it, and install.js checks it against the checksums.json bundled
-      # in the electron package without touching the network.
-      - name: Resolve Electron version
-        id: electron
-        run: echo "version=$(node -p "require('electron/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Build location helper
+        run: npm run build:location-helper-macos
 
-      - name: Restore Electron download
-        id: electron-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/electron-cache
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+      - name: Build native session probe
+        run: node scripts/build-native-session-probe.mjs electron
 
-      - name: Install Electron binary
-        env:
-          electron_config_cache: ${{ runner.temp }}/electron-cache
-        run: node node_modules/electron/install.js
+      - name: Check skills
+        run: npm run skills:check
 
-      - name: Save Electron download
-        if: github.event_name != 'pull_request' && steps.electron-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/electron-cache
-          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
-
-      - name: Install Chromium for browser integration tests
-        run: npx playwright install chromium
-
-      - name: Prepare native test dependencies and Numbat fixtures
-        run: |
-          npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
-          npm run numbat:build
-
-      - name: Setup Python for Android worker guard tests
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Android worker test image dependency
-        run: python -m pip install pillow==12.3.0
-
-      - name: Run tests
-        run: npm test
-
-      - name: Check renderer performance budgets
-        env:
-          COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
-        run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
+      - name: Run node:test suites
+        run: npm run test:node
 
   targeted-eval:
     name: Targeted Eval (Agent Changes)
@@ -481,6 +573,7 @@ jobs:
       - name: Install sqlite3 CLI
         if: steps.changes.outputs.agent == 'true'
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update
           sudo apt-get install -y sqlite3
 
@@ -497,18 +590,12 @@ jobs:
         run: echo "No agent-path changes detected. Skipping targeted eval gate."
 
   build:
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # Gated only on the secret scan (~10 s). Waiting for lint (~2.5 min) or the tests
-    # put the build on the critical path; a red lint or test still fails the run.
-    needs: [secret-scan]
-    env:
-      # The Electron TypeScript build exceeds Node's default heap on the 7 GB macOS runners.
-      NODE_OPTIONS: --max-old-space-size=4096
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+    # The full compile. The JavaScript it emits does not depend on the OS, so it runs on one:
+    # Windows, whose paths and shell differ most from the Linux jobs above. The macOS-only
+    # native helpers build in test-macos-node, and installers.yml compiles and packages on
+    # both systems.
+    name: Build (windows-latest)
+    runs-on: windows-latest
 
     steps:
       - name: Checkout code
@@ -523,82 +610,5 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Packaging the installers takes ~10 minutes per OS. Pull requests only compile
-      # (npm run build) unless they touch what packaging depends on; pushes to main
-      # and manual runs always package.
-      - name: Detect packaging changes
-        id: changes
-        if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            packaging:
-              - 'package.json'
-              - 'package-lock.json'
-              - 'build/**'
-              - 'native/**'
-              - 'assets/tray/**'
-              - 'resources/bot-desktop/**'
-              - 'resources/computer-use/**'
-              - 'resources/fonts/**'
-              - 'resources/numbat/**'
-              - 'scripts/run_electron_builder.mjs'
-              - 'scripts/release-artifact-names.mjs'
-              - 'scripts/package-*.mjs'
-              - 'scripts/build_numbat_runtime.mjs'
-              - 'scripts/build_location_helper*.mjs'
-              - 'scripts/copy_location_helpers.mjs'
-              - 'scripts/build-native-session-probe.mjs'
-              - 'scripts/clean-build-output.mjs'
-              - '.github/workflows/ci.yml'
-
-      - name: Decide whether to package
-        id: packaging
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ steps.changes.outputs.packaging }}" = "true" ]; then
-            echo "package=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "package=false" >> "$GITHUB_OUTPUT"
-            echo "No packaging changes in this pull request; compiling without electron-builder."
-          fi
-
-      # npm run package runs the full build itself, so build separately only when not packaging.
       - name: Build application
-        if: steps.packaging.outputs.package != 'true'
         run: npm run build
-
-      - name: Prepare package.json for electron-builder
-        if: steps.packaging.outputs.package == 'true'
-        shell: bash
-        run: |
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.dependencies = pkg.dependencies || {};
-            pkg.devDependencies = pkg.devDependencies || {};
-            for (const dep of ['electron', '@electron/rebuild']) {
-              if (pkg.dependencies[dep]) {
-                pkg.devDependencies[dep] = pkg.dependencies[dep];
-                delete pkg.dependencies[dep];
-              }
-            }
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-
-      - name: Package application
-        if: steps.packaging.outputs.package == 'true'
-        run: npm run package
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload artifacts
-        if: steps.packaging.outputs.package == 'true'
-        uses: actions/upload-artifact@v6
-        with:
-          name: CoWork-OSS-${{ matrix.os }}
-          path: |
-            release/*.dmg
-            release/*.zip
-            release/*.exe
-          if-no-files-found: warn

@@ -10418,13 +10418,13 @@ ${transcript}
 
   private recordProviderStop(stop?: ProviderStopDiagnostic): void {
     if (stop) this.emitEvent("llm_provider_stop", stop);
-    if (!this.task || this.task.providerStop === stop?.providerStop) return;
-    this.task.providerStop = stop?.providerStop;
-    this.daemon?.updateTask?.(
-      this.task.id,
-      { providerStop: stop?.providerStop },
-      this.task.runId ?? this.task.id,
-    );
+    this.setProviderStop(stop?.providerStop);
+  }
+
+  private setProviderStop(providerStop: Task["providerStop"]): void {
+    if (!this.task || this.task.providerStop === providerStop) return;
+    this.task.providerStop = providerStop;
+    this.daemon?.updateTask?.(this.task.id, { providerStop }, this.task.runId ?? this.task.id);
   }
 
   private requireUsableProviderResponse(response: LLMResponse): ProviderStopDiagnostic | undefined {
@@ -11059,13 +11059,25 @@ ${transcript}
     // text-only refiner cannot see; a rewrite can flip "file read, contents
     // checked" into "no file contents were supplied".
     if (resolveWorkerRoleKind(this.task?.workerRole) === "verifier") return opts.response;
-    return maybeApplyQualityPassesUtil({
+    const draftStop = this.task?.providerStop;
+    const expectedRunId = this.task?.runId ?? this.task?.id;
+    const result = await maybeApplyQualityPassesUtil({
       ...opts,
       getQualityPassCount: () => this.getQualityPassCount(),
       extractTextFromLLMContent: (content) => this.extractTextFromLLMContent(content),
       applyQualityPassesToDraft: ({ passes, contextLabel, userIntent, draft, maxTokens }) =>
         this.applyQualityPassesToDraft({ passes, contextLabel, userIntent, draft, maxTokens }),
     });
+    // The rewrite is optional. When the draft is kept, an empty or cut-off rewrite says nothing
+    // about the finished answer and must not fail the run. A refusal still ends it, and a
+    // rewrite that outlives its run leaves the next run's stop alone.
+    if (
+      result === opts.response &&
+      this.task?.providerStop !== "refusal" &&
+      this.isCurrentProviderRun(expectedRunId)
+    )
+      this.setProviderStop(draftStop);
+    return result;
   }
 
   private processAssistantResponseText(opts: {

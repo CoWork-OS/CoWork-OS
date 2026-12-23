@@ -94,6 +94,4 @@ Sharing `node_modules` works only while both versions have the same `package-loc
 
 ## Checks that fail today
 
-These failed on `main` on 2026-12-23 without any change in progress, so a failure here says nothing about your work. Whoever fixes one removes its line.
-
-- `scripts/qa/smoke-browser-preview.mjs` with `COWORK_WEB_UI_SMOKE=1`: finds app bugs. The browser version calls host methods it does not have, and it cannot save a scheduled task. Without that setting it passes.
+None that we know of. When a check fails on `main` without any change in progress, list it here with the reason, so nobody mistakes it for their own bug. Whoever fixes it removes the line.

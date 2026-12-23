@@ -408,6 +408,33 @@ describe("browser navigation desktop methods", () => {
     ]);
   });
 
+  it("accepts the notification choice and end date the scheduled-task form sends", () => {
+    const cronService = {} as CronService;
+    const defs = definitions(undefined, undefined, undefined, undefined, undefined, cronService);
+    const endAtMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const job = {
+      name: "Disposable report",
+      enabled: false,
+      workspaceId: workspace.id,
+      taskPrompt: "Summarize local changes.",
+      notify: "attention",
+      schedule: { kind: "every", everyMs: 60 * 60 * 1000, endAtMs },
+    };
+    const add = (value: unknown) => defs.addCronJob?.validate?.([value]);
+
+    expect(add(job)).toEqual([job]);
+    const cron = { ...job, schedule: { kind: "cron", expr: "0 9 * * *", endAtMs } };
+    expect(add(cron)).toEqual([cron]);
+    expect(defs.updateCronJob?.validate?.(["cron-job-1", { notify: "none" }])).toEqual([
+      "cron-job-1",
+      { notify: "none" },
+    ]);
+    expect(() => add({ ...job, notify: "everyone" })).toThrow();
+    expect(() => add({ ...job, notify: ["all"] })).toThrow();
+    expect(() => add({ ...job, schedule: { ...job.schedule, endAtMs: "soon" } })).toThrow();
+    expect(() => add({ ...job, schedule: { kind: "at", atMs: endAtMs, endAtMs } })).toThrow();
+  });
+
   it("lets a scheduled follow-up target only a task in its own workspace", async () => {
     const other = new WorkspaceStore(db).create("Other", path.join(tempDir, "other"), {
       read: true,

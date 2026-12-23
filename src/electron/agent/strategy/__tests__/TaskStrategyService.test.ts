@@ -644,6 +644,31 @@ describe("TaskStrategyService applyToAgentConfig", () => {
     expect(strategy.llmProfileHint).toBe("strong");
   });
 
+  it("never grants command approval or autonomy from the prompt's wording", () => {
+    const prompt =
+      "Build the page from scratch, but ask me before you run, install or delete anything";
+    const route = IntentRouter.route("", prompt);
+    expect(route.intent).toBe("deep_work");
+
+    const strategy = TaskStrategyService.derive(route, undefined, { prompt });
+    const config = TaskStrategyService.applyToAgentConfig(undefined, strategy);
+
+    expect(config.deepWorkMode).toBe(true);
+    expect(config.autonomousMode).toBeUndefined();
+    expect(config.autoApproveTypes).toBeUndefined();
+  });
+
+  it("keeps autonomy the user or an operator policy set on a deep-work task", () => {
+    const strategy = TaskStrategyService.derive(makeRoute({ intent: "deep_work" }));
+    const config = TaskStrategyService.applyToAgentConfig(
+      { autonomousMode: true, autoApproveTypes: ["run_command"] },
+      strategy,
+    );
+
+    expect(config.autonomousMode).toBe(true);
+    expect(config.autoApproveTypes).toEqual(["run_command"]);
+  });
+
   it("applies research workflow defaults when researchWorkflow.enabled", () => {
     const route = makeRoute({ intent: "chat" });
     const strategy = TaskStrategyService.derive(route);

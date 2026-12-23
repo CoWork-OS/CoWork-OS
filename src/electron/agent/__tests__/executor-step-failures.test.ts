@@ -540,7 +540,13 @@ describe("TaskExecutor executeStep failure handling", () => {
               : await video.getVideoGenerationJob(input, context),
         }),
       } as never);
-      const step: Any = { id: "video", description, status: "pending" };
+      const step: Any = {
+        id: "video",
+        description,
+        outputs: ["clip.mp4"],
+        requiredTools: ["generate_video"],
+        status: "pending",
+      };
       await runtime.executeStep(step);
       expect(fetch).toHaveBeenCalledTimes(runningPolls + 3);
       expect(
@@ -1366,6 +1372,8 @@ describe("TaskExecutor executeStep failure handling", () => {
     const step: Any = {
       id: "create-category-folders",
       description: "Create category folders inside inbox as needed.",
+      outputs: [],
+      requiredTools: ["create_directory"],
       status: "pending",
     };
 
@@ -2383,20 +2391,6 @@ relationship_memory:
     expect((executor as Any).inferRequiredArtifactExtensions()).toContain(".docx");
   });
 
-  it("requires canvas tools when a step creates the Live Canvas page", () => {
-    executor = createExecutorWithStubs([textResponse("OK")], {});
-    const step: Any = {
-      id: "create-live-canvas",
-      kind: "primary",
-      description:
-        "Create the Live Canvas story with all five chapter texts and media placeholders.",
-      status: "pending",
-    };
-    const contract = (executor as Any).resolveStepExecutionContract(step);
-    expect(Array.from(contract.requiredTools)).toContain("canvas_create");
-    expect(Array.from(contract.requiredTools)).toContain("canvas_push");
-  });
-
   describe("required Live Canvas export step", () => {
     const step = (id: string, description: string, kind = "primary") => ({
       id,
@@ -2444,10 +2438,11 @@ relationship_memory:
 
     it("does not require a new canvas once the task already has one", () => {
       executor = createExecutorWithStubs([textResponse("OK")], {});
-      const addPicture = step(
+      const addPicture: Any = step(
         "2",
         "Add the chapter picture to the Live Canvas page with canvas_add_asset and canvas_push.",
       );
+      addPicture.requiredTools = ["canvas_create", "canvas_push"];
       (executor as Any).toolRegistry.getLatestCanvasSessionId = () => null;
       expect(
         Array.from((executor as Any).resolveStepExecutionContract(addPicture).requiredTools),
@@ -2464,30 +2459,30 @@ relationship_memory:
       executor = createExecutorWithStubs([textResponse("OK")], {});
       (executor as Any).toolRegistry.getLatestCanvasSessionId = () => "canvas-1";
       const required = Array.from(
-        (executor as Any).resolveStepExecutionContract(
-          step(
-            "2",
-            "Add the chapter picture scene.png to the Live Canvas page with canvas_add_asset and canvas_push.",
-          ),
-        ).requiredTools,
+        (executor as Any).resolveStepExecutionContract({
+          ...step("2", "Add the chapter picture scene.png to the Live Canvas page."),
+          outputs: [],
+          requiredTools: ["canvas_push"],
+        }).requiredTools,
       );
       expect(required).toEqual(["canvas_push"]);
       const savesFile = Array.from(
-        (executor as Any).resolveStepExecutionContract(
-          step(
-            "5",
-            "Push the page to the Live Canvas with canvas_push and save the outline as outline.md.",
-          ),
-        ).requiredTools,
+        (executor as Any).resolveStepExecutionContract({
+          ...step("5", "Push the page to the Live Canvas and save the outline as outline.md."),
+          outputs: ["outline.md"],
+          requiredTools: ["canvas_push"],
+        }).requiredTools,
       );
       expect(savesFile).toContain("write_file");
     });
 
     it("requires canvas_export, not a new canvas, in the export step", () => {
       executor = createExecutorWithStubs([textResponse("OK")], {});
-      const contract = (executor as Any).resolveStepExecutionContract(
-        step("4", CANVAS_EXPORT_STEP_DESCRIPTION),
-      );
+      const contract = (executor as Any).resolveStepExecutionContract({
+        ...step("4", CANVAS_EXPORT_STEP_DESCRIPTION),
+        outputs: [],
+        requiredTools: ["canvas_export"],
+      });
       const required = Array.from(contract.requiredTools);
       expect(required).toEqual(["canvas_export"]);
       expect((executor as Any).isMutationSatisfyingTool("canvas_export")).toBe(true);
@@ -2513,7 +2508,7 @@ relationship_memory:
     executor = createExecutorWithStubs([textResponse("OK")], {});
     const step: Any = {
       id: "verify-canvas-mode",
-      kind: "primary",
+      kind: "verification",
       description:
         "Verify: run through at least one full test attempt to confirm timer behavior, scoring accuracy, results rendering, and restart/reset functionality.",
       status: "pending",
@@ -2527,7 +2522,7 @@ relationship_memory:
     const gameStep = () =>
       ({
         id: "verify-game-takes",
-        kind: "primary",
+        kind: "verification",
         description: "Verify gameplay: play Run A and Run B",
         status: "pending",
       }) as Any;
@@ -2637,6 +2632,8 @@ relationship_memory:
     const step: Any = {
       id: "diagram-contract",
       kind: "primary",
+      outputs: [],
+      requiredTools: ["create_diagram"],
       description: "Create a Mermaid flowchart of a typical CI/CD pipeline and display it inline.",
       status: "pending",
     };
@@ -4157,6 +4154,8 @@ relationship_memory:
       id: "create-output-workbook",
       description:
         "Invoke `create_spreadsheet` exactly once to create output.xlsx with the verified source data.",
+      outputs: ["output.xlsx"],
+      requiredTools: ["create_spreadsheet"],
       status: "pending",
     });
 
@@ -4282,7 +4281,75 @@ relationship_memory:
     },
   );
 
-  it("never requires both write_file and edit_file and keeps generators out of code steps", () => {
+  describe("steps whose plan states their outputs and tools", () => {
+    const contractFor = (fields: Any) =>
+      (executor as Any).resolveStepExecutionContract({
+        id: "declared",
+        kind: "primary",
+        status: "pending",
+        ...fields,
+      });
+
+    it("requires the declared file in any language, whatever the wording", () => {
+      executor = createExecutorWithStubs([], {});
+      const contract = contractFor({
+        description: "Die wichtigsten Punkte zusammenfassen",
+        outputs: ["zusammenfassung.md"],
+        requiredTools: [],
+      });
+      expect(contract.mode).toBe("mutation_required");
+      expect(contract.targetPaths).toEqual(["zusammenfassung.md"]);
+      expect(Array.from(contract.requiredTools)).toEqual(["write_file"]);
+    });
+
+    it("requires no write when the plan says the step changes nothing", () => {
+      executor = createExecutorWithStubs([], {});
+      const contract = contractFor({
+        description: "Work out how to fix the import in src/a.ts and write up the options",
+        outputs: [],
+        requiredTools: [],
+      });
+      expect(contract.mode).toBe("analysis_only");
+      expect(Array.from(contract.requiredTools)).toEqual([]);
+    });
+
+    it("lets a declared command produce the file", () => {
+      executor = createExecutorWithStubs([], {});
+      const contract = contractFor({
+        description: "Run the export script",
+        outputs: ["out/data.csv"],
+        requiredTools: ["run_command"],
+      });
+      expect(contract.requiresMutation).toBe(true);
+      expect(Array.from(contract.requiredTools)).toEqual(["run_command"]);
+    });
+
+    it("ignores declared tools that do not exist", () => {
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).toolRegistry.getTools = () => [{ name: "grep" }];
+      const contract = contractFor({
+        description: "Find usages",
+        outputs: [],
+        requiredTools: ["grep", "made_up_tool"],
+      });
+      expect(Array.from(contract.requiredTools)).toEqual(["grep"]);
+    });
+
+    it("keeps a read-only task read-only even when the plan declares a write", () => {
+      executor = createExecutorWithStubs([], {});
+      executor.task.prompt = executor.task.rawPrompt =
+        "Review src/a.ts and do not modify any files.";
+      const contract = contractFor({
+        description: "Fix the import",
+        outputs: ["src/a.ts"],
+        requiredTools: ["edit_file"],
+      });
+      expect(contract.mode).toBe("analysis_only");
+      expect(Array.from(contract.requiredTools)).toEqual([]);
+    });
+  });
+
+  it("never requires both write_file and edit_file", () => {
     executor = createExecutorWithStubs([], {});
     (executor as Any).toolRegistry.getTools = () => (executor as Any).getAvailableTools();
     const required = (description: string): string[] =>
@@ -4304,32 +4371,6 @@ relationship_memory:
       expect(tools.includes("write_file") && tools.includes("edit_file"), description).toBe(false);
     }
     expect(required("Fix the failing test in parser.test.ts")).toEqual(["edit_file"]);
-    expect(required("Make the xlsx parser in src/xlsx.ts handle merged cells")).not.toContain(
-      "create_spreadsheet",
-    );
-    expect(
-      required("Update the Excel export in src/exporter.ts to add a date column"),
-    ).not.toContain("create_spreadsheet");
-    expect(required("Implement the PDF export feature in src/export/pdf.ts")).not.toContain(
-      "create_document",
-    );
-    expect(
-      required("Read the PDF spec in docs/spec.pdf and write a summary to notes.md"),
-    ).not.toContain("create_document");
-    expect(required("Generate a PDF report of the Q3 sales figures")).toContain("create_document");
-    expect(required("Generate PDF invoices for each customer")).toContain("create_document");
-    expect(required("Build a PDF viewer component for the invoice page")).not.toContain(
-      "create_document",
-    );
-    expect(required("Export the cleaned results to an Excel workbook")).toContain(
-      "create_spreadsheet",
-    );
-
-    // A generator the registry does not offer can never satisfy the contract.
-    (executor as Any).toolRegistry.getTools = () => [{ name: "write_file" }, { name: "edit_file" }];
-    expect(required("Generate a PDF report of the Q3 sales figures")).not.toContain(
-      "create_document",
-    );
   });
 
   it("completes a new workbook's inspection without requiring a file edit", async () => {
@@ -4384,6 +4425,7 @@ relationship_memory:
     const step: Any = {
       id: "grep-equivalent",
       description: "Use grep to find all usages of getUser in src",
+      requiredTools: ["grep"],
       status: "pending",
     };
     expect(Array.from((executor as Any).resolveStepExecutionContract(step).requiredTools)).toEqual([
@@ -4934,6 +4976,8 @@ relationship_memory:
     const step: Any = {
       id: "create-folders",
       description: "Create category folders inside `inbox` as needed.",
+      outputs: [],
+      requiredTools: ["create_directory"],
       status: "pending",
     };
 
@@ -6319,11 +6363,6 @@ relationship_memory:
 
     expect(step.status, String(step.error || "")).toBe("completed");
     expect((executor as Any).toolRegistry.executeTool).not.toHaveBeenCalled();
-    const rerun = (executor as Any).resolveStepExecutionContract({
-      ...step,
-      description: "Show the captured command output after you run the shell command again.",
-    });
-    expect(rerun.requiredTools.has("run_command")).toBe(true);
   });
 
   it("completes analysis steps when PDF vision config is missing but text extraction succeeded", async () => {

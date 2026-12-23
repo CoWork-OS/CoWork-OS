@@ -130,7 +130,11 @@ import {
   type TaskModelOptions,
 } from "../../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS } from "../../shared/access-profiles";
-import { isVerificationStepDescription } from "../../shared/plan-utils";
+import {
+  type NewPlanStep,
+  PLAN_STEP_FIELDS_GUIDANCE,
+  parsePlanStepFields,
+} from "./plan-step-fields";
 import { CONTEXT_COMPACTION_RECENT_USER_MESSAGE_MAX_TOKENS } from "../../shared/context-compaction";
 import { formatProviderErrorForDisplay } from "../../shared/provider-error-format";
 import { classifyShellPermissionDecision } from "../../shared/shell-permission-intents";
@@ -769,7 +773,6 @@ import {
   deriveStepContractMode,
   isArtifactPathLikeToken,
   isLikelyCommandSnippet,
-  descriptionCreatesFormatArtifact,
   descriptionHasArtifactCue,
   descriptionHasChecklistReportCue,
   descriptionHasDiscoveryIntent,
@@ -4864,21 +4867,18 @@ export class TaskExecutor {
   }
 
   /**
-   * Whether a plan step is a verification checkpoint. English descriptions
-   * follow descriptionIndicatesVerification at any position. A check written
-   * in another language ("Verificar que ambos os ficheiros existem...") counts
-   * when it is the plan's final step, or when it was already classified as
-   * verification, so steps appended after it later do not demote it.
+   * Whether a plan step is a verification checkpoint: what the plan says, or, when it does
+   * not say, the wording. A check written in another language is recognized only as the
+   * plan's final step.
    */
   private planStepIndicatesVerification(
     description: string,
     opts: { isFinalStep: boolean; kind?: PlanStep["kind"] | string },
   ): boolean {
-    if (this.descriptionIndicatesVerification(description)) return true;
-    if (opts.kind === "recovery") return false;
+    if (opts.kind) return opts.kind === "verification";
     return (
-      (opts.isFinalStep || opts.kind === "verification") &&
-      isLocalizedCheckStepDescription(description)
+      this.descriptionIndicatesVerification(description) ||
+      (opts.isFinalStep && isLocalizedCheckStepDescription(description))
     );
   }
 
@@ -5888,6 +5888,13 @@ export class TaskExecutor {
       ? executableSteps.map((step) => ({
           ...step,
           description: this.anchorDescriptionPathsToScaffoldRoot(step.description, scaffoldRoot),
+          ...(step.outputs
+            ? {
+                outputs: step.outputs.map(
+                  (output) => this.anchorPathTokenToScaffoldRoot(output, scaffoldRoot) || output,
+                ),
+              }
+            : {}),
         }))
       : executableSteps;
 
@@ -7733,7 +7740,11 @@ ${transcript}
       list: () => this.getSessionRuntime().getTaskListState(),
     });
     registry.setPlanRevisionHandler((newSteps, reason, clearRemaining) => {
-      this.requestPlanRevision(newSteps, reason, clearRemaining);
+      const steps = newSteps.map((step) => ({
+        description: step.description,
+        ...parsePlanStepFields(step),
+      }));
+      this.requestPlanRevision(steps, reason, clearRemaining);
     });
     registry.setWorkspaceSwitchHandler(
       async (newWorkspace) => {
@@ -14150,7 +14161,7 @@ ${transcript}
    */
   private isDiagnosticCommandRunStep(step: PlanStep, stepContract: StepExecutionContract): boolean {
     if (stepContract.requiresMutation || stepContract.mode !== "analysis_only") return false;
-    if (step.kind === "recovery" || this.isVerificationStepForCompletion(step)) return false;
+    if (step.kind === "recovery" || this.isVerificationStep(step)) return false;
     const description = String(step.description || "");
     // "Confirm the tests pass" or "check the bug is fixed" expects a green run.
     const expectsGreenRun =
@@ -14254,7 +14265,7 @@ ${transcript}
     const failureReason = String(step.error || "").trim();
     if (!/\brun_command failed\b/i.test(failureReason)) return null;
     if (this.hasBoundaryOrSecurityFailureReason(failureReason)) return null;
-    if (!this.isVerificationStepForCompletion(step)) return null;
+    if (!this.isVerificationStep(step)) return null;
 
     const ledger = this.getVerificationCommandLedger();
     const stepRuns = ledger.runs.filter((run) => run.stepId === step.id);
@@ -14632,6 +14643,8 @@ ${transcript}
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildXlsxArtifactPlanStepDescription(),
         kind: "primary",
+        outputs: [this.buildTaskArtifactFilename(".xlsx")],
+        requiredTools: ["create_spreadsheet"],
         status: "pending",
       });
     }
@@ -14643,6 +14656,8 @@ ${transcript}
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildPptxArtifactPlanStepDescription(),
         kind: "primary",
+        outputs: [this.buildTaskArtifactFilename(".pptx")],
+        requiredTools: ["create_presentation"],
         status: "pending",
       });
     }
@@ -14654,6 +14669,8 @@ ${transcript}
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildVideoArtifactPlanStepDescription(),
         kind: "primary",
+        outputs: [this.buildTaskArtifactFilename(".mp4")],
+        requiredTools: ["run_command"],
         status: "pending",
       });
     }
@@ -14667,6 +14684,7 @@ ${transcript}
         id: this.nextPlanStepId(nextPlan.steps),
         description: this.buildVisualQAPlanStepDescription(),
         kind: "verification",
+        requiredTools: ["qa_run"],
         status: "pending",
       });
     }
@@ -14682,6 +14700,8 @@ ${transcript}
         id: this.nextPlanStepId(nextPlan.steps),
         description: CANVAS_EXPORT_STEP_DESCRIPTION,
         kind: "primary",
+        outputs: [],
+        requiredTools: ["canvas_export"],
         status: "pending",
       };
       addArtifactStep(exportStep);
@@ -14817,21 +14837,6 @@ ${transcript}
     );
   }
 
-  private stepAllowsOptionalStructuredInput(description: string): boolean {
-    const desc = String(description || "").toLowerCase();
-    if (!desc.trim()) return false;
-    return (
-      /\bif it cannot be derived\b/.test(desc) ||
-      /\bif it cannot be inferred\b/.test(desc) ||
-      /\bif it cannot be determined\b/.test(desc) ||
-      /\bif[\s\S]{0,80}\b(?:git metadata|workspace git metadata|workspace metadata)\b/.test(desc) ||
-      /\bunless\b[\s\S]{0,80}\b(?:derived|inferred|determined|known|available)\b/.test(desc) ||
-      /\bif\b[\s\S]{0,80}\b(?:unknown|missing|unavailable|not available)\b[\s\S]{0,60}\b(?:repo|repository|owner\/repo|scope)\b/.test(
-        desc,
-      )
-    );
-  }
-
   private descriptionHasScreenContextIntent(description: string): boolean {
     const desc = String(description || "").toLowerCase();
     return (
@@ -14845,6 +14850,11 @@ ${transcript}
   }
 
   private shouldEnforceAnalysisOnlyMutationGuard(step: PlanStep): boolean {
+    if (step.outputs?.length) {
+      return this.promptHasReadOnlyConstraint(
+        `${this.task?.title || ""}\n${this.getContractPrompt()}`,
+      );
+    }
     const desc = String(step.description || "").toLowerCase();
     if (!desc.trim()) return false;
 
@@ -14875,315 +14885,17 @@ ${transcript}
     );
   }
 
-  private extractRequiredToolsFromStepDescription(description: string): Set<string> {
-    const desc = String(description || "").toLowerCase();
+  /** The tools the plan says this step cannot succeed without, limited to tools that exist. */
+  private getDeclaredRequiredTools(step: PlanStep): Set<string> {
     const required = new Set<string>();
-    const hasWriteIntent = descriptionHasWriteIntent(desc);
-    const executionMode = this.getEffectiveExecutionMode();
-    const addRequiredToolIfKnown = (rawToolName: string): void => {
-      const cleaned = String(rawToolName || "")
-        .trim()
-        .replace(/^`+|`+$/g, "");
-      if (!cleaned) return;
-      const normalizedToolName = canonicalizeToolNameUtil(this.normalizeToolName(cleaned).name);
-      if (!normalizedToolName) return;
-      if (!viaAllowedTools.has(normalizedToolName) && !availableTools.has(normalizedToolName)) {
-        return;
-      }
-      required.add(normalizedToolName);
-    };
-
-    const knownTools = [
-      "create_document",
-      "generate_document",
-      "compile_latex",
-      "create_spreadsheet",
-      "generate_spreadsheet",
-      "create_presentation",
-      "generate_presentation",
-      "generate_video",
-      "get_video_generation_job",
-      "cancel_video_generation_job",
-      "canvas_create",
-      "canvas_push",
-      "create_directory",
-      "delete_file",
-      "rename_file",
-      "write_file",
-      "edit_file",
-      "count_text",
-      "text_metrics",
-      "task_events",
-      "task_history",
-    ];
-
-    const viaAllowedTools = new Set<string>(
-      [
-        ...knownTools,
-        "read_file",
-        "read_files",
-        "list_directory",
-        "list_directory_with_sizes",
-        "glob",
-        "grep",
-        "run_command",
-        "web_search",
-        "web_fetch",
-        "system_info",
-      ].map((toolName) => canonicalizeToolNameUtil(this.normalizeToolName(toolName).name)),
-    );
-
-    const availableTools = new Set<string>();
-    try {
-      // Use raw registry tools here to avoid recursive getAvailableTools() calls
-      // while resolving step contracts.
-      const tools =
-        this.toolRegistry && typeof this.toolRegistry.getTools === "function"
-          ? (this.toolRegistry.getTools() as Any[])
-          : [];
-      for (const tool of tools) {
-        const name = typeof tool?.name === "string" ? tool.name : "";
-        if (!name) continue;
-        availableTools.add(canonicalizeToolNameUtil(this.normalizeToolName(name).name));
-      }
-    } catch {
-      // Best-effort only; malformed test doubles or unavailable registries should not break parsing.
+    for (const name of step.requiredTools ?? []) {
+      const canonical = canonicalizeToolNameUtil(this.normalizeToolName(name).name);
+      if (canonical && this.isRegistryToolAvailable(canonical)) required.add(canonical);
     }
-
-    const explicitViaMatches = desc.match(/\bvia\s+([a-z0-9_]+)/g) || [];
-    for (const match of explicitViaMatches) {
-      const toolName = String(match.split(/\s+/).pop() || "").trim();
-      if (!toolName) continue;
-      addRequiredToolIfKnown(toolName);
-    }
-
-    const explicitToolReferencePatterns = [
-      /\b(?:call|invoke|run|execute|use)\s+(?:the\s+)?(?:tool\s+)?`?([a-z][a-z0-9_.-]{1,120})`?/g,
-      /\b(?:from|using|via)\s+`?([a-z][a-z0-9_.-]{1,120})`?\s+(?:output|results?|tool)?\b/g,
-      /\b`([a-z][a-z0-9_.-]{1,120})`\s+(?:tool|output|results?)\b/g,
-    ];
-    for (const pattern of explicitToolReferencePatterns) {
-      const matches = desc.matchAll(pattern);
-      for (const match of matches) {
-        const candidate = String(match[1] || "").trim();
-        if (!candidate) continue;
-        addRequiredToolIfKnown(candidate);
-      }
-    }
-
-    const backtickToolCandidates = desc.matchAll(/`([a-z][a-z0-9_.-]{1,120})`/g);
-    for (const match of backtickToolCandidates) {
-      const candidate = String(match[1] || "").trim();
-      if (!candidate) continue;
-      const matchIndex = typeof match.index === "number" ? match.index : -1;
-      const contextWindow =
-        matchIndex >= 0 ? desc.slice(Math.max(0, matchIndex - 28), matchIndex) : desc;
-      if (!/\b(?:call|invoke|run|execute|use|using|via)\b/.test(contextWindow)) {
-        continue;
-      }
-      addRequiredToolIfKnown(candidate);
-    }
-
-    for (const tool of knownTools) {
-      if (!desc.includes(tool)) continue;
-      addRequiredToolIfKnown(tool);
-    }
-
-    // Document/spreadsheet generators are required only when the format is the
-    // object being created and the step is not about a named source file:
-    // "Implement the PDF export feature in src/export/pdf.ts" or "Make the xlsx
-    // parser in src/xlsx.ts handle merged cells" are code edits. A generator the
-    // registry does not offer could never satisfy the contract.
-    const codeSourceTargetNamed = descriptionNamesCodeSourceFile(desc);
-    const addRequiredGeneratorIfAvailable = (toolName: string): void => {
-      if (codeSourceTargetNamed) return;
-      if (availableTools.size > 0 && !availableTools.has(canonicalizeToolNameUtil(toolName))) {
-        return;
-      }
-      addRequiredToolIfKnown(toolName);
-    };
-    if (descriptionCreatesFormatArtifact(desc, "document")) {
-      addRequiredGeneratorIfAvailable("create_document");
-    }
-    if (descriptionCreatesFormatArtifact(desc, "spreadsheet")) {
-      addRequiredGeneratorIfAvailable("create_spreadsheet");
-    }
-
-    const reportsCapturedCommandOutput =
-      /^\s*(?:show|report|summarize|present|relay|quote|provide|give|return|reply|respond)\b/.test(
-        desc,
-      ) &&
-      /\b(?:captured|recorded|previous|existing)\s+(?:shell\s+|terminal\s+)?command\s+output\b/.test(
-        desc,
-      ) &&
-      !/\b(?:run|execute|rerun|re-run|install)\b/.test(desc);
-    const requiresRunCommandEvidence =
-      !reportsCapturedCommandOutput &&
-      (/\b(?:install dependencies|dependency install|npm install|pnpm install|yarn install)\b/.test(
-        desc,
-      ) ||
-        /\b(?:run|execute)\b[\s\S]{0,30}\b(?:npm|pnpm|yarn)\b/.test(desc) ||
-        /\b(?:run|execute)\s+(?:the\s+)?(?:project\s+)?(?:test|build)\s+command\b/.test(desc) ||
-        /\b(?:test|build)\s+commands?\b[\s\S]{0,20}\b(?:complete successfully|succeed|pass)\b/.test(
-          desc,
-        ) ||
-        /\bcommands?\s+complete successfully\b/.test(desc) ||
-        /\b(?:run|execute)\b[\s\S]{0,40}\bcommand\b[\s\S]{0,60}\b(?:current session context|stdout|stderr|standard output|standard error|exit code|exit status|print(?:s)?|output(?:s)?|return(?:s)?|emit(?:s)?|produc(?:e|es))\b/.test(
-          desc,
-        ) ||
-        /\b(?:shell|terminal)\s+command\b/.test(desc) ||
-        /\b(?:ffmpeg|ffprobe|mediainfo)\b/.test(desc) ||
-        /\bcommand\b[\s\S]{0,40}\bcurrent session context\b/.test(desc) ||
-        /\bcommand\b[\s\S]{0,40}\b(?:stdout|stderr|standard output|standard error|exit code|exit status|print(?:s)?|output(?:s)?|return(?:s)?|emit(?:s)?|produc(?:e|es))\b/.test(
-          desc,
-        ));
-    if (requiresRunCommandEvidence) {
-      addRequiredToolIfKnown("run_command");
-    }
-
-    const requiresVisualQAEvidence =
-      /\bvisual qa with playwright\b/.test(desc) ||
-      /\bqa_run\b/.test(desc) ||
-      (/\bplaywright\b/.test(desc) && /\b(?:qa|browser|test|verify|shipping|bugs?)\b/.test(desc));
-    if (requiresVisualQAEvidence) {
-      addRequiredToolIfKnown("qa_run");
-    }
-
-    const canvasIntent =
-      /\b(canvas_create|canvas_push|canvas_show|canvas_open_url|canvas_add_asset|canvas_export|in-app canvas|app canvas)\b/.test(
-        desc,
-      ) ||
-      /\b(show|render|display|open|preview|present|push|create|build|make)\b[\s\S]{0,40}\b(?:in(?:-app)?\s+)?canvas\b/.test(
-        desc,
-      );
-    if (canvasIntent) {
-      const taskHasCanvas =
-        typeof this.toolRegistry?.getLatestCanvasSessionId === "function" &&
-        Boolean(this.toolRegistry.getLatestCanvasSessionId());
-      if (/\bcanvas_export\b/.test(desc)) {
-        // Exporting works on the page the task already has: no new page, and no
-        // push when there is nothing new to add.
-        required.add(canonicalizeToolNameUtil("canvas_export"));
-      } else {
-        required.add(canonicalizeToolNameUtil("canvas_push"));
-        // Later steps update the existing page instead of creating a second one.
-        if (!taskHasCanvas) required.add(canonicalizeToolNameUtil("canvas_create"));
-      }
-    }
-
-    const inlineDiagramIntent = this.stepIndicatesInlineDiagramIntent(desc);
-    if (inlineDiagramIntent && hasWriteIntent) {
-      required.add(canonicalizeToolNameUtil("create_diagram"));
-    }
-
-    const localVideoProcessingIntent =
-      /\b(ffmpeg|ffprobe|mediainfo|concat|concatenate|combine|merge|join|stitch|duration|codec|container|transcode|remux|source videos?)\b/.test(
-        desc,
-      ) || /\.(mp4|mov|m4v|webm|avi|mkv)\b/.test(desc);
-    const videoGenerationIntent =
-      /\b(video generation tool|text-to-video|image-to-video|sora)\b/.test(desc) ||
-      (!localVideoProcessingIntent &&
-        /\b(generate|create|produce|render|make)\b[\s\S]{0,40}\b(?:ai\s+|new\s+|short\s+)?(?:video|clip|animation|footage|movie)\b/.test(
-          desc,
-        ));
-    if (videoGenerationIntent) {
-      addRequiredToolIfKnown("generate_video");
-    }
-
-    const videoPollingIntent =
-      /\b(poll|check|track|monitor)\b[\s\S]{0,50}\b(job|status|operation)\b/.test(desc) &&
-      /\b(video|generation|async|asynchronous)\b/.test(desc);
-    if (videoPollingIntent) {
-      addRequiredToolIfKnown("get_video_generation_job");
-    }
-
-    const scaffoldIntent =
-      /\b(scaffold|bootstrap|initialize|set up project|setup project|create widget)\b/.test(desc);
-    if (scaffoldIntent) {
-      required.add(canonicalizeToolNameUtil("write_file"));
-      const hasExplicitDirectoryCue =
-        /\b(folder|directory|project folder|dedicated project folder)\b/.test(desc) ||
-        /\bunder\s+(?:`)?(?:\.?\/|~\/|\/)[\w./-]+\/(?:`)?/.test(desc) ||
-        /\bin\s+(?:`)?(?:\.?\/|~\/|\/)[\w./-]+\/(?:`)?/.test(desc);
-      const targetPathCandidates = extractArtifactPathCandidates(desc);
-      const hasNonRootTargetParent = targetPathCandidates.some((candidate) => {
-        const value = String(candidate || "").trim();
-        if (!value) return false;
-        const normalized = value.replace(/`/g, "");
-        const parent = path.dirname(normalized);
-        if (!parent || parent === "." || parent === path.sep) {
-          return false;
-        }
-        return parent.trim().length > 0;
-      });
-
-      if (hasExplicitDirectoryCue || hasNonRootTargetParent) {
-        required.add(canonicalizeToolNameUtil("create_directory"));
-      }
-    }
-
-    // Path components such as macOS /var/folders/... are filenames, not a
-    // request to create folders. Ignore quoted paths for the prose cue.
-    const directoryIntentProse = desc.replace(/`[^`]+`/g, " ");
-    const directoryCreationIntent =
-      /\b(?:create|make|add|set up|setup)\b[\s\S]{0,40}\b(?:folders?|directories|subfolders?)\b/.test(
-        directoryIntentProse,
-      ) ||
-      /\b(?:folders?|directories|subfolders?)\b[\s\S]{0,40}\b(?:create|make|add|set up|setup)\b/.test(
-        directoryIntentProse,
-      );
-    if (directoryCreationIntent) {
-      addRequiredToolIfKnown("create_directory");
-    }
-
-    const fileArtifactMentioned = hasArtifactExtensionMention(desc);
-    const summaryLike = descriptionHasSummaryCue(desc);
-    const readOnlyLike = descriptionHasReadOnlyIntent(desc);
-    const specializedArtifactMention =
-      !codeSourceTargetNamed &&
-      (/\.(docx|pdf|xlsx|pptx)\b/.test(desc) ||
-        /\.(mp4|mov|webm)\b/.test(desc) ||
-        /\b(word document|docx|pdf|spreadsheet|excel|slides?|powerpoint|video|clip|footage)\b/.test(
-          desc,
-        ));
-    if (
-      fileArtifactMentioned &&
-      hasWriteIntent &&
-      !summaryLike &&
-      !readOnlyLike &&
-      !specializedArtifactMention
-    ) {
-      required.add(canonicalizeToolNameUtil("write_file"));
-    }
-
-    const structuredInputIntent =
-      executionMode === "plan" &&
-      !this.descriptionHasScreenContextIntent(desc) &&
-      !this.stepAllowsOptionalStructuredInput(desc) &&
-      (/\b(ask|collect|gather|clarify|confirm)\b[\s\S]{0,60}\b(user|preferences?|inputs?|choices?|options?|requirements?|constraints?)\b/.test(
-        desc,
-      ) ||
-        /\b(quick\s+questions?|follow-?ups?)\b/.test(desc) ||
-        /\b(main\s+goal|days?\s+per\s+week|session\s+length|equipment|injur(?:y|ies)|pain\s+points?|workout\s+style)\b/.test(
-          desc,
-        ));
-    if (structuredInputIntent) {
-      required.add(canonicalizeToolNameUtil("request_user_input"));
-    }
-
-    if (this.descriptionHasScreenContextIntent(desc)) {
-      addRequiredToolIfKnown("screen_context_resolve");
-    }
-
-    // A step that works through canvas tools writes the page with them. A file it
-    // names ("add scene.png to the page") is an input, not a file to write, unless
-    // the step also says to write or save one.
-    if (
-      /\b(?:canvas_create|canvas_push|canvas_add_asset|canvas_export)\b/.test(desc) &&
-      !/\b(?:write|save)\b[^.!?\n]{0,60}\.[a-z0-9]{2,5}\b/.test(desc)
-    ) {
-      required.delete(canonicalizeToolNameUtil("write_file"));
-      required.delete(canonicalizeToolNameUtil("edit_file"));
+    // Later steps update the page the task already has instead of creating a second one.
+    if (required.has("canvas_create") && this.toolRegistry?.getLatestCanvasSessionId?.()) {
+      required.delete("canvas_create");
+      required.add("canvas_push");
     }
     return required;
   }
@@ -15497,25 +15209,12 @@ ${transcript}
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
-    const requiredTools = this.extractRequiredToolsFromStepDescription(description);
+    const requiredTools = this.getDeclaredRequiredTools(step);
+    // A plan that lists the step's outputs has said whether it changes files. The wording is
+    // only read for plans that did not (plain-text plans, or a model that skipped the field).
+    const outputsDeclared = step.outputs !== undefined;
+    const declaresOutputs = (step.outputs?.length ?? 0) > 0;
     const buildHealthReadOnlyStep = this.isBuildHealthReadOnlyStep(step);
-    if (buildHealthReadOnlyStep) {
-      for (const toolName of [
-        "write_file",
-        "edit_file",
-        "create_document",
-        "generate_document",
-        "compile_latex",
-        "create_spreadsheet",
-        "generate_spreadsheet",
-        "create_presentation",
-        "generate_presentation",
-        "canvas_create",
-        "canvas_push",
-      ]) {
-        requiredTools.delete(toolName);
-      }
-    }
     if (this.isTerminalImageGenerationTask()) {
       // Prefer a connected MCP image tool (local, no network approval); the built-in
       // generate_image stays available as the fallback if it fails.
@@ -15527,6 +15226,7 @@ ${transcript}
     const taskPresentationArtifactIntent = this.taskRequestsPresentationArtifactOutput();
     const codeSourceTargetNamed = descriptionNamesCodeSourceFile(description);
     const presentationArtifactIntent =
+      !outputsDeclared &&
       !verificationStep &&
       !codeSourceTargetNamed &&
       this.stepRequestsPresentationArtifactOutput(description, taskPresentationArtifactIntent);
@@ -15554,20 +15254,12 @@ ${transcript}
       this.getContractPrompt(),
       descriptionRaw,
     );
-    if (nativePresentation) {
-      for (const name of ["write_file", "edit_file"])
-        if (!new RegExp(`\\b${name}\\b`).test(description)) requiredTools.delete(name);
-    }
     if (nativePreparation) {
-      requiredTools.delete("write_file");
-      requiredTools.delete("edit_file");
       if (
         /\bsource\.psd\b|\binspect\b.*\.psd\b/i.test(descriptionRaw) &&
         this.isRegistryToolAvailable("local_photoshop_read")
       ) {
         requiredTools.add("local_photoshop_read");
-        for (const toolName of ["read_file", "parse_document", "get_file_info"])
-          if (!new RegExp(`\\b${toolName}\\b`).test(description)) requiredTools.delete(toolName);
       }
     }
     // Generic background UI work: the app is the writer, so infer neither a
@@ -15578,28 +15270,23 @@ ${transcript}
       isNativeUiOperationStep(descriptionRaw) &&
       this.isRegistryToolAvailable("native_app");
     if (nativeUiOperation) {
-      for (const name of ["write_file", "edit_file", "application_operation"])
-        if (!new RegExp(`\\b${name}\\b`).test(description)) requiredTools.delete(name);
       requiredTools.add("native_app");
     }
     const hasReadOnlyConstraint =
       nativePreparation ||
       buildHealthReadOnlyStep ||
       mutationToolsRestricted ||
-      isReadOnlyConstraintOnlyStep(descriptionRaw) ||
+      (!declaresOutputs && isReadOnlyConstraintOnlyStep(descriptionRaw)) ||
       this.promptHasReadOnlyConstraint(`${this.task?.title || ""}\n${this.getContractPrompt()}`);
-    const artifactPreparationDeferred = this.isArtifactPreparationDeferredToLaterWrite(step);
+    const artifactPreparationDeferred =
+      !outputsDeclared && this.isArtifactPreparationDeferredToLaterWrite(step);
     // "Read X", "Inspect A, B, and C": the files a read-only step names are its
     // inputs. Forcing a write there made the model touch them or bootstrap a stub.
-    // A tool the step names explicitly (`edit_file`) still applies.
     const readOnlyInspectionStep =
+      !declaresOutputs &&
       !verificationStep &&
       isReadOnlyInspectionStep(descriptionRaw) &&
       !this.isSinglePlanStepForTaskArtifactOutput(step);
-    if (readOnlyInspectionStep) {
-      for (const name of ["write_file", "edit_file", "create_directory"])
-        if (!new RegExp(`\\b${name}\\b`).test(description)) requiredTools.delete(name);
-    }
     // Mutation constraints such as "Do not create or modify the target before
     // the wait" describe when a write must happen, not a separate edit action.
     // Keep those negated clauses out of the direct-edit tool inference so a
@@ -15614,16 +15301,14 @@ ${transcript}
       !hasReadOnlyConstraint &&
       !verificationStep &&
       !artifactPreparationDeferred &&
-      (!descriptionHasSummaryCue(description) || this.extractStepPathCandidates(step).length > 0) &&
-      descriptionHasStrongWriteIntent(positiveMutationDescription) &&
-      !isReadOnlyConstraintOnlyStep(descriptionRaw);
+      (outputsDeclared
+        ? declaresOutputs
+        : (!descriptionHasSummaryCue(description) ||
+            this.extractStepPathCandidates(step).length > 0) &&
+          descriptionHasStrongWriteIntent(positiveMutationDescription) &&
+          !isReadOnlyConstraintOnlyStep(descriptionRaw));
     if (applicationWriteIntent) {
       requiredTools.add("application_operation");
-      // Native creation/save is the artifact writer. Keep explicit tool requests,
-      // but do not infer a second binary-file write from filenames in the plan.
-      for (const toolName of ["write_file", "edit_file"]) {
-        if (!new RegExp(`\\b${toolName}\\b`).test(description)) requiredTools.delete(toolName);
-      }
     }
     const requiresArtifactEvidence =
       hasReadOnlyConstraint || nativeUiOperation || readOnlyInspectionStep
@@ -15639,6 +15324,7 @@ ${transcript}
     const scaffoldIntent = descriptionHasScaffoldIntent(description);
     const hasWriteIntent = !readOnlyInspectionStep && descriptionHasWriteIntent(description);
     const directFileMutationIntent =
+      !outputsDeclared &&
       !readOnlyInspectionStep &&
       !nativePresentation &&
       !nativeUiOperation &&
@@ -15680,6 +15366,7 @@ ${transcript}
     // Plans often name the CSV/workbook in an earlier step, then say only
     // "add a total row". Keep local mutation tools available for that work.
     const tabularFileMutationIntent =
+      !outputsDeclared &&
       !verificationStep &&
       !descriptionHasReadOnlyIntent(description) &&
       /(?:^|[.;:\n])\s*(?:then\s+)?(?:add|insert|append|update|change|populate|fill|replace|remove|delete)\b/.test(
@@ -15696,8 +15383,9 @@ ${transcript}
         artifactWriteRequired ||
         directFileMutationIntent ||
         tabularFileMutationIntent ||
-        (!verificationStep && inlineDiagramIntent && hasWriteIntent) ||
-        (!verificationStep &&
+        (!outputsDeclared && !verificationStep && inlineDiagramIntent && hasWriteIntent) ||
+        (!outputsDeclared &&
+          !verificationStep &&
           (softwareArtifactExtensionMentioned || scaffoldIntent) &&
           hasWriteIntent &&
           !summaryCue) ||
@@ -15710,6 +15398,8 @@ ${transcript}
         requiredTools.has("create_diagram") ||
         requiredTools.has("canvas_push") ||
         requiredTools.has("create_directory") ||
+        requiredTools.has("delete_file") ||
+        requiredTools.has("rename_file") ||
         requiredTools.has("write_file") ||
         requiredTools.has("edit_file") ||
         requiredTools.has("edit_document"));
@@ -15786,9 +15476,15 @@ ${transcript}
       (!codeSourceTargetNamed && /\b(docx|pdf|word document)\b/.test(description))
     ) {
       artifactKind = "document";
-    } else if (requiredTools.has("create_spreadsheet")) {
+    } else if (
+      requiredTools.has("create_spreadsheet") ||
+      (declaresOutputs && requiredExtensions.has(".xlsx"))
+    ) {
       artifactKind = "spreadsheet";
-    } else if (requiredTools.has("create_presentation")) {
+    } else if (
+      requiredTools.has("create_presentation") ||
+      (declaresOutputs && requiredExtensions.has(".pptx"))
+    ) {
       artifactKind = "presentation";
     } else if (
       requiresArtifactEvidence ||
@@ -15798,10 +15494,13 @@ ${transcript}
       artifactKind = "file";
     }
 
-    if (artifactWriteRequired && artifactKind === "file") {
+    // A canvas page is not a file, so files declared next to it still need their own write.
+    if (artifactWriteRequired && (artifactKind === "file" || artifactKind === "canvas")) {
       const hasFileMutationTool = requiredTools.has("write_file") || requiredTools.has("edit_file");
       const hasSpecializedArtifactTool =
         requiredTools.has("application_operation") ||
+        // The plan says a command writes the file ("run the export script").
+        (declaresOutputs && requiredTools.has("run_command")) ||
         requiredTools.has("create_document") ||
         requiredTools.has("generate_document") ||
         requiredTools.has("compile_latex") ||
@@ -15812,8 +15511,8 @@ ${transcript}
         requiredTools.has("generate_image") ||
         requiredTools.has("generate_video") ||
         requiredTools.has("get_video_generation_job") ||
-        requiredTools.has("canvas_create") ||
-        requiredTools.has("canvas_push") ||
+        (!declaresOutputs &&
+          (requiredTools.has("canvas_create") || requiredTools.has("canvas_push"))) ||
         Array.from(requiredTools).some((name) => this.isMcpImageGenerationToolName(name));
       const hasSpecializedArtifactExtension = Array.from(requiredExtensions.values()).some(
         (extension) =>
@@ -16627,6 +16326,7 @@ ${transcript}
           id: "1",
           description: `Create ${this.formatSimpleFileTargetList(targets)} as simple ${fileKind} sample ${fileLabel}.`,
           kind: "primary",
+          outputs: targets,
           status: "pending",
         },
       ],
@@ -17920,13 +17620,6 @@ ${transcript}
     });
   }
 
-  private isVerificationStepForCompletion(step: PlanStep): boolean {
-    if (this.descriptionIndicatesVerification(step.description)) return true;
-    if (step.kind === "verification") return true;
-    if (step.kind === "recovery") return false;
-    return this.isVerificationStep(step);
-  }
-
   private isMutationRequiredStepForCompletion(step: PlanStep): boolean {
     const contract = this.resolveStepExecutionContract(step);
     return contract.mode === "mutation_required";
@@ -18015,7 +17708,7 @@ ${transcript}
    * unless the repair pass could still run for this final verification step.
    */
   private findDeterministicVerificationGap(step: PlanStep, stepLoopBudgetStopped: boolean): string {
-    if (!this.isVerificationStepForCompletion(step)) return "";
+    if (!this.isVerificationStep(step)) return "";
     if (isVerificationRecheckStepDescription(step.description)) return "";
     if ((Number(this.verificationRepairPassesUsed) || 0) >= MAX_VERIFICATION_REPAIR_PASSES) {
       return "";
@@ -18048,8 +17741,7 @@ ${transcript}
   }): boolean {
     if (!this.plan) return false;
     const { step } = opts;
-    const isFinalVerification =
-      opts.isFinalVerification && this.isVerificationStepForCompletion(step);
+    const isFinalVerification = opts.isFinalVerification && this.isVerificationStep(step);
     const decision = decideVerificationRepair({
       verdictText: opts.verdictText,
       failureReason: opts.failureReason,
@@ -18124,7 +17816,7 @@ ${transcript}
         (step) =>
           step.status === "failed" &&
           !recovered.has(String(step.id || "").trim()) &&
-          this.isVerificationStepForCompletion(step) &&
+          this.isVerificationStep(step) &&
           isBlockingVerificationVerdict(step.error),
       )
       .map((step) => ({
@@ -18151,7 +17843,7 @@ ${transcript}
     const waivable = new Set<string>();
 
     // Verification-only waivers are allowed only for optional/non-blocking failures.
-    if (failedSteps.every((step) => this.isVerificationStepForCompletion(step))) {
+    if (failedSteps.every((step) => this.isVerificationStep(step))) {
       for (const step of failedSteps) {
         const id = String(step.id || "").trim();
         if (!id) continue;
@@ -18238,10 +17930,7 @@ ${transcript}
     if (!Array.isArray(stepIds) || stepIds.length === 0 || !this.plan?.steps?.length) return [];
     const allow = new Set(stepIds.map((stepId) => String(stepId || "").trim()));
     return this.plan.steps
-      .filter(
-        (step) =>
-          allow.has(String(step.id || "").trim()) && this.isVerificationStepForCompletion(step),
-      )
+      .filter((step) => allow.has(String(step.id || "").trim()) && this.isVerificationStep(step))
       .map((step) => String(step.id || "").trim())
       .filter((stepId) => stepId.length > 0);
   }
@@ -22680,7 +22369,7 @@ ${transcript}
         : undefined;
       const excludeDesktopGuiTools = this.shouldExcludeDesktopGuiToolsForStep(
         currentStep,
-        !!currentStep && this.isVerificationStepForCompletion(currentStep),
+        !!currentStep && this.isVerificationStep(currentStep),
       );
       return retainVerifiedBotMessagingTool(
         tools.filter((tool) => {
@@ -22719,7 +22408,7 @@ ${transcript}
     // to be read. Keep those steps on the normal verification tool policy.
     if (
       !stepContract.requiresMutation &&
-      !this.isVerificationStepForCompletion(step) &&
+      !this.isVerificationStep(step) &&
       this.isFileDiscoveryOnlyStepDescription(step.description) &&
       !messagingChannelIntent
     ) {
@@ -22778,7 +22467,7 @@ ${transcript}
     const stepKind: "analysis" | "mutation_required" | "verification" =
       stepContract.requiresMutation || verificationRepairCanWrite
         ? "mutation_required"
-        : this.isVerificationStepForCompletion(step)
+        : this.isVerificationStep(step)
           ? "verification"
           : "analysis";
     const nativeGuiIntentText = this.getNativeGuiIntentText(step.description);
@@ -24536,7 +24225,7 @@ You are continuing a previous conversation. The context from the previous conver
     failureClass = this.classifyRecoveryFailure(reason, failureCode),
   ): boolean {
     if (this.isRecoveryPlanStep(step)) return false;
-    if (isVerificationStepDescription(step.description)) return false;
+    if (this.isVerificationStep(step)) return false;
     if (failureClass === "user_blocker") return false;
     if (this.planRevisionCount >= this.maxPlanRevisions) return false;
 
@@ -24778,7 +24467,7 @@ You are continuing a previous conversation. The context from the previous conver
     stepContract: StepExecutionContract,
   ): {
     templateId: string;
-    steps: Array<{ description: string; kind?: PlanStep["kind"] }>;
+    steps: NewPlanStep[];
   } {
     const targetPath = this.getPreferredMutationTargetPath(step, stepContract);
     const extension = stepContract.requiredExtensions[0] || "";
@@ -24797,6 +24486,7 @@ You are continuing a previous conversation. The context from the previous conver
               `Write-recovery (required): perform canvas_create/canvas_push now for "${step.description}". ` +
               `${writeStrategy}`,
             kind: "recovery",
+            requiredTools: ["canvas_create", "canvas_push"],
           },
           {
             description:
@@ -24816,6 +24506,7 @@ You are continuing a previous conversation. The context from the previous conver
               `Write-recovery (required): use create_diagram now for "${step.description}". ` +
               "Create a minimal valid Mermaid diagram first, then refine it to satisfy the original step.",
             kind: "recovery",
+            requiredTools: ["create_diagram"],
           },
           {
             description:
@@ -24835,6 +24526,7 @@ You are continuing a previous conversation. The context from the previous conver
               `Write-recovery (required): use create_presentation or generate_presentation now for "${step.description}". ` +
               `Create a minimal valid slide deck for "${contractTarget}" first, then refine it to satisfy the original step.`,
             kind: "recovery",
+            requiredTools: ["create_presentation"],
           },
           {
             description:
@@ -24854,6 +24546,7 @@ You are continuing a previous conversation. The context from the previous conver
               `Write-recovery (required): use create_spreadsheet or generate_spreadsheet now for "${step.description}". ` +
               `Create a minimal valid workbook for "${contractTarget}" first, then refine it to satisfy the original step.`,
             kind: "recovery",
+            requiredTools: ["create_spreadsheet"],
           },
           {
             description:
@@ -24872,6 +24565,7 @@ You are continuing a previous conversation. The context from the previous conver
             `Write-recovery (required): use write_file (or create_document/generate_document when appropriate) to create/update "${contractTarget}" now. ` +
             `${writeStrategy}`,
           kind: "recovery",
+          ...(targetPath ? { outputs: [targetPath] } : {}),
         },
         {
           description:
@@ -24961,7 +24655,7 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private requestPlanRevision(
-    newSteps: Array<{ description: string; kind?: PlanStep["kind"] }>,
+    newSteps: NewPlanStep[],
     reason: string,
     clearRemaining: boolean = false,
   ): boolean {
@@ -25031,7 +24725,7 @@ You are continuing a previous conversation. The context from the previous conver
    * Can add new steps, clear remaining steps, or both
    */
   private handlePlanRevision(
-    newSteps: Array<{ description: string; kind?: PlanStep["kind"] }>,
+    newSteps: NewPlanStep[],
     reason: string,
     clearRemaining: boolean = false,
   ): boolean {
@@ -25135,8 +24829,7 @@ You are continuing a previous conversation. The context from the previous conver
     // Create new PlanStep objects for each new step
     const newPlanSteps: PlanStep[] = newSteps.map((step, index) => ({
       id: `revised-${Date.now()}-${index}`,
-      description: step.description,
-      kind: step.kind,
+      ...step,
       status: "pending" as const,
     }));
 
@@ -27069,8 +26762,7 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private isVerificationStep(step: PlanStep): boolean {
-    if (step.kind === "verification") return true;
-    if (step.kind === "recovery") return false;
+    if (step.kind) return step.kind === "verification";
     return this.descriptionIndicatesVerification(step.description);
   }
 
@@ -28009,6 +27701,7 @@ You are continuing a previous conversation. The context from the previous conver
   private stepRequiresArtifactEvidence(step: PlanStep): boolean {
     if (this.isSinglePlanStepForTaskArtifactOutput(step)) return true;
     if (this.isVerificationStep(step)) return false;
+    if (step.outputs) return step.outputs.length > 0;
     const desc = artifactRequestClauses(step.description).toLowerCase();
     if (!desc.trim()) return false;
     if (this.stepAllowsInlineDeliverable(step)) return false;
@@ -28209,7 +27902,7 @@ You are continuing a previous conversation. The context from the previous conver
     ) {
       return "artifact_presence_required";
     }
-    if (this.isSinglePlanStepForTaskArtifactOutput(step)) {
+    if (step.outputs?.length || this.isSinglePlanStepForTaskArtifactOutput(step)) {
       return "artifact_write_required";
     }
     const desc = String(step.description || "").toLowerCase();
@@ -29084,9 +28777,9 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private extractStepPathCandidates(step: PlanStep): string[] {
-    const text = String(step.description || "");
-    if (!text.trim()) return [];
-    let candidates = extractArtifactPathCandidates(text);
+    const text = step.outputs?.length ? "" : String(step.description || "");
+    if (!step.outputs?.length && !text.trim()) return [];
+    let candidates = step.outputs?.length ? step.outputs : extractArtifactPathCandidates(text);
     for (const group of extractArtifactPathAlternativeGroups(text)) {
       const existing = group.filter((candidate) => {
         const absolute = path.resolve(this.workspace.path, candidate);
@@ -34456,6 +34149,8 @@ ${this.getPlanningStepCountRule()}
 - If the plan needs user choices/preferences, include a concrete decision-collection step instead of vague free-text questioning.
 - STEP DESCRIPTIONS: Write every step description in plain English describing what the step ACCOMPLISHES, never which tool it uses. Bad: "Use the Skill tool with skill ID novelist to..." Good: "Run the Novelist skill to draft and package the novel". Bad: "Use request_user_input to collect the seed concept" Good: "Collect the story seed, genre, and target length from you". Bad: "Use write_file to save world.md" Good: "Create the world bible and character profiles". Never expose tool names, skill IDs, or backtick-wrapped identifiers in step descriptions.
 
+${PLAN_STEP_FIELDS_GUIDANCE}
+
 RESILIENCE RULES:
 - Do not stop at "cannot be done" when fallbacks exist.
 - Fallback chain: available tools -> custom skills -> MCP/API connectors -> browser automation (browser_*) for websites -> run_command for CLI/local commands -> screenshot/click/type_text/keypress and related computer-use tools for native desktop GUI tasks -> run_applescript only as an explicit AppleScript path or low-level fallback.
@@ -34474,8 +34169,8 @@ Return ONLY a JSON object:
 {
   "description": "Overall plan description",
   "steps": [
-    {"id": "1", "description": "Specific action with file names when applicable", "status": "pending"},
-    {"id": "N", "description": "Verify: [describe what to check]", "status": "pending"}
+    {"id": "1", "description": "Specific action with file names when applicable", "kind": "primary", "outputs": ["report.md"], "requiredTools": [], "status": "pending"},
+    {"id": "N", "description": "Verify: [describe what to check]", "kind": "verification", "outputs": [], "requiredTools": [], "status": "pending"}
   ]
 }`.trim();
 
@@ -34692,10 +34387,7 @@ Return ONLY a JSON object:
                     : typeof s?.task === "string" && s.task.trim()
                       ? s.task
                       : `Step ${i + 1}`,
-              kind:
-                s.kind === "verification" || s.kind === "recovery" || s.kind === "primary"
-                  ? s.kind
-                  : "primary",
+              ...parsePlanStepFields(s),
               status: "pending" as const,
             })),
           });
@@ -34858,7 +34550,7 @@ Return ONLY a JSON object:
 
   private replaceCurrentStepWithRevision(
     step: PlanStep,
-    newSteps: Array<{ description: string; kind?: PlanStep["kind"] }>,
+    newSteps: NewPlanStep[],
     reason: string,
   ): boolean {
     const priorStatus = step.status;
@@ -34908,9 +34600,7 @@ Return ONLY a JSON object:
     };
   }
 
-  private async suggestAlignedReplacementSteps(
-    step: PlanStep,
-  ): Promise<Array<{ description: string; kind?: PlanStep["kind"] }> | null> {
+  private async suggestAlignedReplacementSteps(step: PlanStep): Promise<NewPlanStep[] | null> {
     try {
       const response: LLMResponse = await this.callLLMWithRetry(
         () =>
@@ -36475,7 +36165,7 @@ Return ONLY a JSON object:
     // actually takes effect during task execution.
     this.llmProfileUsed = step.kind === "verification" ? "strong" : "cheap";
     this.ensureVerificationOutcomeSets();
-    const isPlanVerifyStep = isVerificationStepDescription(step.description);
+    const isPlanVerifyStep = this.isVerificationStep(step);
     const stepContract = this.resolveStepExecutionContract(step);
     this.emitEvent("step_started", {
       step,
@@ -41583,7 +41273,7 @@ Return ONLY a JSON object:
         stepFailed &&
         !deterministicVerificationFinding &&
         this.verificationOutcomeV2Enabled &&
-        this.isVerificationStepForCompletion(step)
+        this.isVerificationStep(step)
       ) {
         strictVerificationOutcome = this.classifyVerificationOutcomeV2(
           finalAssistantText,
@@ -41813,7 +41503,7 @@ Return ONLY a JSON object:
           Boolean(stepLoopBudgetStopReason) &&
           (mutationSatisfied || hadAnyToolSuccess) &&
           !isRecoveryStep &&
-          !isVerificationStepDescription(step.description) &&
+          !this.isVerificationStep(step) &&
           this.planRevisionCount < this.maxPlanRevisions;
         const autoRecoveryRequested =
           budgetStopWithProgress ||
@@ -41851,147 +41541,146 @@ Return ONLY a JSON object:
                 ? "If normal tools are blocked, implement the smallest safe code/feature change needed to continue and complete the goal."
                 : "If normal tools are blocked, continue with a read-only fallback path and complete the goal from existing evidence and tool outputs.";
             let recoveryTemplateId = "generic_recovery";
-            let recoverySteps: Array<{ description: string; kind?: PlanStep["kind"] }> =
-              contractUnmetWriteRequired
-                ? (() => {
-                    const deterministicWriteRecovery = this.buildWriteRecoveryTemplate(
-                      step,
-                      stepContract,
-                    );
-                    recoveryTemplateId = deterministicWriteRecovery.templateId;
-                    return deterministicWriteRecovery.steps;
-                  })()
-                : capabilityRecoveryRequested
-                  ? [
-                      {
-                        description: `Identify which tool/capability is blocking this request: ${step.description}`,
-                        kind: "recovery",
-                      },
-                      {
-                        description:
-                          "Implement or enable the minimal safe tool/config change required, then retry the blocked action.",
-                        kind: "recovery",
-                      },
-                      {
-                        description:
-                          "If the capability still cannot be changed safely, execute the best available fallback workflow and complete the user goal.",
-                        kind: "recovery",
-                      },
-                    ]
-                  : isDeepWork
-                    ? recoveryClass === "provider_quota"
-                      ? [
-                          {
-                            description:
-                              "Use an alternate source or provider for the failed step without retrying the quota-limited dependency: " +
-                              step.description,
-                            kind: "recovery",
-                          },
-                          {
-                            description:
-                              "Record provider-quota findings with scratchpad_write and continue with the alternate provider path for: " +
-                              step.description,
-                            kind: "recovery",
-                          },
-                        ]
-                      : recoveryClass === "local_runtime"
-                        ? workspaceBoundaryFailure
-                          ? [
-                              {
-                                description:
-                                  "Workspace-boundary recovery: use workspace-relative paths only; do not probe root `/` or outside-workspace absolute paths.",
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "Re-run local file discovery with `.` and explicit in-workspace target path(s)/parent directories for this step.",
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "Record the normalized path strategy in scratchpad_write, then continue execution.",
-                                kind: "recovery" as const,
-                              },
-                            ]
-                          : [
-                              {
-                                description:
-                                  "Diagnose and fix the local runtime/tool failure (paths, params, workspace assumptions) for: " +
-                                  step.description,
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "Record findings with scratchpad_write and apply a corrected local approach for: " +
-                                  step.description,
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "If the corrected local approach also fails, try a fundamentally different local strategy. Be tenacious.",
-                                kind: "recovery" as const,
-                              },
-                            ]
-                        : [
+            let recoverySteps: NewPlanStep[] = contractUnmetWriteRequired
+              ? (() => {
+                  const deterministicWriteRecovery = this.buildWriteRecoveryTemplate(
+                    step,
+                    stepContract,
+                  );
+                  recoveryTemplateId = deterministicWriteRecovery.templateId;
+                  return deterministicWriteRecovery.steps;
+                })()
+              : capabilityRecoveryRequested
+                ? [
+                    {
+                      description: `Identify which tool/capability is blocking this request: ${step.description}`,
+                      kind: "recovery",
+                    },
+                    {
+                      description:
+                        "Implement or enable the minimal safe tool/config change required, then retry the blocked action.",
+                      kind: "recovery",
+                    },
+                    {
+                      description:
+                        "If the capability still cannot be changed safely, execute the best available fallback workflow and complete the user goal.",
+                      kind: "recovery",
+                    },
+                  ]
+                : isDeepWork
+                  ? recoveryClass === "provider_quota"
+                    ? [
+                        {
+                          description:
+                            "Use an alternate source or provider for the failed step without retrying the quota-limited dependency: " +
+                            step.description,
+                          kind: "recovery",
+                        },
+                        {
+                          description:
+                            "Record provider-quota findings with scratchpad_write and continue with the alternate provider path for: " +
+                            step.description,
+                          kind: "recovery",
+                        },
+                      ]
+                    : recoveryClass === "local_runtime"
+                      ? workspaceBoundaryFailure
+                        ? [
                             {
-                              description: `Research the error via web_search: "${failureSnippet}"`,
-                              kind: "recovery",
+                              description:
+                                "Workspace-boundary recovery: use workspace-relative paths only; do not probe root `/` or outside-workspace absolute paths.",
+                              kind: "recovery" as const,
                             },
                             {
                               description:
-                                "Record findings with scratchpad_write and apply a corrected approach for: " +
-                                step.description,
-                              kind: "recovery",
+                                "Re-run local file discovery with `.` and explicit in-workspace target path(s)/parent directories for this step.",
+                              kind: "recovery" as const,
                             },
                             {
                               description:
-                                "If the corrected approach also fails, try a fundamentally different strategy. Be tenacious.",
-                              kind: "recovery",
+                                "Record the normalized path strategy in scratchpad_write, then continue execution.",
+                              kind: "recovery" as const,
                             },
                           ]
-                    : recoveryClass === "provider_quota"
-                      ? [
+                        : [
+                            {
+                              description:
+                                "Diagnose and fix the local runtime/tool failure (paths, params, workspace assumptions) for: " +
+                                step.description,
+                              kind: "recovery" as const,
+                            },
+                            {
+                              description:
+                                "Record findings with scratchpad_write and apply a corrected local approach for: " +
+                                step.description,
+                              kind: "recovery" as const,
+                            },
+                            {
+                              description:
+                                "If the corrected local approach also fails, try a fundamentally different local strategy. Be tenacious.",
+                              kind: "recovery" as const,
+                            },
+                          ]
+                      : [
+                          {
+                            description: `Research the error via web_search: "${failureSnippet}"`,
+                            kind: "recovery",
+                          },
                           {
                             description:
-                              "Use an alternate source or provider for this step without retrying the quota-limited dependency.",
+                              "Record findings with scratchpad_write and apply a corrected approach for: " +
+                              step.description,
+                            kind: "recovery",
+                          },
+                          {
+                            description:
+                              "If the corrected approach also fails, try a fundamentally different strategy. Be tenacious.",
                             kind: "recovery",
                           },
                         ]
-                      : recoveryClass === "local_runtime"
-                        ? workspaceBoundaryFailure
-                          ? [
-                              {
-                                description:
-                                  "Workspace-boundary recovery: use workspace-relative paths only for file tools (no `/` root probes).",
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "Re-run with `.` and explicit in-workspace target path/parent directory, then continue.",
-                                kind: "recovery" as const,
-                              },
-                            ]
-                          : [
-                              {
-                                description: `Try a local-runtime remediation path for: ${step.description}`,
-                                kind: "recovery" as const,
-                              },
-                              {
-                                description:
-                                  "Apply a corrected local tool/input strategy without external research and continue.",
-                                kind: "recovery" as const,
-                              },
-                            ]
+                  : recoveryClass === "provider_quota"
+                    ? [
+                        {
+                          description:
+                            "Use an alternate source or provider for this step without retrying the quota-limited dependency.",
+                          kind: "recovery",
+                        },
+                      ]
+                    : recoveryClass === "local_runtime"
+                      ? workspaceBoundaryFailure
+                        ? [
+                            {
+                              description:
+                                "Workspace-boundary recovery: use workspace-relative paths only for file tools (no `/` root probes).",
+                              kind: "recovery" as const,
+                            },
+                            {
+                              description:
+                                "Re-run with `.` and explicit in-workspace target path/parent directory, then continue.",
+                              kind: "recovery" as const,
+                            },
+                          ]
                         : [
                             {
-                              description: `Try an alternative toolchain or different input strategy for: ${step.description}`,
-                              kind: "recovery",
+                              description: `Try a local-runtime remediation path for: ${step.description}`,
+                              kind: "recovery" as const,
                             },
                             {
-                              description: blockedToolRecoveryDescription,
-                              kind: "recovery",
+                              description:
+                                "Apply a corrected local tool/input strategy without external research and continue.",
+                              kind: "recovery" as const,
                             },
-                          ];
+                          ]
+                      : [
+                          {
+                            description: `Try an alternative toolchain or different input strategy for: ${step.description}`,
+                            kind: "recovery",
+                          },
+                          {
+                            description: blockedToolRecoveryDescription,
+                            kind: "recovery",
+                          },
+                        ];
             if (budgetStopWithProgress && !contractUnmetWriteRequired) {
               const unfinishedStep = String(step.description || "")
                 .trim()

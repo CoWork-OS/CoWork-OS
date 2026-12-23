@@ -94,11 +94,11 @@ describe("TaskExecutor getWaivableFailedStepIdsAtCompletion", () => {
     expect(result).toEqual(["2"]);
   });
 
-  it("treats verify-described steps as waivable even when planner kind is primary", () => {
+  it("treats verify-described steps as waivable when the plan gives no kind", () => {
     const result = getWaivableStepIds(
       [
         { id: "1", description: "Write response", status: "completed", kind: "primary" },
-        { id: "2", description: "Verify: run final checks", status: "failed", kind: "primary" },
+        { id: "2", description: "Verify: run final checks", status: "failed" },
       ],
       {
         nonBlockingVerificationFailedStepIds: ["2"],

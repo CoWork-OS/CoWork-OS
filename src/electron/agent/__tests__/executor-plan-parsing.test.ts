@@ -250,7 +250,6 @@ describe("TaskExecutor plan parsing", () => {
     ].map((description, index) => ({
       id: String(index + 1),
       description,
-      kind: "primary",
       status: "pending",
     }));
 
@@ -755,23 +754,23 @@ describe("TaskExecutor plan parsing", () => {
     expect(Array.from(contract.requiredTools)).toContain("write_file");
   });
 
-  it("requires imperative MCP tool calls but ignores report-only references", () => {
-    const executor = createPlanExecutor({ content: [] });
-    executor.toolRegistry.getTools = vi.fn().mockReturnValue([{ name: "mcp_qa_echo" }]);
+  it("keeps the step fields the planner returns", async () => {
+    const steps = [
+      { id: "1", description: "Write it", kind: "primary", outputs: ["a.md"], requiredTools: [] },
+      { id: "2", description: "Compare the totals", kind: "verification", outputs: [] },
+    ];
+    const executor = createPlanExecutor({
+      usage: { inputTokens: 1, outputTokens: 2 },
+      content: [{ type: "text", text: JSON.stringify({ description: "P", steps }) }],
+    });
+    executor.task.title = "Build app";
+    executor.task.prompt = "create a web app and write README.md documentation";
+    executor.task.rawPrompt = executor.task.prompt;
 
-    const reportOnly =
-      "Once the response is received from the `mcp_qa_echo` call, summarize and present the returned text in a brief plain sentence.";
-    const reportContract = (executor as Any).extractRequiredToolsFromStepDescription(
-      reportOnly,
-    ) as Set<string>;
-    expect(reportContract.has("mcp_qa_echo")).toBe(false);
+    await executor.createPlan();
 
-    const imperativeCall =
-      'Call `mcp_qa_echo` once with text "browser-tool-connected" and capture the returned text.';
-    const callContract = (executor as Any).extractRequiredToolsFromStepDescription(
-      imperativeCall,
-    ) as Set<string>;
-    expect(callContract.has("mcp_qa_echo")).toBe(true);
+    expect(executor.plan.steps[0]).toMatchObject(steps[0]);
+    expect(executor.plan.steps[1]).toMatchObject(steps[1]);
   });
 
   it("keeps non-trivial file requests on the normal planning path", async () => {

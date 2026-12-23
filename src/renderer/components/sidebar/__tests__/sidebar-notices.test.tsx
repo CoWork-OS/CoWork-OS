@@ -143,6 +143,7 @@ describe("Google search ended notice (#914)", () => {
   const visibility = {
     composerPredictionAvailable: false,
     searchMovedOffRetiredProvider: false,
+    hasFileDeletionDisabledWorkspaces: false,
   };
 
   it("shows only after search was moved off Google", () => {
@@ -167,5 +168,33 @@ describe("Google search ended notice (#914)", () => {
     events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
     endedNotice.onActivate({ openUseCasesFallback: vi.fn() });
     expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "search" });
+  });
+});
+
+describe("file deletion disabled notice (#609)", () => {
+  const notice = SIDEBAR_NOTICES.find((entry) => entry.id === "file-deletion-disabled-v1")!;
+  const visibility = {
+    composerPredictionAvailable: false,
+    searchMovedOffRetiredProvider: false,
+    hasFileDeletionDisabledWorkspaces: false,
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows only when a workspace still has a stored delete: false", () => {
+    expect(notice.isVisible?.(visibility)).toBe(false);
+    expect(notice.isVisible?.({ ...visibility, hasFileDeletionDisabledWorkspaces: true })).toBe(
+      true,
+    );
+  });
+
+  it("explains the setting and opens System & Security settings", () => {
+    expect(notice.description).toMatch(/Settings → System & Security → File deletion/);
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const opened = vi.fn();
+    events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
+    notice.onActivate({ openUseCasesFallback: vi.fn() });
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "system" });
   });
 });

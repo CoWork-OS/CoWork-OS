@@ -8,7 +8,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { ArrowUpRight, Box, CalendarClock, Orbit, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, Box, CalendarClock, Orbit, Sparkles, Trash2, X } from "lucide-react";
+import { useFileDeletionDisabledWorkspaces } from "../../hooks/useFileDeletionDisabledWorkspaces";
 import { useRetiredSearchSwitch } from "../../hooks/useRetiredSearchSwitch";
 import { useComposerPredictionAvailable } from "../../hooks/useComposerPredictions";
 import { UseCasesGallery } from "../UseCasesGallery";
@@ -55,6 +56,8 @@ export interface SidebarNoticeVisibilityContext {
   composerPredictionAvailable: boolean;
   /** Web search was moved off a provider whose service shut down. */
   searchMovedOffRetiredProvider: boolean;
+  /** At least one saved workspace still has a stored `delete: false` permission. */
+  hasFileDeletionDisabledWorkspaces: boolean;
 }
 
 export interface SidebarNoticeContext {
@@ -78,6 +81,20 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     isVisible: ({ searchMovedOffRetiredProvider }) => searchMovedOffRetiredProvider,
     onActivate: () => {
       window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "search" } }));
+    },
+  },
+  {
+    // Older workspaces keep a stored `delete: false` after file deletion became the default (#609, #1174).
+    id: "file-deletion-disabled-v1",
+    icon: Trash2,
+    label: "File deletion is off for older workspaces",
+    title: "File deletion is turned off",
+    description:
+      "Workspaces created earlier keep file deletion off, so delete_file and commands like rm are refused. Turn it on in Settings → System & Security → File deletion.",
+    cta: "Open settings",
+    isVisible: ({ hasFileDeletionDisabledWorkspaces }) => hasFileDeletionDisabledWorkspaces,
+    onActivate: () => {
+      window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "system" } }));
     },
   },
   {
@@ -217,6 +234,7 @@ interface DragState {
 export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () => void } = {}) {
   const composerPredictionAvailable = useComposerPredictionAvailable();
   const searchMovedOffRetiredProvider = useRetiredSearchSwitch()?.from === "google";
+  const hasFileDeletionDisabledWorkspaces = useFileDeletionDisabledWorkspaces();
   const [dismissed, setDismissed] = useState(() => readIds(DISMISSED_KEY));
   // Snapshot of notices seen before this mount, so only a deck with a brand-new notice animates in.
   const [seenAtMount] = useState(() => readIds(SEEN_KEY));
@@ -238,6 +256,7 @@ export function SidebarNotices({ onStartNewSession }: { onStartNewSession?: () =
       (notice.isVisible?.({
         composerPredictionAvailable,
         searchMovedOffRetiredProvider,
+        hasFileDeletionDisabledWorkspaces,
       }) ??
         true),
   );

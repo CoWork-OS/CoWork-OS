@@ -96,10 +96,5 @@ Sharing `node_modules` works only while both versions have the same `package-loc
 
 These failed on `main` on 2026-12-23 without any change in progress, so a failure here says nothing about your work. Whoever fixes one removes its line.
 
-- `scripts/qa/browser-workbench-smoke.mjs`: cannot find the **Open browser** button. Until it is fixed, drive the in-app browser yourself.
-- `scripts/qa/smoke-browser-preview.mjs` with `COWORK_WEB_UI_SMOKE=1`: waits for a home heading that never appears. Without that setting it passes.
-- `scripts/qa/routing-export-risk-smoke.mjs`: cannot find the **Resource Health** card.
-- `scripts/qa/smoke-build-view-state.mjs`: its bundler has no loader for the sample files.
-- `scripts/qa/channel-decision-smoke.mjs`: stops with "Channel requester is not authorized".
-- `scripts/qa/bot-selected-write-approval-smoke.mjs`: does not recognize the app's planning request.
-- `scripts/qa/bot-node-responsibility-execution-smoke.mjs`: stops with "Output budget exceeded".
+- `scripts/qa/smoke-browser-preview.mjs` with `COWORK_WEB_UI_SMOKE=1`: finds app bugs. The browser version calls host methods it does not have, and it cannot save a scheduled task. Without that setting it passes.
+- `scripts/qa/bot-selected-write-approval-smoke.mjs`: finds an app bug. A bot's write that waits for approval loses its card when the app restarts.

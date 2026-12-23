@@ -248,3 +248,13 @@ export function isClickableTarget(element: Element | null): boolean {
     element.closest('button, a[href], summary, [role="button"]') !== null
   );
 }
+
+/**
+ * True when Enter sends a decision card's selected option. A focused button keeps its own Enter,
+ * so Dismiss never sends an approval; only the selected option's row confirms it.
+ */
+export function enterConfirmsDecision(focused: Element | null, selectedOption: number): boolean {
+  if (!isClickableTarget(focused)) return true;
+  const row = focused?.closest('[role="radio"][data-option-index]');
+  return row?.getAttribute("data-option-index") === String(selectedOption);
+}

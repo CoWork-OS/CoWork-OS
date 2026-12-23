@@ -2,6 +2,7 @@ import { ExternalLink, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { PactAuthorizationView } from "../../../shared/pact";
 import type { InputRequest } from "../../../shared/types";
+import { mcpErrorMessage } from "../mcp-remote-oauth-form";
 
 interface PactAuthorizationCardProps {
   request: InputRequest;
@@ -41,7 +42,7 @@ export function PactAuthorizationCard({ request, onCancel }: PactAuthorizationCa
           setError(null);
         }
       } catch (loadError) {
-        if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Unavailable");
+        if (!cancelled) setError(mcpErrorMessage(loadError, "Unavailable"));
       }
       if (!cancelled) setNow(Date.now());
     };
@@ -68,7 +69,7 @@ export function PactAuthorizationCard({ request, onCancel }: PactAuthorizationCa
         setUserCode(opened.userCode);
       }
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : "The sign-in could not be opened.");
+      setError(mcpErrorMessage(openError, "The sign-in could not be opened."));
     } finally {
       setOpening(false);
     }

@@ -4,7 +4,7 @@ import {
   actionCardButtonLabel,
   normalizeApprovalActionCard,
 } from "../../../shared/approval-action-card";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
@@ -16,7 +16,13 @@ import {
   QuestionPreview,
   StructuredQuestionCard,
 } from "./StructuredQuestionCard";
-import { keyEventFromModalDialog, replyFieldEnterAction } from "./structured-input-flow";
+import {
+  enterConfirmsDecision,
+  isClickableTarget,
+  isTypingTarget,
+  keyEventFromModalDialog,
+  replyFieldEnterAction,
+} from "./structured-input-flow";
 import type { InputRequestAnswers } from "./structured-input-flow";
 
 export { keyEventFromModalDialog, replyFieldEnterAction };
@@ -124,6 +130,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   const [otherTextByQuestion, setOtherTextByQuestion] = useState<Record<string, string>>({});
   const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
   const [approvalDetailsOpen, setApprovalDetailsOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const reviewRequestKey = `${request.taskId}:${request.id}:${request.requestedAt}:${request.status}:${JSON.stringify(request.questions)}`;
   const [responsibilityReviewState, setResponsibilityReviewState] = useState<{
     key: string;
@@ -163,6 +170,18 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       [questionId]: Math.max(0, nextIndex),
     }));
   }, []);
+
+  /** Selects with a key. Enter clicks a focused button, so the focus follows the selection. */
+  const selectWithKey = useCallback(
+    (questionId: string, optionIndex: number) => {
+      updateSelection(questionId, optionIndex);
+      if (!isClickableTarget(document.activeElement)) return;
+      cardRef.current
+        ?.querySelector<HTMLElement>(`[data-option-index="${optionIndex}"]`)
+        ?.focus({ preventScroll: true });
+    },
+    [updateSelection],
+  );
 
   const isQuestionAnswered = useCallback(
     (question: InputRequest["questions"][number]) => {
@@ -276,9 +295,9 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         return;
       }
 
-      const activeElement = document.activeElement as HTMLElement | null;
-      const activeTag = activeElement?.tagName?.toLowerCase();
-      const typingInInput = activeTag === "textarea" || activeTag === "input";
+      const activeElement = document.activeElement;
+      // The message box is editable text too: a reply typed there never picks or sends a decision.
+      const typingInInput = isTypingTarget(activeElement);
       const selected = selectedOptionByQuestion[activeQuestion.id] ?? 0;
       const optionCount = getActiveOptionCount();
 
@@ -294,7 +313,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
             reviewDecisionState === "valid";
           if (!allowed) return;
           event.preventDefault();
-          updateSelection(activeQuestion.id, option.optionIndex);
+          selectWithKey(activeQuestion.id, option.optionIndex);
         } else if (
           !activeIsResponsibilityReview &&
           nextIndex === visibleOptions.length &&
@@ -313,7 +332,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
           visibleOptions.findIndex((option) => option.optionIndex === selected),
         );
         const option = visibleOptions[Math.max(0, currentIndex - 1)];
-        if (option) updateSelection(activeQuestion.id, option.optionIndex);
+        if (option) selectWithKey(activeQuestion.id, option.optionIndex);
         return;
       }
       if (event.key === "ArrowDown" && !typingInInput) {
@@ -321,7 +340,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         const currentIndex = visibleOptions.findIndex((option) => option.optionIndex === selected);
         const option =
           visibleOptions[Math.min(visibleOptions.length - 1, Math.max(0, currentIndex) + 1)];
-        if (option) updateSelection(activeQuestion.id, option.optionIndex);
+        if (option) selectWithKey(activeQuestion.id, option.optionIndex);
         return;
       }
 
@@ -339,7 +358,9 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       }
 
       if (event.key === "Enter" && !typingInInput) {
+        if (!enterConfirmsDecision(activeElement, selected)) return;
         event.preventDefault();
+        if (event.repeat) return;
         if (activeQuestionIndex < questions.length - 1) {
           if (currentQuestionAnswered) {
             goToNextQuestion();
@@ -367,6 +388,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     onSubmit,
     questions,
     selectedOptionByQuestion,
+    selectWithKey,
     updateSelection,
     visibleOptions,
     activeIsResponsibilityReview,
@@ -474,7 +496,10 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     if (actionCard) {
       return (
         <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
-          <div className="input-request-card input-request-card-inline input-request-card-approval">
+          <div
+            ref={cardRef}
+            className="input-request-card input-request-card-inline input-request-card-approval"
+          >
             <ApprovalActionCard
               card={actionCard}
               state="pending"
@@ -485,6 +510,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                       <button
                         key={`${activeQuestion.id}-option-${optionIndex}`}
                         type="button"
+                        data-option-index={optionIndex}
                         title={
                           option.description
                             ? `${option.description} (${displayIndex + 1})`
@@ -534,7 +560,10 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     }
     return (
       <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
-        <div className="input-request-card input-request-card-inline input-request-card-approval">
+        <div
+          ref={cardRef}
+          className="input-request-card input-request-card-inline input-request-card-approval"
+        >
           <InlineApprovalDraftReview
             request={request}
             onResponsibilityActionReviewStateChange={onResponsibilityActionReviewStateChange}
@@ -567,6 +596,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                     <button
                       key={`${activeQuestion.id}-option-${optionIndex}`}
                       type="button"
+                      data-option-index={optionIndex}
                       title={
                         option.description
                           ? `${option.description} (${displayIndex + 1})`
@@ -595,11 +625,19 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
 
   return (
     <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
-      <div className="input-request-card input-request-card-inline">
-        <InlineApprovalDraftReview
-          request={request}
-          onResponsibilityActionReviewStateChange={onResponsibilityActionReviewStateChange}
-        />
+      <div
+        ref={cardRef}
+        className={`input-request-card input-request-card-inline${
+          activeIsResponsibilityReview ? " input-request-card-review" : ""
+        }`}
+      >
+        {/* Scrolls on its own, so the decision stays in view below a long file. */}
+        <div className="input-request-review">
+          <InlineApprovalDraftReview
+            request={request}
+            onResponsibilityActionReviewStateChange={onResponsibilityActionReviewStateChange}
+          />
+        </div>
         <div className="input-request-title">{activeQuestion.question}</div>
         <QuestionPreview preview={activeQuestion.preview} />
         <div
@@ -613,6 +651,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
               type="button"
               role="radio"
               aria-checked={activeSelected === optionIndex}
+              data-option-index={optionIndex}
               className={`input-request-option ${activeSelected === optionIndex ? "selected" : ""}`}
               disabled={responsibilityActionReviewOptionDisabled(
                 activeQuestion,

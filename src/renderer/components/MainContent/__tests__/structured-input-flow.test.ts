@@ -4,6 +4,7 @@ import {
   answerQuestion,
   buildAnswers,
   canOpenNextQuestion,
+  enterConfirmsDecision,
   highlightRow,
   highlightedRow,
   isClickableTarget,
@@ -179,5 +180,22 @@ describe("focused elements", () => {
     expect(isClickableTarget(element("BUTTON", { closest: () => ({}) }))).toBe(true);
     expect(isClickableTarget(element("BODY"))).toBe(false);
     expect(isClickableTarget(null)).toBe(false);
+  });
+
+  it("sends a decision on Enter only from the selected row or outside any button", () => {
+    const row = (index: number) => {
+      const self = { getAttribute: () => String(index) };
+      return element("BUTTON", { closest: () => self });
+    };
+    // Dismiss, a link or a button elsewhere: clickable, but not one of the options.
+    const otherButton = element("BUTTON", {
+      closest: (selector: string) => (selector.includes("data-option-index") ? null : {}),
+    });
+
+    expect(enterConfirmsDecision(null, 1)).toBe(true);
+    expect(enterConfirmsDecision(element("BODY"), 1)).toBe(true);
+    expect(enterConfirmsDecision(row(1), 1)).toBe(true);
+    expect(enterConfirmsDecision(row(0), 1)).toBe(false);
+    expect(enterConfirmsDecision(otherButton, 1)).toBe(false);
   });
 });

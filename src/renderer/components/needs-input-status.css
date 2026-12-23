@@ -53,8 +53,10 @@
   margin-bottom: 0;
 }
 
-/* The card reads as a short column. An approval keeps the full width for its command. */
-.input-request-stage .input-request-card:not(.input-request-card-approval) {
+/* The card reads as a short column. An approval keeps the full width for its command, and an
+   exact-write review for the file it shows. */
+.input-request-stage
+  .input-request-card:not(.input-request-card-approval, .input-request-card-review) {
   max-width: 480px;
 }
 

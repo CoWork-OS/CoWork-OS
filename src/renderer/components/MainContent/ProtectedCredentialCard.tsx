@@ -3,6 +3,7 @@ import { useState } from "react";
 import { readProtectedCredentialTarget } from "../../../shared/protected-credential-card";
 import type { InputRequest } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { mcpErrorMessage } from "../mcp-remote-oauth-form";
 
 interface ProtectedCredentialCardProps {
   request: InputRequest;
@@ -35,7 +36,7 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
       setState("saved");
     } catch (saveError) {
       setState("idle");
-      setError(saveError instanceof Error ? saveError.message : "The secret couldn't be saved.");
+      setError(mcpErrorMessage(saveError, "The secret couldn't be saved."));
     }
   };
 

@@ -71,6 +71,20 @@ describe("StructuredInputPromptCard exact-write review gate", () => {
     expect(html).not.toContain(">Skip</button>");
   });
 
+  it("scrolls the files apart from the decision, so the choices stay in view", () => {
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: request(),
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+
+    expect(html).toMatch(
+      /input-request-card-review"><div class="input-request-review"><section.*?<\/section><\/div><div class="input-request-title">/,
+    );
+  });
+
   it("allows Allow once only after a valid review and never permits broader marked answers", () => {
     const question = request().questions[0];
     expect(responsibilityActionReviewDecisionAllowed(question, 0, "pending")).toBe(true);

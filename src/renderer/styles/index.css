@@ -3184,6 +3184,28 @@ a,
   padding: 14px 16px 10px;
 }
 
+/* Exact-write review: the files scroll, the question and the choices under them stay in view.
+   A window too short for both scrolls the whole card. */
+.input-request-card-review {
+  display: flex;
+  flex-direction: column;
+}
+
+.input-request-card-review > * {
+  flex: none;
+}
+
+.input-request-card-review > .input-request-review {
+  flex: 0 1 auto;
+  min-height: 96px;
+  margin-bottom: 12px;
+  overflow-y: auto;
+}
+
+.input-request-review > .session-approval-draft:last-child {
+  margin-bottom: 0;
+}
+
 .input-request-progress {
   display: flex;
   align-items: center;

@@ -176,14 +176,14 @@ jobs:
         run: npm run test:node
 
   test:
-    # The vitest files are split across runners; one runner took ~9 minutes, and with
-    # four the slowest shard was close to 5 minutes.
-    name: Tests (${{ matrix.shard }}/5)
+    # The vitest files are split across runners; one runner took ~9 minutes. With four or
+    # five, the slowest shard plus its wait for a runner could still pass 5 minutes.
+    name: Tests (${{ matrix.shard }}/8)
     runs-on: ubuntu-24.04 # Playwright has no Chromium build for the ubuntu-latest 26.04 image yet
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout code
@@ -317,7 +317,7 @@ jobs:
         run: python -m pip install pillow==12.3.0
 
       - name: Run tests
-        run: npx vitest run --shard=${{ matrix.shard }}/5
+        run: npx vitest run --shard=${{ matrix.shard }}/8
 
       - name: Check renderer performance budgets
         if: matrix.shard == 1

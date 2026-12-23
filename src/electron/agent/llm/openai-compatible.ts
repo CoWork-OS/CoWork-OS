@@ -502,6 +502,9 @@ export function mapStopReason(finishReason?: string): LLMResponse["stopReason"] 
     case "stop":
       return "end_turn";
     case "length":
+    // DeepSeek ends an interrupted reply with one of these: recover like a truncation.
+    case "insufficient_system_resource":
+    case "aborted":
       return "max_tokens";
     case "tool_calls":
       return "tool_use";

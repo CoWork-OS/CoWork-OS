@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { normalizeToolOutcome, toToolEnvelopeStatus } from "../tool-outcome";
 
+describe("background processes", () => {
+  const running = { success: true, process_id: "bg-1", status: "running", running: true };
+
+  it("confirms a start and a read without waiting for the exit", () => {
+    expect(
+      normalizeToolOutcome({ ...running, background: true }, undefined, {
+        toolName: "run_command",
+        effect: "unknown",
+      }),
+    ).toMatchObject({ status: "success", success: true, startedProcessId: "bg-1" });
+    const read = normalizeToolOutcome(running, undefined, {
+      toolName: "process_output",
+      effect: "read",
+    });
+    expect(read).toMatchObject({ status: "success", success: true });
+    expect(read.startedProcessId).toBeUndefined();
+  });
+
+  it("takes this from CoWork's own process tools only, and never over a failure", () => {
+    const outcome = (value: object, toolName: string) =>
+      normalizeToolOutcome(value, undefined, { toolName, effect: "unknown" }).success;
+    expect(outcome({ ...running, background: true }, "mcp_ci_run_command")).toBe(false);
+    expect(outcome({ ...running, background: true, error: "lost" }, "run_command")).toBe(false);
+    expect(outcome(running, "run_command")).toBe(false);
+  });
+});
+
 describe("normalizeToolOutcome", () => {
   it("normalizes successful envelopes and nested results", () => {
     expect(

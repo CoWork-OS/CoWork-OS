@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseManager } from "../schema";
 import { ToolAttemptRepository } from "../repository-facades";
-import { ToolAttemptStore } from "../tool-attempt-sql";
+import { BACKGROUND_STARTED, ToolAttemptStore } from "../tool-attempt-sql";
 
 vi.mock("../../utils/safe-storage", () => ({
   getSafeStorage: () => ({
@@ -65,6 +65,31 @@ describeWithSqlite("tool attempts store", () => {
     // A late definite result replaces the guess; a finished row is not reopened.
     expect(store.finish("a1", "completed", 20)).toMatchObject({ status: "completed" });
     expect(store.finish("a1", "failed", 30)).toMatchObject({ status: "completed" });
+  });
+
+  it("lets other commands run beside a background process and still records its exit", () => {
+    const store = new ToolAttemptStore(manager.getDatabase());
+    const command = (id: string, argsHash: string) =>
+      store.begin({
+        id,
+        taskId: "t1",
+        toolName: "run_command",
+        argsHash,
+        idempotencyKey: `key-${id}`,
+        effect: "unknown",
+        startedAt: Date.now(),
+      });
+    command("server", "start-server");
+    store.finish("server", "completed", 10, BACKGROUND_STARTED);
+    expect(command("check", "check-server")).toMatchObject({ status: "started" });
+    store.finish("check", "completed", 20);
+    expect(store.openForTask("t1")).toEqual([]);
+    // The step checkpoint compares with the start, so a later exit keeps its time.
+    expect(store.finish("server", "failed", 30, "late_receipt")).toMatchObject({
+      status: "failed",
+      finishedAt: 10,
+    });
+    expect(store.finish("server", "completed", 40)).toMatchObject({ status: "failed" });
   });
 
   it("marks calls left started by a previous process as unknown on restart", () => {

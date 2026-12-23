@@ -315,6 +315,8 @@ Interactive runs keep waiting through a sign-in. Use `--exit-on-input` to stop w
 
 CoWork works through a plan step by step, and a single step gets up to 15 minutes (45 for deep work) and 32 model turns. A step that reaches the time limit sums up its work and ends the run; one that reaches the turn limit is continued once. For long work that is hard to split, `cowork run --no-step-limit` removes both limits, so one step may take as long as the task. The limits of the whole task still apply (2,000 turns and the token and cost limits in **Settings > Guardrails**), and so does `--timeout-ms`. Sub-agents keep the standard step limits.
 
+Processes the agent started in the background, such as a dev server, stop when the run ends. `cowork run --keep-background` leaves them running instead, on macOS and Linux. On stderr, the CLI names each process it stops or leaves running and says how to stop the ones it left. Processes in a sandbox always stop with the run, and so does everything when you interrupt the run or it reaches `--timeout-ms`.
+
 Use `cowork run --timeout-ms <ms>` to bound the local wait. On timeout, the runner requests cancellation and exits with code `1`. Combine it with `--exit-on-input` for unattended runs.
 
 ## Runtime Model

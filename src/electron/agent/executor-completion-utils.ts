@@ -127,6 +127,11 @@ export function parseVerificationProtocolOutcome(
     : null;
 }
 
+/** True for "OK" with nothing after it. "OK, but the totals are off" is not a plain pass. */
+export function isPlainVerificationOk(text: string): boolean {
+  return /^[*_`#>\s]*ok[*_`\s.!]*$/i.test(String(text || ""));
+}
+
 export function normalizePromptForContracts(taskPrompt: string): string {
   // Other agents' quoted outputs are evidence, not requirements of this task.
   const raw = stripEmbeddedAgentOutputs(String(taskPrompt || ""));

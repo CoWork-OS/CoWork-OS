@@ -116,6 +116,25 @@ describe("ToolAttemptTracker", () => {
     expect(store.rows.get(handle!.attempt.id)?.status).toBe("unknown");
   });
 
+  it("offers the approval barrier only to the write that owns the recorded intent", async () => {
+    const holdForApproval = vi.fn().mockResolvedValue(true);
+    const markDispatched = vi.fn().mockResolvedValue(false);
+    const store = Object.assign(memoryStore(), { holdForApproval, markDispatched });
+    const tracker = new ToolAttemptTracker(store, "t1", "run-1");
+    const ref = async (name: string) => {
+      const { attempt } = (await tracker.begin(name, { path: name }, "write"))!;
+      return { attemptId: attempt.id, idempotencyKey: attempt.idempotencyKey };
+    };
+    const write = await ref("write_file");
+
+    expect(tracker.reviewedWriteBarrier(undefined)).toBeUndefined();
+    expect(tracker.reviewedWriteBarrier(await ref("application_operation"))).toBeUndefined();
+    const barrier = tracker.reviewedWriteBarrier(write)!;
+    await barrier.hold();
+    expect(holdForApproval).toHaveBeenCalledWith(write.attemptId, "t1", "run-1");
+    await expect(barrier.release()).rejects.toThrow("no longer active");
+  });
+
   it("keeps a definite failure as an error", async () => {
     const store = memoryStore();
     const tracker = new ToolAttemptTracker(store, "t1");

@@ -94,6 +94,4 @@ Sharing `node_modules` works only while both versions have the same `package-loc
 
 ## Checks that fail today
 
-These failed on `main` on 2026-12-23 without any change in progress, so a failure here says nothing about your work. Whoever fixes one removes its line.
-
-- `scripts/qa/bot-selected-write-approval-smoke.mjs`: finds an app bug. A bot's write that waits for approval loses its card when the app restarts.
+None that we know of. When a check fails on `main` without any change in progress, list it here with the reason, so nobody mistakes it for their own bug. Whoever fixes it removes the line.

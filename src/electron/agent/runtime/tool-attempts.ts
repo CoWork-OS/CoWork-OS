@@ -27,6 +27,7 @@ export interface ToolAttemptPersistence {
     target?: string;
     startedAt: number;
   }): Promise<ToolAttempt>;
+  holdForApproval?(id: string, taskId: string, runId: string): Promise<boolean>;
   markDispatched?(id: string, taskId: string, runId: string): Promise<boolean>;
   bindPilotCase?(
     id: string,
@@ -237,15 +238,36 @@ export class ToolAttemptTracker {
 
   /** Local approval may span a restart. No command starts until the owning run
    * moves this specific recorded intent past the dispatch barrier. */
-  async authorizeShellDispatch(ref?: { attemptId: string; idempotencyKey: string }): Promise<void> {
-    if (!this.store?.markDispatched) return;
-    if (!ref || !this.owns("run_command", ref)) throw new IntentNotRecordedError("run_command");
+  authorizeShellDispatch(ref?: { attemptId: string; idempotencyKey: string }): Promise<void> {
+    return this.crossApprovalBoundary("run_command", "markDispatched", ref);
+  }
+
+  /** A reviewed write waits for its approval before any effect, and that wait may span a
+   * restart. `hold` records the wait; `release` ends it, and nothing is written unless it
+   * succeeds. A write made on behalf of another tool has no intent of its own to hold. */
+  reviewedWriteBarrier(ref?: {
+    attemptId: string;
+    idempotencyKey: string;
+  }): { hold: () => Promise<void>; release: () => Promise<void> } | undefined {
+    if (!ref || !this.owns("write_file", ref)) return undefined;
+    return {
+      hold: () => this.crossApprovalBoundary("write_file", "holdForApproval", ref),
+      release: () => this.crossApprovalBoundary("write_file", "markDispatched", ref),
+    };
+  }
+
+  private async crossApprovalBoundary(
+    toolName: string,
+    move: "holdForApproval" | "markDispatched",
+    ref?: { attemptId: string; idempotencyKey: string },
+  ): Promise<void> {
+    if (!this.store?.[move]) return;
+    if (!ref || !this.owns(toolName, ref)) throw new IntentNotRecordedError(toolName);
     try {
-      if (await this.store.markDispatched(ref.attemptId, this.taskId, this.runId ?? this.taskId))
-        return;
+      if (await this.store[move](ref.attemptId, this.taskId, this.runId ?? this.taskId)) return;
       throw new Error("This run is no longer active.");
     } catch (error) {
-      throw new IntentNotRecordedError("run_command", error);
+      throw new IntentNotRecordedError(toolName, error);
     }
   }
 

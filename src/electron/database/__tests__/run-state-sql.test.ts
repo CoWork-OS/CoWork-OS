@@ -285,6 +285,27 @@ describe("run decisions and intent persistence", () => {
     expect(ledger.markDispatched("waiting", task.id, task.runId!)).toBe(false);
   });
 
+  it("does not call a reviewed write uncertain while its approval is still open", async () => {
+    const task = create();
+    const repo = new ToolAttemptRepository(manager.getDatabase());
+    for (const id of ["waiting", "approved"]) {
+      await repo.begin({ ...intent(task, id), target: id });
+      expect(await repo.holdForApproval(id, task.id, task.runId!)).toBe(true);
+      expect(await repo.holdForApproval(id, task.id, task.runId!)).toBe(false);
+    }
+    expect(await repo.markDispatched("approved", task.id, task.runId!)).toBe(true);
+    await repo.begin({ ...intent(task, "other"), toolName: "edit_file", target: "other" });
+    expect(await repo.holdForApproval("other", task.id, task.runId!)).toBe(false);
+    manager.close();
+    open();
+    ledger.recoverStartedAttempts([], Date.now());
+    expect(ledger.openForTask(task.id).map((x) => x.id)).toEqual(["approved", "other"]);
+    expect(ledger.listForTask(task.id)).toContainEqual(
+      expect.objectContaining({ id: "waiting", status: "cancelled", reason: "not_dispatched" }),
+    );
+    expect(ledger.holdForApproval("waiting", task.id, task.runId!)).toBe(false);
+  });
+
   it("makes a late approval unusable without asserting that the command ran", () => {
     const task = create();
     ledger.begin({ ...intent(task, "late"), toolName: "run_command", awaitingDispatch: true });

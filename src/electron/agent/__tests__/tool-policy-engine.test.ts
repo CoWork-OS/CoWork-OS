@@ -668,8 +668,16 @@ describe("app names that are also everyday words", () => {
     "Launch Simulator.app and tap Run",
     "Use the Notes app to write the summary",
     "Open the iOS simulator and tap the run button",
+    "Open file explorer and rename report.txt",
+    "Open Windows Explorer and delete the temp folder",
   ])("reads %s as a desktop request", (taskText) => {
     expect(hasNativeDesktopGuiIntent(taskText.toLowerCase())).toBe(true);
+  });
+
+  it("leaves a browser task to the browser tools", () => {
+    expect(
+      hasNativeDesktopGuiIntent("use safari to check the pricing page at https://example.com"),
+    ).toBe(false);
   });
 
   it("keeps the shell for a coding step that names a simulator", () => {

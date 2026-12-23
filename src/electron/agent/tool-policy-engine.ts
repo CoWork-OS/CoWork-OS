@@ -284,7 +284,7 @@ const SYSTEM_INTENT_PATTERN =
   /\b(clipboard|screenshot|finder|application|open app|open url|environment variable|env var|applescript|desktop automation)\b/i;
 /** Native / full-desktop control — last resort after MCP, browser, and shell. */
 const COMPUTER_USE_INTENT_PATTERN =
-  /\b(computer use|desktop automation|native app|native desktop|native macos|macos app|native windows|windows app|control my (mac|pc|screen|desktop)|not in browser|gui only|ios simulator|xcode|system preferences|system settings|windows settings|menu bar|taskbar|notepad|installer dialog)\b/i;
+  /\b(computer use|desktop automation|native app|native desktop|native macos|macos app|native windows|windows app|control my (mac|pc|screen|desktop)|not in browser|gui only|ios simulator|xcode|system preferences|system settings|windows settings|menu bar|taskbar|notepad|file explorer|windows explorer|installer dialog)\b/i;
 /**
  * App names that are also everyday technical words: "a logic-gate simulator", "a terminal
  * emulator", "write a calculator", "mail the report", "in preview mode". Bare, they are prose,
@@ -293,7 +293,7 @@ const COMPUTER_USE_INTENT_PATTERN =
  * Names that mean only an app (Finder, Xcode, TextEdit) stand alone in the patterns above.
  */
 const AMBIGUOUS_APP_NAMES =
-  "calculator|notes|preview|simulator|mail|photos|music|terminal|cursor|safari";
+  "calculator|notes|preview|simulator|mail|photos|music|terminal|cursor|explorer";
 /** Words after the name that make it a thing, not the app: "open the preview pane". */
 const AMBIGUOUS_APP_FOLLOWERS =
   "mode|pane|panel|window|build|environment|deployment|url|link|server|image|text|section|field|column|tab|file|emulator|program|script|interface|commands?|output|box|dialog";
@@ -314,7 +314,7 @@ const EXPLICIT_APPLESCRIPT_INTENT_PATTERN =
 // Those need app context: "Calculator.app", "the Notes app", "open Preview". Names that mean
 // only an app ("Finder", "Xcode") stand alone.
 const NATIVE_APP_REFERENCE_PATTERN =
-  /\b(apple notes|finder|textedit|system settings|system preferences|ios simulator|xcode|quicktime|iterm|warp|vscode|visual studio code|menu bar|dock|spotlight|native app|desktop app|macos app)\b|\bnotes?\s+in\s+(?:the\s+)?notes(?!\s+(?:section|field|column|file|tab|panel))\b/i;
+  /\b(apple notes|finder|file explorer|windows explorer|textedit|system settings|system preferences|ios simulator|xcode|quicktime|iterm|warp|vscode|visual studio code|menu bar|dock|spotlight|native app|desktop app|macos app)\b|\bnotes?\s+in\s+(?:the\s+)?notes(?!\s+(?:section|field|column|file|tab|panel))\b/i;
 // Generic message references (including "no messages") are not requests to
 // control Apple's Messages application. Require an explicit app-use phrase.
 const MESSAGES_APP_REFERENCE_PATTERN =

@@ -308,7 +308,7 @@ Regression suites: `pulse-lifecycle.test.ts`, `pulse-worker-dedup.test.ts`,
 
 New CI job in `.github/workflows/ci.yml`:
 
-- `Regression Policy Gate`
+- `Secret Scan & Regression Policy`
 
 Enforcement script:
 

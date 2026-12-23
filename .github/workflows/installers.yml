@@ -1,0 +1,76 @@
+name: Installers
+
+# Builds the macOS and Windows installers. This takes 10 to 15 minutes, so it is separate from
+# CI, which should finish in under 5. To check a branch before it merges (a dependency or
+# packaging change, say), start this workflow by hand on that branch.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A build that has started always finishes. When several commits land on main meanwhile, only
+# the newest waits its turn, so installer builds don't hold every macOS runner.
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # The Electron TypeScript build exceeds Node's default heap on the 7 GB macOS runners.
+      NODE_OPTIONS: --max-old-space-size=4096
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare package.json for electron-builder
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.dependencies = pkg.dependencies || {};
+            pkg.devDependencies = pkg.devDependencies || {};
+            for (const dep of ['electron', '@electron/rebuild']) {
+              if (pkg.dependencies[dep]) {
+                pkg.devDependencies[dep] = pkg.dependencies[dep];
+                delete pkg.dependencies[dep];
+              }
+            }
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+      - name: Package application
+        run: npm run package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: CoWork-OSS-${{ matrix.os }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+          if-no-files-found: warn

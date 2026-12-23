@@ -2950,6 +2950,11 @@ export interface AgentConfig {
   taskStrategySnapshot?: TaskStrategySnapshot;
   /** Enable deep work mode: long-running autonomous execution with research-retry, journaling, auto-report */
   deepWorkMode?: boolean;
+  /**
+   * Plan steps have no time or turn limit of their own, so one step may take as long as the
+   * whole task. The task's own limits (turns, tokens, cost) still end it.
+   */
+  noStepLimit?: boolean;
   /** Persistent `/goal` lifecycle metadata for long-running task objectives. */
   goalMode?: PersistentTaskGoalConfig;
   /** Enable auto-report generation on completion (markdown summary of what was done) */

@@ -8343,6 +8343,30 @@ describe("TaskExecutor step loop control", () => {
       expect(planDescriptions).toContain("Write the summary");
     });
 
+    it("lets a step use the task's turns when the task has no step limit", async () => {
+      const responses: LLMResponse[] = Array.from({ length: 60 }, (_, index) =>
+        toolCall("read_file", { path: `src/module${index}.ts` }, `r${index}`),
+      );
+      responses.push(textResponse("The project is organized into 60 small modules under src/."));
+      const executor = createCodeStepExecutor(responses);
+      (executor as Any).task.agentConfig = { noStepLimit: true };
+      (executor as Any).maxLifetimeTurns = 2000;
+      const step: Any = {
+        id: "unlimited-step",
+        description: "Inspect the project modules and describe how they are organized",
+        status: "pending",
+      };
+      (executor as Any).plan = { description: "Plan", steps: [step] };
+
+      await (executor as Any).executeStep(step);
+
+      expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(61);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(userTexts(executor).some((text) => text.includes("turns left in this step"))).toBe(
+        false,
+      );
+    });
+
     it("keeps a dead stop for a step that hit its turn limit without any progress", async () => {
       const responses: LLMResponse[] = Array.from({ length: 33 }, (_, index) =>
         toolCall("read_file", { path: `src/missing${index}.ts` }, `r${index}`),
@@ -9701,6 +9725,43 @@ describe("TaskExecutor step loop control", () => {
       expect(step.status, String(step.error || "")).toBe("completed");
       expect((executor as Any).softDeadlineTriggered).toBe(false);
       expect(userTexts(executor).some((text) => text.includes("[STEP_TIME_LIMIT]"))).toBe(false);
+    });
+
+    it("keeps a step going past every time limit when the task has no step limit", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const executor = createCodeStepExecutor([]);
+      (executor as Any).task.agentConfig = { noStepLimit: true };
+      (executor as Any).maxLifetimeTurns = 2000;
+      const originalController: AbortController = (executor as Any).abortController;
+      let call = 0;
+      (executor as Any).callLLMWithRetry = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            call += 1;
+            const reply =
+              call <= 2
+                ? toolCall("read_file", { path: `src/module${call}.ts` }, `r${call}`)
+                : textResponse(
+                    "login() reads user.name without checking that user exists, so a missing user throws.",
+                  );
+            setTimeout(() => resolve(reply), 60 * 60 * 1000);
+          }),
+      );
+      const step: Any = {
+        id: "hours-long-step",
+        description: "Inspect src/auth/login.ts and explain the null check problem",
+        status: "pending",
+      };
+      (executor as Any).plan = { description: "Plan", steps: [step] };
+
+      const run = (executor as Any).executePlan();
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+      await run;
+
+      expect(originalController.signal.aborted).toBe(false);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect((executor as Any).softDeadlineTriggered).toBe(false);
+      expect(call).toBe(3);
     });
   });
 

@@ -417,6 +417,7 @@ export const AgentConfigSchema = z
     stepIntentAlignmentPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     stepDecompositionPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     deepWorkMode: z.boolean().optional(),
+    noStepLimit: z.boolean().optional(),
     goalMode: z
       .object({
         objective: z.string().min(1).max(MAX_PROMPT_LENGTH),

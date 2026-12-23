@@ -313,6 +313,8 @@ After a full build, `npm run qa:outcomes:cli` checks the JSONL stream and actual
 
 Interactive runs keep waiting through a sign-in. Use `--exit-on-input` to stop with code `3` at a pause that needs a person, such as a question for you. The CLI prints a `needs_user_action` event with the reason. A local unattended PACT sign-in also yields code `3`. Resume with `cowork pact authorization wait <id>`. Automatic verification and live approval requests keep waiting.
 
+CoWork works through a plan step by step, and a single step gets up to 15 minutes (45 for deep work) and 32 model turns. A step that reaches the time limit sums up its work and ends the run; one that reaches the turn limit is continued once. For long work that is hard to split, `cowork run --no-step-limit` removes both limits, so one step may take as long as the task. The limits of the whole task still apply (2,000 turns and the token and cost limits in **Settings > Guardrails**), and so does `--timeout-ms`. Sub-agents keep the standard step limits.
+
 Use `cowork run --timeout-ms <ms>` to bound the local wait. On timeout, the runner requests cancellation and exits with code `1`. Combine it with `--exit-on-input` for unattended runs.
 
 ## Runtime Model

@@ -64,3 +64,13 @@ describe("cowork run model flags", () => {
     ]);
   });
 });
+
+describe("cowork run --no-step-limit", () => {
+  it("reaches the direct runner only when asked for", () => {
+    expect(buildDirectTaskArgs(parseArgs(["run", "hi"]), "hi")).not.toContain("--no-step-limit");
+    expect(buildDirectTaskArgs(parseArgs(["run", "hi", "--no-step-limit"]), "hi")).toContain(
+      "--no-step-limit",
+    );
+    expect(AgentConfigSchema.parse({ noStepLimit: true })).toEqual({ noStepLimit: true });
+  });
+});

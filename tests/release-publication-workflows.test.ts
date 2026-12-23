@@ -6,13 +6,20 @@ const require = createRequire(import.meta.url);
 const yaml = require("js-yaml");
 type Step = {
   id?: string;
+  name?: string;
   run?: string;
   if?: string;
   env?: Record<string, string>;
   with?: Record<string, string>;
   "continue-on-error"?: boolean;
 };
-type Job = { steps: Step[]; needs?: string[]; if?: string; env: Record<string, string> };
+type Job = {
+  name?: string;
+  steps: Step[];
+  needs?: string[];
+  if?: string;
+  env: Record<string, string>;
+};
 type Workflow = {
   jobs: Record<string, Job>;
   concurrency: { group: string; "cancel-in-progress": boolean };
@@ -44,6 +51,18 @@ describe("registry publication workflow contracts", () => {
     }
     expect(prepare.steps.at(-1)?.run).toBe("node scripts/release/smoke-bundle.mjs");
     expect(prepare.steps.at(-1)?.if).toBeUndefined();
+  });
+
+  it("keeps the job and step names that decide whether a later attempt may build", () => {
+    // stoppedBeforeRetain() in package-bundle.mjs reads these names from the job history. After
+    // a rename it refuses every later attempt, so change them in both places.
+    const prepare = release.jobs["prepare-registry"];
+    expect(prepare.name).toBe("Prepare registry packages");
+    const names = prepare.steps.map((step: Step) => step.name);
+    const retain = names.indexOf("Retain and verify exact registry packages");
+    expect(retain).toBeGreaterThan(0);
+    expect(prepare.steps[retain].run).toBe("node scripts/release/package-bundle.mjs prepare");
+    expect(commands(prepare).match(/package-bundle\.mjs prepare/g)).toHaveLength(1);
   });
 
   it.each(["publish-npm", "publish-github-packages"])(

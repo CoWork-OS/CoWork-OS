@@ -52,6 +52,7 @@ import {
   MAX_BACKGROUND_PROCESSES_PER_TASK,
   getBackgroundProcessManager,
 } from "../background-processes";
+import { settleBackgroundProcesses } from "../../../../cli/background-processes-at-exit";
 import type { AgentDaemon } from "../../daemon";
 import type { Workspace } from "../../../../shared/types";
 
@@ -194,6 +195,49 @@ describe.skipIf(process.platform === "win32")("run_command background processes"
       (await shellTools.stopBackgroundProcess({ process_id: started.process_id })).status,
     ).toBe("stopped");
   });
+
+  it("leaves a kept process running, with its output still accepted after CoWork is gone", async () => {
+    const manager = getBackgroundProcessManager();
+    manager.setKeepAfterExit(true);
+    let pid = 0;
+    try {
+      const start = vi.spyOn(manager, "start");
+      const { shellTools, taskId } = newShellTools();
+      const started = await shellTools.startBackgroundCommand(TICKER, { cwd: workspacePath });
+      pid = started.pid as number;
+      expect(started.startup_output).toContain("Server listening");
+      expect(started.next_steps).toContain("also after this run ends");
+
+      const messages: string[] = [];
+      settleBackgroundProcesses(true, (text) => messages.push(text));
+      expect(messages.join("")).toMatch(new RegExp(`^Left running: .* kill -- -${pid}\\n$`));
+      expect(manager.list(taskId)).toEqual([]);
+      await manager.stopAll("app_shutdown");
+      manager.killAllSync();
+      // Closing the reading end is what the command sees of CoWork exiting.
+      start.mock.calls[0][0].launch.output!.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(isRunning(pid)).toBe(true);
+    } finally {
+      manager.setKeepAfterExit(false);
+      if (pid) process.kill(-pid, "SIGKILL");
+    }
+  }, 15_000);
+
+  it("stops everything by default and says so", async () => {
+    const { shellTools } = newShellTools();
+    const started = await shellTools.startBackgroundCommand(TICKER, {
+      cwd: workspacePath,
+      title: "dev server",
+    });
+    const messages: string[] = [];
+    settleBackgroundProcesses(false, (text) => messages.push(text));
+    expect(messages).toEqual([
+      "Stopping dev server, started in the background by this run. Use --keep-background to leave such processes running.\n",
+    ]);
+    await getBackgroundProcessManager().stopAll("app_shutdown");
+    expect(isRunning(started.pid as number)).toBe(false);
+  }, 15_000);
 
   it("returns promptly with startup output once the server prints a ready line", async () => {
     const { shellTools } = newShellTools();

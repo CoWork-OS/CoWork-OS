@@ -238,6 +238,35 @@ describe("ToolAttemptTracker", () => {
     });
   });
 
+  it("confirms the start of a background command, whose exit may beat the acknowledgement", async () => {
+    const running = {
+      success: true,
+      background: true,
+      process_id: "bg-1",
+      status: "running",
+      running: true,
+    };
+    const store = memoryStore();
+    const tracker = new ToolAttemptTracker(store, "t1");
+    const start = (exitEarly: boolean) =>
+      tracker.dispatch(
+        "run_command",
+        { command: "npm run dev", background: true },
+        {},
+        async (runtime) => {
+          if (exitEarly) tracker.backgroundExit(runtime.toolAttempt as Any)!(1, false);
+          return running;
+        },
+        (value) => value,
+      );
+    await expect(start(false)).resolves.toBe(running);
+    await expect(start(true)).resolves.toBe(running);
+    expect([...store.rows.values()]).toMatchObject([
+      { status: "completed", reason: "background_started" },
+      { status: "failed", reason: "late_receipt" },
+    ]);
+  });
+
   it("stops a cancellation that arrives while intent is being saved", async () => {
     const store = memoryStore();
     const tracker = new ToolAttemptTracker(store, "t1");

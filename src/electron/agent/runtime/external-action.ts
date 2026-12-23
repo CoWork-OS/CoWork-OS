@@ -180,18 +180,23 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
 }
 
 // A successful background launch only acknowledges startup. Keep the outstanding
-// call until the process closes, including when its task is cancelled.
-export function retainBackgroundAction(child: import("node:child_process").ChildProcess) {
+// call until the process closes, including when its task is cancelled. Returns how to end it
+// earlier, for a process that is left running after this one exits.
+export function retainBackgroundAction(
+  child: import("node:child_process").ChildProcess,
+): (() => void) | undefined {
   const context = active.getStore();
   if (!context) return;
   context.background = true;
-  child.once("close", () => {
+  const finish = () => {
     try {
       context.guard.finish(true);
     } catch {
       /* Keep the durable entry for reconciliation if storage becomes unavailable. */
     }
-  });
+  };
+  child.once("close", finish);
+  return finish;
 }
 
 export function assertExternalActionCurrent() {

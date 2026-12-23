@@ -18,6 +18,8 @@ export interface CanonicalToolOutcome {
   retryable: boolean;
   /** A queue or running process acknowledged a job. Its final effect is still outstanding. */
   pending?: { state: "queued" | "running"; id: string };
+  /** CoWork started this process and still tracks it. The start itself is confirmed. */
+  startedProcessId?: string;
   result?: unknown;
   error?: unknown;
   reason?: string;
@@ -98,6 +100,28 @@ function messageFrom(value: unknown): string | undefined {
     return record.message.trim();
   }
   return undefined;
+}
+
+/**
+ * CoWork's own report on a process it started and still tracks. The start is confirmed, and
+ * reading a running process is a finished read, so neither waits for the process to exit: a
+ * dev server never does. The tool name comes from the host, so no connector can claim this.
+ */
+function runningProcessId(
+  records: readonly Record<string, unknown>[],
+  toolName: string | undefined,
+): string | undefined {
+  if (toolName !== "run_command" && toolName !== "process_output") return;
+  const report = records.find(
+    (record) =>
+      record.success === true &&
+      record.running === true &&
+      record.status === "running" &&
+      typeof record.process_id === "string" &&
+      record.process_id.trim() !== "" &&
+      (toolName === "process_output" || record.background === true),
+  );
+  return report ? String(report.process_id).slice(0, 4096) : undefined;
 }
 
 /** An application command can persist a plan without dispatching the planned effect. */
@@ -375,6 +399,17 @@ export function normalizeToolOutcome(
       .trim()
       .toLowerCase();
   const dispatched = !records.some((record) => record.dispatched === false);
+  const processId = failed ? undefined : runningProcessId(records, context.toolName);
+  if (processId) {
+    return {
+      status: "success",
+      success: true,
+      blocked: false,
+      retryable: false,
+      result,
+      ...(mayHaveEffect ? { startedProcessId: processId } : {}),
+    };
+  }
   if (
     records.some(
       (record) =>

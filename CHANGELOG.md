@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A step that runs the tests to reproduce a failure no longer counts as failed because those tests fail. A failed command now also reports its exit code instead of only "error".
 - A coding task that mentions a simulator, a calculator, a terminal, mail, music or a preview no longer loses its shell. CoWork read those words as a request to drive a desktop app; it now needs app context, such as "Calculator.app", "the Notes app" or "open Preview".
 - Words such as "from scratch" or "comprehensive" in a request no longer turn on autonomous mode or auto-approve terminal commands. Only the autonomous switch, or an operator policy, does that. Tasks created before this change keep the settings they were saved with.
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.

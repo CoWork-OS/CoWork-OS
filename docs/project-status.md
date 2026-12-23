@@ -144,7 +144,7 @@ See [Release Notes 0.5.60](release-notes-0.5.60.md).
 
 #### Web Search Integration
 
-- [x] DuckDuckGo (free built-in, no API key — automatic last-resort fallback)
+- [x] DuckDuckGo (free built-in, no API key — used when selected or when no other provider is configured)
 - [x] Tavily (AI-optimized)
 - [x] Brave Search
 - [x] SerpAPI (Google results)

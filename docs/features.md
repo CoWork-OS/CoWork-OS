@@ -1270,18 +1270,18 @@ Use `web_fetch` for reading a known static URL. Use the browser workbench for in
 
 ### Web Search (6 providers, always available)
 
-Multi-provider web search with automatic fallback. DuckDuckGo is built-in and requires no API key, so `web_search` works out of the box for every user.
+Multi-provider web search with a primary and an optional fallback provider. DuckDuckGo is built-in and requires no API key, so `web_search` works out of the box for every user.
 
 | Provider                 | Types             | API Key      | Notes                                        |
 | ------------------------ | ----------------- | ------------ | -------------------------------------------- |
-| **DuckDuckGo**           | Web               | Not required | Built-in free fallback, always last in chain |
+| **DuckDuckGo**           | Web               | Not required | Built-in; used when selected or alone        |
 | **Tavily**               | Web, News         | Required     | AI-optimized results (recommended)           |
 | **Exa**                  | Web, News         | Required     | Semantic search and research-heavy retrieval |
 | **Brave Search**         | Web, News, Images | Required     | Privacy-focused                              |
 | **SerpAPI**              | Web, News, Images | Required     | Google results                               |
 | **Keenable**             | Web               | Optional     | Opt-in; keyless up to 1,000 searches/hour    |
 
-Paid providers are tried first in configured order. DuckDuckGo is automatically appended as the last-resort fallback. Includes retry with exponential backoff, provider cooldowns, and explicit primary/fallback ordering in Settings.
+Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. Includes retry with exponential backoff and provider cooldowns.
 
 ### Architecture
 

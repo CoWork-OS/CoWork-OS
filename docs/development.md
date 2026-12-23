@@ -194,7 +194,7 @@ history in the database.
 | `npm run skills:audit`                | Generate skill audit scorecards in `tmp/qa/`                                              |
 | `npm run skills:check`                | Run full skill quality gate (routing + content + audit + eval)                            |
 
-GitHub cancels a CI job that waits about 15 minutes without getting a runner, which happens mostly to macOS jobs. When that is the only thing wrong with a run, `.github/workflows/rerun-unassigned-jobs.yml` re-runs those jobs, up to three times. It leaves a run alone when any other job failed, when the branch has newer commits, or when the branch is gone.
+GitHub cancels a CI job that waits about 15 minutes without getting a runner, which happens mostly to macOS jobs. When that is the only thing wrong with a run, `.github/workflows/rerun-unassigned-jobs.yml` re-runs those jobs, up to three times. It covers CI and the installer builds. It leaves a run alone when any other job failed, when the branch has newer commits, or when the branch is gone.
 
 ## macOS Dev Electron Bundle
 

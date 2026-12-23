@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "js-yaml";
 import { MAX_ATTEMPTS, decide } from "./rerun-unassigned-jobs.mjs";
@@ -71,6 +71,20 @@ test("leaves cancelled and superseded runs alone", () => {
 test("stops after the last attempt", () => {
   assert.equal(decide(input({ run: { run_attempt: MAX_ATTEMPTS - 1 } })).rerun, true);
   assert.equal(decide(input({ run: { run_attempt: MAX_ATTEMPTS } })).rerun, false);
+});
+
+test("the workflow follows workflows that exist", () => {
+  const folder = new URL("../../.github/workflows/", import.meta.url);
+  const read = (name) => load(readFileSync(new URL(name, folder), "utf8"));
+  const names = readdirSync(folder)
+    .filter((name) => name.endsWith(".yml"))
+    .map((name) => read(name).name);
+  const followed = read("rerun-unassigned-jobs.yml").on.workflow_run.workflows;
+  assert.deepEqual(followed, ["CI", "Installers"]);
+  assert.deepEqual(
+    followed.filter((name) => !names.includes(name)),
+    [],
+  );
 });
 
 test("the workflow uses the same limit and never checks out the run's own code", () => {

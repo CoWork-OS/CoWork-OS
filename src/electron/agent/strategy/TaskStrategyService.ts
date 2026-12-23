@@ -543,13 +543,10 @@ export class TaskStrategyService {
       next.preflightRequired = true;
     }
     if (strategy.deepWorkMode) {
+      // The route is guessed from the prompt's wording, so it may lengthen a run but never
+      // grant approvals: only the user or an operator policy sets autonomousMode and
+      // autoApproveTypes.
       next.deepWorkMode = true;
-      if (typeof next.autonomousMode !== "boolean") {
-        next.autonomousMode = true;
-      }
-      if (!Array.isArray(next.autoApproveTypes)) {
-        next.autoApproveTypes = ["run_command"];
-      }
     }
     if (strategy.autoReportEnabled) {
       next.autoReportEnabled = true;

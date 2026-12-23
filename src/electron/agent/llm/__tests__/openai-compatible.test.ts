@@ -98,6 +98,20 @@ describe("fromOpenAICompatibleResponse", () => {
     });
   });
 
+  it.each(["insufficient_system_resource", "aborted"])(
+    "treats a reply DeepSeek ended with %s as cut off, not as finished",
+    (finish_reason) => {
+      const result = fromOpenAICompatibleResponse({
+        choices: [{ finish_reason, message: { content: "Partial", tool_calls: toolCalls } }],
+      });
+      expect(result).toMatchObject({
+        stopReason: "max_tokens",
+        content: [{ type: "text", text: "Partial" }],
+      });
+      expect(result.content).toHaveLength(1);
+    },
+  );
+
   it.each(["envelope", "choice"])(
     "blocks a structured %s error even alongside a completed tool call",
     (location) => {

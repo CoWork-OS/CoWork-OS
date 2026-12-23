@@ -843,4 +843,3 @@ Web search works immediately via the built-in DuckDuckGo provider (free, no API 
 | Exa        | Enter API key from [exa.ai](https://exa.ai/)                            |
 | Brave      | Enter API key from [brave.com/search/api](https://brave.com/search/api) |
 | SerpAPI    | Enter API key from [serpapi.com](https://serpapi.com)                   |
-| Google     | Enter API key and Search Engine ID from Google Cloud Console            |

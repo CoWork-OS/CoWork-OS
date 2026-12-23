@@ -566,7 +566,19 @@ export function projectToolResult(value: unknown, outcome: CanonicalToolOutcome)
   };
   if (outcome.pending)
     return { ...payload, pending: true, jobId: outcome.pending.id, message: outcome.reason };
-  return { ...payload, error: outcome.reason ?? String(outcome.error ?? outcome.status) };
+  return {
+    ...payload,
+    error: outcome.reason ?? String(outcome.error ?? commandExitText(original) ?? outcome.status),
+  };
+}
+
+/** A shell result carries an exit code but no error text; name the code, not just "error". */
+function commandExitText(result: Record<string, unknown> | null): string | undefined {
+  return result?.terminationReason === "normal" &&
+    typeof result.exitCode === "number" &&
+    result.exitCode !== 0
+    ? `Command exited with code ${result.exitCode}`
+    : undefined;
 }
 
 function textOf(value: unknown): string | undefined {

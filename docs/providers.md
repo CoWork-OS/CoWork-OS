@@ -754,18 +754,18 @@ References: [xAI Grok + Hermes announcement](https://x.ai/news/grok-hermes) and 
 
 ## Web Search Providers
 
-Multi-provider web search for research tasks with automatic retry and fallback. DuckDuckGo is built-in and requires no setup — it serves as a free fallback so web search always works, even without API keys.
+Multi-provider web search for research tasks with automatic retry and fallback. DuckDuckGo is built-in and requires no setup, so web search works without API keys.
 
 | Provider                 | Types             | API Key                 | Best For                                     |
 | ------------------------ | ----------------- | ----------------------- | -------------------------------------------- |
-| **DuckDuckGo**           | Web               | Not required (built-in) | Zero-config free fallback                    |
+| **DuckDuckGo**           | Web               | Not required (built-in) | Zero-config free search                      |
 | **Tavily**               | Web, News         | Required                | AI-optimized results (recommended)           |
 | **Exa**                  | Web, News         | Required                | Semantic search and research-heavy retrieval |
 | **Brave Search**         | Web, News, Images | Required                | Privacy-focused                              |
 | **SerpAPI**              | Web, News, Images | Required                | Google results                               |
 | **Keenable**             | Web               | Optional                | Opt-in; keyless up to 1,000 searches/hour    |
 
-DuckDuckGo is always available as the last-resort fallback. When paid providers are configured, they are tried first in the configured order, with DuckDuckGo only used if all others fail. Search settings also support explicit primary/fallback ordering and provider cooldown behavior after repeated failures.
+Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. SearXNG searches never go to another provider. A provider that hits a quota or rate limit is skipped for a while when another selected provider is available.
 
 Configure paid providers in **Settings** > **Web Search**.
 
@@ -838,7 +838,7 @@ Web search works immediately via the built-in DuckDuckGo provider (free, no API 
 
 | Provider   | Setup                                                                   |
 | ---------- | ----------------------------------------------------------------------- |
-| DuckDuckGo | Built-in — no setup needed (automatic fallback)                         |
+| DuckDuckGo | Built-in — no setup needed (used when nothing else is configured)       |
 | Tavily     | Enter API key from [tavily.com](https://tavily.com)                     |
 | Exa        | Enter API key from [exa.ai](https://exa.ai/)                            |
 | Brave      | Enter API key from [brave.com/search/api](https://brave.com/search/api) |

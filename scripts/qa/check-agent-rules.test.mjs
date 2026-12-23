@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  RULES_FILES,
   checkRepository,
   checkRules,
   classifySpan,
@@ -62,7 +63,7 @@ test("skips spans that are not claims about repo paths", () => {
   const markdown = [
     "Runtime state: `.cowork/policy/**`, `logs/dev-latest.log`, `~/Library/foo`, `/tmp/x`.",
     "Placeholders: `connectors/<service>-mcp/src/index.ts`; prose: `snake_case`, `safeStorage`.",
-    "Commands with spaces: `node scripts/missing.mjs --flag`; URLs: `https://example.com/a/b`.",
+    "Commands with spaces: `git add src/missing.ts`; URLs: `https://example.com/a/b`.",
     "Runtime data files: `session-settings.json`.",
   ].join("\n");
   assert.deepEqual(check(markdown), []);
@@ -74,6 +75,23 @@ test("does not read paths inside fenced blocks but does read npm scripts there",
     { line: 3, message: 'npm script "nope" is not in package.json' },
   ]);
   assert.deepEqual(codeSpans("```\n`src/x.ts`\n```\n`src/y.ts`"), [{ line: 4, text: "src/y.ts" }]);
+});
+
+test("reports a missing script run with node or electron, also in a fenced block", () => {
+  const markdown = [
+    "Run `node scripts/qa/check-agent-rules.mjs AGENTS.md`, then `node scripts/gone.mjs --flag`.",
+    "```bash",
+    "npx electron scripts/qa/gone.cjs",
+    "```",
+  ].join("\n");
+  assert.deepEqual(check(markdown), [
+    { line: 1, message: "script `scripts/gone.mjs` does not exist" },
+    { line: 3, message: "script `scripts/qa/gone.cjs` does not exist" },
+  ]);
+});
+
+test("checks AGENTS.md and the live checks guide by default", () => {
+  assert.deepEqual(RULES_FILES, ["AGENTS.md", "docs/live-checks.md"]);
 });
 
 test("treats git-ignored paths as build output, not stale claims", () => {

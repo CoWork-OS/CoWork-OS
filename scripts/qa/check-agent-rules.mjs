@@ -1,12 +1,13 @@
-// Keeps AGENTS.md true: every repo path and npm script it names must exist.
+// Keeps AGENTS.md and docs/live-checks.md true: every repo path and npm script they name must exist.
 //
 // Agent instructions go stale quietly. A rule that points at a moved file or a renamed
 // script still reads as authoritative, so an agent follows it into the wrong place. This
-// check fails when AGENTS.md names something the repo no longer has. Plain Node ESM,
+// check fails when one of them names something the repo no longer has. Plain Node ESM,
 // no dependencies.
 //
 // What counts as a claim:
 // - `npm run <name>` and `npm test` anywhere in the file: the script must be in package.json.
+// - `node scripts/<file>` and `electron scripts/<file>` anywhere in the file: it must exist.
 // - A code span (single backticks, outside fenced blocks) that looks like a repo path:
 //   - rooted at a tracked top-level entry (`src/...`, `scripts/...`, `package.json`):
 //     the path, file or directory must exist, unless git ignores it (build output);
@@ -22,6 +23,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+/** The files checked when none is named on the command line. */
+export const RULES_FILES = ["AGENTS.md", "docs/live-checks.md"];
 
 /** Bare names with these extensions are claims about source files in the repo. */
 const SOURCE_EXTENSIONS = new Set([
@@ -40,6 +44,7 @@ const SOURCE_EXTENSIONS = new Set([
 const NPM_SCRIPT_PATTERN =
   /\bnpm\s+run(?:\s+(?:-s|--silent))?\s+([A-Za-z0-9](?:[\w:.-]*[A-Za-z0-9])?)/g;
 const NPM_TEST_PATTERN = /\bnpm\s+test\b/g;
+const SCRIPT_COMMAND_PATTERN = /\b(?:node|electron)\s+(scripts\/[\w./-]+\.[cm]?js)\b/g;
 
 /** Converts a glob with `*` and `**` into a RegExp over repo-relative paths. */
 export function globToRegExp(glob) {
@@ -91,6 +96,16 @@ export function npmScriptReferences(markdown) {
   return references;
 }
 
+/** Every repo script the file runs with node or electron, as `{ line, file }`. */
+export function scriptCommandReferences(markdown) {
+  return markdown.split("\n").flatMap((rawLine, index) =>
+    [...rawLine.matchAll(SCRIPT_COMMAND_PATTERN)].map((match) => ({
+      line: index + 1,
+      file: match[1],
+    })),
+  );
+}
+
 /**
  * Classifies a code span. Returns null when it is not a repo-path claim, otherwise
  * `{ kind: "path" | "basename" | "glob", value }`.
@@ -127,6 +142,10 @@ export function checkRules({ markdown, files, scripts, exists, isIgnored = () =>
     if (!Object.hasOwn(scripts, name)) {
       findings.push({ line, message: `npm script "${name}" is not in package.json` });
     }
+  }
+
+  for (const { line, file } of scriptCommandReferences(markdown)) {
+    if (!exists(file)) findings.push({ line, message: `script \`${file}\` does not exist` });
   }
 
   for (const span of codeSpans(markdown)) {
@@ -185,19 +204,24 @@ export function checkRepository(repoRoot, rulesFile = "AGENTS.md") {
 
 function main() {
   const repoRoot = process.cwd();
-  const rulesFile = process.argv[2] ?? "AGENTS.md";
-  const findings = checkRepository(repoRoot, rulesFile);
-  for (const { line, message } of findings) {
-    console.error(`${rulesFile}:${line}: ${message}`);
+  const named = process.argv.slice(2);
+  const rulesFiles = named.length ? named : RULES_FILES;
+  let stale = 0;
+  for (const rulesFile of rulesFiles) {
+    const findings = checkRepository(repoRoot, rulesFile);
+    stale += findings.length;
+    for (const { line, message } of findings) {
+      console.error(`${rulesFile}:${line}: ${message}`);
+    }
   }
-  if (findings.length) {
+  if (stale) {
     console.error(
-      `[agent-rules] ${findings.length} stale reference(s). Fix the rule or the reference; ` +
+      `[agent-rules] ${stale} stale reference(s). Fix the rule or the reference; ` +
         "write placeholders in angle brackets, for example `connectors/<service>-mcp`.",
     );
     process.exit(1);
   }
-  console.log(`[agent-rules] every path and npm script in ${rulesFile} exists`);
+  console.log(`[agent-rules] every path and npm script in ${rulesFiles.join(" and ")} exists`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

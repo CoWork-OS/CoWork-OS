@@ -2,7 +2,8 @@
 
 Instructions for anyone changing this repository, human or agent. Every rule here should be
 true of the code today. `npm run check:agent-rules` fails when a path or `npm run` script named
-in this file no longer exists, so update this file in the same change that moves one.
+in this file or in `docs/live-checks.md` no longer exists, so update them in the same change that
+moves one.
 
 ## The project
 
@@ -57,7 +58,9 @@ logs before guessing:
 
 Run `npm run verify`: CI's code checks (format, lint, every TypeScript config, docs, renderer,
 web and connector builds, full test suite) in one command. It neither packages installers (see
-`docs/development.md`) nor starts the app, so for UI or startup changes also run `npm run dev`.
+`docs/development.md`) nor starts the app. For a change someone can see or run, also pick the
+matching check in `docs/live-checks.md`; it covers screens, approvals, connectors, the daemon and
+the CLI, and shows how to take before and after screenshots of the desktop app.
 
 For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills precheck) and
 `npm run fmt`. `npm run test` runs `npm run skills:check` first, so a broken bundled skill fails

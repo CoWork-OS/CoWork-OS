@@ -603,6 +603,17 @@ export class BuiltinToolsSettingsManager {
   }
 
   /**
+   * Switch auto-approval of a tool on or off
+   */
+  static setToolAutoApprove(toolName: string, enabled: boolean): void {
+    const settings = this.loadSettings();
+    const toolAutoApprove = { ...settings.toolAutoApprove };
+    if (enabled) toolAutoApprove[toolName] = true;
+    else delete toolAutoApprove[toolName];
+    this.saveSettings({ ...settings, toolAutoApprove });
+  }
+
+  /**
    * Clear cached settings (for testing or reload)
    */
   static clearCache(): void {

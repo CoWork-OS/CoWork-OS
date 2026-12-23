@@ -1071,6 +1071,8 @@ export function applyTurnDisclosures(
     omitInitialHeaderRow?: boolean;
     /** Per-turn counts for the header receipt (`collectTurnWorkStats`). */
     statsByTurnId?: ReadonlyMap<string, TurnWorkStats>;
+    /** Messages that stay in view when their turn folds: the person's answers to questions. */
+    keptEventIds?: { has(eventId: string): boolean };
   },
 ): { rows: TaskFeedRow[]; turns: TaskTurnSummary[] } {
   const segments: Array<{ id: string; userRow: TaskFeedRow | null; body: TaskFeedRow[] }> = [];
@@ -1179,7 +1181,8 @@ export function applyTurnDisclosures(
         .reverse()
         .find((row) => row.kind === "timeline" && row.item.kind === "canvas");
       for (const row of work) {
-        if (row === lastCanvasRow) {
+        const keptEventId = getTaskFeedRowEvent(row)?.id;
+        if (row === lastCanvasRow || (keptEventId && options.keptEventIds?.has(keptEventId))) {
           rows.push(row);
           continue;
         }

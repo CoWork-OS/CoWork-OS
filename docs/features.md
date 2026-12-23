@@ -1046,6 +1046,7 @@ Extended execution mode for complex tasks that need sustained focus:
 - **Extended timeouts** — Deep work tasks get longer execution budgets
 - **Progress journaling** — Agent records progress notes during execution, visible in the task timeline
 - **Memory compression pause** — Memory service pauses background compression during active deep work to avoid context disruption
+- **Approvals unchanged** — Deep work is detected from the wording of the request, so it never turns on autonomous mode or auto-approves commands. Use the autonomous switch for that
 
 ---
 

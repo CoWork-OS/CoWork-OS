@@ -341,10 +341,11 @@ class Journal {
     this.db = new DatabaseSync(file);
     this.startRequest(lockDeadline);
     this.db.exec("PRAGMA busy_timeout=0");
-    // Each step only creates what is missing, so it can be repeated.
-    this.waitForLock(() =>
+    this.db.exec("PRAGMA synchronous=FULL");
+    // One transaction for the whole setup. Separate commits each wait for the disk
+    // several times, which on a slow disk outlasts the caller's wait for this reply.
+    this.locked(() => {
       this.db.exec(`
-      PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS changes (
         revision INTEGER PRIMARY KEY AUTOINCREMENT, workspaceId TEXT NOT NULL, serverId TEXT NOT NULL,
         paused INTEGER NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL, reviews TEXT NOT NULL
@@ -356,11 +357,11 @@ class Journal {
         id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, serverId TEXT NOT NULL, taskId TEXT, attemptId TEXT,
         tool TEXT NOT NULL, started INTEGER NOT NULL, pid INTEGER NOT NULL, state TEXT NOT NULL, observed INTEGER DEFAULT 0
       );
-    `),
-    );
-    this.waitForLock(() => initializeIncidents(this.db));
-    this.waitForLock(() => initAffectedRecords(this.db));
-    this.waitForLock(() => initializeCoverage(this.db));
+    `);
+      initializeIncidents(this.db);
+      initAffectedRecords(this.db);
+      initializeCoverage(this.db);
+    });
   }
   // Every lock wait in a request shares the caller's deadline (process.hrtime, in ms).
   // Separate limits would add up when a request takes the lock more than once, and a

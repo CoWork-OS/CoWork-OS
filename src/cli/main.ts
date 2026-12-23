@@ -51,6 +51,7 @@ import {
   resolveRunModelSettings,
   type RunModelFlags,
 } from "./run-model-options";
+import { COMMAND_AUTO_APPROVE_USAGE } from "./command-auto-approve";
 import { discoverLocalControlPlane } from "./local-control-plane-discovery";
 import { loadDrillFixture, replayInterruptDrill, runLiveInterruptDrill } from "./drill";
 import {
@@ -1769,7 +1770,18 @@ async function tools(ctx: CommandContext): Promise<number> {
     if (!target) return usageError(`Usage: cowork tools ${sub} <category-or-tool>`);
     return runDirectCommandProcess(ctx, [`--tools-${sub}`, "--name", target]);
   }
-  process.stderr.write("Usage: cowork tools list|info|enable|disable\n");
+  if (sub === "auto-approve") {
+    const [, target, state] = ctx.parsed.rest;
+    if (!target || !state) return usageError(COMMAND_AUTO_APPROVE_USAGE);
+    return runDirectCommandProcess(ctx, [
+      "--tools-auto-approve",
+      "--name",
+      target,
+      "--prompt",
+      state,
+    ]);
+  }
+  process.stderr.write("Usage: cowork tools list|info|enable|disable|auto-approve\n");
   return 1;
 }
 
@@ -2571,6 +2583,7 @@ function usage(): void {
       "  cowork drill interrupt <fixture> [--live [--workspace <id>] [--check]] [--json]",
       "  cowork logs latest|tail|grep",
       "  cowork tools list|info|enable|disable",
+      "  cowork tools auto-approve run_command on|off",
       "  cowork mcp list|add|remove|enable|disable|test",
       "  cowork mcp serve --memory [--workspace <id|name>] [--history]   Read-only CoWork memory for other agents (MCP over stdio)",
       '  cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]',

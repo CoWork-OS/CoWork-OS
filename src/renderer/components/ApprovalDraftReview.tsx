@@ -33,6 +33,51 @@ export function ApprovalDraftReview({
 }) {
   return (
     <>
+      {/* What will be written leads; the file as it is now follows. */}
+      {responsibilityActionReview && (
+        <section
+          className="session-approval-draft"
+          aria-label="Proposed write for responsibility review"
+        >
+          <h4>Proposed write for this request</h4>
+          {responsibilityActionReview.state === "invalid" ? (
+            <p>The proposed write review is invalid. Approval is unavailable; deny this request.</p>
+          ) : (
+            <>
+              {responsibilityActionReview.review.targetGrant &&
+                (responsibilityActionReview.review.targetGrant.permitted ? (
+                  <p className="responsibility-grant-note">
+                    This file is one this responsibility may write.
+                  </p>
+                ) : (
+                  <p className="responsibility-grant-note outside" role="alert">
+                    <strong>Not a permitted file.</strong> This responsibility may only write{" "}
+                    {responsibilityActionReview.review.targetGrant.grantedTargets.length
+                      ? responsibilityActionReview.review.targetGrant.grantedTargets.join(", ")
+                      : "no files"}
+                    . Allow only if you want this extra file written.
+                  </p>
+                ))}
+              <dl>
+                <dt>Target</dt>
+                <dd>
+                  <code>{responsibilityActionReview.review.canonicalPath}</code>
+                </dd>
+                <dt>SHA-256</dt>
+                <dd>
+                  <code>{responsibilityActionReview.review.contentSha256}</code>
+                </dd>
+                <dt>Content size</dt>
+                <dd>{responsibilityActionReview.review.contentBytes.toLocaleString()} bytes</dd>
+              </dl>
+              <p>Exact proposed content</p>
+              <pre aria-label="Full proposed file content">
+                {responsibilityActionReview.review.content}
+              </pre>
+            </>
+          )}
+        </section>
+      )}
       {draft && (
         <section className="session-approval-draft" aria-label="Draft revision for review">
           <h4>Draft for this request</h4>
@@ -80,50 +125,6 @@ export function ApprovalDraftReview({
                   )}
                 </details>
               ))}
-            </>
-          )}
-        </section>
-      )}
-      {responsibilityActionReview && (
-        <section
-          className="session-approval-draft"
-          aria-label="Proposed write for responsibility review"
-        >
-          <h4>Proposed write for this request</h4>
-          {responsibilityActionReview.state === "invalid" ? (
-            <p>The proposed write review is invalid. Approval is unavailable; deny this request.</p>
-          ) : (
-            <>
-              {responsibilityActionReview.review.targetGrant &&
-                (responsibilityActionReview.review.targetGrant.permitted ? (
-                  <p className="responsibility-grant-note">
-                    This file is one this responsibility may write.
-                  </p>
-                ) : (
-                  <p className="responsibility-grant-note outside" role="alert">
-                    <strong>Not a permitted file.</strong> This responsibility may only write{" "}
-                    {responsibilityActionReview.review.targetGrant.grantedTargets.length
-                      ? responsibilityActionReview.review.targetGrant.grantedTargets.join(", ")
-                      : "no files"}
-                    . Allow only if you want this extra file written.
-                  </p>
-                ))}
-              <dl>
-                <dt>Target</dt>
-                <dd>
-                  <code>{responsibilityActionReview.review.canonicalPath}</code>
-                </dd>
-                <dt>SHA-256</dt>
-                <dd>
-                  <code>{responsibilityActionReview.review.contentSha256}</code>
-                </dd>
-                <dt>Content size</dt>
-                <dd>{responsibilityActionReview.review.contentBytes.toLocaleString()} bytes</dd>
-              </dl>
-              <p>Exact proposed content</p>
-              <pre aria-label="Full proposed file content">
-                {responsibilityActionReview.review.content}
-              </pre>
             </>
           )}
         </section>

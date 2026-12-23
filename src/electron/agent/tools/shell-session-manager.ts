@@ -44,6 +44,8 @@ type ShellSessionRuntime = {
   }>;
   cmdSeq: number;
   exitStatusOverride?: ShellSessionStatus;
+  /** How often the session was stopped; a run compares it to notice a stop while it starts. */
+  stopCount: number;
   terminalOutputListeners: Map<
     string,
     (event: { stream: "stdout" | "stderr"; output: string }) => void
@@ -411,6 +413,7 @@ export class ShellSessionManager {
           pending: [],
           cmdSeq: 0,
           exitStatusOverride: undefined,
+          stopCount: 0,
           terminalOutputListeners: new Map(),
         };
         this.sessions.set(session.id, runtime);
@@ -527,6 +530,7 @@ export class ShellSessionManager {
         pending: [],
         cmdSeq: 0,
         exitStatusOverride: undefined,
+        stopCount: 0,
         terminalOutputListeners: new Map(),
       };
       this.sessions.set(sessionKey, runtime);
@@ -903,6 +907,21 @@ export class ShellSessionManager {
       throw new Error("Terminal session is already running a command.");
     }
     this.activeSessionRuns.add(runKey);
+    // A stop can land while the command is still being prepared, before it is in `pending` where
+    // the stop would settle it. Stopping has already released `runKey`, which a newer run may hold.
+    const stopCount = session.stopCount;
+    const stoppedWhileStarting = (): ShellCommandResult | null =>
+      session.stopCount === stopCount
+        ? null
+        : {
+            success: false,
+            stdout: "",
+            stderr: "Terminal command stopped.",
+            exitCode: null,
+            terminationReason: "user_stopped",
+            usedPersistentSession: true,
+            sessionId: session.info.id,
+          };
 
     const commandId = `${session.info.id}:${++session.cmdSeq}`;
     const commandTimeoutMs = resolveCommandTimeoutMs(request.scope, request.timeoutMs);
@@ -935,6 +954,9 @@ export class ShellSessionManager {
       };
     }
 
+    const stoppedAtSpawn = stoppedWhileStarting();
+    if (stoppedAtSpawn) return stoppedAtSpawn;
+
     if (!session.process?.stdin || !session.process.stdout) {
       this.activeSessionRuns.delete(runKey);
       return {
@@ -955,6 +977,8 @@ export class ShellSessionManager {
       await this.stopSessionById(session.info.id).catch(() => undefined);
       throw error;
     }
+    const stoppedBeforeDispatch = stoppedWhileStarting();
+    if (stoppedBeforeDispatch) return stoppedBeforeDispatch;
 
     const targetCwd = request.cwd
       ? path.isAbsolute(request.cwd)
@@ -1233,6 +1257,7 @@ export class ShellSessionManager {
     await this.ensureStateLoaded();
     const session = this.sessions.get(sessionId);
     if (!session) return null;
+    session.stopCount += 1;
     session.exitStatusOverride = "inactive";
     terminateProcessTree(session.process);
     session.process = null;

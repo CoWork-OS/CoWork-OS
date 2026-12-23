@@ -374,6 +374,16 @@ export class TaskQueueManager {
     this.emitQueueUpdate();
   }
 
+  /**
+   * The daemon moved a task it is starting to another workspace. The task keeps its place: its
+   * entry follows the move, so the slot is not mistaken for one held by a replaced run.
+   */
+  followWorkspaceMove(taskId: string, fromWorkspaceId: string, toWorkspaceId: string): void {
+    const entry =
+      this.running.get(taskId) ?? this.queued.find((candidate) => candidate.id === taskId);
+    if (entry?.workspaceId === fromWorkspaceId) entry.workspaceId = toWorkspaceId;
+  }
+
   private releaseSlot(taskId: string) {
     this.running.delete(taskId);
     this.taskStartTimes.delete(taskId);

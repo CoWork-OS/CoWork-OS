@@ -6,6 +6,7 @@ import {
 } from "../../../shared/connector-connect";
 import type { InputRequest } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { mcpErrorMessage } from "../mcp-remote-oauth-form";
 
 interface ConnectorConnectCardProps {
   request: InputRequest;
@@ -51,7 +52,7 @@ export function ConnectorConnectCard({
       if (result?.status === "cancelled") setState("cancelled");
     } catch (signInError) {
       setState("error");
-      setError(signInError instanceof Error ? signInError.message : "The sign-in did not finish.");
+      setError(mcpErrorMessage(signInError, "The sign-in did not finish."));
     }
   }, [target]);
 

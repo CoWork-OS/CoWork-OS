@@ -56,6 +56,8 @@ npm run package        # package desktop installers (.dmg on macOS, .exe on Wind
 
 If a globally installed `cowork-os` command is linked to this source checkout, its runtime dependency repair preserves the checkout's development dependencies. Packaged npm installs continue to omit development-only packages.
 
+CI does not package installers for pull requests. The Installers workflow (`.github/workflows/installers.yml`) builds them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
+
 Once complete, the packaged app will be in the `release/` folder:
 
 - **`*.dmg`** — macOS installer image
@@ -191,6 +193,8 @@ history in the database.
 | `npm run skills:validate-content`     | Validate skill prompt content, placeholders, and references                               |
 | `npm run skills:audit`                | Generate skill audit scorecards in `tmp/qa/`                                              |
 | `npm run skills:check`                | Run full skill quality gate (routing + content + audit + eval)                            |
+
+GitHub cancels a CI job that waits about 15 minutes without getting a runner, which happens mostly to macOS jobs. When that is the only thing wrong with a run, `.github/workflows/rerun-unassigned-jobs.yml` re-runs those jobs, up to three times. It leaves a run alone when any other job failed, when the branch has newer commits, or when the branch is gone.
 
 ## macOS Dev Electron Bundle
 

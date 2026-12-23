@@ -135,7 +135,7 @@ Some shell commands can't be taken back, so they need explicit consent like `rm`
 
 - **Profiles that can ask, ask.** A profile with `approval: "never"`, such as Full access, refuses the command.
 - **A saved allow doesn't stretch to them.** An allow rule for `git push origin main` does not cover `git push origin main --force`. A rule saved for the irreversible command itself does, and that is how to permit one under Full access. A rule you saved for the whole `run_command` tool still covers every command.
-- **Automatic allows don't cover them.** The auto-approve setting for `run_command` and the approvals an autonomous task starts with leave these commands to you.
+- **Automatic allows don't cover them.** The auto-approve setting for `run_command` (`cowork tools auto-approve run_command on`) and the approvals an autonomous task starts with leave these commands to you.
 - **The harmless forms run as before**, for example `git checkout main`, `git restore --staged`, `git push`, and dry runs.
 - **Nested commands count**: `sh -c "…"`, `$(…)`, `xargs`, `find -exec`, and shell code given to `execute_code`. Text that is only data, such as a commit message or a heredoc written to a file, does not.
 

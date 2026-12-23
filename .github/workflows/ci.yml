@@ -222,12 +222,37 @@ jobs:
           path: ${{ runner.temp }}/electron-cache
           key: ${{ steps.electron-cache.outputs.cache-primary-key }}
 
+      - name: Resolve Playwright version and browser path
+        id: playwright
+        run: |
+          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+
+      # The Ubuntu mirror sometimes takes minutes to send these ~20 packages. Pushes to main
+      # save them per runner image; other runs install the saved copies without the network.
+      - name: Restore Chromium system packages
+        id: chromium-debs
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: chromium-debs-${{ steps.playwright.outputs.image }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install saved Chromium system packages
+        id: saved-debs
+        if: steps.chromium-debs.outputs.cache-hit == 'true'
+        continue-on-error: true # the next step then installs them from the mirror
+        timeout-minutes: 2
+        run: sudo dpkg --install --skip-same-version "$RUNNER_TEMP"/chromium-debs/*.deb
+
       - name: Install Chromium system dependencies
+        if: steps.saved-debs.outcome != 'success'
         timeout-minutes: 9
         run: |
           # A download that stops sending data gives up and moves to the next mirror, and apt
           # waits for the dpkg lock instead of failing while another apt process finishes.
           printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'DPkg::Lock::Timeout "60";' \
+            'Binary::apt-get::APT::Keep-Downloaded-Packages "true";' 'APT::Keep-Downloaded-Packages "true";' \
             | sudo tee /etc/apt/apt.conf.d/99ci-install-deps > /dev/null
           # Nothing here comes from packages.microsoft.com, and apt-get update fails when it
           # answers 403.
@@ -248,12 +273,15 @@ jobs:
             fi
             timeout --verbose --kill-after=10s 240s npx playwright install-deps chromium
           fi
+          mkdir -p "$RUNNER_TEMP/chromium-debs"
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} "$RUNNER_TEMP/chromium-debs/" \;
 
-      - name: Resolve Playwright version and browser path
-        id: playwright
-        run: |
-          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers" >> "$GITHUB_ENV"
+      - name: Save Chromium system packages
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.chromium-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/chromium-debs
+          key: ${{ steps.chromium-debs.outputs.cache-primary-key }}
 
       - name: Restore Chromium download
         id: chromium-cache

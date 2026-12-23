@@ -24,6 +24,7 @@ const SETUP_PATTERNS = [
   /^python -m pip install\b/,
   /^sudo apt-get\b/,
   /^sudo rm -f \/etc\/apt\/sources\.list\.d\//,
+  /^sudo dpkg --install\b/,
   /^echo\b/,
   /^npm run numbat:build$/,
   /^node scripts\/build_numbat_runtime\.mjs --verify-only$/,

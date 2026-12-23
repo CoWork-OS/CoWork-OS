@@ -230,7 +230,9 @@ jobs:
         if: steps.chromium-debs.outputs.cache-hit == 'true'
         continue-on-error: true # the next step then installs them from the mirror
         timeout-minutes: 2
-        run: sudo dpkg --install --skip-same-version "$RUNNER_TEMP"/chromium-debs/*.deb
+        # Some of these are upgrades that must happen together (libasound2t64 and its data), which
+        # dpkg refuses without --auto-deconfigure. apt-get would download them all again.
+        run: sudo dpkg --install --auto-deconfigure --skip-same-version "$RUNNER_TEMP"/chromium-debs/*.deb
 
       - name: Install Chromium system dependencies
         if: steps.saved-debs.outcome != 'success'
@@ -244,6 +246,8 @@ jobs:
           # Nothing here comes from packages.microsoft.com, and apt-get update fails when it
           # answers 403.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          # Repair anything a failed install of the saved packages left behind.
+          sudo timeout --verbose --kill-after=10s 60s apt-get --fix-broken install -y || true
           # Retry on Ubuntu's main archive if the runner's cloud mirror (Azure or EC2) stalls.
           if ! timeout --verbose --kill-after=10s 180s npx playwright install-deps chromium; then
             # timeout stops npx but not the apt-get it started as root, which keeps the apt

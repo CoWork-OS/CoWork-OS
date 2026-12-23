@@ -18,7 +18,7 @@ export const BOT_FILE_ACCESS_OPTIONS: ReadonlyArray<{
     value: "own_folder",
     label: "Its own folder",
     description:
-      "Runs nobody started by hand (heartbeat, Slack and other channels, schedules) work in a folder only this bot uses. Chats you start still use your project.",
+      "Runs nobody started by hand (heartbeat, Slack and other channels, schedules) work in a folder only this bot uses. Chats you start and its responsibilities still use your project.",
   },
   {
     value: "workspace",
@@ -74,6 +74,7 @@ export interface BotContainmentTaskFacts {
     botConversation?: boolean;
     gatewayContext?: unknown;
     originChannel?: unknown;
+    responsibilityRun?: unknown;
   };
 }
 
@@ -82,6 +83,9 @@ export interface BotContainmentTaskFacts {
  * "Its own folder", it is not a bot chat (chats and team peers live in the project the person
  * opened them in), and no task in its chain was typed by the person in the app. A message from
  * the owner through Slack or another channel does not count: nobody picked a project for it.
+ *
+ * A responsibility's run, and the tasks it starts, also stay in their project: the person set the
+ * responsibility up there, and its policy allows only the files and actions they approved in it.
  *
  * `chain` is the task followed by its ancestors, nearest first.
  */
@@ -92,6 +96,7 @@ export function shouldContainBotRun(
   const [task] = chain;
   if (!task?.assignedAgentRoleId || fileAccess !== "own_folder") return false;
   if (task.agentConfig?.botConversation === true) return false;
+  if (chain.some((entry) => entry.agentConfig?.responsibilityRun !== undefined)) return false;
   const typedInApp = chain.some(
     (entry) =>
       entry.promptProvenance === "user_typed" &&

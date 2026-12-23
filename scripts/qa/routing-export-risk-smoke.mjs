@@ -593,7 +593,8 @@ try {
     }));
   }, root);
   await page.locator('.sidebar-rail button[aria-label="Team"]').click();
-  await page.locator(".team-view-device:not(.team-view-device-add)").first().click();
+  // The first card is this computer, which has nothing to open.
+  await page.getByRole("button", { name: /^QA remote device/ }).click();
   const health = page.locator(".dp-support-card").filter({ hasText: "Resource Health" });
   await health.locator(".dp-support-stats strong").first().waitFor();
   const healthLabels = await health.locator(".dp-support-stats strong").allTextContents();
@@ -747,9 +748,7 @@ try {
           name: "Allow upload of the synthetic report?",
           exact: true,
         })
-      : page
-          .getByRole("dialog")
-          .filter({ has: page.getByRole("heading", { name: "Data export", exact: true }) });
+      : page.getByRole("dialog", { name: "Data export", exact: true });
     await dialog.waitFor({ state: "visible", timeout: 15_000 });
     const explanation = dialog.getByRole("region", { name: "Export risk explanation" });
     if (mode !== "legacy") {

@@ -39817,6 +39817,9 @@ Return ONLY a JSON object:
                             });
                           } else if (diagnosticRedRun) {
                             hadAnyToolSuccess = true;
+                            if (stepContract.requiredTools.has(canonicalContentName)) {
+                              requiredToolsSucceeded.add(canonicalContentName);
+                            }
                             if (hadToolError) {
                               hadToolSuccessAfterError = true;
                             }

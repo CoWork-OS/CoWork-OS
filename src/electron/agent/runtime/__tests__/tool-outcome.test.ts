@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeToolOutcome, toToolEnvelopeStatus } from "../tool-outcome";
+import { normalizeToolOutcome, projectToolResult, toToolEnvelopeStatus } from "../tool-outcome";
 
 describe("background processes", () => {
   const running = { success: true, process_id: "bg-1", status: "running", running: true };
@@ -219,5 +219,21 @@ describe("normalizeToolOutcome", () => {
       }),
     ).toMatchObject({ status: "error" });
     expect(normalizeToolOutcome({ status: "timeout" })).toMatchObject({ status: "error" });
+  });
+});
+
+describe("projectToolResult", () => {
+  const project = (value: object) => projectToolResult(value, normalizeToolOutcome(value));
+
+  it("names the exit code of a command that ran and failed", () => {
+    expect(
+      project({ success: false, exitCode: 1, terminationReason: "normal", stdout: "1 failing" }),
+    ).toMatchObject({ error: "Command exited with code 1", exitCode: 1, stdout: "1 failing" });
+  });
+
+  it("does not describe a stopped command as a normal exit", () => {
+    expect(
+      project({ success: false, exitCode: 143, terminationReason: "user_stopped" }),
+    ).toMatchObject({ error: "error" });
   });
 });

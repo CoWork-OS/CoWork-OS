@@ -1,5 +1,6 @@
 /** Run with `node scripts/qa/smoke-build-view-state.mjs` (installed Playwright Chromium required). */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -38,7 +39,8 @@ const bundle = await build({
           {showViewer && <WebArtifactViewer filePath="/tmp/index.html" workspacePath="/tmp"
             mode="sidebar" refreshKey="completed" onClose={() => {}}
             onFullscreen={() => {}} onExitFullscreen={() => {}} />}
-          {showBuild && <BuildPanel workspace={{ id: "w", name: "w", path: "/tmp" }}
+          {showBuild && <BuildPanel workspace={{ id: "w", name: "w", path: "/tmp",
+              permissions: { read: true, write: true } }}
             onStart={async () => {
               await Promise.resolve();
               if (!window.admitBuild) return false;
@@ -57,8 +59,26 @@ const bundle = await build({
   format: "iife",
   platform: "browser",
   jsx: "automatic",
-  loader: { ".css": "empty" },
+  loader: { ".css": "empty", ".webp": "dataurl" },
   plugins: [
+    {
+      // Vite's asset suffixes: "?raw" is the file's text, "?url" an address for it.
+      name: "vite-asset-suffixes",
+      setup(builder) {
+        builder.onResolve({ filter: /^\.{1,2}\/.*\?(?:raw|url)$/ }, (args) => {
+          const [file, suffix] = args.path.split("?");
+          return { path: path.resolve(args.resolveDir, file), namespace: `vite-${suffix}` };
+        });
+        builder.onLoad({ filter: /.*/, namespace: "vite-raw" }, async (args) => ({
+          loader: "text",
+          contents: await readFile(args.path),
+        }));
+        builder.onLoad({ filter: /.*/, namespace: "vite-url" }, async (args) => ({
+          loader: "dataurl",
+          contents: await readFile(args.path),
+        }));
+      },
+    },
     {
       name: "unrelated-controls",
       setup(builder) {

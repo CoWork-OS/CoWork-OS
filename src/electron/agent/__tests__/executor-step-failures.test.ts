@@ -25,6 +25,7 @@ import {
 } from "../executor-helpers";
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
+import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
 vi.mock("electron", () => ({
@@ -10209,6 +10210,29 @@ describe("TaskExecutor step loop control", () => {
             "Read src/math.js and the related tests, then run the configured test suite to identify the failing behavior.",
           status: "pending",
           kind: "primary",
+        };
+
+        await (executor as Any).executeStep(step);
+
+        expect(step.status, String(step.error || "")).toBe("completed");
+      });
+
+      it("completes a reproduce step whose only call is a red test run from the tool runtime", async () => {
+        const result = redTestRun();
+        const executor = createCodeStepExecutor(
+          [
+            toolCall("run_command", { command: "node --test test/cart.test.js" }, "c1"),
+            textResponse("Reproduced: total() ignores the quantity."),
+          ],
+          { run_command: () => projectToolResult(result, normalizeToolOutcome(result)) },
+        );
+        const step: Any = {
+          id: "2",
+          description: "Run the relevant tests to reproduce the failure and trace its cause.",
+          status: "pending",
+          kind: "primary",
+          outputs: [],
+          requiredTools: ["run_command"],
         };
 
         await (executor as Any).executeStep(step);

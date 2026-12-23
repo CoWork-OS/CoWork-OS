@@ -20,6 +20,7 @@ const {ChannelDecisionService}=require('../../dist/daemon/electron/gateway/Chann
 const {TeamsConversationReferenceRepository}=require('../../dist/daemon/electron/gateway/TeamsConversationReferenceRepository.js');
 const {teamsDecisionEvent}=require('../../dist/daemon/electron/gateway/channels/decision-cards.js');
 const {ApprovalRepository}=require('../../dist/daemon/electron/database/repository-facades.js');
+const {APPROVAL_REQUEST_TIMEOUT_MS}=require('../../dist/daemon/electron/agent/approval-timeouts.js');
 let manager,client;let workerUnitCalls=0;
 try {
  manager=new DatabaseManager({dbPath:path.join(directory,'test.db')});let db=manager.getDatabase();
@@ -31,13 +32,13 @@ try {
  const approval=new ApprovalStore(db).create({taskId:child.id,type:'run_command',description:'Review the fixture command',details:JSON.parse(details),status:'pending',requestedAt});
  const channel=randomUUID(),session=randomUUID();
  db.prepare("INSERT INTO channels (id,type,name,enabled,config,security_config,created_at,updated_at) VALUES (?,'slack','Fixture',1,'{}','{}',?,?)").run(channel,requestedAt,requestedAt);
- db.prepare("INSERT INTO channel_users (id,channel_id,channel_user_id,display_name,allowed,created_at,last_seen_at) VALUES (?,?,'fixture-actor','Fixture actor',1,?,?)").run(randomUUID(),channel,requestedAt,requestedAt);
+ db.prepare("INSERT INTO channel_users (id,channel_id,channel_user_id,display_name,allowed,allowed_dm,created_at,last_seen_at) VALUES (?,?,'fixture-actor','Fixture actor',1,1,?,?)").run(randomUUID(),channel,requestedAt,requestedAt);
  db.prepare("INSERT INTO channel_sessions (id,channel_id,chat_id,task_id,workspace_id,context,created_at,last_activity_at) VALUES (?,?,'fixture-chat',?,?,?, ?,?)").run(session,channel,root.id,ws.id,JSON.stringify({taskRequesterUserId:'fixture-actor'}),requestedAt,requestedAt);
  const legacyInputId=randomUUID();db.prepare("INSERT INTO input_requests (id,task_id,questions,status,requested_at) VALUES (?,?,?,'pending',?)").run(legacyInputId,root.id,JSON.stringify([{id:'legacy-choice',header:'Legacy',question:'Legacy choice'}]),requestedAt);
  db.exec('DROP TABLE channel_approval_consumption');db.exec('DROP TABLE channel_decision_routes');db.exec('DROP TABLE teams_conversation_references');db.exec('DROP TABLE approval_input_links');manager.close();manager=new DatabaseManager({dbPath:path.join(directory,'test.db')});db=manager.getDatabase();assert.equal(new ApprovalStore(db).findById(approval.id).status,'pending');assert.equal(db.prepare('SELECT is_active FROM agent_roles WHERE id = ?').get(bot.id).is_active,1);
  assert.equal(db.prepare('SELECT status FROM input_requests WHERE id = ?').get(legacyInputId).status,'pending');assert.equal(db.prepare('SELECT COUNT(*) AS n FROM approval_input_links').get().n,0);
  const repo=new ChannelDecisionRepository(db);const route=await repo.create({approvalId:approval.id,sessionId:session,actorId:'fixture-actor'});
- assert.equal(route.taskId,child.id);assert.equal(route.rootTaskId,root.id);assert.equal(route.botId,bot.id);assert.equal(route.expiresAt,requestedAt+300_000);
+ assert.equal(route.taskId,child.id);assert.equal(route.rootTaskId,root.id);assert.equal(route.botId,bot.id);assert.equal(route.expiresAt,requestedAt+APPROVAL_REQUEST_TIMEOUT_MS);
  client=await DatabaseClient.start({dbPath:manager.getDatabasePath(),requiredTables:requiredTablesFor(DATABASE_COMMANDS),workerPath:path.resolve('dist/daemon/electron/database/async/database-worker.js')});const execute=client.execute.bind(client);client.execute=(...args)=>{if(args[0].startsWith('statements.'))workerUnitCalls++;return execute(...args);};setStatementClient('services',manager.getDatabasePath(),client);
  assert.equal((await repo.create({approvalId:approval.id,sessionId:session,actorId:'fixture-actor'})).id,route.id);
  const delivery=await repo.beginDelivery(route.id);await assert.rejects(repo.beginDelivery(route.id));
@@ -136,7 +137,7 @@ try {
  await teamsReferences.put({...teamsScope,reference:teamsReference});assert.deepEqual(await teamsReferences.get({...teamsScope,chatId:'fixture-teams-chat'}),teamsReference);
  db.prepare("UPDATE channels SET config = 'changed-fixture' WHERE id = ?").run(teamsChannel);
  await assert.rejects(teamsReferences.get({...teamsScope,chatId:'fixture-teams-chat'}));db.prepare("UPDATE channels SET config = ? WHERE id = ?").run(teamsConfig,teamsChannel);
- const teamsSession=randomUUID();db.prepare("INSERT INTO channel_users (id,channel_id,channel_user_id,display_name,allowed,created_at,last_seen_at) VALUES (?,?,'fixture-actor','Fixture actor',1,?,?)").run(randomUUID(),teamsChannel,requestedAt,requestedAt);
+ const teamsSession=randomUUID();db.prepare("INSERT INTO channel_users (id,channel_id,channel_user_id,display_name,allowed,allowed_dm,created_at,last_seen_at) VALUES (?,?,'fixture-actor','Fixture actor',1,1,?,?)").run(randomUUID(),teamsChannel,requestedAt,requestedAt);
  db.prepare("INSERT INTO channel_sessions (id,channel_id,chat_id,task_id,workspace_id,context,created_at,last_activity_at) VALUES (?,?,'fixture-teams-chat',?,?,?, ?,?)").run(teamsSession,teamsChannel,root.id,ws.id,JSON.stringify({taskRequesterUserId:'fixture-actor'}),requestedAt,requestedAt);
  const teamsRequest=await approvalFacade.create({taskId:child.id,type:'run_command',description:'Restarted Teams fixture approval',details:{command:'fixture only'},status:'pending',requestedAt:Date.now()});
  const teamsRoute=await repo.create({approvalId:teamsRequest.id,sessionId:teamsSession,actorId:'fixture-actor'});const teamsDelivery=await repo.beginDelivery(teamsRoute.id);await repo.delivered(teamsRoute.id,teamsDelivery.deliveryClaimId,'fixture-teams-message');

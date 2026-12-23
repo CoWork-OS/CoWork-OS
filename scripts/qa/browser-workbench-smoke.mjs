@@ -109,7 +109,11 @@ let desktop;
 let main;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function step(name, run) {
+/**
+ * One check. A failure is recorded and the run goes on, except with `required`: every
+ * later step needs what this one sets up, so failing it ends the run.
+ */
+async function step(name, run, { required = false } = {}) {
   const started = Date.now();
   try {
     const detail = await run();
@@ -127,6 +131,7 @@ async function step(name, run) {
       ?.screenshot({ path: path.join(outputDir, `fail-${results.length}.png`) })
       .catch(() => undefined);
     await windowCapture(`fail-window-${results.length}`).catch(() => undefined);
+    if (required) throw new Error(`Stopped: later checks need "${name}"`, { cause: error });
   }
 }
 
@@ -248,7 +253,7 @@ async function navigateActiveTab(url) {
 const workbenchModule = `${root}/dist/electron/electron/browser/browser-workbench-service.js`;
 const sessionManagerModule = `${root}/dist/electron/electron/browser/browser-session-manager.js`;
 
-/** Select the task in the sidebar and open its browser from the title bar, as a user does. */
+/** Select the task in the sidebar and open its browser from the title bar's More menu, as a user does. */
 async function openWorkbench(taskTitle) {
   // Tasks created over IPC appear in the sidebar after a reload.
   if ((await main.getByText(taskTitle, { exact: true }).count()) === 0) {
@@ -256,7 +261,13 @@ async function openWorkbench(taskTitle) {
     await main.waitForFunction(() => !!document.querySelector(".sidebar, .sidebar-rail"));
   }
   await main.getByText(taskTitle, { exact: true }).first().click();
-  await main.getByRole("button", { name: "Open browser", exact: true }).click();
+  await main
+    .locator(".title-bar-more")
+    .getByRole("button", { name: "More", exact: true })
+    .click({ timeout: 10000 });
+  await main
+    .getByRole("menuitem", { name: "Open browser", exact: true })
+    .click({ timeout: 10000 });
   await main.getByLabel("Browser URL").waitFor({ timeout: 20000 });
 }
 
@@ -315,15 +326,20 @@ try {
   );
   console.log(`Browser engine: ${engine}`);
 
-  await step("opens the workbench for a task and registers its first tab", async () => {
-    await openWorkbench("Browser QA");
-    await main.getByLabel("Browser URL").waitFor({ timeout: 20000 });
-  });
+  await step(
+    "opens the workbench for a task and registers its first tab",
+    () => openWorkbench("Browser QA"),
+    { required: true },
+  );
 
-  await step("typing a local dev server address loads it (user loopback allowance)", async () => {
-    await navigateActiveTab(`${site}/page?n=1`);
-    await guestFor("/page?n=1");
-  });
+  await step(
+    "typing a local dev server address loads it (user loopback allowance)",
+    async () => {
+      await navigateActiveTab(`${site}/page?n=1`);
+      await guestFor("/page?n=1");
+    },
+    { required: true },
+  );
 
   await step("three tabs keep their page state when switching", async () => {
     const first = await guestFor("/page?n=1");
@@ -618,6 +634,18 @@ try {
       ({ BrowserWindow }, input) => {
         const now = Date.now();
         for (const window of BrowserWindow.getAllWindows()) {
+          // CoWork asks while it works. This task has no model, so its run has already failed,
+          // and the app drops approvals of finished runs: start a new run first.
+          window.webContents.send("task:event", {
+            id: "qa-approval-running",
+            eventId: "qa-approval-running",
+            taskId: input.taskId,
+            type: "task_resumed",
+            payload: { newRunStarted: true, runId: "qa-approval-run" },
+            timestamp: now,
+            ts: now,
+            schemaVersion: 2,
+          });
           window.webContents.send("task:event", {
             id: "qa-approval-event",
             eventId: "qa-approval-event",
@@ -834,6 +862,19 @@ try {
 
   await step("the More menu holds page size, screenshots and developer views", async () => {
     await main.getByRole("tab", { name: /Fixture 1$/ }).click();
+    if (engine === "native") {
+      // Over a native page this is an OS menu, which can't be clicked from here: read its
+      // items and choose Mobile in the main process, as a click on it does.
+      await desktop.evaluate(({ Menu }) => {
+        const popup = Menu.prototype.popup;
+        Menu.prototype.popup = function (options) {
+          Menu.prototype.popup = popup;
+          globalThis.__toolbarMenu = this.items.map((entry) => entry.label);
+          this.items.find((entry) => entry.label.startsWith("Mobile"))?.click();
+          options.callback();
+        };
+      });
+    }
     await main
       .locator(".browser-workbench-toolbar-menu")
       .getByRole("button", { name: "More" })
@@ -847,15 +888,30 @@ try {
       ).map((svg) => svg.getBoundingClientRect().width),
     );
     assert.ok(iconWidths.length >= 4 && iconWidths.every((width) => width >= 12), `${iconWidths}`);
-    const menu = main.locator(".browser-workbench-toolbar-popover");
-    await menu.waitFor({ timeout: 5000 });
-    for (const label of ["Save screenshot", "Fit to panel", "Mobile", "Diagnostics"]) {
-      await menu.getByText(label, { exact: true }).waitFor();
+    const labels = ["Save screenshot", "Fit to panel", "Mobile", "Diagnostics"];
+    if (engine === "native") {
+      const items = await waitFor(
+        () => desktop.evaluate(() => globalThis.__toolbarMenu),
+        "the native menu",
+        5000,
+      );
+      for (const label of labels) {
+        assert.ok(
+          items.some((entry) => entry === label || entry.startsWith(`${label} (`)),
+          `${label} in ${items.join(", ")}`,
+        );
+      }
+    } else {
+      const menu = main.locator(".browser-workbench-toolbar-popover");
+      await menu.waitFor({ timeout: 5000 });
+      for (const label of labels) {
+        await menu.getByText(label, { exact: true }).waitFor();
+      }
+      await main.screenshot({ path: path.join(outputDir, "toolbar-menu.png") });
+      await sleep(300);
+      await windowCapture("window-menu-open");
+      await menu.getByText("Mobile", { exact: true }).click();
     }
-    await main.screenshot({ path: path.join(outputDir, "toolbar-menu.png") });
-    await sleep(300);
-    await windowCapture("window-menu-open");
-    await menu.getByText("Mobile", { exact: true }).click();
     await main.locator(".browser-workbench-size-chip").waitFor({ timeout: 5000 });
     assert.match(await main.locator(".browser-workbench-size-chip").innerText(), /390.844/);
     await main.locator(".browser-workbench-size-chip").click();

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
 - On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
+- On a slow disk, the connector pause journal no longer times out while it is created for the first time.
 
 ## [0.5.66]
 

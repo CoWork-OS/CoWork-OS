@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -209,6 +209,18 @@ describe("connector pause", () => {
     server.url = "https://elsewhere.invalid";
     await expect(run()).rejects.toThrow(/paused/);
     expect(sendRequest).toHaveBeenCalledOnce();
+  });
+
+  it("sets up a new journal in one commit, and commits nothing when it reopens it", () => {
+    // Every commit waits for the disk several times. With one commit per table, a slow
+    // disk outlasted the wait for the journal to open.
+    const file = join(dir, "new-journal.sqlite");
+    // SQLite counts committed changes in bytes 24 to 27 of the file.
+    const commits = () => readFileSync(file).readUInt32BE(24);
+    new pause.ConnectorPauseStore(file).close();
+    expect(commits()).toBe(1);
+    new pause.ConnectorPauseStore(file).close();
+    expect(commits()).toBe(1);
   });
 
   it("fails closed on unreadable existing state", () => {

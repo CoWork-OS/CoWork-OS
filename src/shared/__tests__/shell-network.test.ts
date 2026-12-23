@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLikelyNetworkShellCommand } from "../shell-network";
+import { isLikelyNetworkShellCommand, runsSensitiveShellCommand } from "../shell-network";
 
 describe("isLikelyNetworkShellCommand", () => {
   it("does not classify a documentation URL in a cat file heredoc as network access", () => {
@@ -148,5 +148,44 @@ describe("isLikelyNetworkShellCommand", () => {
       command = wrapInEval(command);
       expect(isLikelyNetworkShellCommand(command), `${layer + 1} eval layers`).toBe(true);
     }
+  });
+});
+
+describe("runsSensitiveShellCommand", () => {
+  it.each([
+    'echo "Run this with sudo on the server" > README.md',
+    "grep sudo /var/log/auth.log",
+    "python3 -c \"print('sudo is not needed here')\"",
+    "sed -i 's/sudo //' install.sh",
+    "printf 'log_format benchmark;' >> nginx.conf",
+    "git commit -m 'drop the sudo wrapper'",
+  ])("does not flag %s, which only mentions a sensitive command", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(false);
+  });
+
+  it.each([
+    "sudo rm -rf /var/lib/data",
+    "cat file | sudo tee /etc/hosts",
+    "make && sudo make install",
+    "rm -rf build",
+    "mkfs.ext4 /dev/sda1",
+    "/usr/bin/sudo apt-get install -y nginx",
+    "DEBIAN_FRONTEND=noninteractive sudo apt-get install -y nginx",
+    "nohup sudo tail -f /var/log/syslog",
+  ])("flags %s, which runs one", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'bash -c "sudo rm -rf /var/lib/data"',
+    "sh -c 'rm -rf build'",
+    "if [ \"$(id -u)\" -eq 0 ]; then SUDO=''; else SUDO='sudo'; fi; $SUDO apt-get install -y nginx",
+    "RM=rm; $RM -rf build",
+    "echo $(sudo cat /etc/shadow)",
+    "echo `sudo cat /etc/shadow`",
+    'eval "sudo rm -rf /"',
+    "alias x=sudo; x rm -rf /",
+  ])("stays conservative for %s, where the name is not plain to read", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
   });
 });

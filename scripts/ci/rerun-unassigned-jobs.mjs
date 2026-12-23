@@ -3,7 +3,7 @@
 //
 // A hosted job that waits about 15 minutes without getting a runner ends as "cancelled" and
 // fails the whole run, although nothing in it ran. This happens mostly to macOS jobs.
-// .github/workflows/rerun-unassigned-jobs.yml calls this script after each failed CI run.
+// .github/workflows/rerun-unassigned-jobs.yml calls this script after each failed run of CI or Installers.
 //
 // A run with any other failed or cancelled job is left alone: re-running "failed jobs" would
 // re-run that one too and could hide a flaky test.

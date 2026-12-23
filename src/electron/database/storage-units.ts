@@ -160,6 +160,11 @@ export const STORAGE_UNITS = {
   toolAttempt_finish: storeUnit((db: Database.Database) => new ToolAttemptStore(db), "finish", {
     readonly: false,
   }),
+  toolAttempt_holdForApproval: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "holdForApproval",
+    { readonly: false },
+  ),
   toolAttempt_markDispatched: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
     "markDispatched",

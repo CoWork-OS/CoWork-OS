@@ -23,6 +23,7 @@ const SETUP_PATTERNS = [
   /playwright install chromium/,
   /^python -m pip install\b/,
   /^sudo apt-get\b/,
+  /^sudo rm -f \/etc\/apt\/sources\.list\.d\//,
   /^echo\b/,
   /^npm run numbat:build$/,
   /^node scripts\/build_numbat_runtime\.mjs --verify-only$/,
@@ -33,7 +34,6 @@ const SETUP_BLOCK_PATTERNS = [
   /^set -euo pipefail$/, // gitleaks install and commit-range resolution
   /^if \[ "\$\{\{ github\.event_name \}\}"/, // job gating
   /^# A download that stops sending data/, // apt mirror retries
-  /^node -e "$/, // package.json rewrite for electron-builder
 ];
 
 /** CI checks that cannot run in `npm run verify`, and why. */
@@ -55,7 +55,11 @@ const CI_ONLY = new Map([
     "the release build; verify runs its type checks (type-check), bundle gates (build:react, " +
       "build:web) and connector builds, and skips only the native helpers and packaging prep",
   ],
-  ["npm run package", "packages installers with electron-builder"],
+  ["npm run build:location-helper-macos", "compiles Swift, which needs macOS"],
+  [
+    "node scripts/build-native-session-probe.mjs electron",
+    "compiles Objective-C, which needs macOS",
+  ],
 ]);
 
 function ciCommands() {

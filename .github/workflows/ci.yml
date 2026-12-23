@@ -13,14 +13,15 @@ permissions:
 
 # A new push to a pull request cancels that PR's run still in progress, so pushes
 # in quick succession don't each run the whole pipeline. Pushes to main and manual
-# runs get a group of their own (the run id), so every main commit is still tested.
+# runs get a group of their own (the run id), so every main commit is still tested. The macOS
+# jobs are the exception: on main they skip commits when Macs are short (see test-macos).
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
-# GitHub runs at most about 20 of our jobs at once, and macOS jobs waiting for a runner seem to
-# count. A pull request that needs every job below uses 18, so short checks share a job and the
-# shard counts stay low: past the limit, a job only waits for another one to finish.
+# GitHub runs at most about 20 of our jobs at once. A pull request that needs every job below
+# uses 18, so short checks share a job and the shard counts stay low: past the limit, a job
+# only waits for another one to finish.
 jobs:
   registry-publication-tests:
     name: Release & Documentation Checks
@@ -407,6 +408,12 @@ jobs:
     needs: [test-macos-scope]
     if: needs.test-macos-scope.outputs.run == 'true'
     runs-on: macos-latest
+    # GitHub often has only a Mac or two for us, so each shard queues one main commit behind the
+    # one it holds, and a newer commit replaces it. The replaced job ends "cancelled" and that
+    # commit goes without it. Other runs get a group of their own.
+    concurrency:
+      group: test-macos-${{ matrix.shard }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -508,6 +515,10 @@ jobs:
     needs: [test-macos-scope]
     if: needs.test-macos-scope.outputs.run == 'true'
     runs-on: macos-latest
+    # Same queueing as test-macos.
+    concurrency:
+      group: test-macos-node-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code

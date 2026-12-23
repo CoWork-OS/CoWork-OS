@@ -526,10 +526,6 @@ test("missing bundle permits only authenticated first preparation with both vers
     );
   };
   await assert.rejects(() => restoreBundle({ ...context, fetchImpl }), /not found/);
-  await assert.rejects(
-    () => restoreBundle({ ...context, fetchImpl, allowMissing: true, runAttempt: 2 }),
-    /cannot be rebuilt/,
-  );
   assert.equal(registryReads, 0);
   assert.deepEqual(
     await restoreBundle({ ...context, fetchImpl, allowMissing: true, runAttempt: 1 }),
@@ -543,6 +539,113 @@ test("missing bundle permits only authenticated first preparation with both vers
     /indeterminate 404/,
   );
 });
+
+const RETAIN = "Retain and verify exact registry packages";
+const notStarted = (conclusion) => ({ conclusion, runner_id: 0, steps: [] });
+const ranSteps = (conclusion, restore, build, retain) => ({
+  conclusion,
+  runner_id: 9,
+  steps: [
+    { name: "Restore exact packages or validate first preparation", conclusion: restore },
+    { name: "Build packages once", conclusion: build },
+    { name: RETAIN, conclusion: retain },
+  ],
+});
+for (const [scenario, earlier, allowed] of [
+  ["a dependency got no runner", [notStarted("skipped")], true],
+  ["the job itself got no runner", [notStarted("cancelled")], true],
+  ["the build failed", [ranSteps("failure", "success", "failure", "skipped")], true],
+  [
+    "the build was cancelled after a runner shortage",
+    [notStarted("skipped"), ranSteps("cancelled", "success", "cancelled", "skipped")],
+    true,
+  ],
+  ["the bundle was saved", [ranSteps("success", "success", "success", "success")], false],
+  ["saving the bundle failed", [ranSteps("failure", "success", "success", "failure")], false],
+  ["a saved bundle was restored", [ranSteps("success", "success", "skipped", "skipped")], false],
+  [
+    "only the first of two attempts may have saved a bundle",
+    [ranSteps("failure", "success", "success", "failure"), notStarted("skipped")],
+    false,
+  ],
+  ["the runner was lost", [{ ...notStarted("failure"), runner_id: 9 }], false],
+  ["a cancelled job had a runner", [{ ...notStarted("cancelled"), runner_id: 9 }], false],
+  ["the job is still running", [{ ...notStarted(null), status: "in_progress" }], false],
+  ["the job ran another commit", [{ ...notStarted("skipped"), head_sha: "b".repeat(40) }], false],
+  ["the job was renamed", [{ ...notStarted("skipped"), name: "Prepare packages" }], false],
+  [
+    "the retain step was renamed",
+    [{ conclusion: "failure", runner_id: 9, steps: [{ name: "Build", conclusion: "failure" }] }],
+    false,
+  ],
+]) {
+  test(`a later attempt ${allowed ? "may" : "may not"} prepare when ${scenario}`, async () => {
+    const sha = "a".repeat(40);
+    const reads = { jobs: [], registry: 0 };
+    let draft = true;
+    let bundleAssets = [];
+    const fetchImpl = async (url) => {
+      const href = String(url);
+      if (href.includes("/git/ref/tags/"))
+        return new Response(JSON.stringify({ object: { type: "commit", sha } }));
+      if (href.includes("/releases/tags/"))
+        return new Response(
+          JSON.stringify({ id: 4, tag_name: "v1.2.3", draft, assets: bundleAssets }),
+        );
+      const attempt = href.match(/\/actions\/runs\/10\/attempts\/(\d+)\/jobs\?/)?.[1];
+      if (attempt) {
+        reads.jobs.push(Number(attempt));
+        const job = {
+          name: "Prepare registry packages",
+          head_sha: sha,
+          status: "completed",
+          ...earlier[attempt - 1],
+        };
+        return new Response(JSON.stringify({ total_count: 1, jobs: [job] }));
+      }
+      reads.registry++;
+      return new Response(
+        JSON.stringify({
+          name: href.includes("npm.pkg.github.com") ? "@cowork-os/cowork-os" : "cowork-os",
+          versions: {},
+        }),
+      );
+    };
+    const restore = (overrides = {}) =>
+      restoreBundle({
+        tag: "v1.2.3",
+        sourceSha: sha,
+        repository: "owner/repo",
+        token: "fake",
+        npmToken: "fake",
+        allowMissing: true,
+        runId: 10,
+        runAttempt: earlier.length + 1,
+        fetchImpl,
+        ...overrides,
+      });
+    if (!allowed) {
+      await assert.rejects(restore, /cannot be rebuilt/);
+      assert.equal(reads.registry, 0);
+      return;
+    }
+    assert.deepEqual(await restore(), { restored: false });
+    assert.deepEqual(
+      reads.jobs,
+      earlier.map((_, index) => index + 1),
+    );
+    assert.equal(reads.registry, 2);
+    // The other first-preparation checks still apply to a later attempt.
+    await assert.rejects(() => restore({ allowMissing: false }), /not found/);
+    await assert.rejects(() => restore({ runId: "none" }), /invalid source run ID/);
+    await assert.rejects(() => restore({ npmToken: "" }), /NPM_TOKEN is required/);
+    bundleAssets = [{ id: 5, name: `registry-packages-1.2.3-${"b".repeat(40)}.tar.gz` }];
+    await assert.rejects(restore, /conflicting registry bundle/);
+    bundleAssets = [];
+    draft = false;
+    await assert.rejects(restore, /cannot be rebuilt/);
+  });
+}
 
 test("finds draft release from the release list when tag lookup returns 404", async () => {
   const context = {

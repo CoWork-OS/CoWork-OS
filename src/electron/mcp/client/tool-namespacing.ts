@@ -8,6 +8,8 @@ const SEPARATOR = "__";
 export interface ServerToolCatalog {
   serverId: string;
   serverName: string;
+  /** Keep a secondary org qualified even while the primary org is offline. */
+  qualify?: boolean;
   tools: MCPTool[];
 }
 
@@ -65,6 +67,7 @@ export function assignExposedToolNames(catalogs: ServerToolCatalog[]): {
   }
   const prefixFor = (catalog: ServerToolCatalog) => {
     const base = slug(catalog.serverName) || "server";
+    if (catalog.qualify) return `${base}_${shortHash(catalog.serverId)}`;
     return (slugCounts.get(base) ?? 0) > 1 ? `${base}_${shortHash(catalog.serverId)}` : base;
   };
 
@@ -81,7 +84,7 @@ export function assignExposedToolNames(catalogs: ServerToolCatalog[]): {
         )
       )
         continue;
-      const shared = (providers.get(tool.name)?.size ?? 0) > 1;
+      const shared = catalog.qualify || (providers.get(tool.name)?.size ?? 0) > 1;
       let exposedName = shared
         ? fit(`${prefix}${SEPARATOR}${tool.name}`, catalog.serverId, tool.name)
         : tool.name;

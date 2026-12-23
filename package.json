@@ -1,6 +1,6 @@
 {
   "name": "cowork-os",
-  "version": "0.5.63",
+  "version": "0.5.66",
   "private": false,
   "description": "Rent the model. Own everything else. Free, open-source AI app and multi-provider agent harness for coding, knowledge work, documents, and automation",
   "keywords": [
@@ -131,6 +131,8 @@
     "package:win:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=win",
     "package:linux:server": "npm run numbat:build -- --target=linux-x64 && npm run build:web && npm run build:daemon && npm run build:connectors && node scripts/package-linux-server.mjs",
     "package:linux:server:smoke": "node scripts/smoke-linux-server-package.mjs",
+    "package:linux:cli": "npm run build:cli && npm run build:connectors && node scripts/package-linux-cli.mjs",
+    "package:linux:cli:smoke": "node scripts/smoke-linux-cli-package.mjs",
     "fmt": "oxfmt --write src",
     "fmt:check": "oxfmt --check src",
     "lint": "oxlint src -c .oxlintrc.json --tsconfig tsconfig.json --max-warnings 0 && npm run -s lint:async-sqlite && npm run -s lint:path-containment",
@@ -242,7 +244,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
-    "baileys": "7.2.1",
+    "baileys": "7.2.4",
     "botbuilder": "^4.23.3",
     "chokidar": "^6.0.0",
     "discord.js": "^14.25.1",

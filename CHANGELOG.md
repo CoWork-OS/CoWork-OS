@@ -7,11 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.66]
+
+See [Release Notes 0.5.66](docs/release-notes-0.5.66.md) for highlights and upgrade notes.
+
+### Added
+
+- `cowork run --no-step-limit` lets one step of a plan run as long as the task needs, instead of stopping after 15 minutes or 32 model turns. See [Task results and exit codes](docs/cli.md#task-results-and-exit-codes).
+
+## [0.5.65]
+
+See [Release Notes 0.5.65](docs/release-notes-0.5.65.md) for highlights and upgrade notes.
+
 ### Added
 
 - [Live session](docs/live-session.md) (macOS): press Control+Shift+L in an app and say what you want. CoWork does it in that app while you watch, without talking, and then waits for your next request; your keyboard and mouse always come first. It replies only to answer a question, ask you back or say something failed, in the pill, or out loud with **Speak replies** on. Turn it on in **Settings > Voice Mode > Live session**, pick the voice model and quick checks, and set spending caps. Risky actions wait for a click. When a request needs your pointer, such as a click or a drag in a web page or drawing, CoWork asks once per session to use your mouse and keyboard, and pauses the moment you touch them. With the mouse allowed, a request can move the session to another app ("put these in Reminders"); a blue dot marks each pointer action's point, and an amber ring marks what a confirmation waits on. The [Live session guide](docs/live-session-guide.md) walks through a first session with examples of what to say.
+- **Projects**: turn a folder into a project with a goal and a short plan. CoWork runs the steps, keeps going after a restart, and lists what needs you and the finished files. Open it from **More > Project plan** or a folder's **Plan work**. See [Project outputs and revision review](docs/project-delivery.md).
+- **File checks**: CoWork inspects the Office files, PDFs, text, HTML, data and images a turn saved, lets the agent correct a concrete problem, and checks the new version again. The turn shows what was checked and what remains. See [Reviewing the work before delivery](docs/artifact-review.md).
+- **Linked memory**: let CoWork recall notes you keep elsewhere, read-only: a Markdown file, a folder, an Obsidian vault, a Git repository, Notion, an MCP server, Supermemory, Letta or GBrain. Set it up in **Settings > Memory > Linked memory**. See [Linked memory](docs/memory-engine.md#7b-linked-memory-notes-kept-elsewhere).
+- **Memory for other agents**: coding agents and MCP clients on this computer can search an owner-safe part of CoWork's memory through `cowork mcp serve --memory`, `cowork memory search` or a local endpoint with tokens you can revoke. They cannot write to it. See [Memory engine](docs/memory-engine.md#7b-linked-memory-notes-kept-elsewhere).
+- **Pause external writes**: stop connector, API, shell and browser actions for every agent in a workspace, review the calls already sent, and resume after a confirmation. The pause survives a restart. CoWork also pauses by itself when a connector's read-back contradicts an update it just made. See [Emergency pause](docs/enterprise-connectors.md#emergency-pause-for-external-writes).
+- **Verified record updates**: updates to Salesforce, Jira, HubSpot, ServiceNow and Zendesk show the proposed change before approval, are read back afterwards, and are not sent twice when a reply is lost. Closing a support case can require evidence that it is resolved. See [Verified record updates](docs/enterprise-connectors.md#verified-record-updates).
+- **Guided Salesforce work**: search accounts and cases, prepare an account brief, review queues or schedule a weekday morning review. New installations start with guided reads; broader queries and record changes are separate choices. See [Salesforce CRM](docs/enterprise-connectors.md#salesforce-crm).
+- **Taste profile**: save what you make, the looks you like and a few references, and design work starts from them. Add it during onboarding or in **Settings > Personality > Taste**.
+- **Examples to match**: give a bot up to five pieces of finished work, and its tasks follow their structure, length and tone without reusing their facts. Add them in **New bot** or **Edit bot**.
+- **Models and providers**: GPT-6.3 Astra on ChatGPT, OpenAI and compatible routes, and presets for Atlas Cloud, Atlara, Hopscotch, bf16.ai, Cheaper Inference and Scrokroad. Floo joins the hosted MCP servers. See [Models and Access](docs/providers.md).
+- `cowork run --trajectory <file>` [records what the agent did](docs/cli.md#recording-a-run-as-a-trajectory) as an ATIF document that evaluation tools can read.
+- `cowork run` can set the [reasoning effort, context window and reply limit](docs/cli.md#choosing-the-model-for-one-run) for one task, and send earlier reasoning back to custom endpoints that expect it.
 - [Review an uncertain change](docs/work-session-model.md#recovery-actions) after stopping or reopening a task. Record what you found without repeating the action. If only an independent check failed, you can retry verification on the saved result.
 - [Project deliverables](docs/project-delivery.md) can require text, a file or a receipt. Approval applies to the file revision you reviewed. If its contents change, CoWork keeps the earlier decision and asks for a new review.
+- [Standalone Linux command line](docs/cli.md#first-run): `cowork` for Linux x64 with its own Node.js, for containers and CI jobs that have neither Node.js nor npm.
+- **Game brief (`.cowork/GAME.md`)**: an optional one-page brief for the game in a workspace (engine, launch, controls, core loop, a two-take check and limits), set up from **Settings > Memory > Settings > Advanced > Workspace kit > Game brief**. CoWork reads it on game tasks only, shows a **Game brief** receipt under **Memory used**, asks before every agent edit to it, and lets games be played in previews with key presses and a state read. In a game workspace every paid generation call asks you when you can answer; unattended runs may only make paid calls with a listed price inside the per-task limit, and a figure in the brief never approves spending. Comes with the bundled **Playable Game Loop** skill and a Build gallery starter. See [Game Brief](docs/game-brief.md).
+- **Checks a session must pass before it finishes**: a `before_finish` lifecycle hook, such as `npm test`, sends its output back to the agent when it fails, for up to three rounds; if it still fails, the answer says so and the session counts as a partial result. See [Getting Started](docs/getting-started.md).
+
+### Changed
+
+- **Faster with long histories**: switching sessions, searching a workspace, ranking memory and streaming replies do less repeated work, and the diagram library loads with the first diagram instead of at startup. See [the measurements](docs/runtime-benchmarks-2026-12-14.md).
+- **CLI exit codes changed for partial results.** Following a partly finished task now exits with `1` instead of `0`. Results needing a person exit with `3`. Remote follow checks the current run after reconnecting. JSONL followers emit a final `task_outcome` record and keep startup diagnostics on stderr. [Task results and exit codes](docs/cli.md#task-results-and-exit-codes)
+- Direct and routed DeepSeek V4 Pro continuations now default to 16,000 tokens under equivalent settings. [Budget limits and overrides](docs/providers.md#output-budgeting)
+- **Reporting a failed session fills in the basics**: **Report an issue** in **Session diagnostics** now opens the GitHub issue with the app version, system and status codes already in it, and says plainly that the rest still has to be pasted. Error text, the model and the session ID stay on the clipboard for you to check first. See [Getting Started](docs/getting-started.md#task-view-right).
+- **OpenAI voice moved to current models**: OpenAI shuts down `tts-1` on January 6, 2027 and `whisper-1` on February 26, 2027. OpenAI speech now uses `gpt-realtime-2.1-mini` and transcription `gpt-transcribe`, in the app and in the OpenAI transcription skill. The Nova, Onyx and Fable voices are gone from OpenAI's new API, so a saved one becomes Marin, Cedar or Ballad; seven more voices are in **Settings > Voice**. OpenAI voices now speak at up to 1.5x, long texts are read in full (up to 25,000 characters), and narration made with OpenAI or the system voice is saved as `.wav`. Azure OpenAI deployments are unchanged.
+- **Sidebar notices are a card deck**: notices above **Automated sessions** now show as stacked cards with a short description and an action button. Drag or flick the top card sideways to see the next one, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](docs/sidebar-notices.md). [Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4).
+
+### Fixed
+
+- Typing Chinese, Japanese or Korean with an input method no longer closes the candidate window in the composer.
+- `cowork sessions prune` stops with an error when a time, token or cost filter cannot be read. It used to ignore the filter and select more sessions.
+- `cowork run` finds its bundled skills, plugin packs and connectors when it is started in another folder.
+- A task that saved the requested file no longer ends as partly done when a command runs after the save.
+- Mentioning an external agent in a question or quoted text no longer triggers delegation. The first task can be retried after a lost response without creating a second task or team.
+- `cowork providers configure` no longer puts the API key in the arguments of the process that saves it, where other local accounts could read it. This applied even when the key came from an environment variable. [Saving a provider key](docs/cli.md#saving-a-provider-key)
+- A long summary or a file from earlier work can no longer satisfy a failed write. A partial result, missing required verification or explicit provider refusal keeps dependent work blocked.
+- When a successful write is recorded just before a crash, CoWork checks the saved step before resuming. If the step cannot be safely skipped, it asks you to review the change.
+- Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
+- Memory and mailbox similarity ranking now treat Turkish ı, I, İ and i as the same letter, so "ığdır" matches "Iğdır" and "IĞDIR". Affected entries are re-indexed automatically after the update.
+- **Local models with a 16K context window reach their first tool call**: a fixed 8,000-token reply reserve took half of a 16K window (for example Ollama at `COWORK_OLLAMA_NUM_CTX=16384`), so a file-producing step could stop with `CONTEXT_CAPACITY_RECOVERY_EXHAUSTED` before any tool ran. Windows under 32K now keep a quarter of the window for the reply, each request carries only the tool definitions that fit the window (the step's own tools are always kept), and if the task still does not fit, the error names the window and the setting to raise. See [Context Compaction](docs/context-compaction.md#small-context-windows).
+
+### Security
+
+- **Folder rules can no longer be sidestepped by spelling**: a denied or protected folder is now matched whatever its letter case (macOS and Windows) or accent encoding (macOS), and a file whose name starts with two dots no longer counts as outside its folder.
+- **API keys with hyphens are redacted** from notes and memory before they reach a prompt.
+- **WhatsApp library update**: Baileys 7.2.4 and a patched libsignal include the fixes for the December security advisories.
+- **Irreversible commands need your OK**: commands that discard uncommitted work (`git checkout -- .`, `git restore .`, `git clean -xfd`, `git stash drop`), rewrite or delete shared branches (`git push --force`), merge a pull request (`gh pr merge`), publish a package (`npm publish`) or destroy infrastructure (`terraform destroy`) now ask first, as `rm` and `git reset --hard` already did. Full access, which never asks, refuses them unless you saved an allow rule for that command. An allow rule for `git push` no longer covers `git push --force`. See [Irreversible commands](docs/permission-system.md#irreversible-commands).
+- **Automatic review checks the whole command**: in **Approve for me**, a safe read such as `git log` was approved without asking even when another command followed it on a new line or after `&`. Such commands now ask, as they already did after `;`, `&&` or `|`.
+
+## [0.5.64]
+
+See [Release Notes 0.5.64](docs/release-notes-0.5.64.md) for highlights and upgrade notes.
+
+### Added
 
 - Build personal apps from a description, save workspace records, revise the app with version history, and share templates. The Client follow-ups starter lets you create a Gmail draft after reviewing the account, recipient, and message. [Personal apps](docs/personal-apps.md)
 - Import a folder of receipts or notes into a personal app. Select the files, review and correct the fields, then save the records. The app recognizes sources imported earlier. [Folder imports](docs/personal-apps.md#import-a-folder-of-receipts-or-notes)
@@ -24,16 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **CLI exit codes changed for partial results.** Following a partly finished task now exits with `1` instead of `0`. Results needing a person exit with `3`. Remote follow checks the current run after reconnecting. JSONL followers emit a final `task_outcome` record and keep startup diagnostics on stderr. [Task results and exit codes](docs/cli.md#task-results-and-exit-codes)
-- Direct and routed DeepSeek V4 Pro continuations now default to 16,000 tokens under equivalent settings. [Budget limits and overrides](docs/providers.md#output-budgeting)
+- Review session file changes and revert a single change, follow pull requests from their sessions, and switch between work with session tabs. See [Getting Started](docs/getting-started.md).
+- Edit generated spreadsheets, presentations, and images from the workbench. See [Spreadsheet Artifacts](docs/spreadsheet-artifacts.md) and [Presentation Artifacts](docs/pptx-generation-and-preview.md).
 
 ### Fixed
 
-- Mentioning an external agent in a question or quoted text no longer triggers delegation. The first task can be retried after a lost response without creating a second task or team.
-- A long summary or a file from earlier work can no longer satisfy a failed write. A partial result, missing required verification or explicit provider refusal keeps dependent work blocked.
-- When a successful write is recorded just before a crash, CoWork checks the saved step before resuming. If the step cannot be safely skipped, it asks you to review the change.
-- Memory and mailbox search now compare whole Turkish, accented and non-Latin words in their similarity ranking. Letters such as ç, ğ, ı, ö, ş and ü were dropped before ranking, so words were compared as fragments. Affected entries are re-indexed automatically after the update.
-- Memory and mailbox similarity ranking now treat Turkish ı, I, İ and i as the same letter, so "ığdır" matches "Iğdır" and "IĞDIR". Affected entries are re-indexed automatically after the update.
+- AWS Bedrock Claude tool-turn reasoning, MCP Events delivery-ID handling, and automatic recovery for typed step failures. (#861, #976, #859)
+- Model pricing and context limits, including saved legacy OpenAI model identifiers. (#971)
 
 ## [0.5.63] - 2026-11-15
 
@@ -2340,7 +2401,12 @@ This release is the first recommended Windows install baseline for normal users 
 | 0.1.0   | 2025-01-24 | First public release with core features                                                                                                                                                                           |
 | 0.0.1   | 2025-01-20 | Initial development setup                                                                                                                                                                                         |
 
-[Unreleased]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.60...HEAD
+[Unreleased]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.65...HEAD
+[0.5.65]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.64...v0.5.65
+[0.5.64]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.63...v0.5.64
+[0.5.63]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.62...v0.5.63
+[0.5.62]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.61...v0.5.62
+[0.5.61]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.60...v0.5.61
 [0.5.60]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.54...v0.5.60
 [0.5.54]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.53...v0.5.54
 [0.5.53]: https://github.com/CoWork-OS/CoWork-OS/compare/v0.5.52...v0.5.53

@@ -17,6 +17,7 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import { SecureSettingsRepository, type LoadStatus } from "../database/SecureSettingsRepository";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { getInstallRoot } from "../utils/install-root";
 import { getSafeStorage } from "../utils/safe-storage";
 import { createLogger } from "../utils/logger";
 import { mcpReadReviewRoute, mcpReadReviewVersion } from "./configuration-authority";
@@ -24,6 +25,34 @@ import { mcpReadReviewRoute, mcpReadReviewVersion } from "./configuration-author
 const LEGACY_SETTINGS_FILE = "mcp-settings.json";
 /** Stands in for a stored secret in anything the renderer sees. */
 export const MASKED_VALUE = "***configured***";
+const SALESFORCE_SECRETS = [
+  "SALESFORCE_ACCESS_TOKEN",
+  "SALESFORCE_REFRESH_TOKEN",
+  "SALESFORCE_CLIENT_SECRET",
+];
+
+export function maskSalesforceEnv(server: MCPServerConfig): MCPServerConfig {
+  if (!server.env) return server;
+  const env = { ...server.env };
+  for (const key of SALESFORCE_SECRETS) if (env[key]) env[key] = MASKED_VALUE;
+  return { ...server, env };
+}
+
+export function restoreSalesforceEnv(env: Record<string, string>, saved?: Record<string, string>) {
+  const result = { ...env };
+  for (const key of SALESFORCE_SECRETS) {
+    if (result[key] !== MASKED_VALUE) continue;
+    if (!saved?.[key]) throw new Error("Re-enter the Salesforce credentials.");
+    if (
+      result.SALESFORCE_INSTANCE_URL !== saved.SALESFORCE_INSTANCE_URL ||
+      result.SALESFORCE_LOGIN_URL !== saved.SALESFORCE_LOGIN_URL
+    )
+      throw new Error("Sign in again before changing Salesforce domains.");
+    result[key] = saved[key];
+  }
+  return result;
+}
+
 const SECRET_AUTH_KEYS = [
   "token",
   "apiKey",
@@ -56,13 +85,13 @@ function arraysEqual(a: string[], b: string[]): boolean {
   return a.every((value, index) => value === b[index]);
 }
 
-function getConnectorScriptPathForCurrentRuntime(connectorName: string): string {
+export function getConnectorScriptPathForCurrentRuntime(connectorName: string): string {
   const electronApp = getElectronApp();
   const isPackaged =
     Boolean(electronApp?.isPackaged) && typeof (process as Any).resourcesPath === "string";
   const baseDir = isPackaged
     ? path.join((process as Any).resourcesPath, "connectors")
-    : path.join(process.cwd(), "connectors");
+    : path.join(getInstallRoot(), "connectors");
   return path.join(baseDir, connectorName, "dist", "index.js");
 }
 
@@ -416,7 +445,9 @@ export class MCPSettingsManager {
       }
 
       const repository = SecureSettingsRepository.getInstance();
-      repository.save("mcp", settings);
+      if (repository.save("mcp", settings) === false) {
+        throw new Error("Unable to persist encrypted connector settings. Check the OS keychain.");
+      }
       logger.debug(`Saved ${settings.servers.length} server(s) to encrypted database`);
     } catch (error) {
       this.cachedSettings = null;
@@ -506,6 +537,7 @@ export class MCPSettingsManager {
     }
     // The UI only ever sees masked secrets. A masked placeholder sent back
     // means "unchanged", never a new secret value.
+    if (validUpdates.env) validUpdates.env = restoreSalesforceEnv(validUpdates.env, previous.env);
     if (validUpdates.auth) {
       const existing = settings.servers[index].auth;
       const auth: MCPAuthConfig = { ...validUpdates.auth };
@@ -640,7 +672,7 @@ export class MCPSettingsManager {
       ...settings,
       storageStatus,
       servers: settings.servers.map((server) => ({
-        ...server,
+        ...maskSalesforceEnv(server),
         reviewedReadOnlyRoute: undefined,
         readReviewVersion: mcpReadReviewVersion(server),
         auth: server.auth

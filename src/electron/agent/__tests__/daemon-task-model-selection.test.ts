@@ -33,6 +33,7 @@ describe("AgentDaemon.setTaskModelSelection", () => {
         modelKey: "stale-model",
         llmProfile: "strong",
         llmProfileForced: true,
+        modelOptions: { reasoningEffort: "low", contextWindow: 65_536 },
       },
     } as Any);
 

@@ -1,3 +1,4 @@
+import { parseSalesforceMappings, SALESFORCE_OBJECTS } from "../../shared/salesforce";
 import { validGoalCompletionChecks } from "../../shared/goal-slash-command";
 import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import {
@@ -5,6 +6,11 @@ import {
   MAX_CONNECTOR_ID_LENGTH,
   mergeConnectorsOff,
 } from "../../shared/connectors-off";
+import {
+  MAX_TASK_CONTEXT_WINDOW,
+  MIN_TASK_CONTEXT_WINDOW,
+  TASK_REASONING_EFFORTS,
+} from "../../shared/task-model-options";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
 /**
@@ -284,6 +290,19 @@ export const AgentConfigSchema = z
     providerType: z.enum(LLM_PROVIDER_TYPES).optional(),
     modelKey: z.string().max(200).optional(),
     modelPinned: z.boolean().optional(),
+    modelOptions: z
+      .object({
+        reasoningEffort: z.enum(TASK_REASONING_EFFORTS).optional(),
+        contextWindow: z
+          .number()
+          .int()
+          .min(MIN_TASK_CONTEXT_WINDOW)
+          .max(MAX_TASK_CONTEXT_WINDOW)
+          .optional(),
+        replayReasoning: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     llmProfile: LlmProfileSchema.optional(),
     llmProfileForced: z.boolean().optional(),
     llmProfileHint: LlmProfileSchema.optional(),
@@ -398,6 +417,7 @@ export const AgentConfigSchema = z
     stepIntentAlignmentPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     stepDecompositionPolicy: z.enum(["off", "balanced", "strict"]).optional(),
     deepWorkMode: z.boolean().optional(),
+    noStepLimit: z.boolean().optional(),
     goalMode: z
       .object({
         objective: z.string().min(1).max(MAX_PROMPT_LENGTH),
@@ -2752,6 +2772,34 @@ export const MCPRegistrySearchSchema = z.object({
   limit: z.number().int().min(1).max(100).default(50),
   offset: z.number().int().min(0).default(0),
 });
+
+export const SalesforceSetupSchema = z
+  .object({
+    provider: z.literal("salesforce"),
+    serverId: UUIDSchema,
+    clientId: z.string().trim().min(1).max(500),
+    clientSecret: z.string().trim().max(500),
+    loginUrl: z.string().url().max(500),
+    scopes: z.array(z.string().max(200)).max(50),
+    accessMode: z.enum(["guided", "read", "write"]),
+    customObjects: z
+      .string()
+      .max(500)
+      .refine((value) => {
+        try {
+          parseSalesforceMappings(value);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid Salesforce custom objects.")
+      .optional(),
+    objects: z.array(z.enum(SALESFORCE_OBJECTS)).max(SALESFORCE_OBJECTS.length),
+  })
+  .refine(
+    (value) => value.accessMode !== "guided" || value.objects.length > 0,
+    "Select a Salesforce object.",
+  );
 
 export const MCPConnectorOAuthSchema = z.object({
   provider: z.enum([

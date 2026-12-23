@@ -53,6 +53,17 @@ npm install -g cowork-os
 cowork
 ```
 
+On Linux x64 without Node.js, npm or Electron, such as a container or a CI job, unpack the standalone package from the [GitHub release](https://github.com/CoWork-OS/CoWork-OS/releases). It has its own Node.js and needs only glibc 2.34 or later (Ubuntu 22.04, Debian 12, RHEL 9):
+
+```bash
+tar -xzf cowork-os-cli-linux-x64-v<version>.tar.gz
+cowork-os-cli-linux-x64-v<version>/bin/cowork --version
+```
+
+The Monty script tools (`monty_run` and the other `monty_` tools) need glibc 2.38 (Ubuntu 24.04, Debian 13). On an older system they return an error, and a workspace with a `.cowork/policy/tools.monty` policy refuses every tool call, because the policy cannot be checked.
+
+`bin/cowork` can be linked from a folder on your PATH. The package holds the command line with its skills and connectors, not the desktop app, the daemon or a browser for browser automation. In a container that is itself the boundary, `cowork run` with `--access-profile full_access` runs commands directly; see [Access profiles](access-profiles.md).
+
 From a source checkout:
 
 ```bash
@@ -142,6 +153,35 @@ The choice is pinned to that task only, the same way the model picker in an open
 
 With `--remote`, `--model` is required and the remote node resolves the pin against its own settings. If that provider is not configured on the node, the task runs on the node's global model and logs a warning.
 
+These flags set how the run calls its model. They apply to that task and its sub-agents on the same model, and are dropped if the conversation later moves to another model:
+
+| Flag | What it does |
+| --- | --- |
+| `--effort <level>` | Asks the model for this reasoning effort: `none`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` or `extra_high`. A custom OpenAI-compatible endpoint gets the level as `reasoning_effort`, exactly as written (`extra_high` goes out as `xhigh`); without the flag such an endpoint gets no effort, because some servers reject the field. Not available for Ollama and Mixture-of-Agents presets. |
+| `--context-window <tokens>` | The model's context window. Use it for a model CoWork does not know, which is otherwise treated as having 100,000 tokens. |
+| `--max-output-tokens <tokens>` | The output limit of each model call, up to what the model allows. |
+| `--replay-reasoning` | Sends the model's earlier `reasoning_content` back with the conversation on Chat Completions endpoints that expect it. |
+
+```bash
+cowork providers configure openai-compatible --base-url http://127.0.0.1:8000/v1 --model my-model
+cowork run "fix the failing test" --provider openai-compatible --model my-model \
+  --effort high --context-window 262144 --max-output-tokens 65536 --replay-reasoning
+```
+
+An unreadable value stops the run before the task is created.
+
+### Recording a run as a trajectory
+
+`--trajectory <file>` writes what the agent did to a JSON file in the
+[Agent Trajectory Interchange Format](https://github.com/laude-institute/harbor/tree/main/src/harbor/models/trajectories)
+(ATIF v1.7), which evaluation tools can read:
+
+```bash
+cowork run "fix the failing test" --trajectory logs/trajectory.json
+```
+
+Each model reply is one step with its text, tool calls, tool results, token counts and cost. Sub-agents are nested trajectories, linked from the tool call that started them when that call reports the sub-agent's task. The model's private reasoning is not included. The file is replaced as a whole about once a second while the task runs and once more at the end, so a run that is stopped leaves the last complete version. It holds the prompt and tool output, so treat it like the conversation itself. A path that cannot be written stops the run before the task is created. The flag records local runs, including `--detach`; it is not available with `--remote`.
+
 ### Keys from a password manager
 
 Provider keys and MCP connector secrets saved as password manager references (`op://`, `bws://`,
@@ -152,6 +192,14 @@ them, `cowork run` reads `OP_SERVICE_ACCOUNT_TOKEN` (or an `op` session), `BWS_A
 and `BW_SESSION` (from `bw unlock --raw`) from its environment; a Bitwarden unlock in the
 desktop app does not carry over to the CLI. `cowork providers list` marks keys that come from a
 vault, for example `key from 1Password`.
+
+### Saving a provider key
+
+`cowork providers configure <provider>` takes the API key from `--api-key`, or from the provider's
+environment variable when the flag is absent: `OPENAI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY` and so
+on. Prefer the environment variable on a shared computer. A key typed after `--api-key` stays in
+your shell history, and other local accounts can see it in the process list while `cowork` runs.
+The local runner that saves the key receives it on stdin, never as an argument.
 
 ### Access Profiles
 
@@ -264,6 +312,8 @@ To check this behavior in a source checkout, build the CLI and Node daemon and r
 After a full build, `npm run qa:outcomes:cli` checks the JSONL stream and actual process exit codes for all stored outcome cases through both local and remote attachment. It uses a disposable profile. On macOS, the local runner starts Electron in the background.
 
 Interactive runs keep waiting through a sign-in. Use `--exit-on-input` to stop with code `3` at a pause that needs a person, such as a question for you. The CLI prints a `needs_user_action` event with the reason. A local unattended PACT sign-in also yields code `3`. Resume with `cowork pact authorization wait <id>`. Automatic verification and live approval requests keep waiting.
+
+CoWork works through a plan step by step, and a single step gets up to 15 minutes (45 for deep work) and 32 model turns. A step that reaches the time limit sums up its work and ends the run; one that reaches the turn limit is continued once. For long work that is hard to split, `cowork run --no-step-limit` removes both limits, so one step may take as long as the task. The limits of the whole task still apply (2,000 turns and the token and cost limits in **Settings > Guardrails**), and so does `--timeout-ms`. Sub-agents keep the standard step limits.
 
 Use `cowork run --timeout-ms <ms>` to bound the local wait. On timeout, the runner requests cancellation and exits with code `1`. Combine it with `--exit-on-input` for unattended runs.
 

@@ -325,13 +325,25 @@ function readCoverageFacts(db: JournalDatabase, workspaceId: string, since: numb
     .all(workspaceId, since, until) as CoverageFact[];
 }
 
+// Extra lock wait for removing the reservation of a handoff that was refused.
+const cleanupWait = 100;
+const lockPoll = 5;
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+
+// SQLITE_BUSY, including its extended codes. The transaction did not commit.
+const isBusy = (error: unknown) => (Number((error as { errcode?: number })?.errcode) & 0xff) === 5;
+
 class Journal {
   private nextCleanup = 0;
+  private lockDeadline = 0;
   private db: JournalDatabase;
-  constructor(file: string) {
+  constructor(file: string, lockDeadline: number) {
     this.db = new DatabaseSync(file);
-    this.db.exec(`
-      PRAGMA busy_timeout=100;
+    this.startRequest(lockDeadline);
+    this.db.exec("PRAGMA busy_timeout=0");
+    // Each step only creates what is missing, so it can be repeated.
+    this.waitForLock(() =>
+      this.db.exec(`
       PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS changes (
         revision INTEGER PRIMARY KEY AUTOINCREMENT, workspaceId TEXT NOT NULL, serverId TEXT NOT NULL,
@@ -344,10 +356,32 @@ class Journal {
         id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, serverId TEXT NOT NULL, taskId TEXT, attemptId TEXT,
         tool TEXT NOT NULL, started INTEGER NOT NULL, pid INTEGER NOT NULL, state TEXT NOT NULL, observed INTEGER DEFAULT 0
       );
-    `);
-    initializeIncidents(this.db);
-    initAffectedRecords(this.db);
-    initializeCoverage(this.db);
+    `),
+    );
+    this.waitForLock(() => initializeIncidents(this.db));
+    this.waitForLock(() => initAffectedRecords(this.db));
+    this.waitForLock(() => initializeCoverage(this.db));
+  }
+  // Every lock wait in a request shares the caller's deadline (process.hrtime, in ms).
+  // Separate limits would add up when a request takes the lock more than once, and a
+  // reply that comes too late makes the caller close the journal.
+  startRequest(lockDeadline: number) {
+    this.lockDeadline = lockDeadline;
+  }
+  // SQLite's own busy_timeout adds up the sleeps it asked for, not the time that passed.
+  // When the system delays timers it waits several times too long, so check the clock here.
+  // The step must be a single statement or safe to repeat.
+  waitForLock<T>(step: () => T, extraWait = 0): T {
+    for (;;) {
+      try {
+        return step();
+      } catch (error) {
+        const now = Number(process.hrtime.bigint() / 1_000_000n);
+        const left = this.lockDeadline + extraWait - now;
+        if (left <= 0 || !isBusy(error)) throw error;
+        Atomics.wait(sleeper, 0, 0, Math.min(lockPoll, left));
+      }
+    }
   }
   coverage(workspaceId: string, since: number, until: number) {
     return readCoverageFacts(this.db, workspaceId, since, until);
@@ -385,10 +419,12 @@ class Journal {
             callId: id,
           });
       });
-    return this.db
-      .prepare(`SELECT a.actionId,a.pin,a.result,c.serverId,c.started FROM affected_records a
+    return this.waitForLock(() =>
+      this.db
+        .prepare(`SELECT a.actionId,a.pin,a.result,c.serverId,c.started FROM affected_records a
       JOIN calls c ON c.id=a.callId WHERE c.workspaceId=? AND c.id=?`)
-      .get(workspaceId, id);
+        .get(workspaceId, id),
+    );
   }
   incident(query: IncidentQuery) {
     this.db.exec("BEGIN");
@@ -409,11 +445,13 @@ class Journal {
   close() {
     this.db.close();
   }
-  private locked<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
+  private locked<T>(fn: () => T, extraWait = 0): T {
+    this.waitForLock(() => this.db.exec("BEGIN IMMEDIATE"), extraWait);
     try {
       const result = fn();
-      this.db.exec("COMMIT");
+      // Committing waits again, for readers in other processes. A busy commit leaves
+      // the transaction open.
+      this.waitForLock(() => this.db.exec("COMMIT"), extraWait);
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -548,11 +586,10 @@ class Journal {
             .prepare("INSERT INTO affected_records(callId,actionId,pin) VALUES(?,?,?)")
             .run(id, call.audit.actionId, call.audit.pin);
       };
-      if (call.audit) this.locked(reserve);
-      else reserve();
+      this.locked(reserve);
     }
     try {
-      this.db.exec("BEGIN IMMEDIATE");
+      this.waitForLock(() => this.db.exec("BEGIN IMMEDIATE"));
       try {
         this.check(call, revision, route);
       } catch (error) {
@@ -564,7 +601,7 @@ class Journal {
         this.locked(() => {
           this.db.prepare("DELETE FROM incident_members WHERE callId=?").run(id);
           this.db.prepare("DELETE FROM calls WHERE id=?").run(id);
-        });
+        }, cleanupWait);
       throw error;
     }
   }
@@ -610,10 +647,12 @@ class Journal {
     // rolls back its entire transaction cannot undo the workspace pause.
     if (returned && !preview && comparison) {
       try {
-        this.db
-          .prepare(`INSERT INTO detection_checks(callId,pin,checkedAt,excluded)
+        this.locked(() =>
+          this.db
+            .prepare(`INSERT INTO detection_checks(callId,pin,checkedAt,excluded)
           SELECT id,?,?,? FROM calls WHERE id=? AND workspaceId<>''`)
-          .run(comparison.pin, comparison.checkedAt ?? null, Number(!!comparison.excluded), id);
+            .run(comparison.pin, comparison.checkedAt ?? null, Number(!!comparison.excluded), id),
+        );
       } catch {
         return false;
       }
@@ -623,17 +662,20 @@ class Journal {
 }
 
 let journal: Journal | undefined;
-function execute(q: JournalRequest) {
+function execute(q: JournalRequest, lockDeadline: number) {
   if (q.op === "open") {
-    journal = new Journal(workerData.file);
+    journal = new Journal(workerData.file, lockDeadline);
     return;
   }
   if (!journal) throw new Error("Pause journal unavailable.");
+  const current = journal;
+  current.startRequest(lockDeadline);
+  const read = <T>(step: () => T) => current.waitForLock(step);
   switch (q.op) {
     case "coverage":
-      return journal.coverage(q.workspaceId, q.since, q.until);
+      return read(() => current.coverage(q.workspaceId, q.since, q.until));
     case "pending":
-      return journal.pending(q.workspaceId);
+      return read(() => current.pending(q.workspaceId));
     case "published": {
       // One local directory scan per producer, even with many outstanding calls.
       // Return only matching action IDs, never unrelated filenames.
@@ -653,11 +695,11 @@ function execute(q: JournalRequest) {
     case "resume":
       return journal.resume(q.request, q.actor);
     case "revision":
-      return journal.revision();
+      return read(() => current.revision());
     case "status":
-      return journal.status(q.workspaceId);
+      return read(() => current.status(q.workspaceId));
     case "check":
-      return journal.check(q.call, q.revision, q.route);
+      return read(() => current.check(q.call, q.revision, q.route));
     case "acquire":
       return journal.acquire(q.call, q.revision, q.route, q.reserve);
     case "release":
@@ -665,29 +707,33 @@ function execute(q: JournalRequest) {
     case "finish":
       return journal.finish(q);
     case "incident":
-      return journal.incident(q.query);
+      return read(() => current.incident(q.query));
     case "review":
       return journal.review(q);
     case "close":
       return journal.close();
   }
 }
+
 parentPort.on(
   "message",
   ({
     request,
+    lockDeadline,
     reply,
     signal,
   }: {
     request: JournalRequest;
+    lockDeadline: number;
     reply: MessagePort;
     signal?: Int32Array;
   }) => {
     try {
-      reply.postMessage({ value: execute(request) });
+      reply.postMessage({ value: execute(request, lockDeadline) });
     } catch (error) {
       reply.postMessage({
         error: error instanceof Error ? error.message : "Pause journal failed.",
+        busy: isBusy(error),
       });
     } finally {
       reply.close();

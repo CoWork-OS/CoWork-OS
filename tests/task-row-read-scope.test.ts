@@ -10,6 +10,7 @@ import {
   WorkspaceStore,
   withTaskRowReadScope,
 } from "../src/electron/database/repositories";
+import { SOURCE_SCAN_TIMEOUT_MS } from "./helpers/source-scan";
 
 const nativeSqliteAvailable = await import("better-sqlite3")
   .then((module) => {
@@ -35,7 +36,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-describe("task row read scope invalidation", () => {
+describe("task row read scope invalidation", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   it("invalidates cached task rows in every member that writes to tasks", () => {
     const missing: string[] = [];
     const files = sourceFiles(path.resolve("src"));

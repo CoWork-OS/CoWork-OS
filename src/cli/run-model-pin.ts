@@ -106,7 +106,11 @@ export function resolveRunModelPin(
       `Could not pin ${providerType}/${modelKey} for this run${reason ? `: ${reason}` : "."}`,
     );
   }
-  return { agentConfig, modelId: selection.modelId };
+  // The key as the factory resolves it, which is what the task's model options are matched on.
+  return {
+    agentConfig: { ...agentConfig, modelKey: selection.modelKey },
+    modelId: selection.modelId,
+  };
 }
 
 /**

@@ -51,6 +51,14 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "bf16::bf16/auto:fast": "bf16.ai router alias; the routed model is not known ahead of time",
   "bf16::bf16/auto:coding": "bf16.ai router alias; the routed model is not known ahead of time",
   "bf16::bf16/auto:reasoning": "bf16.ai router alias; the routed model is not known ahead of time",
+  "scrokroad::deepseek-v4.1-flash-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::deepseek-v4.1-flash-uncensored-turbo": "Scrokroad route, not in the catalogue",
+  "scrokroad::glm-5.3-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::glm-5.3-flash-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::kimi-k3.1-pro-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::qwen4-35b-uncensored": "Scrokroad route, not in the catalogue",
+  "scrokroad::deepseek-v4.1-flash-1214": "Scrokroad route, not in the catalogue",
+  "scrokroad::kimi-k3.1-pro-turbo": "Scrokroad route, not in the catalogue",
 };
 
 function offeredModelIds(): string[] {

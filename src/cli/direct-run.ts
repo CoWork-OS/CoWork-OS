@@ -68,6 +68,7 @@ import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/acce
 import { secretReferenceSourceLabel } from "../shared/secret-references";
 import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
+import { API_KEY_STDIN_FLAG, receiveApiKey } from "./api-key-handoff";
 import { runMemoryOutboundCommand } from "./memory-outbound-command";
 import { NumbatService } from "../electron/security/numbat";
 import { PermissionSettingsManager } from "../electron/security/permission-settings-manager";
@@ -82,6 +83,12 @@ import {
   resolveRunModelPin,
   resolveSupportedProviderType,
 } from "./run-model-pin";
+import { assertTrajectoryWritable, TrajectoryFile } from "./trajectory-file";
+import {
+  assertEffortSupported,
+  resolveRunModelSettings,
+  type RunModelFlags,
+} from "./run-model-options";
 import {
   clientStopOutcome,
   describeUserActionStop,
@@ -111,8 +118,14 @@ const payloadRecord = (value: unknown): Payload => (isPayload(value) ? value : {
 interface DirectRunArgs extends PactDirectArgs {
   /** `cowork run`: stop with exit code 3 instead of waiting when a person must act. */
   exitOnInput?: boolean;
+  /** Let one plan step run as long as the task's own limits allow. */
+  noStepLimit?: boolean;
   /** `cowork run`: cancel the task and exit 1 when it hasn't finished after this long. */
   timeoutMs?: number;
+  /** `cowork run`: request settings for the run's model, as typed. */
+  modelFlags?: RunModelFlags;
+  /** `cowork run`: write the task's trajectory (ATIF JSON) to this file. */
+  trajectory?: string;
   command:
     | "run"
     | "doctor"
@@ -194,6 +207,8 @@ interface DirectRunArgs extends PactDirectArgs {
   days?: number;
   providerType?: string;
   apiKey?: string;
+  /** The key is read from stdin, never from an argument (see api-key-handoff.ts). */
+  apiKeyFromStdin?: boolean;
   model?: string;
   baseUrl?: string;
   output?: string;
@@ -275,10 +290,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let interrupted = false;
   let removeSignalHandlers: (() => void) | null = null;
   let titleGeneration: Promise<void> | undefined;
+  let trajectory: TrajectoryFile | null = null;
   const restoreConsole = installCliLogFilter();
 
   try {
     if (args.command === "run") validateRunTimeoutMs(args.timeoutMs);
+    const modelSettings = resolveRunModelSettings(args.modelFlags ?? {});
+    if (args.trajectory !== undefined) {
+      if (!args.trajectory.trim()) throw new Error("--trajectory needs a file path.");
+      args.trajectory = path.resolve(args.trajectory);
+      await assertTrajectoryWritable(args.trajectory);
+    }
+    if (args.command === "providers-configure" && args.apiKeyFromStdin) {
+      args.apiKey = await receiveApiKey(process.stdin);
+    }
     // Schema initialization runs in a bootstrap worker (DB6).
     const dbManager = await DatabaseManager.open();
     openDbManager = dbManager;
@@ -395,17 +420,28 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       lastSeenAt: Date.now(),
     };
     const modelPin = resolveRunModelPin(
-      { provider: args.providerType, model: args.model },
+      {
+        // Model settings belong to one model, so they pin the current one when none is named.
+        provider:
+          args.providerType ||
+          (modelSettings?.modelOptions && !args.model
+            ? LLMProviderFactory.getConfigStatus().currentProvider
+            : undefined),
+        model: args.model,
+      },
       {
         configStatus: () => LLMProviderFactory.getConfigStatus(),
         resolveSelection: (config, options) =>
           LLMProviderFactory.resolveTaskModelSelection(config, options),
       },
     );
+    if (modelPin) assertEffortSupported(modelSettings, modelPin.agentConfig.providerType);
     const agentConfig: AgentConfig = {
       ...(requestedAccessProfileId ? { accessProfileId: requestedAccessProfileId } : {}),
       ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       ...modelPin?.agentConfig,
+      ...modelSettings,
+      ...(args.noStepLimit ? { noStepLimit: true } : {}),
       cli: cliOwnership,
     };
 
@@ -444,7 +480,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { providerType, modelKey } = modelPin.agentConfig;
       writeEvent(
         args,
-        { type: "task_model", taskId: task.id, providerType, modelKey, modelId: modelPin.modelId },
+        {
+          type: "task_model",
+          taskId: task.id,
+          providerType,
+          modelKey,
+          modelId: modelPin.modelId,
+          ...modelSettings,
+        },
         `Model for this run: ${providerType}/${modelPin.modelId}`,
       );
     }
@@ -452,6 +495,23 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       await writeDetachedReadyFile(args.readyFile, task);
     }
 
+    if (args.trajectory) {
+      const taskDaemon = daemon;
+      trajectory = new TrajectoryFile({
+        filePath: args.trajectory,
+        task: { id: task.id, prompt: args.prompt },
+        agent: {
+          version: String((await readPackageInfo()).version || "unknown"),
+          modelName: modelPin?.modelId,
+          reasoningEffort: modelSettings?.modelOptions?.reasoningEffort,
+        },
+        source: {
+          on: (event, listener) => taskDaemon.on(event, listener),
+          getTaskById: async (id) => (await taskDaemon.getTaskById(id)) ?? undefined,
+        },
+        onError: (message) => writeError(args, message, task.id),
+      });
+    }
     const answers = observeTaskAnswers(daemon, task.id, args, () => done);
     daemon.on("task_status", (payload: Payload) => {
       if (done || payload?.taskId !== task.id) return;
@@ -574,6 +634,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
 
   async function shutdownRuntime(): Promise<void> {
+    // Looks up sub-agent tasks, so it needs the database.
+    await trajectory?.finish();
     // Let the bounded metadata request finish before its database is closed.
     await titleGeneration;
     try {
@@ -994,9 +1056,8 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         args.ruleId = next || "";
         i++;
         break;
-      case "--api-key":
-        args.apiKey = next || "";
-        i++;
+      case API_KEY_STDIN_FLAG:
+        args.apiKeyFromStdin = true;
         break;
       case "--model":
         args.model = next || "";
@@ -1168,6 +1229,28 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
         break;
       case "--exit-on-input":
         args.exitOnInput = true;
+        break;
+      case "--no-step-limit":
+        args.noStepLimit = true;
+        break;
+      case "--trajectory":
+        args.trajectory = next ?? "";
+        i++;
+        break;
+      case "--effort":
+        args.modelFlags = { ...args.modelFlags, effort: next ?? "" };
+        i++;
+        break;
+      case "--context-window":
+        args.modelFlags = { ...args.modelFlags, contextWindow: next ?? "" };
+        i++;
+        break;
+      case "--max-output-tokens":
+        args.modelFlags = { ...args.modelFlags, maxOutputTokens: next ?? "" };
+        i++;
+        break;
+      case "--replay-reasoning":
+        args.modelFlags = { ...args.modelFlags, replayReasoning: true };
         break;
       case "--timeout-ms":
         // Validated in main: an unreadable limit must not turn into no limit.

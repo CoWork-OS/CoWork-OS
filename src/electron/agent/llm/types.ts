@@ -8,6 +8,7 @@ import type {
   AzureReasoningEffort,
   OpenAIReasoningEffort,
   LLMReasoningEffort,
+  TaskModelOptions,
   LLMTextVerbosity,
   RuntimeToolMetadata,
   ExecutionMode,
@@ -33,6 +34,8 @@ export interface LLMProviderConfig {
   type: LLMProviderType;
   model: string;
   reasoningEffort?: LLMRequest["reasoningEffort"];
+  /** Settings the task chose for its pinned model; they win over the saved ones. */
+  modelOptions?: Pick<TaskModelOptions, "reasoningEffort" | "replayReasoning">;
   // Anthropic-specific
   anthropicApiKey?: string;
   /** Saved reasoning effort; mapped to thinking/effort per model (anthropic-thinking.ts). */
@@ -449,6 +452,14 @@ export interface LLMRequest {
   systemBlocks?: LLMSystemBlock[];
   promptCache?: LLMPromptCacheConfig;
   reasoningEffort?: OpenAIReasoningEffort;
+  /**
+   * The task asked for this effort itself, so Chat Completions endpoints get it as
+   * `reasoning_effort`. Without it a saved effort is only sent to models known to take one,
+   * because other servers may reject the field.
+   */
+  sendReasoningEffort?: boolean;
+  /** Send earlier `reasoning_content` back to the Chat Completions model that wrote it. */
+  replayReasoning?: boolean;
   textVerbosity?: LLMTextVerbosity;
   messages: LLMMessage[];
   tools?: LLMTool[];

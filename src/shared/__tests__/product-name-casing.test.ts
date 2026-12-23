@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { SOURCE_SCAN_TIMEOUT_MS } from "../../../tests/helpers/source-scan";
 
 const SRC_ROOT = path.resolve(__dirname, "../..");
 const SCANNED = ["renderer", "electron", "shared"];
@@ -15,7 +16,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-describe("product name casing", () => {
+describe("product name casing", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   // The product is "CoWork OS" and the assistant defaults to "CoWork". "Cowork" in shown text
   // (the composer disclaimer, Mission Control, Inbox) read as a different product. Comments may
   // still name Anthropic's "Claude Cowork".

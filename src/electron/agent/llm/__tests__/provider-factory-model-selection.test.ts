@@ -1439,4 +1439,21 @@ describe("LLMProviderFactory thread model pin", () => {
     expect(resolved.modelKey).toBe("gpt-4o-mini");
     expect(resolved.modelSource).toBe("explicit_override");
   });
+
+  it("hands a pinned model's options to sub-agents on the same model only", () => {
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(settings);
+    const parent = {
+      providerType: "anthropic" as const,
+      modelKey: "opus-5-5",
+      modelPinned: true,
+      modelOptions: { reasoningEffort: "low" as const, contextWindow: 65_536 },
+    };
+
+    expect(LLMProviderFactory.resolveDelegatedModelConfig(parent)).toEqual(parent);
+    expect(LLMProviderFactory.resolveDelegatedModelConfig(parent, "haiku-4-5")).toEqual({
+      providerType: "anthropic",
+      modelKey: "haiku-4-5",
+      modelPinned: true,
+    });
+  });
 });

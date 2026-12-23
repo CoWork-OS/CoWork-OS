@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
+import { SOURCE_SCAN_TIMEOUT_MS } from "../../../../tests/helpers/source-scan";
 
 /**
  * Every producer that writes memory goes through the same hygiene (docs/memory-engine.md
@@ -103,7 +104,7 @@ function withoutComments(text: string): string {
     .join("\n");
 }
 
-describe("memory writers", () => {
+describe("memory writers", { timeout: SOURCE_SCAN_TIMEOUT_MS }, () => {
   it("insert into memories and memory_items only through the sanctioned modules", () => {
     const offenders: string[] = [];
     for (const file of sourceFiles(SRC_ROOT)) {

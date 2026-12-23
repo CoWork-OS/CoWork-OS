@@ -9,7 +9,6 @@ import { createRequire } from "node:module";
  * - Check for updates to installed servers
  */
 
-import { v4 as uuidv4 } from "uuid";
 import { execFile } from "child_process";
 import * as path from "path";
 import * as fs from "fs";
@@ -24,6 +23,7 @@ import { MCPSettingsManager } from "../settings";
 import { assertMcpServerNotBlocked } from "../connector-policy";
 import { HOSTED_MCP_SERVERS } from "./hosted-mcp-servers";
 import { getUserDataDir } from "../../utils/user-data-dir";
+import { getInstallRoot } from "../../utils/install-root";
 
 // Cache duration in milliseconds (15 minutes)
 const REGISTRY_CACHE_DURATION = 15 * 60 * 1000;
@@ -267,7 +267,7 @@ function isPackagedElectronApp(): boolean {
 function getConnectorScriptPath(connectorName: string): string {
   const baseDir = isPackagedElectronApp()
     ? path.join(process.resourcesPath, "connectors")
-    : path.join(process.cwd(), "connectors");
+    : path.join(getInstallRoot(), "connectors");
   return path.join(baseDir, connectorName, "dist", "index.js");
 }
 
@@ -360,7 +360,7 @@ function getConnectorEntries(): MCPRegistryEntry[] {
       id: "salesforce",
       name: "Salesforce",
       description:
-        "Salesforce CRM connector for CoWork OS. Requires SALESFORCE_INSTANCE_URL and an access token.",
+        "Prepare account briefs, look up cases and review pipeline, leads and overdue follow-ups. Connect with OAuth or an access token.",
       version: LOCAL_CONNECTOR_VERSION,
       author: "CoWork OS",
       homepage: "https://github.com/CoWork-OS/CoWork-OS",
@@ -371,6 +371,7 @@ function getConnectorEntries(): MCPRegistryEntry[] {
       defaultCommand: salesforceCommand.command,
       defaultArgs: salesforceCommand.args,
       defaultEnv: {
+        SALESFORCE_ACCESS_MODE: "guided",
         SALESFORCE_INSTANCE_URL: "",
         SALESFORCE_ACCESS_TOKEN: "",
         SALESFORCE_CLIENT_ID: "",
@@ -380,7 +381,24 @@ function getConnectorEntries(): MCPRegistryEntry[] {
         SALESFORCE_API_VERSION: "60.0",
       },
       tools: [
+        { name: "salesforce.search_crm", description: "Search visible CRM records by name" },
+        {
+          name: "salesforce.attention",
+          description: "Review escalations, overdue tasks and deals missing a next step",
+        },
         { name: "salesforce.health", description: "Check connector health and auth status" },
+        {
+          name: "salesforce.find_records",
+          description: "Find records by name or exact case number",
+        },
+        {
+          name: "salesforce.account_brief",
+          description: "Review contacts, open deals, cases and tasks for one account",
+        },
+        {
+          name: "salesforce.work_queue",
+          description: "Review pipeline, escalations, overdue tasks or unconverted leads",
+        },
         { name: "salesforce.list_objects", description: "List available Salesforce objects" },
         { name: "salesforce.describe_object", description: "Describe an object and its fields" },
         { name: "salesforce.get_record", description: "Fetch a record by id" },
@@ -3258,6 +3276,7 @@ export class MCPRegistryManager {
     entryId: string,
     extraArgs?: string[],
     confirmationHandler?: McpInstallConfirmationHandler,
+    salesforceOrg?: string,
   ): Promise<MCPServerConfig> {
     const entry = await this.getServer(entryId);
     if (!entry) {
@@ -3266,7 +3285,18 @@ export class MCPRegistryManager {
 
     console.log(`[MCPRegistryManager] Installing server: ${entry.name}`);
 
-    // Check if already installed
+    // Additional orgs always start with the bundled command and fresh credentials.
+    if (
+      salesforceOrg !== undefined &&
+      (entryId !== "salesforce" ||
+        isRemoteRegistryEntry(entry) ||
+        extraArgs?.length ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9 -]{0,31}$/.test(salesforceOrg))
+    )
+      throw new Error(
+        "Use a short Salesforce org label containing letters, digits, spaces or hyphens.",
+      );
+    const name = salesforceOrg ? "Salesforce · " + salesforceOrg : entry.name;
     const settings = MCPSettingsManager.loadSettings();
     const existingIndex = settings.servers.findIndex(
       (s) =>
@@ -3275,8 +3305,12 @@ export class MCPRegistryManager {
         (entry.packageName && s.command?.includes(entry.packageName)),
     );
 
-    if (existingIndex !== -1) {
-      throw new Error(`Server ${entry.name} is already installed`);
+    if (
+      salesforceOrg
+        ? settings.servers.some((s) => s.name.toLowerCase() === name.toLowerCase())
+        : existingIndex !== -1
+    ) {
+      throw new Error(`Server ${name} is already installed`);
     }
 
     // Admin policy connectors.blocked: refuse before any launch prompt or package fetch.
@@ -3337,9 +3371,8 @@ export class MCPRegistryManager {
 
     // Create server config from registry entry
     const enabledByDefault = entry.installMethod !== "manual";
-    const config: MCPServerConfig = {
-      id: uuidv4(),
-      name: entry.name,
+    const config: Omit<MCPServerConfig, "id"> = {
+      name,
       description: entry.description,
       // Manual/local connectors usually require credentials first.
       enabled: enabledByDefault,
@@ -3348,7 +3381,9 @@ export class MCPRegistryManager {
         ? {
             command: entry.defaultCommand || entry.installCommand,
             args: [...(entry.defaultArgs || []), ...(extraArgs || [])],
-            env: entry.defaultEnv,
+            env: salesforceOrg
+              ? { ...entry.defaultEnv, SALESFORCE_ORG_LABEL: salesforceOrg }
+              : entry.defaultEnv,
             ...(dataDirCwd ? { cwd: dataDirCwd } : {}),
           }
         : { url: entry.defaultUrl }),
@@ -3379,11 +3414,8 @@ export class MCPRegistryManager {
       installedAt: Date.now(),
     };
 
-    // Add to settings
-    MCPSettingsManager.addServer(config);
-
-    console.log(`[MCPRegistryManager] Installed server: ${entry.name}`);
-    return config;
+    // The settings store assigns the persistent ID used by setup and routing.
+    return MCPSettingsManager.addServer(config);
   }
 
   /**

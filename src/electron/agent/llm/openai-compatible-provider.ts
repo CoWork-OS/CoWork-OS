@@ -524,7 +524,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
       const isQwenCloudMax = this.type === "qwencloud" && isQwen4MaxModel(model);
       const effort = request.reasoningEffort;
       const supportsImages = getProviderImageCaps(this.type, model).supportsImages;
-      const replaysReasoningContent = isQwenCloudMax || this.replaysReasoningContent(model);
+      const replaysReasoningContent =
+        isQwenCloudMax || request.replayReasoning === true || this.replaysReasoningContent(model);
       const toolSupportKey = nativeToolSupportKey(this.type, this.normalizedBaseUrl, model);
       const useTextProtocol =
         this.textToolCallFallback && areNativeToolsUnsupported(toolSupportKey);
@@ -566,6 +567,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
           ...(isQwenCloudMax && effort === "none" ? { enable_thinking: false } : {}),
           ...(isQwenCloudMax && effort && effort !== "none"
             ? { reasoning_effort: effort === "ultra" || effort === "max" ? "xhigh" : effort }
+            : {}),
+          // The task named this effort, so it goes out as written.
+          ...(request.sendReasoningEffort && effort && !isGpt63Astra(model) && !isQwenCloudMax
+            ? { reasoning_effort: effort }
             : {}),
           ...(tools && tools.length > 0
             ? {

@@ -21,6 +21,25 @@ it("derives policy identity at the raw catalog boundary, including refreshes", (
 const tool = (name: string) => ({ name, inputSchema: { type: "object" as const } });
 
 describe("MCP tool namespacing", () => {
+  it("keeps a second org qualified even if only it exposes a write", () => {
+    const second = {
+      serverId: "second",
+      serverName: "Salesforce QA",
+      qualify: true,
+      tools: [tool("salesforce.update_record")],
+    };
+    const primary = {
+      serverId: "first",
+      serverName: "Salesforce",
+      tools: [tool("salesforce.health")],
+    };
+    const { tools } = assignExposedToolNames([second]);
+    expect(tools[0].exposedName).toMatch(/^salesforce_qa_.+__salesforce.update_record$/);
+    expect(assignExposedToolNames([second, primary]).tools[0].exposedName).toBe(
+      tools[0].exposedName,
+    );
+  });
+
   it("keeps unique names and namespaces every provider of a shared name", () => {
     const { tools, ambiguous } = assignExposedToolNames([
       { serverId: "a", serverName: "Workday", tools: [tool("get_worker"), tool("search")] },

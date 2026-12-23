@@ -934,16 +934,18 @@ export class MCPClientManager extends EventEmitter {
     for (const [serverId, connection] of this.connections) {
       if (connection.getStatus().status !== "connected") continue;
       let serverName = serverId;
+      let qualify = false;
       try {
         const config = MCPSettingsManager.getServer(serverId);
         serverName = config?.name || serverId;
+        qualify = config?.registryId === "salesforce" && Boolean(config.env?.SALESFORCE_ORG_LABEL);
         if (config?.disabledTools?.length) {
           disabledByServer.set(serverId, new Set(config.disabledTools));
         }
       } catch {
         /* Settings unavailable: the id still yields a stable prefix. */
       }
-      catalogs.push({ serverId, serverName, tools: connection.getTools() });
+      catalogs.push({ serverId, serverName, qualify, tools: connection.getTools() });
     }
     // Names are given with every tool, so turning one off never renames another server's tool;
     // then the tools the person turned off are left out: never offered, and a call finds none.

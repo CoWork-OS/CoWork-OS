@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { TaskExecutor } from "../executor";
+import { salesforceMorningReview } from "../../../shared/salesforce";
 
 vi.mock("electron", () => ({
   app: {
@@ -894,6 +895,41 @@ describe("TaskExecutor plan parsing", () => {
       for (const tool of mcp) expect(scoped).toContain(tool);
     },
   );
+
+  it("keeps a built-in attention routine on one admitted read without constraining a custom review", async () => {
+    const executor = createPlanExecutor({ content: [] });
+    const tools = [
+      "mcp_salesforce.attention",
+      "mcp_salesforce.search_crm",
+      "mcp_salesforce.update_record",
+    ].map((name) => ({ name }));
+    executor.task.rawPrompt =
+      "You are running a saved CoWork Routine.\nRoutine: team\nSaved instructions:\n" +
+      salesforceMorningReview +
+      "\n---\nSource task: morning";
+    await executor.createPlan();
+    expect(executor.plan.steps).toHaveLength(1);
+    expect(executor.applyStepScopedToolPolicy(tools)).toEqual(tools.slice(0, 1));
+    executor.lastUserMessage = salesforceMorningReview + " Also search for Apex.";
+    expect(executor.applyStepScopedToolPolicy(tools)).toEqual(tools.slice(0, 2));
+  });
+
+  it("limits an explicit Salesforce-only review to already available CRM reads", () => {
+    const executor = createPlanExecutor({ content: [] });
+    const tools = [
+      "read_file",
+      "memory_recall",
+      "mcp_salesforce.update_record",
+      "mcp_salesforce.attention",
+      "mcp_europe_123abc__salesforce.find_records",
+    ].map((name) => ({ name }));
+    executor.lastUserMessage = "Use only the Salesforce connector. Read only.";
+    expect(executor.applyStepScopedToolPolicy(tools)).toEqual(tools.slice(3));
+    executor.lastUserMessage = "Use Salesforce read tools only. Answer in chat.";
+    expect(executor.applyStepScopedToolPolicy(tools)).toEqual(tools.slice(3));
+    executor.lastUserMessage = "Compare Salesforce to a local file.";
+    expect(executor.applyStepScopedToolPolicy(tools)).toEqual(tools);
+  });
 
   it.each([
     "Locate the book files in the workspace.",
@@ -2155,6 +2191,27 @@ relationship_memory:
       "Bu kitabı detaylı incele; eksik ve çelişkili noktaları ve karakter devamlılığını raporla.",
     );
     expect(executor.plan.steps[0].description).not.toMatch(/cowork:tool_use|list_files|\/kitap/);
+  });
+
+  it("keeps projected Salesforce queues and a lookup together within a bounded local batch", () => {
+    const executor = createPlanExecutor({ content: [] });
+    executor.provider = { type: "ollama" };
+    const calls = ["work_queue", "work_queue", "work_queue", "work_queue", "find_records"].map(
+      (name, index) => ({ index, toolUse: { id: String(index), name: "mcp_salesforce." + name } }),
+    );
+    expect(executor.limitLocalModelToolBatch(calls, "follow_up").executableCalls).toEqual(calls);
+    for (const name of ["update_record", "search_records", "create_record"]) {
+      const mixed = [
+        ...calls.slice(0, 4),
+        { index: 4, toolUse: { id: "4", name: "mcp_salesforce." + name } },
+      ];
+      expect(executor.limitLocalModelToolBatch(mixed, "follow_up").executableCalls).toEqual(
+        calls.slice(0, 3),
+      );
+    }
+    expect(
+      executor.limitLocalModelToolBatch([...calls, calls[0]], "step").executableCalls,
+    ).toHaveLength(4);
   });
 
   it("limits local-model tool batches and defers same-turn writes after reads", () => {

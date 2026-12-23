@@ -81,6 +81,19 @@ The smoke test extracts the tarball, verifies required files/resources/dependenc
 
 Managed deployment hardening is part of this release path: the daemon reports deployment posture through `config.get`, blocks unsafe public Control Plane binds in headless/managed mode, and the Docker/systemd templates default to loopback/private exposure with hardened process settings.
 
+## Linux CLI Release Package
+
+The `cowork` command for Linux x64 with its own Node.js, for machines where nothing else can be installed:
+
+```bash
+npm run package:linux:cli
+npm run package:linux:cli:smoke
+```
+
+The package script must run on Linux x64 with a Node.js from nodejs.org, which it copies into the package. It builds the CLI and connectors and installs only the packages that they import, with no install scripts: every native one ships its Linux build, so the package does not depend on the build machine's glibc. SQLite needs 2.34, which is the minimum for the package. `@pydantic/monty` needs 2.38, and only the Monty script tools and policies use it. Electron and `node-pty` are left out. The result is `release/cowork-os-cli-linux-x64-v<version>.tar.gz` with a `.sha256` file.
+
+The smoke test extracts the package and has it finish a small task against a scripted model server on `127.0.0.1`: it writes a file, runs a command and records a trajectory. It also loads the native modules that the system's glibc supports. `.github/workflows/linux-cli-package.yml` runs it for changes to the package, also on a system with glibc 2.34, no Node.js and no network. The release workflow attaches the package to the GitHub release.
+
 ## Development Mode
 
 Run the app with hot reload:
@@ -156,6 +169,8 @@ history in the database.
 | `npm run package`                     | Package desktop installers (`.dmg` on macOS, `.exe` on Windows)                           |
 | `npm run package:linux:server`        | Build the Linux x64 server tarball and checksum on Linux                                  |
 | `npm run package:linux:server:smoke`  | Extract and boot-smoke the Linux server tarball on Linux                                  |
+| `npm run package:linux:cli`           | Build the standalone Linux x64 CLI tarball and checksum on Linux                          |
+| `npm run package:linux:cli:smoke`     | Extract the Linux CLI tarball and run a small task with it                                |
 | `npm run setup`                       | Set up native modules for Electron                                                        |
 | `npm run fmt`                         | Format code with Oxfmt                                                                    |
 | `npm run fmt:check`                   | Check formatting without writing                                                          |

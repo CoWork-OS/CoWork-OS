@@ -59,7 +59,7 @@ describe("connector write previews and receipts", () => {
           name: "salesforce.create_record",
           arguments: { object: "Account", fields: { Name: "Acme" } },
         },
-        "Create a Account record in Salesforce",
+        "Create Account record in Salesforce",
         /Name: Acme/,
       ],
       [

@@ -122,7 +122,7 @@ second key is needed.
 After your primary provider works, open:
 
 - **Settings > AI & Models** to set ordered fallback providers/models
-- **Settings > AI & Models > Web Search** to set primary and fallback search providers such as Tavily, Exa, Brave, SerpAPI, or Google
+- **Settings > AI & Models > Web Search** to set primary and fallback search providers such as Tavily, Exa, Brave, or SerpAPI
 
 CoWork OS uses those ordered chains when a provider is unavailable, rate-limited, or lacks the needed capability for a task.
 

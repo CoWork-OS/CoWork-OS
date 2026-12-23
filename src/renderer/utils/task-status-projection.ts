@@ -707,7 +707,7 @@ export function deriveTaskStatusStrip(args: {
   let primaryLabel = "Working";
   if (outcome && (stopped || automaticWait)) primaryLabel = outcome.label;
   else if (state === "waiting_for_approval") primaryLabel = "Needs approval";
-  else if (state === "waiting_for_input") primaryLabel = "Waiting for input";
+  else if (state === "waiting_for_input") primaryLabel = "Needs your input";
   else if (state === "failed") primaryLabel = "Failed";
   else if (state === "cancelled") primaryLabel = "Cancelled";
   else if (state === "paused") primaryLabel = "Paused";

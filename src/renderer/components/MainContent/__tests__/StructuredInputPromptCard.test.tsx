@@ -50,7 +50,39 @@ describe("StructuredInputPromptCard exact-write review gate", () => {
     expect(html).toContain('<span class="input-request-option-label">Allow once</span>');
     expect(html).toContain('disabled=""');
     expect(html).not.toContain("Allow for this task");
-    expect(html).not.toContain("Type a custom response");
+    expect(html).not.toContain("Something else");
+  });
+
+  it("still chooses first and confirms with Submit", () => {
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: request(),
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Deny once/);
+    expect(html).toContain('aria-hidden="true">1</span>');
+    expect(html).toContain('aria-hidden="true">2</span>');
+    expect(html).toContain(">Dismiss</button>");
+    expect(html).toContain(">Submit</button>");
+    expect(html).not.toContain(">Skip</button>");
+  });
+
+  it("scrolls the files apart from the decision, so the choices stay in view", () => {
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: request(),
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+
+    expect(html).toMatch(
+      /input-request-card-review"><div class="input-request-review"><section.*?<\/section><\/div><div class="input-request-title">/,
+    );
   });
 
   it("allows Allow once only after a valid review and never permits broader marked answers", () => {
@@ -77,10 +109,68 @@ describe("StructuredInputPromptCard exact-write review gate", () => {
 
     expect(html).toContain("Markdown");
     expect(html).toContain("Plain text");
-    expect(html).toContain("Type a custom response");
+    expect(html).toContain('placeholder="Something else"');
     expect(responsibilityActionReviewDecisionAllowed(ordinary.questions[0], 0, "invalid")).toBe(
       true,
     );
+  });
+});
+
+describe("StructuredInputPromptCard ordinary questions", () => {
+  function render(questionCount: number, labels = ["Zod (Recommended)", "Valibot"]): string {
+    const ordinary = request("choice_1", labels);
+    ordinary.questions = Array.from({ length: questionCount }, (_, index) => ({
+      ...ordinary.questions[0],
+      id: `choice_${index + 1}`,
+      header: "Scope",
+      question: `Which library for part ${index + 1}?`,
+    }));
+    return renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: ordinary,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+  }
+
+  it("leads with the question, without a header or step dots", () => {
+    const html = render(2);
+    expect(html).toMatch(/<div class="input-request-title" id="[^"]+">Which library for part 1\?</);
+    expect(html).not.toContain("Scope");
+    expect(html).not.toContain("Which library for part 2?");
+    expect(html).not.toContain("input-request-steps");
+    expect(html).not.toContain("<kbd>");
+  });
+
+  it("letters the rows and highlights the first without counting it as answered", () => {
+    const html = render(2);
+    const letters = [...html.matchAll(/input-request-option-index" aria-hidden="true">(.)</g)];
+    expect(letters.map((match) => match[1])).toEqual(["A", "B", "C"]);
+    expect(html.match(/input-request-option selected/g)).toHaveLength(1);
+    expect(html).not.toContain("aria-pressed");
+    expect(html).toMatch(/aria-label="Next question" disabled=""/);
+  });
+
+  it("draws the recommendation as a pill beside the label", () => {
+    const html = render(1);
+    expect(html).toContain('<span class="input-request-option-label">Zod</span>');
+    expect(html).toContain('<span class="input-request-option-recommended">Recommended</span>');
+    expect(html.match(/input-request-option-recommended/g)).toHaveLength(1);
+  });
+
+  it("shows the pager and Skip only when there are several questions", () => {
+    const several = render(3);
+    expect(several).toContain('<span class="input-request-pager-word">Question </span>1 of 3');
+    expect(several).toContain('aria-label="Previous question"');
+    expect(several).toContain(">Skip</button>");
+
+    const single = render(1);
+    expect(single).not.toContain("input-request-pager");
+    expect(single).toContain(">Dismiss</button>");
+    expect(single).not.toContain(">Skip</button>");
+    // Choosing answers; the filled button is only for a typed answer.
+    expect(single).not.toContain("input-request-submit");
   });
 });
 

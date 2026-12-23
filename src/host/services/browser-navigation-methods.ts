@@ -1149,24 +1149,31 @@ function validateCronSchedule(value: unknown): CronSchedule {
     return { kind: "at", atMs: integerArg(input.atMs, 1, Number.MAX_SAFE_INTEGER) };
   }
   if (input.kind === "every") {
-    requireRecord(input, ["kind", "everyMs", "anchorMs"]);
+    requireRecord(input, ["kind", "everyMs", "anchorMs", "endAtMs"]);
     return {
       kind: "every",
       everyMs: integerArg(input.everyMs, 1_000, 365 * 24 * 60 * 60 * 1000),
       ...(input.anchorMs === undefined
         ? {}
         : { anchorMs: integerArg(input.anchorMs, 1, Number.MAX_SAFE_INTEGER) }),
+      ...cronScheduleEnd(input.endAtMs),
     };
   }
   if (input.kind === "cron") {
-    requireRecord(input, ["kind", "expr", "tz"]);
+    requireRecord(input, ["kind", "expr", "tz", "endAtMs"]);
     return {
       kind: "cron",
       expr: textArg(input.expr, MAX_CRON_EXPRESSION_LENGTH),
       ...(input.tz === undefined ? {} : { tz: textArg(input.tz, 100) }),
+      ...cronScheduleEnd(input.endAtMs),
     };
   }
   return invalidRequest();
+}
+
+/** A repeating schedule's last moment. A one-time schedule has none. */
+function cronScheduleEnd(endAtMs: unknown): { endAtMs?: number } {
+  return endAtMs === undefined ? {} : { endAtMs: integerArg(endAtMs, 1, Number.MAX_SAFE_INTEGER) };
 }
 
 const CRON_JOB_FIELDS = [
@@ -1189,6 +1196,7 @@ const CRON_JOB_FIELDS = [
   "timeoutMs",
   "modelKey",
   "maxHistoryEntries",
+  "notify",
   "delivery",
 ] as const;
 
@@ -1235,6 +1243,8 @@ function validateCronJobFields(value: unknown, partial: boolean): RecordLike {
   if (input.timeoutMs !== undefined) integerArg(input.timeoutMs, 1_000, 24 * 60 * 60 * 1000);
   if (input.modelKey !== undefined) textArg(input.modelKey, 200);
   if (input.maxHistoryEntries !== undefined) integerArg(input.maxHistoryEntries, 1, 500);
+  if (input.notify !== undefined && !["all", "attention", "none"].includes(input.notify as string))
+    return invalidRequest();
   if (input.delivery !== undefined) {
     const delivery = requireRecord(input.delivery, [
       "enabled",

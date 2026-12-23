@@ -116,7 +116,7 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
     setActionError(null);
     try {
       await window.electronAPI.resumeTask(task.id);
-      const next = await window.electronAPI.getSessionProgress(task.id);
+      const next = await window.electronAPI.getSessionProgress?.(task.id);
       if (currentTaskId.current === task.id) setProgress(next);
     } catch (cause) {
       if (currentTaskId.current === task.id)

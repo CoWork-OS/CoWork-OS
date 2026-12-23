@@ -239,6 +239,24 @@ describe("browser host bridge", () => {
     expect(api.onTrayOpenSettings).toBeUndefined();
     expect(api.onTraySelectWorkspace).toBeUndefined();
     expect(api.personalApps).toBeUndefined();
+    // Called without a user action on startup or when a session opens.
+    for (const method of [
+      "onNavigateToPersonalAppRecord",
+      "onWindowCapture",
+      "onComputerViewEvent",
+      "watchComputerView",
+      "onTasteChanged",
+      "detectAgentImports",
+      "getQueuedTaskInputs",
+      "getSearchConfigStatus",
+      "getSessionProgress",
+      "getTaskPullRequests",
+      "getTasteProfile",
+      "listTurnChanges",
+      "getWatchdogSettings",
+      "saveWatchdogSettings",
+    ])
+      expect(api[method], method).toBeUndefined();
     expect(typeof api.createTask).toBe("function");
     dispose();
   });

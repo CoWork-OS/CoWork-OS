@@ -10809,7 +10809,7 @@ function MainContentComponent({
                 </div>
               </div>
             )}
-          {!remoteSession && (
+          {!remoteSession && typeof window.electronAPI?.getQueuedTaskInputs === "function" && (
             <QueuedMessagesPanel
               // Sibling keys must differ: the recovery card above is keyed by this task too.
               key={`queued-messages:${task.id}`}

@@ -26,7 +26,9 @@ import {
   buildOpenAICompatibleSystemMessages,
   createToolCallIdMapper,
   finalizeCompatibleToolCalls,
+  buildCapacityInterruptionError,
   fromOpenAICompatibleResponse,
+  isCapacityInterruption,
   fromResponsesApiOutput,
   parseOpenAICompatibleToolArguments,
   toOpenAICompatibleMessages,
@@ -618,12 +620,18 @@ export class AzureOpenAIProvider implements LLMProvider {
         streamedToolCalls.set(index, existing);
       }
 
+      if (isCapacityInterruption(choice?.finish_reason)) {
+        streamError = buildCapacityInterruptionError();
+        return;
+      }
+
       switch (choice?.finish_reason) {
         case "tool_calls":
           finishReason = "tool_use";
           sawFinishReason = true;
           break;
         case "length":
+        case "aborted":
           finishReason = "max_tokens";
           sawFinishReason = true;
           break;

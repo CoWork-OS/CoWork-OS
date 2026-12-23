@@ -4,6 +4,7 @@ import { ThrottlingException } from "@aws-sdk/client-bedrock-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm";
+import { DeepSeekProvider } from "../llm/deepseek-provider";
 import { LLMRefusalError } from "../llm/provider-error-classifier";
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { extractAnthropicUsage, extractPiAiUsage } from "../llm/prompt-cache";
@@ -971,6 +972,46 @@ describe("TaskExecutor provider error classification with real SDK errors", () =
     expect(executor.providerFailoverIndex).toBe(1);
     // One local retry of the primary, then the fallback provider.
     expect(requestFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off, then fails over when DeepSeek keeps running out of capacity mid-reply", async () => {
+    const executor = createCallExecutor(
+      { providerType: "deepseek", modelId: "deepseek-chat" },
+      { providerType: "openai", modelId: "gpt-5.5" },
+    );
+    const deepseek = new DeepSeekProvider({
+      type: "deepseek",
+      model: "deepseek-chat",
+      deepseekApiKey: "test-key",
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        choices: [
+          { finish_reason: "insufficient_system_resource", message: { content: "Partial" } },
+        ],
+      }),
+    );
+    const requestFn = vi.fn(async () =>
+      executor.provider.type === "deepseek"
+        ? deepseek.createMessage({
+            model: "deepseek-chat",
+            maxTokens: 1024,
+            messages: [{ role: "user", content: "Hi" }],
+          })
+        : successResponse,
+    );
+
+    const outcome = await settle(executor.callLLMWithRetry(requestFn, "capacity failover", 3));
+
+    expect(outcome.value).toEqual(successResponse);
+    expect(executor.provider.type).toBe("openai");
+    // One delayed retry of DeepSeek, then the fallback provider.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retries = executor.emitEvent.mock.calls
+      .filter(([type]: Any[]) => type === "llm_retry")
+      .map(([, payload]: Any[]) => payload);
+    expect(retries[0]).toMatchObject({ providerReason: "overloaded" });
+    expect(retries[0].delayMs).toBeGreaterThan(0);
   });
 
   it("does not retry an exhausted OpenAI quota even though it arrives as HTTP 429", async () => {

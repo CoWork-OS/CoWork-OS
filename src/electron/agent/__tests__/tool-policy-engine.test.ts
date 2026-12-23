@@ -648,6 +648,46 @@ describe("tool-policy-engine memory recall lane", () => {
   );
 });
 
+describe("app names that are also everyday words", () => {
+  it.each([
+    "The file /app/sim.c is a logic-gate simulator: create /app/gates.txt and run /app/sim 208",
+    "Write a calculator program in C and run the tests",
+    "Implement a terminal emulator in Rust",
+    "Preview the rendered output and compare it with the fixture",
+    "Send mail via SMTP from a script",
+    "Create a file that stores music metadata",
+    "Open the preview pane and read the text",
+  ])("reads %s as ordinary work", (taskText) => {
+    expect(hasNativeDesktopGuiIntent(taskText.toLowerCase())).toBe(false);
+  });
+
+  it.each([
+    "Open the Calculator app and add 2 and 2",
+    "Operate macOS Calculator to compute 12 times 12",
+    "Open release.md in Preview and check the headings",
+    "Launch Simulator.app and tap Run",
+    "Use the Notes app to write the summary",
+    "Open the iOS simulator and tap the run button",
+    "Open file explorer and rename report.txt",
+    "Open Windows Explorer and delete the temp folder",
+  ])("reads %s as a desktop request", (taskText) => {
+    expect(hasNativeDesktopGuiIntent(taskText.toLowerCase())).toBe(true);
+  });
+
+  it("leaves a browser task to the browser tools", () => {
+    expect(
+      hasNativeDesktopGuiIntent("use safari to check the pricing page at https://example.com"),
+    ).toBe(false);
+  });
+
+  it("keeps the shell for a coding step that names a simulator", () => {
+    const result = evaluateToolAvailability("run_command", {
+      taskText: "build the simulator from sim.c and create gates.txt",
+    });
+    expect(result.decision).toBe("allow");
+  });
+});
+
 describe("Codex desktop MCP exposure", () => {
   const runtime = {
     ...getDefaultRuntimeToolMetadata("mcp_js"),

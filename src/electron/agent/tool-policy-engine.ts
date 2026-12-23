@@ -284,14 +284,37 @@ const SYSTEM_INTENT_PATTERN =
   /\b(clipboard|screenshot|finder|application|open app|open url|environment variable|env var|applescript|desktop automation)\b/i;
 /** Native / full-desktop control — last resort after MCP, browser, and shell. */
 const COMPUTER_USE_INTENT_PATTERN =
-  /\b(computer use|desktop automation|native app|native desktop|native macos|macos app|native windows|windows app|control my (mac|pc|screen|desktop)|not in browser|gui only|ios simulator|simulator|xcode|system preferences|system settings|windows settings|menu bar|taskbar|explorer|notepad|calculator|installer dialog)\b/i;
+  /\b(computer use|desktop automation|native app|native desktop|native macos|macos app|native windows|windows app|control my (mac|pc|screen|desktop)|not in browser|gui only|ios simulator|xcode|system preferences|system settings|windows settings|menu bar|taskbar|notepad|file explorer|windows explorer|installer dialog)\b/i;
+/**
+ * App names that are also everyday technical words: "a logic-gate simulator", "a terminal
+ * emulator", "write a calculator", "mail the report", "in preview mode". Bare, they are prose,
+ * and reading them as a desktop request takes the shell away from an ordinary coding task. They
+ * count only with app context: "Calculator.app", "the Notes app", "open Preview", "macOS Mail".
+ * Names that mean only an app (Finder, Xcode, TextEdit) stand alone in the patterns above.
+ */
+const AMBIGUOUS_APP_NAMES =
+  "calculator|notes|preview|simulator|mail|photos|music|terminal|cursor|explorer";
+/** Words after the name that make it a thing, not the app: "open the preview pane". */
+const AMBIGUOUS_APP_FOLLOWERS =
+  "mode|pane|panel|window|build|environment|deployment|url|link|server|image|text|section|field|column|tab|file|emulator|program|script|interface|commands?|output|box|dialog";
+const AMBIGUOUS_APP_REFERENCE_PATTERN = new RegExp(
+  [
+    `\\b(?:${AMBIGUOUS_APP_NAMES})(?:\\.app|\\s+app(?:lication)?)\\b`,
+    `\\b(?:open|launch|activate|focus|switch to|operate|use|in|into|via|inside|through|using)\\s+(?:the\\s+)?(?:${AMBIGUOUS_APP_NAMES})\\b(?!\\s+(?:${AMBIGUOUS_APP_FOLLOWERS})\\b)`,
+    `\\b(?:macos|mac|apple|windows)\\s+(?:${AMBIGUOUS_APP_NAMES})\\b`,
+  ].join("|"),
+  "i",
+);
 const SCREEN_CONTEXT_INTENT_PATTERN =
   /\b(failing one|on screen|latest draft|same doc|what is this|why is this failing|screen context|right side|left side|top right|top left|bottom right|bottom left)\b/i;
 const EXPLICIT_APPLESCRIPT_INTENT_PATTERN =
   /\b(applescript|osascript|script editor|apple script|tell application|system events)\b/i;
-// Bare "note(s)" is ordinary prose ("a provenance note"); Apple Notes needs app context.
+// An app name that is also an everyday technical word ("a logic-gate simulator", "a terminal
+// emulator", "write a calculator", "mail the report", "preview the output") is ordinary prose.
+// Those need app context: "Calculator.app", "the Notes app", "open Preview". Names that mean
+// only an app ("Finder", "Xcode") stand alone.
 const NATIVE_APP_REFERENCE_PATTERN =
-  /\b(calculator|apple notes|notes(?:\.app|\s+app(?:lication)?)|(?:open|launch|activate|focus|switch to)\s+(?:the\s+)?notes|notes?\s+in\s+(?:the\s+)?notes(?!\s+(?:section|field|column|file|tab|panel))|finder|preview|textedit|system settings|system preferences|simulator|ios simulator|xcode|mail|photos|music|quicktime|terminal|iterm|warp|cursor|vscode|visual studio code|menu bar|dock|spotlight|native app|desktop app|macos app)\b/i;
+  /\b(apple notes|finder|file explorer|windows explorer|textedit|system settings|system preferences|ios simulator|xcode|quicktime|iterm|warp|vscode|visual studio code|menu bar|dock|spotlight|native app|desktop app|macos app)\b|\bnotes?\s+in\s+(?:the\s+)?notes(?!\s+(?:section|field|column|file|tab|panel))\b/i;
 // Generic message references (including "no messages") are not requests to
 // control Apple's Messages application. Require an explicit app-use phrase.
 const MESSAGES_APP_REFERENCE_PATTERN =
@@ -341,8 +364,10 @@ export function hasPdfVisualIntent(taskText: string): boolean {
 export function hasNativeDesktopGuiIntent(taskText: string): boolean {
   if (!taskText) return false;
   if (COMPUTER_USE_INTENT_PATTERN.test(taskText)) return true;
+  if (AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText)) return true;
   const hasNativeAppReference =
     NATIVE_APP_REFERENCE_PATTERN.test(taskText) ||
+    AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText) ||
     MESSAGES_APP_REFERENCE_PATTERN.test(taskText) ||
     GENERIC_NATIVE_SURFACE_PATTERN.test(taskText);
   const hasGuiAction = NATIVE_GUI_ACTION_PATTERN.test(taskText);
@@ -659,7 +684,13 @@ export function evaluateToolAvailability(
           : { decision: "defer", reason: "screen_context_intent_missing", metadata };
       }
       if (isComputerUseToolName(normalizedToolName) || isMcpComputerUseRuntime(runtime)) {
-        if (WEB_SURFACE_PATTERN.test(taskText) && !COMPUTER_USE_INTENT_PATTERN.test(taskText)) {
+        // An app the prompt names with app context ("open Calculator") outranks a stray
+        // browser word elsewhere in the prompt, as a computer-use phrase already does.
+        if (
+          WEB_SURFACE_PATTERN.test(taskText) &&
+          !COMPUTER_USE_INTENT_PATTERN.test(taskText) &&
+          !AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText)
+        ) {
           return {
             decision: "defer",
             reason: "prefer_browser_background_for_web_surface",

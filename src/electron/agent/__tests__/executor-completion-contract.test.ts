@@ -832,6 +832,8 @@ describe("TaskExecutor completion contract integration", () => {
       id: "create-and-verify",
       description:
         "Call `create_spreadsheet` exactly once to create attendee-summary.xlsx; if creation succeeds, call `get_file_info` exactly once on the returned path.",
+      outputs: ["attendee-summary.xlsx"],
+      requiredTools: ["create_spreadsheet", "get_file_info"],
       status: "pending",
     };
     const verifyStep: Any = {

@@ -436,7 +436,6 @@ End with a final section titled "Verification Evidence".`,
         {
           id: "s-unchanged-file",
           description: "Leave `meeting-notes.txt` unchanged.",
-          kind: "primary",
           status: "pending",
         },
       ],
@@ -771,114 +770,6 @@ End with a final section titled "Verification Evidence".`,
       step,
     );
     expect(reason).toBeNull();
-  });
-
-  it("requires write_file for write-intent steps that target source/project artifact files", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Build widget UI in SystemMetricsWidgetExtension/SystemMetricsWidget.swift and wire the provider.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("write_file")).toBe(true);
-  });
-
-  it("requires create_spreadsheet for Excel workbook artifact steps", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Create the final Excel workbook `.cowork/openai_text_models.xlsx` containing the researched spreadsheet data.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("create_spreadsheet")).toBe(true);
-    expect(requiredTools.has("write_file")).toBe(false);
-  });
-
-  it("ignores non-tool via phrases such as localStorage when inferring required tools", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Implement Notepad save/load via localStorage and keyboard shortcuts.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("localstorage")).toBe(false);
-  });
-
-  it("does not require request_user_input when the step makes structured input conditional on missing git metadata", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    fakeThis.task = {
-      agentConfig: {
-        executionMode: "plan",
-      },
-    };
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Use request_user_input to confirm the target GitHub repository in `owner/repo` format and the review scope if it cannot be derived from the current workspace git metadata.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("request_user_input")).toBe(false);
-  });
-
-  it("still infers real tools from via phrases when the tool exists", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Research the error via web_search and summarize likely root causes.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("web_search")).toBe(true);
-  });
-
-  it("requires run_command for generic command execution steps with stdout-style success criteria", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "You want the command run in the current session context, and success means it prints `hello world`.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("run_command")).toBe(true);
-  });
-
-  it("infers required tools from explicit call-tool directives in plan steps", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    fakeThis.toolRegistry = {
-      getTools: () => [{ name: "task_events" }],
-    };
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      'Call tool `task_events` with period="custom" and include_payload=true.',
-    ) as Set<string>;
-
-    expect(requiredTools.has("task_events")).toBe(true);
-  });
-
-  it("infers required tool evidence from `from <tool> output` dependencies", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    fakeThis.toolRegistry = {
-      getTools: () => [{ name: "task_events" }],
-    };
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "From `task_events` output, summarize retained events into Topics and Stats.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("task_events")).toBe(true);
   });
 
   it("does not classify setup/naming steps as mutation-required when they only name an output file", () => {
@@ -1427,17 +1318,5 @@ End with a final section titled "Verification Evidence".`,
       'Path is outside workspace boundary. Enable "Unrestricted File Access" or add allowed paths.',
     );
     expect(shouldRecover).toBe(true);
-  });
-
-  it("still infers write_file for explicit draft-to-file steps", () => {
-    const fakeThis: Any = Object.create((TaskExecutor as Any).prototype);
-    const requiredTools = (
-      TaskExecutor as Any
-    ).prototype.extractRequiredToolsFromStepDescription.call(
-      fakeThis,
-      "Draft daily-ai-agent-trends-2026-03-03.md with sections and citations.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("write_file")).toBe(true);
   });
 });

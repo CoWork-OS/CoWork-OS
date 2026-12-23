@@ -261,25 +261,6 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(executor.hasExplicitBotTeamDelegationRequest()).toBe(true);
   });
 
-  it("does not recurse through getAvailableTools when resolving via tool hints", () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("plan");
-    executor.normalizeToolName = vi.fn((name: string) => ({ name }));
-    executor.toolRegistry = {
-      getTools: vi.fn().mockReturnValue([{ name: "custom_picker" }]),
-    };
-    executor.getAvailableTools = vi.fn(() => {
-      throw new Error("getAvailableTools should not be called");
-    });
-
-    const requiredTools = (executor as Any).extractRequiredToolsFromStepDescription(
-      "Ask clarifying questions via custom_picker before drafting.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("custom_picker")).toBe(true);
-    expect(executor.getAvailableTools).not.toHaveBeenCalled();
-  });
-
   it("chat-intent tasks in execute mode use the standard analysis allowlist", () => {
     // Chat tasks no longer get a special empty allowlist — they receive the full
     // analysis toolset so that scratchpad, text analysis, and search tools work
@@ -645,58 +626,6 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(allowlist.has("read_pdf_visual")).toBe(true);
   });
 
-  it("infers create_diagram for inline diagram steps", () => {
-    const executor = Object.create(TaskExecutor.prototype) as Any;
-    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
-    executor.normalizeToolName = vi.fn((name: string) => ({ name }));
-    executor.toolRegistry = {
-      getTools: vi.fn().mockReturnValue([{ name: "create_diagram" }]),
-    };
-
-    const requiredTools = (executor as Any).extractRequiredToolsFromStepDescription(
-      "Create a Mermaid flowchart showing the CI/CD pipeline stages.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("create_diagram")).toBe(true);
-  });
-
-  it("infers generate_video for steps that explicitly call the video generation tool", () => {
-    const executor = createExecutor();
-    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
-    executor.normalizeToolName = vi.fn((name: string) => ({ name }));
-
-    const requiredTools = (executor as Any).extractRequiredToolsFromStepDescription(
-      "Call the video generation tool with the armadillo prompt and capture the returned job ID or output reference.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("generate_video")).toBe(true);
-  });
-
-  it("does not infer generate_video for local ffmpeg video inspection steps", () => {
-    const executor = createExecutor();
-    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
-    executor.normalizeToolName = vi.fn((name: string) => ({ name }));
-
-    const requiredTools = (executor as Any).extractRequiredToolsFromStepDescription(
-      "Use ffprobe/ffmpeg to read each video's duration.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("generate_video")).toBe(false);
-    expect(requiredTools.has("run_command")).toBe(true);
-  });
-
-  it("infers get_video_generation_job for polling steps", () => {
-    const executor = createExecutor();
-    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
-    executor.normalizeToolName = vi.fn((name: string) => ({ name }));
-
-    const requiredTools = (executor as Any).extractRequiredToolsFromStepDescription(
-      "If the generation is asynchronous, poll the job status until it reaches succeeded, then save the generated video asset to outputs/armadillo.mp4.",
-    ) as Set<string>;
-
-    expect(requiredTools.has("get_video_generation_job")).toBe(true);
-  });
-
   it("treats pure video job submission steps as non-write steps without forcing write_file", () => {
     const executor = createExecutor();
     executor.agentPolicyConfig = null;
@@ -708,6 +637,8 @@ describe("TaskExecutor tool allow-list semantics", () => {
       description:
         "Call the video generation tool with the armadillo prompt and capture the returned job ID or output reference.",
       kind: "primary",
+      outputs: [],
+      requiredTools: ["generate_video"],
       status: "pending",
     };
 
@@ -729,6 +660,8 @@ describe("TaskExecutor tool allow-list semantics", () => {
       description:
         "If the generation is asynchronous, poll the job until it succeeds, then save the generated video asset to outputs/armadillo.mp4.",
       kind: "primary",
+      outputs: ["outputs/armadillo.mp4"],
+      requiredTools: ["get_video_generation_job"],
       status: "pending",
     };
 

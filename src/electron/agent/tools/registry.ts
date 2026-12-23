@@ -15,6 +15,7 @@ import {
   getLifecycleHooksService,
   type HookRun,
 } from "../../lifecycle-hooks/LifecycleHooksService";
+import { PLAN_STEP_FIELD_SCHEMA } from "../plan-step-fields";
 import { mayChangeWorkspace } from "../executor-finish-hooks";
 import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
 import { describeToolApprovalRequest } from "../tool-approval-description";
@@ -16050,6 +16051,7 @@ ${skillDescriptions}`;
                     type: "string",
                     description: "Description of what this step should accomplish",
                   },
+                  ...PLAN_STEP_FIELD_SCHEMA,
                 },
                 required: ["description"],
               },

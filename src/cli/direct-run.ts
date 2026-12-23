@@ -86,6 +86,7 @@ import {
   resolveSupportedProviderType,
 } from "./run-model-pin";
 import { assertTrajectoryWritable, TrajectoryFile } from "./trajectory-file";
+import { describeCommandAutoApprove, setCommandAutoApprove } from "./command-auto-approve";
 import {
   assertEffortSupported,
   resolveRunModelSettings,
@@ -164,6 +165,7 @@ interface DirectRunArgs extends PactDirectArgs {
     | "tools-info"
     | "tools-enable"
     | "tools-disable"
+    | "tools-auto-approve"
     | "mcp-list"
     | "mcp-add"
     | "mcp-remove"
@@ -891,6 +893,9 @@ function parseDirectRunArgs(argv: string[]): DirectRunArgs {
       case "--tools-disable":
         args.command = "tools-disable";
         break;
+      case "--tools-auto-approve":
+        args.command = "tools-auto-approve";
+        break;
       case "--mcp-list":
         args.command = "mcp-list";
         break;
@@ -1596,6 +1601,8 @@ async function runLocalMetadataCommand(
     case "tools-enable":
     case "tools-disable":
       return toolsCommand(args);
+    case "tools-auto-approve":
+      return toolsAutoApproveCommand(args);
     case "mcp-list":
     case "mcp-add":
     case "mcp-remove":
@@ -2100,6 +2107,16 @@ function toolsCommand(args: DirectRunArgs): number {
     args,
     { type: "tool_updated", target, enabled },
     `${enabled ? "Enabled" : "Disabled"} ${isCategory ? "category" : "tool"} ${target}.`,
+  );
+  return 0;
+}
+
+function toolsAutoApproveCommand(args: DirectRunArgs): number {
+  const { tool, enabled } = setCommandAutoApprove(args.name, args.prompt);
+  writeEvent(
+    args,
+    { type: "tool_updated", target: tool, autoApprove: enabled },
+    describeCommandAutoApprove(enabled),
   );
   return 0;
 }

@@ -6,6 +6,7 @@ import {
   toOpenAICompatibleMessages,
   toOpenAICompatibleTools,
 } from "../openai-compatible";
+import { classifyProviderError } from "../provider-error-classifier";
 
 describe("parseOpenAICompatibleToolArguments", () => {
   it.each([
@@ -98,17 +99,38 @@ describe("fromOpenAICompatibleResponse", () => {
     });
   });
 
-  it.each(["insufficient_system_resource", "aborted"])(
-    "treats a reply DeepSeek ended with %s as cut off, not as finished",
-    (finish_reason) => {
-      const result = fromOpenAICompatibleResponse({
-        choices: [{ finish_reason, message: { content: "Partial", tool_calls: toolCalls } }],
+  it("treats a reply DeepSeek ended with aborted as cut off, not as finished", () => {
+    const result = fromOpenAICompatibleResponse({
+      choices: [
+        { finish_reason: "aborted", message: { content: "Partial", tool_calls: toolCalls } },
+      ],
+    });
+    expect(result).toMatchObject({
+      stopReason: "max_tokens",
+      content: [{ type: "text", text: "Partial" }],
+    });
+    expect(result.content).toHaveLength(1);
+  });
+
+  it.each([
+    ["partial text and a tool call", { content: "Partial", tool_calls: toolCalls }],
+    ["no output", { content: null }],
+  ])(
+    "raises a retryable overload when DeepSeek runs out of capacity with %s",
+    (_label, message) => {
+      let error: unknown;
+      try {
+        fromOpenAICompatibleResponse({
+          choices: [{ finish_reason: "insufficient_system_resource", message }],
+        });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(classifyProviderError(error)).toMatchObject({
+        reason: "overloaded",
+        retryable: true,
+        failoverEligible: true,
       });
-      expect(result).toMatchObject({
-        stopReason: "max_tokens",
-        content: [{ type: "text", text: "Partial" }],
-      });
-      expect(result.content).toHaveLength(1);
     },
   );
 

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
+- Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
 - On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
 

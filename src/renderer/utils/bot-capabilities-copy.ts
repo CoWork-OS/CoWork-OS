@@ -120,9 +120,9 @@ function filesRow(summary: BotCapabilitySummary): BotCapabilityRow {
   return {
     id: "files",
     label: "Files",
-    summary: `Chats you start use your project. On its own it uses ${folder}.`,
+    summary: `Chats you start and its responsibilities use your project. Otherwise it uses ${folder}.`,
     details: [
-      `Schedules, check-ins and channel messages work in ${folder}, with shell commands sandboxed.`,
+      `Other schedules, check-ins and channel messages work in ${folder}, with shell commands sandboxed.`,
     ],
   };
 }

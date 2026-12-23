@@ -51,6 +51,12 @@ describe("which bot runs move into the bot's own folder", () => {
     ).toBe(false);
   });
 
+  it("leaves a responsibility's run, and the tasks it starts, in the project it was set up in", () => {
+    const run = { ...botTask, agentConfig: { responsibilityRun: { id: "duty-1" } } };
+    expect(shouldContainBotRun([run], "own_folder")).toBe(false);
+    expect(shouldContainBotRun([botTask, run], "own_folder")).toBe(false);
+  });
+
   it("leaves tasks without their own bot, and bots set to Your workspace", () => {
     expect(shouldContainBotRun([{}], "own_folder")).toBe(false);
     expect(shouldContainBotRun([botTask], "workspace")).toBe(false);

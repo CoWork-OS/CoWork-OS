@@ -289,7 +289,9 @@ removed rather than started without them.
 
 Runs a person starts in the app keep the workspace they were started in: a bot
 chat, a team peer, or a task typed and assigned in a project, including the
-tasks those start. A bot's **Files** setting can be changed to **Your
+tasks those start. A responsibility's runs, and the tasks they start, also stay
+in the project it was set up in, where its policy allows only the files and
+actions approved for it. A bot's **Files** setting can be changed to **Your
 workspace**, which turns containment off for that bot. The decision is
 `shouldContainBotRun` in `src/shared/bot-containment.ts`; the move is
 `AgentDaemon.containBotTask`.

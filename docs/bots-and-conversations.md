@@ -439,7 +439,7 @@ six rows. Each row opens to its details:
 | Row | What it says |
 | --- | --- |
 | **Works on** | Where its tasks may act: apps on this Mac, the in-app browser, its own desktop (host, shared name, network), and whether all its work runs in a task computer |
-| **Files** | Chats you start use your project; where runs nobody started by hand work (its own folder, its desktop's work folder, or the given project) |
+| **Files** | Chats you start and responsibilities use your project; where other runs nobody started by hand work (its own folder, its desktop's work folder, or the given project) |
 | **Services** | Connected services and connectors it may use, which ones work only in chats you start, and channels that hand messages to it |
 | **Schedules** | Active responsibilities, scheduled items, check-ins and the next run, or that the scheduler isn't running |
 | **Memory** | How many facts it saved and whether it searches its past chats |

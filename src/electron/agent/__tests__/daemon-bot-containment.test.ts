@@ -42,6 +42,7 @@ function fixture(tasks: Task[], role: Record<string, unknown> = {}) {
     updateTaskWorkspace: vi.fn((id: string, workspaceId: string) => {
       byId.set(id, { ...byId.get(id)!, workspaceId });
     }),
+    queueManager: { followWorkspaceMove: vi.fn() },
     getTaskAncestorChain: AgentDaemon.prototype["getTaskAncestorChain"],
     ensureBotWorkspace: AgentDaemon.prototype["ensureBotWorkspace"],
     botDesktopWorkFolder: AgentDaemon.prototype["botDesktopWorkFolder"],

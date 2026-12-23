@@ -2476,7 +2476,10 @@ export class AgentDaemon extends EventEmitter {
 
     const agentConfig: AgentConfig = { ...task.agentConfig, botContained: true };
     this.taskRepo.update(task.id, { agentConfig });
-    if (workspaceId !== task.workspaceId) this.updateTaskWorkspace(task.id, workspaceId);
+    if (workspaceId !== task.workspaceId) {
+      this.updateTaskWorkspace(task.id, workspaceId);
+      this.queueManager.followWorkspaceMove(task.id, task.workspaceId, workspaceId);
+    }
     return { ...task, workspaceId, agentConfig };
   }
 
@@ -4110,6 +4113,10 @@ export class AgentDaemon extends EventEmitter {
       const { task: roleAdjustedTask, changed: roleOverridesChanged } =
         this.applyAgentRoleOverrides(teamNormalizedTask);
       const effectiveTask = this.containBotTask(roleAdjustedTask);
+      // The move above is part of this start. Without it, every stale() check below would take
+      // the run for one that something else moved, and drop it.
+      if (effectiveTask.workspaceId !== task.workspaceId)
+        task = { ...task, workspaceId: effectiveTask.workspaceId };
       if (roleOverridesChanged) {
         try {
           this.taskRepo.update(effectiveTask.id, { agentConfig: effectiveTask.agentConfig });
@@ -20370,10 +20377,11 @@ export class AgentDaemon extends EventEmitter {
         : options?.queuedFollowUp || options?.messageSource === "agent"
           ? "queued"
           : "user";
+    let admittedTask = storedTask;
     const assertRunCurrent = () => {
       if (this.shutdownRequested || this.interruptedDiscards?.has(taskId))
         throw new Error("The session is stopping.");
-      assertFollowUpAdmission(storedTask, this.taskRepo.findById(taskId), mode);
+      assertFollowUpAdmission(admittedTask, this.taskRepo.findById(taskId), mode);
     };
     const assertStillAdmitted = () => {
       options?.admissionGuard?.();
@@ -20457,9 +20465,11 @@ export class AgentDaemon extends EventEmitter {
       this.taskRepo.update(taskId, { agentConfig: overrideResult.task.agentConfig });
     }
     const { task: roleAdjustedTask } = this.applyAgentRoleOverrides(overrideResult.task);
-    const persistentWorkerRoleBoundary = normalizeWorkerRoleTaskConfig(
-      this.containBotTask(roleAdjustedTask),
-    );
+    const containedTask = this.containBotTask(roleAdjustedTask);
+    // This turn moved the task itself, so its later admission checks expect the new workspace.
+    if (containedTask.workspaceId !== admittedTask.workspaceId)
+      admittedTask = { ...admittedTask, workspaceId: containedTask.workspaceId };
+    const persistentWorkerRoleBoundary = normalizeWorkerRoleTaskConfig(containedTask);
     const taskWithFollowUpOverride = effectiveOptions?.agentConfigOverride
       ? {
           ...persistentWorkerRoleBoundary.task,

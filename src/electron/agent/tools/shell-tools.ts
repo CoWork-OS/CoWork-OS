@@ -49,6 +49,7 @@ import {
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
+  runsAutoApprovalBarredCommand,
   runsSensitiveShellCommand,
 } from "../../../shared/shell-network";
 import {
@@ -2004,6 +2005,15 @@ export class ShellTools {
     const approvalMode: RunCommandApprovalMode =
       BuiltinToolsSettingsManager.getRunCommandApprovalMode();
     const safeForAutoApproval = this.isAutoApprovalSafe(command);
+    // Turning the setting on is the person's own decision to let ordinary destructive commands
+    // such as `rm` run unattended, which is what `cowork tools auto-approve run_command on`
+    // tells them it does. It widens only this one lane: the permission engine still refuses
+    // taking another identity, discarding Git work, force-pushing and publishing, the access
+    // profile still decides which paths may be written, and the barred commands below are
+    // never cleared. Trusted *prefix* patterns keep the stricter check, because a bare prefix
+    // match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
+    const safeForSettingAutoApproval =
+      autoApproveEnabled && !runsAutoApprovalBarredCommand(maskShellDataArguments(command));
     const bundleEligible =
       !networkRequiresApproval && approvalMode === "single_bundle" && safeForAutoApproval;
     let approved = false;
@@ -2043,7 +2053,8 @@ export class ShellTools {
         // allowed without ever reaching a reviewer. These two facts are the
         // same guards the legacy branches below apply; they must gate the
         // typed path too, or they are dead code in every shipping build.
-        allowAutoApprove: safeForAutoApproval && !networkRequiresApproval,
+        allowAutoApprove:
+          (safeForAutoApproval || safeForSettingAutoApproval) && !networkRequiresApproval,
         ...(networkRequiresApproval
           ? { requireExplicitApproval: true, noStandingApproval: true }
           : {}),
@@ -2056,7 +2067,7 @@ export class ShellTools {
         message: `Auto-approved command via single bundle (${this.bundleApproval?.count || 1} approved in current bundle)`,
         command,
       });
-    } else if (!networkRequiresApproval && autoApproveEnabled && safeForAutoApproval) {
+    } else if (!networkRequiresApproval && autoApproveEnabled && safeForSettingAutoApproval) {
       approved = true;
       this.daemon.logEvent(this.taskId, "log", {
         message: "Auto-approved command (user setting enabled)",

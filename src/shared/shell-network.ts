@@ -569,6 +569,24 @@ const SENSITIVE_COMMAND_NAMES = new Set([
 ]);
 
 /**
+ * The commands that stay barred even once someone turns on
+ * `cowork tools auto-approve run_command`: taking another identity, overwriting a device, and
+ * stopping the machine. `rm` is deliberately absent — clearing a directory before rebuilding it
+ * is the ordinary work that setting exists to allow, and the access profile still decides whether
+ * the path may be written at all.
+ */
+const AUTO_APPROVAL_BARRED_COMMAND_NAMES = new Set([
+  "sudo",
+  "doas",
+  "dd",
+  "mkfs",
+  "diskutil",
+  "shutdown",
+  "reboot",
+  "killall",
+]);
+
+/**
  * Commands that never run their arguments, so a sensitive name among them is text, not a
  * command: a message, a pattern, or a line written to a file. Every other command — an
  * interpreter, a shell keyword, anything unrecognized — is read the conservative way instead.
@@ -606,32 +624,51 @@ const DATA_ONLY_COMMANDS = new Set([
  * whole text, so an unforeseen shape is refused rather than allowed.
  */
 export function runsSensitiveShellCommand(command: string): boolean {
+  return runsListedCommand(command, SENSITIVE_COMMAND_NAMES, SENSITIVE_SHELL_COMMAND_WORD);
+}
+
+/**
+ * True when the command runs one of the commands that no auto-approval setting may clear.
+ * Narrower than {@link runsSensitiveShellCommand} by exactly one name, `rm`, so that
+ * `cowork tools auto-approve run_command on` means what it says; everything else is read the
+ * same conservative way, and an unreadable command is still barred.
+ */
+export function runsAutoApprovalBarredCommand(command: string): boolean {
+  return runsListedCommand(
+    command,
+    AUTO_APPROVAL_BARRED_COMMAND_NAMES,
+    AUTO_APPROVAL_BARRED_COMMAND_WORD,
+  );
+}
+
+/** Shared walk: does `command` run one of `names`, rather than only mentioning one? */
+function runsListedCommand(command: string, names: Set<string>, fallback: RegExp): boolean {
   const text = String(command || "");
   if (!text) return false;
   const tokens = tokenizeShell(text);
-  if (!tokens) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+  if (!tokens) return fallback.test(text);
   const segments = splitSegments(tokens, text.length);
   if (!segments.length || mayRedefineCommands(tokens, segments)) {
-    return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+    return fallback.test(text);
   }
   // `$( … )` and backticks run commands wherever they sit, arguments included.
   if (tokens.some((token) => token.kind === "word" && /\$\(|`/.test(token.text))) {
-    return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+    return fallback.test(text);
   }
   for (const segment of segments) {
     const index = commandWordIndex(segment.words);
-    if (index < 0) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+    if (index < 0) return fallback.test(text);
     // The wrappers in front of the command word run too: `sudo rm`, `xargs -0 rm`.
     for (const word of segment.words.slice(0, index + 1)) {
-      if (/[$`]/.test(word.text)) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+      if (/[$`]/.test(word.text)) return fallback.test(text);
       const name = commandName(word);
       // `mkfs.ext4` and `rm.sh` carry the sensitive name; read the part before the suffix too.
-      if (SENSITIVE_COMMAND_NAMES.has(name) || SENSITIVE_COMMAND_NAMES.has(name.split(".")[0])) {
+      if (names.has(name) || names.has(name.split(".")[0])) {
         return true;
       }
     }
     if (!DATA_ONLY_COMMANDS.has(commandName(segment.words[index]))) {
-      return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+      return fallback.test(text);
     }
   }
   return false;
@@ -640,6 +677,15 @@ export function runsSensitiveShellCommand(command: string): boolean {
 /** Match sensitive command words in executable text, including shell command substitutions. */
 export const SENSITIVE_SHELL_COMMAND_WORD =
   /(?:^|[\s;&|()`'"])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
+
+/**
+ * As {@link SENSITIVE_SHELL_COMMAND_WORD}, for the names no auto-approval setting may clear.
+ * `=` counts as a boundary here, so `alias x=sudo` and `SUDO=sudo` are read as the privilege
+ * escalation they set up; this predicate is only ever consulted for text the walk above could
+ * not read plainly, where naming one of these at all is reason enough to keep asking.
+ */
+const AUTO_APPROVAL_BARRED_COMMAND_WORD =
+  /(?:^|[\s;&|()`'"=])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|doas|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
 
 /**
  * URLs count as network access unless their authority is a bare loopback host.

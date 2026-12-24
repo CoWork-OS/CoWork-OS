@@ -181,6 +181,32 @@ describe("output-token-policy", () => {
     });
   });
 
+  it("caps an unpriced model by tokens alone when a price is not required", () => {
+    const request = {
+      ...direct,
+      messages: [],
+      remainingCostUsd: 0.00198,
+      remainingTokens: 500,
+      costCeilingSource: "task" as const,
+      requirePricedRoute: false,
+    };
+    const unpriced = { ...request, modelId: "unpriced-custom-model" };
+    expect(resolveOutputTokenBudget(unpriced)).toMatchObject({
+      priceStatus: "unpriced",
+      costLimit: null,
+      chosenBudget: 500,
+      limitingFactor: "token_budget",
+    });
+    // Spending already recorded on a priced model still ends the run.
+    expect(resolveOutputTokenBudget({ ...unpriced, remainingCostUsd: 0 }).chosenBudget).toBe(0);
+    // A known price keeps the cost limit in force.
+    expect(resolveOutputTokenBudget({ ...request, remainingTokens: 100_000 })).toMatchObject({
+      priceStatus: "priced",
+      limitingFactor: "cost",
+      chosenBudget: 1_000,
+    });
+  });
+
   it.each([
     ["deepseek", "deepseek-v4-pro", "deepseek/deepseek-v4-pro"],
     ["anthropic", "claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],

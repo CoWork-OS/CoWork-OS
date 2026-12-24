@@ -155,7 +155,7 @@ function seedDisposableProfile() {
   return JSON.parse(line.slice("FIXTURE=".length));
 }
 
-// A responsibility has a cost limit, so its model needs a known price. ":free" is priced at zero.
+// ":free" models are priced at zero, so the cost budget stays in force here.
 const providerModel = "stage73-local-model:free";
 
 async function startProviderStub() {

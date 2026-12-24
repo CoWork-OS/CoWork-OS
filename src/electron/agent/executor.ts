@@ -15215,6 +15215,14 @@ ${transcript}
     }
     let targetIsExistingFile = false;
     const targetPath = path.resolve(this.workspace.path, suggestedPathCandidate);
+    // Only Full access may write there. Under any other profile a refusal is meant to hold, so the
+    // shell is not suggested as another way in.
+    if (
+      this.workspace.permissions.accessSandboxMode === "danger-full-access" &&
+      !this.isPathInsideWorkspace(targetPath)
+    ) {
+      return `"${suggestedPathCandidate}" is outside the workspace: write it with run_command if the file tools refuse. `;
+    }
     try {
       targetIsExistingFile =
         this.canReadWorkspacePath(targetPath) && fs.statSync(targetPath).isFile();
@@ -29067,8 +29075,14 @@ You are continuing a previous conversation. The context from the previous conver
     thresholdMs: number;
     observedEventType?: string | null;
     observedEventTimestamp?: number | null;
+    /** The step itself names this file, so it may live outside the workspace (/etc, /usr/local/bin). */
+    declaredTarget?: boolean;
   }): MutationEvidence | null {
-    const resolvedReportedPath = this.resolveWorkspaceMutationPathCandidate(params.reportedPath);
+    const resolvedReportedPath =
+      this.resolveWorkspaceMutationPathCandidate(params.reportedPath) ??
+      (params.declaredTarget && path.isAbsolute(params.reportedPath.trim())
+        ? path.resolve(params.reportedPath.trim())
+        : null);
     if (!resolvedReportedPath) return null;
     if (!this.canReadWorkspacePath(resolvedReportedPath)) return null;
 
@@ -29196,6 +29210,59 @@ You are continuing a previous conversation. The context from the previous conver
     };
   }
 
+  /** A step may name a folder ("create the repository at /git/server"): find a file written in it. */
+  private findFreshFileInDeclaredFolder(target: string, thresholdMs: number): string | null {
+    const folder = target && path.resolve(this.workspace.path, target);
+    if (!folder || !this.canReadWorkspacePath(folder)) return null;
+    let entriesLeft = 2000;
+    const pending = [folder];
+    try {
+      // lstat: a link inside the folder must not lead the search somewhere else.
+      if (!fs.lstatSync(folder).isDirectory()) return null;
+      while (pending.length > 0 && entriesLeft > 0) {
+        const current = pending.shift()!;
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          if (--entriesLeft < 0) break;
+          const child = path.join(current, entry.name);
+          if (entry.isDirectory()) pending.push(child);
+          else if (entry.isFile()) {
+            const stats = fs.statSync(child);
+            if (stats.size > 0 && stats.mtimeMs >= thresholdMs) return child;
+          }
+        }
+      }
+    } catch {
+      // Unreadable or changing while a command still writes to it: no proof from this folder.
+    }
+    return null;
+  }
+
+  /**
+   * A file the step names that a command just wrote. The file on disk is the proof, so this
+   * also holds outside the workspace, where only a command can write, and for a script that
+   * wrote the file and then failed on a later line. An empty file left by a failed command
+   * is not proof: a shell creates the redirect target before the command runs.
+   */
+  private collectDeclaredTargetEvidence(
+    stepContract: StepExecutionContract | undefined,
+    writtenSince: number,
+    commandFailed: boolean,
+  ): MutationEvidence | null {
+    if (stepContract?.mode !== "mutation_required") return null;
+    for (const targetPath of stepContract.targetPaths || []) {
+      const thresholdMs = Math.max(0, writtenSince - 1000);
+      const target = String(targetPath || "").trim();
+      const evidence = this.buildObservedMutationEvidence({
+        canonicalToolName: "run_command",
+        reportedPath: this.findFreshFileInDeclaredFolder(target, thresholdMs) ?? target,
+        thresholdMs,
+        declaredTarget: true,
+      });
+      if (evidence && !(commandFailed && !evidence.size_bytes)) return evidence;
+    }
+    return null;
+  }
+
   private collectRunCommandMutationEvidence(opts: {
     input: Any;
     result: Any;
@@ -29208,12 +29275,17 @@ You are continuing a previous conversation. The context from the previous conver
       typeof opts.result === "object" &&
       (opts.result as Any).success === false
     );
-    if (!toolSuccess) return null;
-
     const mutationStartTs =
       typeof opts.toolStartedAt === "number" && Number.isFinite(opts.toolStartedAt)
         ? opts.toolStartedAt
         : opts.stepStartedAt;
+    const declaredTarget = this.collectDeclaredTargetEvidence(
+      opts.stepContract,
+      mutationStartTs,
+      !toolSuccess,
+    );
+    if (declaredTarget || !toolSuccess) return declaredTarget;
+
     const thresholdMs = Math.max(0, mutationStartTs - 1000);
     const candidatePaths = this.collectShellMutationTargetPaths(opts.input, opts.stepContract);
     let scratchEvidence: MutationEvidence | null = null;
@@ -36859,6 +36931,7 @@ Return ONLY a JSON object:
       let consecutiveMaxTokenStops = 0;
       const toolLoopProgress = new ToolLoopProgressTracker();
       let firstWriteInvestigationTurns = 0;
+      let firstWriteCommandTurns = 0;
       let structuredInputEnforcementAttempts = 0;
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
@@ -39637,6 +39710,39 @@ Return ONLY a JSON object:
                           }
                         }
 
+                        if (
+                          !toolSucceeded &&
+                          canonicalContentName === "run_command" &&
+                          stepContract.requiresMutation &&
+                          !stepSucceededWithFileMutation
+                        ) {
+                          const evidence = this.collectMutationEvidence({
+                            toolName: content.name,
+                            input: content.input,
+                            result,
+                            stepStartedAt,
+                            toolStartedAt:
+                              typeof rawOutcome.metadata?.startedAt === "number"
+                                ? rawOutcome.metadata.startedAt
+                                : undefined,
+                            stepContract,
+                          });
+                          if (evidence) {
+                            mutationEvidence.push(evidence);
+                            stepSucceededWithFileMutation = true;
+                            this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
+                              stepId: step.id,
+                              tool: content.name,
+                              evidence,
+                            });
+                            for (const toolName of this.getEquivalentRequiredMutationToolsFromEvidence(
+                              stepContract,
+                              evidence,
+                            )) {
+                              requiredToolsSucceeded.add(toolName);
+                            }
+                          }
+                        }
                         if (!toolSucceeded) {
                           const imageToolFailure = this.resolveTerminalImageToolFailure(
                             content.name,
@@ -40368,8 +40474,15 @@ Return ONLY a JSON object:
             /\b(render)\b/i.test(step.description || "");
           if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
+          } else if (
+            toolUseNamesThisIteration.includes("run_command") &&
+            !mutationSatisfiedForCheckpoint
+          ) {
+            // Installing, building or configuring is work toward the file, not a read loop.
+            firstWriteCommandTurns += 1;
           }
-          const investigationAllowance = Math.min(firstWriteInvestigationTurns, 6);
+          const investigationAllowance =
+            Math.min(firstWriteInvestigationTurns, 6) + Math.min(firstWriteCommandTurns, 12);
           const firstWriteCheckpointEscalationIteration =
             (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =

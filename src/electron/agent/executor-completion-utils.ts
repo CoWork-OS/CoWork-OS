@@ -404,15 +404,17 @@ export function promptRequestsCanvasArtifactOutput(taskTitle: string, taskPrompt
 export function promptIsMultiFileWebAppCreation(prompt: string): boolean {
   const normalized = typeof prompt === "string" ? prompt : String(prompt || "");
   const creationVerb = String.raw`(?:create|make|develop|write|build out|scaffold|set up|implement|build(?!\s+status\b))`;
-  const webAppTarget = String.raw`(?:web\s+app|webapp|react\s+app|next\.?js\s+app|nextjs\s+app|vue\s+app|vite\s+app|svelte\s+app|angular\s+app|frontend|website|site|dashboard|portal|ui|interface|single-page\s+app|spa)`;
+  const webAppTarget = String.raw`(?:web\s+app|webapp|react\s+app|next\.?js\s+app|nextjs\s+app|vue\s+app|vite\s+app|svelte\s+app|angular\s+app|frontend|website|site|dashboard|portal|ui|user\s+interface|single-page\s+app|spa)`;
   const frameworkTarget = String.raw`(?:react|vue|svelte|next\.?js|nextjs|vite|angular)`;
+  // "interface" alone is a code interface as often as a screen ("implement the
+  // provided BaseTerminal interface"), so only "user interface" counts.
 
   const directCreation = new RegExp(
     String.raw`\b${creationVerb}\b[\s\S]{0,60}\b(?:a|an|the|new|simple|full|working|interactive|production-ready|polished|responsive)?\s*${webAppTarget}\b`,
     "i",
   ).test(normalized);
   const frameworkCreation = new RegExp(
-    String.raw`\b${creationVerb}\b[\s\S]{0,60}\b${frameworkTarget}\b[\s\S]{0,40}\b(?:app|application|site|website|dashboard|frontend|ui|interface)\b`,
+    String.raw`\b${creationVerb}\b[\s\S]{0,60}\b${frameworkTarget}\b[\s\S]{0,40}\b(?:app|application|site|website|dashboard|frontend|ui|user\s+interface)\b`,
     "i",
   ).test(normalized);
   const scaffoldCreation = new RegExp(

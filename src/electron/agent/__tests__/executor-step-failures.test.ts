@@ -8503,7 +8503,24 @@ describe("TaskExecutor step loop control", () => {
       expect(step.status, String(step.error || "")).toBe(status);
     });
 
-    it("does not count the empty file a failed redirect leaves behind", async () => {
+    it.each([
+      { sandbox: "danger-full-access", suggestsShell: true },
+      { sandbox: "workspace-write", suggestsShell: false },
+      { sandbox: undefined, suggestsShell: false },
+    ])("suggests the shell outside the workspace only in Full access ($sandbox)", (opts) => {
+      const executor = createCodeStepExecutor([]);
+      (executor as Any).workspace.permissions.accessSandboxMode = opts.sandbox;
+      const hint = (executor as Any).buildFirstWriteCheckpointHint(
+        ["write_file"],
+        "/etc/cowork-test/app.cfg",
+      );
+      expect(hint.includes("run_command")).toBe(opts.suggestsShell);
+    });
+
+    it.each([
+      { leftBehind: "", what: "empty" },
+      { leftBehind: '{"rows": [1, 2', what: "partial" },
+    ])("fails when the last command failed and left an $what file", async ({ leftBehind }) => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-outside-"));
       tempDirs.push(outside);
       const target = path.join(outside, "app.cfg");
@@ -8515,8 +8532,8 @@ describe("TaskExecutor step loop control", () => {
         ],
         {
           run_command: () => {
-            fs.writeFileSync(target, "");
-            return { success: false, exitCode: 127, stderr: "render: command not found" };
+            fs.writeFileSync(target, leftBehind);
+            return { success: false, exitCode: 1, stderr: "render: failed" };
           },
         },
       );

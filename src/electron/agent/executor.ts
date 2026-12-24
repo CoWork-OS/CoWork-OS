@@ -15215,7 +15215,12 @@ ${transcript}
     }
     let targetIsExistingFile = false;
     const targetPath = path.resolve(this.workspace.path, suggestedPathCandidate);
-    if (!this.isPathInsideWorkspace(targetPath)) {
+    // Only Full access may write there. Under any other profile a refusal is meant to hold, so the
+    // shell is not suggested as another way in.
+    if (
+      this.workspace.permissions.accessSandboxMode === "danger-full-access" &&
+      !this.isPathInsideWorkspace(targetPath)
+    ) {
       return `"${suggestedPathCandidate}" is outside the workspace: write it with run_command if the file tools refuse. `;
     }
     try {

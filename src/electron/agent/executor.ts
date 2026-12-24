@@ -17955,9 +17955,48 @@ ${transcript}
   private getFailedMutationRequiredStepIdsAtCompletion(): string[] {
     if (!this.plan?.steps?.length) return [];
     return this.plan.steps
-      .filter((step) => step.status === "failed" && this.isMutationRequiredStepForCompletion(step))
+      .filter(
+        (step) =>
+          step.status === "failed" &&
+          this.isMutationRequiredStepForCompletion(step) &&
+          !this.isFailedWriteStepMadeGood(step),
+      )
       .map((step) => String(step.id || "").trim())
       .filter((stepId) => stepId.length > 0);
+  }
+
+  /**
+   * A failed write step no longer blocks the task once the write is proven: its named files were
+   * matched to a recorded change, or it named none and a completed recovery step changed a file.
+   * A recovery step that only says it is done proves nothing.
+   */
+  private isFailedWriteStepMadeGood(step: PlanStep): boolean {
+    if (this.stepContractReconciliationLedger?.[step.id]) return true;
+    if (!this.getResolvedRecoveredFailureStepIds().includes(step.id)) return false;
+
+    const steps = this.plan?.steps || [];
+    const failedStepIndex = steps.findIndex((candidate) => candidate.id === step.id);
+    // The first recovery step may only start the work ("write a minimal file first"), so one that
+    // finished does not make up for a later one that did not.
+    const recoverySteps = steps
+      .slice(failedStepIndex + 1)
+      .filter((candidate) => this.isRecoveryPlanStep(candidate));
+    if (recoverySteps.some((candidate) => candidate.status !== "completed")) return false;
+
+    const stepContract = this.resolveStepExecutionContract(step);
+    if (stepContract.targetPaths.length > 0) {
+      return this.hasEquivalentArtifactEvidenceForStepTargets({
+        stepContract,
+        failedStepIndex,
+        stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
+      }).satisfied;
+    }
+    const recoveryStepIds = new Set(recoverySteps.map((candidate) => candidate.id));
+    return Object.values(this.ensureArtifactMutationLedger()).some(
+      (entry) =>
+        recoveryStepIds.has(entry.stepId) &&
+        this.mutationEvidenceSatisfiesWriteContract(entry.evidence),
+    );
   }
 
   private resolveWaiverFailureClass(stepIds: string[]): Task["failureClass"] | undefined {
@@ -27110,6 +27149,15 @@ You are continuing a previous conversation. The context from the previous conver
     );
   }
 
+  private isExistingFolder(target: string): boolean {
+    try {
+      const folder = path.resolve(this.workspace.path, target);
+      return this.canReadWorkspacePath(folder) && fs.statSync(folder).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   private findArtifactMutationLedgerEntryForTargetPath(
     targetPath: string,
   ): { normalizedKey: string; entry: ArtifactMutationLedgerEntry } | null {
@@ -27126,8 +27174,8 @@ You are continuing a previous conversation. The context from the previous conver
       return { normalizedKey: normalizedTarget, entry: direct };
     }
 
-    const hasExtension = Boolean(path.extname(normalizedTarget));
-    if (!hasExtension) {
+    // A folder name can look like it has an extension ("povray-2.2").
+    if (!path.extname(normalizedTarget) || this.isExistingFolder(aliasNormalizedTarget)) {
       const normalizedDirPrefix = normalizedTarget.endsWith("/")
         ? normalizedTarget
         : `${normalizedTarget}/`;

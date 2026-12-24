@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { FinishHookGate } from "../executor-finish-hooks";
@@ -388,6 +391,108 @@ describe("TaskExecutor terminal finalization state", () => {
         recoveredFailedStepIds: expect.anything(),
       }),
     );
+  });
+
+  describe("a failed write step at completion", () => {
+    const evidence = (reported_path: string) => ({
+      tool_success: true,
+      canonical_tool: "run_command",
+      reported_path,
+      artifact_registered: false,
+      fs_exists: true,
+      mtime_after_step_start: true,
+      size_bytes: 12,
+    });
+    const stillBlocking = (opts: {
+      root?: string;
+      targetPaths?: string[];
+      recovery?: "completed" | "failed";
+      secondRecovery?: "completed" | "failed";
+      wrote?: { path: string; stepId: string };
+      reconciled?: boolean;
+    }) => {
+      const executor = createExecutorForFinalization({
+        workspace: {
+          id: "workspace-finalization",
+          path: opts.root ?? "/tmp",
+          permissions: { read: true },
+        },
+        plan: {
+          description: "Plan",
+          steps: [
+            { id: "write", description: "Write it", status: "failed", kind: "primary" },
+            {
+              id: "recovery-1",
+              description: "Try an alternative toolchain",
+              status: opts.recovery ?? "completed",
+              kind: "recovery",
+            },
+            ...(opts.secondRecovery
+              ? [
+                  {
+                    id: "recovery-2",
+                    description: "Complete the original step",
+                    status: opts.secondRecovery,
+                    kind: "recovery",
+                  },
+                ]
+              : []),
+          ],
+        },
+        recoveredFailureStepIds: new Set(["write"]),
+        stepContractReconciliationLedger: opts.reconciled ? { write: { reconciledBy: "x" } } : {},
+        resolveStepExecutionContract: (step: Any) =>
+          step.id === "write"
+            ? { mode: "mutation_required", targetPaths: opts.targetPaths ?? [] }
+            : { mode: "analysis_only", targetPaths: [] },
+      });
+      if (opts.wrote) {
+        executor.recordArtifactMutationLedgerEntry(opts.wrote.path, {
+          stepId: opts.wrote.stepId,
+          tool: "run_command",
+          evidence: evidence(opts.wrote.path),
+        });
+      }
+      return (TaskExecutor.prototype as Any).getFailedMutationRequiredStepIdsAtCompletion.call(
+        executor,
+      );
+    };
+
+    it("no longer blocks once a recovery step made the change", () => {
+      const wrote = { path: "/tmp/out/report.txt", stepId: "recovery-1" };
+      expect(stillBlocking({ wrote })).toEqual([]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out/report.txt"] })).toEqual([]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out"] })).toEqual([]);
+      expect(stillBlocking({ reconciled: true })).toEqual([]);
+    });
+
+    it("recognises a folder whose name looks like a file name", () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-recovered-"));
+      try {
+        const folder = path.join(root, "povray-2.2");
+        fs.mkdirSync(folder);
+        const wrote = { path: path.join(folder, "Makefile"), stepId: "recovery-1" };
+        expect(stillBlocking({ root, wrote, targetPaths: [folder] })).toEqual([]);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("still blocks when a later recovery step did not finish the work", () => {
+      const marker = { path: "/tmp/out/.started", stepId: "recovery-1" };
+      const folder = { wrote: marker, targetPaths: ["/tmp/out"] };
+      expect(stillBlocking({ ...folder, secondRecovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ wrote: marker, secondRecovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ ...folder, secondRecovery: "completed" })).toEqual([]);
+    });
+
+    it("still blocks without proof of the change", () => {
+      const wrote = { path: "/tmp/out/notes.txt", stepId: "recovery-1" };
+      expect(stillBlocking({})).toEqual(["write"]);
+      expect(stillBlocking({ wrote, recovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out/report.txt"] })).toEqual(["write"]);
+      expect(stillBlocking({ wrote: { ...wrote, stepId: "earlier" } })).toEqual(["write"]);
+    });
   });
 
   it("maps user input pause to needs_user_action terminal state", () => {

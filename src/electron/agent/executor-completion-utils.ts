@@ -132,6 +132,37 @@ export function isPlainVerificationOk(text: string): boolean {
   return /^[*_`#>\s]*ok[*_`\s.!]*$/i.test(String(text || ""));
 }
 
+/**
+ * Splits a check's reply into its stated verdict and the findings below it. "OK" states a pass
+ * only when it stands alone on the first line; "OK, but the totals are off" states no verdict.
+ */
+export function readVerificationReply(text: string): {
+  verdict: NonNullable<ReturnType<typeof parseVerificationProtocolOutcome>>;
+  findings: string;
+} | null {
+  const [firstLine = "", ...rest] = String(text || "")
+    .trim()
+    .split("\n");
+  if (isPlainVerificationOk(firstLine)) {
+    return { verdict: "pass", findings: rest.join("\n").trim() };
+  }
+  const verdict = parseVerificationProtocolOutcome(text);
+  if (!verdict || verdict === "pass") return null;
+  const findings = String(text)
+    .trim()
+    .replace(/^[*_`#>\s]*[A-Z_]+[*_`]*[\s:\u2014\u2013-]*/i, "")
+    .trim();
+  return { verdict, findings };
+}
+
+/** The reply format for a verification step. The findings feed the final message to the user. */
+export const VERIFICATION_REPLY_GUIDANCE = `INTERNAL VERIFICATION RESPONSE (REQUIRED): The first line of your final response is one of these words, alone:
+- OK: every check passed.
+- WARN_NON_BLOCKING: only optional or cosmetic issues remain.
+- PENDING_USER_ACTION: only the user can do what is left, such as signing in. A tool you lack is not a user action.
+- FAIL_BLOCKING: a check failed or could not be carried out.
+Below it, in at most three short lines, state what you checked with the figures you measured (counts, totals, test results), or what is wrong or needed. The user does not see this reply; the final message is written from it.`;
+
 export function normalizePromptForContracts(taskPrompt: string): string {
   // Other agents' quoted outputs are evidence, not requirements of this task.
   const raw = stripEmbeddedAgentOutputs(String(taskPrompt || ""));

@@ -6142,6 +6142,66 @@ relationship_memory:
     expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("passes what a check measured on to the step that writes the final message", async () => {
+    const contexts: string[] = [];
+    const replies = ["OK\n440 words; all 6 headings covered.", "summary.md is ready (440 words)."];
+    const runner = createExecutorWithLLMHandler((messages) => {
+      contexts.push(String(messages?.[0]?.content || ""));
+      return textResponse(replies[contexts.length - 1]!);
+    }) as Any;
+    const check: Any = {
+      id: "1",
+      description: "Verify: summary.md covers every heading",
+      status: "pending",
+      kind: "verification",
+    };
+    const handoff: Any = {
+      id: "2",
+      description: GENERATED_HANDOFF_STEP_DESCRIPTION,
+      status: "pending",
+      kind: "primary",
+    };
+    runner.plan = { description: "Plan", steps: [check, handoff] };
+
+    await runner.executeStep(check);
+    await runner.executeStep(handoff);
+
+    expect(check.status, String(check.error || "")).toBe("completed");
+    expect(contexts).toHaveLength(2);
+    expect(contexts[0]).toContain("state what you checked with the figures you measured");
+    expect(contexts[1]).toContain("440 words; all 6 headings covered.");
+  });
+
+  it.each([
+    ["stated", ["PENDING_USER_ACTION\nSign in to the portal to confirm the upload."]],
+    ["read", ["Sign in to the portal to confirm the upload.", "PENDING_USER_ACTION"]],
+  ])("ends as needing the user when only they can finish a check (%s)", async (_name, replies) => {
+    const runner = createExecutorWithStubs(replies.map(textResponse), {}) as Any;
+    const step: Any = {
+      id: "verify-upload",
+      description: "Final verification: confirm the upload",
+      status: "pending",
+      kind: "verification",
+    };
+    runner.plan = { description: "Plan", steps: [step] };
+
+    await runner.executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(runner.applyVerificationOutcomeToTerminalStatus("ok", undefined)).toEqual({
+      terminalStatus: "needs_user_action",
+      failureClass: undefined,
+    });
+    expect(
+      runner.buildCompletionNotes({ terminalStatus: "needs_user_action", waivedStepIds: [] }),
+    ).toBe("Left for you to do: Sign in to the portal to confirm the upload.");
+    expect(runner.daemon.logEvent).toHaveBeenCalledWith(
+      "task-1",
+      "verification_pending_user_action",
+      expect.objectContaining({ stepId: "verify-upload" }),
+    );
+  });
+
   it("keeps a stated failure blocking even when its text mentions a warning", () => {
     const runner = createExecutorWithStubs([], {}) as Any;
     expect(

@@ -5435,6 +5435,8 @@ export interface PlanStep {
   externalVerification?: ExternalStepVerification;
   /** Number of external verification attempts (tracked during execution) */
   verificationAttempts?: number;
+  /** What a verification step found, for the step that writes the final message. */
+  checkFindings?: string;
 }
 
 export interface Plan {

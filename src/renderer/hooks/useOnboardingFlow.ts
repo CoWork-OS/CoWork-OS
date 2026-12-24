@@ -7,6 +7,7 @@ import {
 } from "../../shared/types";
 import { recommendChatGPTModelForPlan } from "../../shared/chatgpt-plan";
 import { GEMINI_DEFAULT_MODEL, OPENROUTER_FREE_MODEL_ID } from "../../shared/llm-provider-catalog";
+import { GROQ_DEFAULT_MODEL } from "../../shared/groq-models";
 import { KIMI_DEFAULT_MODEL } from "../../shared/kimi-models";
 import {
   deriveOnboardingPersonalityPreset,
@@ -382,7 +383,7 @@ export function getOnboardingDefaultModel(provider: LLMProviderType): string {
     case "bedrock":
       return "sonnet-4-6";
     case "groq":
-      return "llama-3.1-8b-instant";
+      return GROQ_DEFAULT_MODEL;
     case "xai":
       return "grok-4-fast-non-reasoning";
     case "deepseek":

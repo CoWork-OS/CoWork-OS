@@ -29,6 +29,10 @@ describe("onboarding defaults", () => {
     expect(getOnboardingDefaultModel("openrouter")).toBe(OPENROUTER_FREE_MODEL_ID);
   });
 
+  it("starts Groq on a model Groq still serves", () => {
+    expect(getOnboardingDefaultModel("groq")).toBe("openai/gpt-oss-20b");
+  });
+
   it("maps each no-key sign-in to the provider it configures", () => {
     expect(ONBOARDING_ACCOUNT_ROUTES).toEqual({
       openrouter: { label: "OpenRouter", provider: "openrouter" },

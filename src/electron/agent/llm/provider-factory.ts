@@ -57,6 +57,11 @@ import { MoaProvider, type ResolvedMoaSlot } from "./moa-provider";
 import { GitHubCopilotProvider } from "./github-copilot-provider";
 import { isOpenCodeBaseUrl } from "./opencode-go-routing";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
+import {
+  currentGroqModel,
+  getRetiredGroqModel,
+  GROQ_DEFAULT_MODEL,
+} from "../../../shared/groq-models";
 import { getDiscontinuedKimiModel, KIMI_DEFAULT_MODEL } from "../../../shared/kimi-models";
 import {
   CUSTOM_PROVIDER_CATALOG,
@@ -1357,6 +1362,7 @@ export class LLMProviderFactory {
     }
 
     this.migrateKimiSettings(settings);
+    this.migrateGroqSettings(settings);
 
     const rawProviderType = String((settings as { providerType?: string }).providerType || "");
     if (rawProviderType === "kimi-coding") {
@@ -1366,6 +1372,30 @@ export class LLMProviderFactory {
     }
 
     this.normalizeProviderFailoverSettings(settings);
+  }
+
+  /**
+   * Groq shut its Llama models down on 2026-08-16, except for enterprise accounts.
+   * A model saved with an API key is a choice that may still work, so it stays and
+   * Settings offers the replacement. Without a key it is only the old default that
+   * saving Settings stored for every provider. Cached lists stop offering the rest.
+   */
+  static migrateGroqSettings(settings: LLMSettings): void {
+    const groq = settings.groq;
+    if (groq && !groq.apiKey) {
+      for (const key of [
+        "model",
+        "strongModelKey",
+        "cheapModelKey",
+        "automatedTaskModelKey",
+      ] as const) {
+        if (groq[key]) groq[key] = currentGroqModel(groq[key]);
+      }
+    }
+    if (!Array.isArray(settings.cachedGroqModels)) return;
+    settings.cachedGroqModels = settings.cachedGroqModels.filter(
+      (model) => model?.key === settings.groq?.model || !getRetiredGroqModel(model?.key),
+    );
   }
 
   /**
@@ -2854,7 +2884,7 @@ export class LLMProviderFactory {
 
     // For Groq, use the specific model if provided or default
     if (providerType === "groq") {
-      return groqModel || "llama-3.1-8b-instant";
+      return groqModel || GROQ_DEFAULT_MODEL;
     }
 
     // For xAI, use the specific model if provided or default
@@ -3606,7 +3636,7 @@ export class LLMProviderFactory {
       }
 
       case "groq": {
-        const currentModel = settings.groq?.model || "llama-3.1-8b-instant";
+        const currentModel = settings.groq?.model || GROQ_DEFAULT_MODEL;
         const modelList =
           settings.cachedGroqModels && settings.cachedGroqModels.length > 0
             ? settings.cachedGroqModels
@@ -4717,10 +4747,10 @@ export class LLMProviderFactory {
       }),
     );
 
-    const defaultModels = [
-      { id: "llama-3.1-8b-instant", name: "Llama 3.1 8B Instant" },
-      { id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B Versatile" },
-    ];
+    const defaultModels = Object.values(GROQ_MODELS).map((model) => ({
+      id: model.id,
+      name: model.displayName,
+    }));
 
     if (!key) {
       return defaultModels;
@@ -4734,7 +4764,12 @@ export class LLMProviderFactory {
         groqApiKey: key,
         groqBaseUrl: resolvedBaseUrl,
       });
-      return await provider.getAvailableModels();
+      const models = await provider.getAvailableModels();
+      return models.map((model) =>
+        getRetiredGroqModel(model.id)?.enterpriseOnly
+          ? { ...model, name: `${model.name} (enterprise accounts only)` }
+          : model,
+      );
     } catch (error: Any) {
       console.error("Failed to fetch Groq models:", error);
       return defaultModels;

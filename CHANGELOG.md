@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A request that says what the user will do, such as "when I run your test function, it should print the results", is no longer read as an order to run tests. Before, a finished task could be reported as partly done because no known test command had run.
+- A step that names a file outside the project folder, such as `/etc/app.cfg` or `/usr/local/bin/tool`, now counts as done when a shell command writes that file, also when a later part of the same command fails. Before, CoWork stopped such a step after a few rounds and called the task failed. Rounds spent building or installing also no longer use up the limit meant for steps that only read.
 - Files that a task changes with a shell command now count in its "files changed" and line totals, when the command names them. Before, only edits made with the file tools counted. The saved result of a finished task is now its final answer, not a longer text from an earlier step.
 - The final check no longer passes because its reply contains words such as "complete" or "verified". "Complete, but the totals are off by 400" counted as a pass. The check's stated verdict decides, and the model is asked once for it when the reply gives none.
 - When the final check finds a problem, the final message now opens with it in plain words, such as "The totals do not match: 900 against 1300", instead of with completion notes.
@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A coding task that mentions a simulator, a calculator, a terminal, mail, music or a preview no longer loses its shell. CoWork read those words as a request to drive a desktop app; it now needs app context, such as "Calculator.app", "the Notes app" or "open Preview".
 - Words such as "from scratch" or "comprehensive" in a request no longer turn on autonomous mode or auto-approve terminal commands. Only the autonomous switch, or an operator policy, does that. Tasks created before this change keep the settings they were saved with.
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
+- A request that says what the user will do, such as "when I run your test function, it should print the results", is no longer read as an order to run tests. Before, a finished task could be reported as partly done because no known test command had run.
 - Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
 - On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.

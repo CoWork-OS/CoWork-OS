@@ -65,6 +65,38 @@ describe("document requests", () => {
   });
 });
 
+describe("a choice of files", () => {
+  const missingAfter = (prompt: string, written: string[]) => {
+    const request = new TurnOutputEvidence(workspace, prompt);
+    for (const file of written) {
+      fs.writeFileSync(path.join(workspace.path, file), "1\n");
+      request.observeWrite(file);
+    }
+    return request.missing();
+  };
+  const either =
+    'Generate at least one sample file named "normal.txt" or "exponential.txt" with your samples.';
+
+  it("accepts either file, in either order", () => {
+    expect(missingAfter(either, ["normal.txt"])).toEqual([]);
+    expect(missingAfter(either, ["exponential.txt"])).toEqual([]);
+  });
+
+  it("still reports the choice when neither was written", () => {
+    expect(missingAfter(either, [])).toEqual(["normal.txt", "exponential.txt"]);
+  });
+
+  it("accepts one of three, and a choice between formats", () => {
+    expect(missingAfter("Save it as a.txt, b.txt or c.txt.", ["b.txt"])).toEqual([]);
+    expect(missingAfter("Save the table as t.csv or t.json.", ["t.csv"])).toEqual([]);
+  });
+
+  it("still wants every file that is not part of the choice", () => {
+    expect(missingAfter("Create a.txt and b.txt.", ["a.txt"])).toEqual(["b.txt"]);
+    expect(missingAfter("Create a.txt or b.txt, and also c.txt.", ["a.txt"])).toEqual(["c.txt"]);
+  });
+});
+
 describe("video delivery checks", () => {
   it("verifies the entire large video and preserves the smaller project review bound", () => {
     fs.writeFileSync(destination, header);

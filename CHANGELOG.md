@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step that names a file outside the project folder, such as `/etc/app.cfg` or `/usr/local/bin/tool`, now counts as done when a shell command writes that file, also when a later part of the same command fails. Before, CoWork stopped such a step after a few rounds and called the task failed. Rounds spent building or installing also no longer use up the limit meant for steps that only read.
 - Files that a task changes with a shell command now count in its "files changed" and line totals, when the command names them. Before, only edits made with the file tools counted. The saved result of a finished task is now its final answer, not a longer text from an earlier step.
 - The final check no longer passes because its reply contains words such as "complete" or "verified". "Complete, but the totals are off by 400" counted as a pass. The check's stated verdict decides, and the model is asked once for it when the reply gives none.
+- A task that asks for one file or another, such as "`a.txt` or `b.txt`", now counts as done when either is saved. Before, CoWork wanted both and reported the task as partly done.
+- Reading an image or another binary file as text now fails with a clear message. Before, the agent got the raw bytes, which filled its context and told it nothing.
 - When the final check finds a problem, the final message now opens with it in plain words, such as "The totals do not match: 900 against 1300", instead of with completion notes.
 - The figures a final check measured, such as a word count or a test result, now reach the final message. When only you can finish a check, for example by signing in, the task ends as needing you and says what to do, instead of as failed.
 - A step that fixes code no longer counts as failed because its plan did not name the file it would change. Tasks you ask to be read-only still fail when a file is edited.
@@ -33,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
 - On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
-- Reading an image or another binary file as text now fails with a clear message. Before, the agent got the raw bytes, which filled its context and told it nothing.
+- Unattended runs, such as `cowork run` in a container, are no longer offered tools that need a person's consent, such as the browser and image analysis. Before, the agent called one, was refused, and the run stopped to wait for an answer nobody could give. A saved rule that allows such a tool keeps it available.
 - On a slow disk, the connector pause journal no longer times out while it is created for the first time.
 
 ## [0.5.66]

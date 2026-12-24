@@ -9,6 +9,7 @@ import { PermissionEngine } from "../../runtime/PermissionEngine";
 import { getConfiguredMcpToolPolicy } from "../../../mcp/tool-policy";
 import { mcpReadReviewRoute } from "../../../mcp/configuration-authority";
 import { evaluateToolPolicy } from "../../tool-policy-engine";
+import { ruleCouldAllowTool } from "../unreachable-tools";
 import type { MCPServerConfig } from "../../../mcp/types";
 import { resolveWorkerRoleAgentConfig } from "../../runtime/worker-role-registry";
 import {
@@ -2230,5 +2231,76 @@ describe("built-in integration tools in the catalog", () => {
     } finally {
       enabled.mockRestore();
     }
+  });
+});
+
+describe("ToolRegistry tools nobody can consent to", () => {
+  const consentTools = ["browser_navigate", "browser_click", "analyze_image", "read_pdf_visual"];
+
+  const offeredTools = async (task: Any, rules: Any[] = []) => {
+    const source = createWorkspace();
+    const profile = resolveEffectiveAccessProfile({ workspace: source, task });
+    const workspace = applyAccessProfileToWorkspace(source, profile);
+    const daemon = {
+      ...createDaemon(),
+      getTaskById: vi.fn().mockResolvedValue(task),
+      couldRuleAllowTool: vi.fn(async (_taskId: string, toolName: string) =>
+        rules.some((rule) => ruleCouldAllowTool(rule, toolName)),
+      ),
+      evaluateToolPermission: vi.fn(async (_taskId: string, request: Any) =>
+        PermissionEngine.evaluate({
+          workspace,
+          toolName: request.toolName,
+          approvalType: request.approvalType,
+          mode: profile.permissionMode,
+          rules,
+        }),
+      ),
+    };
+    const registry = new ToolRegistry(workspace, daemon as Any, task.id);
+    const before = registry.getTools().map((tool) => tool.name);
+    await registry.refreshUnreachableTools();
+    const after = registry.getTools().map((tool) => tool.name);
+    return { before, after };
+  };
+  const cliRun = {
+    id: "task-cli",
+    source: "manual",
+    agentConfig: { accessProfileId: "full_access", cli: { owner: "cowork-run", runId: "run-1" } },
+  };
+
+  beforeEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("COWORK_APPROVAL_PROMPTS", "off");
+  });
+
+  it("leaves them out of an unattended run and keeps the rest", async () => {
+    const { before, after } = await offeredTools(cliRun);
+    expect(before).toEqual(expect.arrayContaining(consentTools));
+    for (const name of consentTools) expect(after).not.toContain(name);
+    expect(after).toEqual(expect.arrayContaining(["read_file", "write_file", "web_fetch"]));
+  });
+
+  it("keeps them where a person can answer", async () => {
+    const { before, after } = await offeredTools({
+      ...cliRun,
+      agentConfig: { accessProfileId: "full_access" },
+    });
+    expect(after).toEqual(before);
+  });
+
+  it("keeps a tool that a saved rule can allow, also for one site only", async () => {
+    const { after } = await offeredTools(cliRun, [
+      {
+        source: "workspace_db",
+        effect: "allow",
+        scope: { kind: "domain", domain: "example.com", toolPrefix: "browser_" },
+      },
+      { source: "profile", effect: "allow", scope: { kind: "tool", toolName: "analyze_image" } },
+    ]);
+    expect(after).toEqual(
+      expect.arrayContaining(["browser_navigate", "browser_click", "analyze_image"]),
+    );
+    expect(after).not.toContain("read_pdf_visual");
   });
 });

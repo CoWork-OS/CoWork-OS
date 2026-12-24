@@ -18194,17 +18194,21 @@ ${transcript}
       return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
     };
     const lines: string[] = [];
-    // A requirement the final check found unmet leads the notes, ahead of the
-    // generic stop reason, so the result does not read as a full success.
+    // What the final check found wrong opens the message in the check's own words,
+    // so the result does not read as a full success.
     const unmetRequirements = this.getUnmetVerificationRequirements();
-    for (const unmet of unmetRequirements.slice(0, maxListedSteps)) {
-      lines.push(`- Unmet requirement: ${compact(unmet.finding, 400)}`);
-    }
+    const problems = unmetRequirements
+      .slice(0, maxListedSteps)
+      .map((unmet) => compact(unmet.finding, 400));
+    const opening = problems.length > 1 ? problems.map((text) => `- ${text}`) : problems;
     const reportedUnmetStepIds = new Set(unmetRequirements.map((unmet) => unmet.stepId));
     const reason = compact(params.reason, 240);
-    if (reason) lines.push(`- ${reason}`);
+    // Neither the generic reason nor "Task failed: 1 step(s) failed - Re-check the
+    // fixes" adds anything to a named problem.
+    const reasonIsListed =
+      problems.length > 0 && reason === "Execution completed with partial results.";
+    if (reason && !reasonIsListed) lines.push(`- ${reason}`);
     const cause = compact(params.cause, 240);
-    // "Task failed: 1 step(s) failed - Re-check the fixes" adds nothing to a named requirement.
     const causeIsListed = unmetRequirements.length > 0 && cause.startsWith("Task failed: ");
     if (cause && cause !== reason && !causeIsListed) lines.push(`- Cause: ${cause}`);
 
@@ -18242,7 +18246,8 @@ ${transcript}
       if (message) lines.push(`- Verification warning: ${message}`);
     }
 
-    return lines.length > 0 ? ["Completion notes:", ...lines].join("\n") : "";
+    const notes = lines.length > 0 ? ["Completion notes:", ...lines].join("\n") : "";
+    return [opening.join("\n"), notes].filter(Boolean).join("\n\n");
   }
 
   /**

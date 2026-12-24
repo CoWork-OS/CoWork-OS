@@ -9543,17 +9543,12 @@ describe("TaskExecutor step loop control", () => {
       expect(notes).not.toContain("Cause:");
       expect(waived).toEqual([]);
       expect(notes).not.toContain("(waived)");
-      expect(notes.split("\n").slice(0, 2)).toEqual([
-        "Completion notes:",
-        "- Unmet requirement: The PDF still has 3 pages.",
-      ]);
+      expect(notes).toBe("The PDF still has 3 pages.");
       const summary = executor.appendCompletionFooters(
         "Created both files with pagination.",
         notes,
       );
-      expect(
-        summary.startsWith("Completion notes:\n- Unmet requirement: The PDF still has 3 pages."),
-      ).toBe(true);
+      expect(summary).toMatch(/^The PDF still has 3 pages\.\n\nCreated both files/);
     });
 
     it("recovers the findings from the failed verification step after a resume", () => {

@@ -183,7 +183,8 @@ export function buildVerificationRepairStepContext(findings: string): string {
 export function buildVerificationRecheckStepContext(findings: string): string {
   return (
     `\n\nISSUES REPORTED BY THE FIRST CHECK (now repaired):\n${findings}\n` +
-    `- Confirm each of these is resolved in the actual deliverable, then apply the normal checks.`
+    `- Confirm each of these is resolved in the actual deliverable, then apply the normal checks.\n` +
+    `- The user has not seen the first check. Describe what is still wrong as a plain fact, without mentioning earlier checks or repairs.`
   );
 }
 

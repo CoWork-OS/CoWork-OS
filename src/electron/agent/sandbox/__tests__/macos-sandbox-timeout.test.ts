@@ -75,4 +75,26 @@ describe.skipIf(process.platform !== "darwin")("macOS sandbox command timeouts",
       sandbox.cleanup();
     }
   }, 30_000);
+
+  it("ends a timed-out command whose daemon still holds its output", async () => {
+    const sandbox = new MacOSSandbox(workspace);
+    const startedAt = Date.now();
+    let daemonPid = 0;
+    try {
+      const result = await sandbox.execute(
+        // LC_ALL=C: perl refuses to start in the sandbox under some inherited locales.
+        `LC_ALL=C perl -MPOSIX -e '$|=1; if (my $p = fork) { print "daemon:$p\\n"; exit } setsid; sleep 20'; sleep 20`,
+        [],
+        { cwd: workspace.path, timeout: 1_000 },
+      );
+      daemonPid = Number(result.stdout.match(/daemon:(\d+)/)?.[1]);
+
+      expect(result.timedOut).toBe(true);
+      expect(daemonPid).toBeGreaterThan(0);
+      expect(Date.now() - startedAt).toBeLessThan(10_000);
+    } finally {
+      if (daemonPid && isRunning(daemonPid)) process.kill(daemonPid, "SIGKILL");
+      sandbox.cleanup();
+    }
+  }, 30_000);
 });

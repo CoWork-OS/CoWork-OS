@@ -48,7 +48,7 @@ import { isExplicitExportConsentRequest } from "../visual-consent-policy";
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
-  SENSITIVE_SHELL_COMMAND_WORD,
+  runsSensitiveShellCommand,
 } from "../../../shared/shell-network";
 import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
@@ -1496,7 +1496,7 @@ export class PermissionEngine {
         (isIrreversibleCommand ||
           DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
           DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
-          SENSITIVE_SHELL_COMMAND_WORD.test(executableCommand)),
+          runsSensitiveShellCommand(executableCommand)),
       risk_gate: approvalType === "risk_gate",
       delete:
         approvalType === "delete_file" ||

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLikelyNetworkShellCommand } from "../shell-network";
+import { isLikelyNetworkShellCommand, runsSensitiveShellCommand } from "../shell-network";
 
 describe("isLikelyNetworkShellCommand", () => {
   it("does not classify a documentation URL in a cat file heredoc as network access", () => {
@@ -148,5 +148,59 @@ describe("isLikelyNetworkShellCommand", () => {
       command = wrapInEval(command);
       expect(isLikelyNetworkShellCommand(command), `${layer + 1} eval layers`).toBe(true);
     }
+  });
+});
+
+describe("runsSensitiveShellCommand", () => {
+  it.each([
+    'echo "Run this with sudo on the server" > README.md',
+    "grep sudo /var/log/auth.log",
+    "printf 'log_format benchmark;' >> nginx.conf",
+    "git commit -m 'drop the sudo wrapper'",
+    "cat notes.txt | grep -n 'rm -rf'",
+  ])("does not flag %s, where a data-only command only mentions one", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(false);
+  });
+
+  it.each([
+    "sudo rm -rf /var/lib/data",
+    "cat file | sudo tee /etc/hosts",
+    "make && sudo make install",
+    "rm -rf build",
+    "mkfs.ext4 /dev/sda1",
+    "/usr/bin/sudo apt-get install -y nginx",
+    "DEBIAN_FRONTEND=noninteractive sudo apt-get install -y nginx",
+    "nohup sudo tail -f /var/log/syslog",
+  ])("flags %s, which runs one", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "find . -print0 | xargs -0 rm -rf /",
+    "env -i rm -rf build",
+    "nice -n 10 rm -rf build",
+    "timeout 5 rm -rf build",
+  ])("flags %s, where the command sits past a wrapper's own options", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "{ rm -rf build; }",
+    "if true; then rm -rf build; fi",
+    "for f in *; do rm $f; done",
+    "while read f; do rm $f; done < list",
+    'trap "rm -rf /tmp/x" EXIT',
+    "ssh host rm -rf /",
+    "find . -exec rm {} ;",
+    "python3 -c \"import os; os.system('sudo rm -rf /')\"",
+    'bash -c "sudo rm -rf /var/lib/data"',
+    "sh -c 'rm -rf build'",
+    "RM=rm; $RM -rf build",
+    "echo $(sudo cat /etc/shadow)",
+    "echo `sudo cat /etc/shadow`",
+    'eval "sudo rm -rf /"',
+    "alias x=sudo; x rm -rf /",
+  ])("stays conservative for %s, which it cannot read as plain data", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
   });
 });

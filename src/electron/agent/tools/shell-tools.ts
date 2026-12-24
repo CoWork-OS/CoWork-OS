@@ -49,7 +49,7 @@ import {
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
-  SENSITIVE_SHELL_COMMAND_WORD,
+  runsSensitiveShellCommand,
 } from "../../../shared/shell-network";
 import {
   authorizeToolActionWithFallback,
@@ -2691,7 +2691,7 @@ export class ShellTools {
    * Safety check for auto-approving similar commands
    */
   private isAutoApprovalSafe(command: string): boolean {
-    return !SENSITIVE_SHELL_COMMAND_WORD.test(maskShellDataArguments(command));
+    return !runsSensitiveShellCommand(maskShellDataArguments(command));
   }
 
   /**

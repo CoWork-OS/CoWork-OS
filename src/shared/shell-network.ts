@@ -556,6 +556,87 @@ export function maskShellDataArguments(command: string): string {
     : command;
 }
 
+/** Sensitive command names, matched where a command runs rather than anywhere in the text. */
+const SENSITIVE_COMMAND_NAMES = new Set([
+  "sudo",
+  "rm",
+  "dd",
+  "mkfs",
+  "diskutil",
+  "shutdown",
+  "reboot",
+  "killall",
+]);
+
+/**
+ * Commands that never run their arguments, so a sensitive name among them is text, not a
+ * command: a message, a pattern, or a line written to a file. Every other command — an
+ * interpreter, a shell keyword, anything unrecognized — is read the conservative way instead.
+ */
+const DATA_ONLY_COMMANDS = new Set([
+  "echo",
+  "printf",
+  "cat",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "git",
+  "head",
+  "tail",
+  "wc",
+  "ls",
+  "sort",
+  "uniq",
+  "diff",
+  "comm",
+  "true",
+  "false",
+  "test",
+]);
+
+/**
+ * True when the command runs one of the sensitive commands, rather than only mentioning it:
+ * `sudo apt-get install` does, `echo "run it with sudo" > README.md` and `grep sudo auth.log`
+ * do not.
+ *
+ * Only a command that never runs its arguments can clear a sensitive word this way. Everything
+ * else — an interpreter, a shell keyword, a name from a variable or a substitution, a command
+ * this does not recognize, or text the parser cannot read at all — falls back to matching the
+ * whole text, so an unforeseen shape is refused rather than allowed.
+ */
+export function runsSensitiveShellCommand(command: string): boolean {
+  const text = String(command || "");
+  if (!text) return false;
+  const tokens = tokenizeShell(text);
+  if (!tokens) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+  const segments = splitSegments(tokens, text.length);
+  if (!segments.length || mayRedefineCommands(tokens, segments)) {
+    return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+  }
+  // `$( … )` and backticks run commands wherever they sit, arguments included.
+  if (tokens.some((token) => token.kind === "word" && /\$\(|`/.test(token.text))) {
+    return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+  }
+  for (const segment of segments) {
+    const index = commandWordIndex(segment.words);
+    if (index < 0) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+    // The wrappers in front of the command word run too: `sudo rm`, `xargs -0 rm`.
+    for (const word of segment.words.slice(0, index + 1)) {
+      if (/[$`]/.test(word.text)) return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+      const name = commandName(word);
+      // `mkfs.ext4` and `rm.sh` carry the sensitive name; read the part before the suffix too.
+      if (SENSITIVE_COMMAND_NAMES.has(name) || SENSITIVE_COMMAND_NAMES.has(name.split(".")[0])) {
+        return true;
+      }
+    }
+    if (!DATA_ONLY_COMMANDS.has(commandName(segment.words[index]))) {
+      return SENSITIVE_SHELL_COMMAND_WORD.test(text);
+    }
+  }
+  return false;
+}
+
 /** Match sensitive command words in executable text, including shell command substitutions. */
 export const SENSITIVE_SHELL_COMMAND_WORD =
   /(?:^|[\s;&|()`'"])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;

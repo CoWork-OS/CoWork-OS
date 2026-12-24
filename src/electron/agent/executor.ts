@@ -28883,6 +28883,16 @@ You are continuing a previous conversation. The context from the previous conver
     return verificationCue && !this.isScaffoldCreateStep(step);
   }
 
+  /** Whether this step names the path among the files it produces. */
+  private stepDeclaresOutputPath(step: PlanStep, candidate: string): boolean {
+    const outputs = Array.isArray(step.outputs) ? step.outputs : [];
+    if (outputs.length === 0) return false;
+    const normalize = (value: string): string =>
+      path.resolve(this.workspace.path, String(value || "").trim()).toLowerCase();
+    const target = normalize(candidate);
+    return outputs.some((output) => normalize(String(output)) === target);
+  }
+
   private classifyVerificationArtifactPathDecision(
     step: PlanStep,
     candidate: string,
@@ -28931,6 +28941,10 @@ You are continuing a previous conversation. The context from the previous conver
         }
       }
     }
+
+    // A path the step itself lists as an output is made by that step ("compile main.rs" produces
+    // /app/polyglot/main), so it is not something the step needs to find already there.
+    if (!exists && this.stepDeclaresOutputPath(step, value)) return null;
 
     if (hasExplicitWriteCue) {
       if (exists) {

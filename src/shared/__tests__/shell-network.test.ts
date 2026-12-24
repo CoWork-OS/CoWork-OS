@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isLikelyNetworkShellCommand, runsSensitiveShellCommand } from "../shell-network";
+import {
+  isLikelyNetworkShellCommand,
+  runsAutoApprovalBarredCommand,
+  runsSensitiveShellCommand,
+} from "../shell-network";
 
 describe("isLikelyNetworkShellCommand", () => {
   it("does not classify a documentation URL in a cat file heredoc as network access", () => {
@@ -202,5 +206,63 @@ describe("runsSensitiveShellCommand", () => {
     "alias x=sudo; x rm -rf /",
   ])("stays conservative for %s, which it cannot read as plain data", (command) => {
     expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+});
+
+describe("runsAutoApprovalBarredCommand", () => {
+  it.each([
+    "rm -rf build",
+    "rm -rf /tmp/scandi-mteb && git clone https://example.invalid/r.git /tmp/scandi-mteb",
+    "rm -f .venv/bin/activate",
+    "set -eu\nrm -rf .venv\npython3 -m venv .venv",
+    "rm -rf /app/model_cache/sentiment_model",
+  ])("clears %s, the work the setting exists to allow", (command) => {
+    expect(runsAutoApprovalBarredCommand(command)).toBe(false);
+    // Still sensitive, so it keeps asking while the setting is off.
+    expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "sudo apt-get install -y nginx",
+    "sudo rm -rf build",
+    "doas rm -rf build",
+    "dd if=/dev/zero of=/dev/disk2",
+    "mkfs.ext4 /dev/sda1",
+    "diskutil eraseDisk JHFS+ Blank /dev/disk2",
+    "shutdown -h now",
+    "reboot",
+    "killall -9 Finder",
+    "/usr/bin/sudo apt-get update",
+    "cat file | sudo tee /etc/hosts",
+    "make && sudo make install",
+    "xargs -0 sudo rm -rf /",
+    "env -i sudo whoami",
+    "timeout 5 sudo apt-get update",
+  ])("still bars %s whatever the setting says", (command) => {
+    expect(runsAutoApprovalBarredCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'bash -c "sudo rm -rf /var/lib/data"',
+    "sh -c 'sudo apt-get update'",
+    "SUDO=sudo; $SUDO apt-get update",
+    "echo $(sudo cat /etc/shadow)",
+    'eval "sudo rm -rf /"',
+    "alias x=sudo; x apt-get update",
+    "{ sudo apt-get update; }",
+    "if true; then sudo reboot; fi",
+    'trap "sudo reboot" EXIT',
+    "ssh host sudo reboot",
+    "python3 -c \"import os; os.system('sudo rm -rf /')\"",
+  ])("stays conservative for %s, which it cannot read as plain data", (command) => {
+    expect(runsAutoApprovalBarredCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'echo "run it with sudo on the server" > README.md',
+    "grep sudo /var/log/auth.log",
+    "git commit -m 'drop the sudo wrapper'",
+  ])("leaves %s alone, since it only mentions a barred name", (command) => {
+    expect(runsAutoApprovalBarredCommand(command)).toBe(false);
   });
 });

@@ -50,6 +50,7 @@ import {
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
+  runsAutoApprovalBarredCommand,
   runsSensitiveShellCommand,
 } from "../../../shared/shell-network";
 import {
@@ -2043,6 +2044,22 @@ export class ShellTools {
     const approvalMode: RunCommandApprovalMode =
       BuiltinToolsSettingsManager.getRunCommandApprovalMode();
     const safeForAutoApproval = this.isAutoApprovalSafe(command);
+    // Taking another identity, overwriting a device or stopping the machine always needs
+    // consent, whatever else says the command is safe. This is the outer bar: it must sit
+    // outside the widening below, or the older `safeForAutoApproval` check would clear a name
+    // it happens not to list, such as `doas`.
+    const barredFromAutoApproval = runsAutoApprovalBarredCommand(maskShellDataArguments(command));
+    // `cowork tools auto-approve run_command on` is the person's own decision to let `rm` run
+    // unattended, and says so. The desktop switch "Auto-approve safe commands" promises only
+    // non-destructive commands, so it leaves `rm` asking. This widens only this one lane: the
+    // permission engine still refuses discarding Git work, force-pushing and publishing. Under
+    // Full access the command runs without a sandbox, so nothing here limits which paths `rm`
+    // reaches beyond the guardrails. Trusted *prefix* patterns keep the stricter check, because
+    // a bare prefix match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
+    const safeForSettingAutoApproval =
+      autoApproveEnabled &&
+      !barredFromAutoApproval &&
+      (safeForAutoApproval || BuiltinToolsSettingsManager.getRmAutoApprove());
     const bundleEligible =
       !networkRequiresApproval && approvalMode === "single_bundle" && safeForAutoApproval;
     let approved = false;
@@ -2082,7 +2099,10 @@ export class ShellTools {
         // allowed without ever reaching a reviewer. These two facts are the
         // same guards the legacy branches below apply; they must gate the
         // typed path too, or they are dead code in every shipping build.
-        allowAutoApprove: safeForAutoApproval && !networkRequiresApproval,
+        allowAutoApprove:
+          (safeForAutoApproval || safeForSettingAutoApproval) &&
+          !barredFromAutoApproval &&
+          !networkRequiresApproval,
         ...(networkRequiresApproval
           ? { requireExplicitApproval: true, noStandingApproval: true }
           : {}),
@@ -2095,7 +2115,7 @@ export class ShellTools {
         message: `Auto-approved command via single bundle (${this.bundleApproval?.count || 1} approved in current bundle)`,
         command,
       });
-    } else if (!networkRequiresApproval && autoApproveEnabled && safeForAutoApproval) {
+    } else if (!networkRequiresApproval && autoApproveEnabled && safeForSettingAutoApproval) {
       approved = true;
       this.daemon.logEvent(this.taskId, "log", {
         message: "Auto-approved command (user setting enabled)",

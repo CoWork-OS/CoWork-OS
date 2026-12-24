@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- New Groq setups start on `openai/gpt-oss-20b`. The old default, `llama-3.1-8b-instant`, and `llama-3.3-70b-versatile` were shut down for free and developer accounts on 2026-08-16. If you saved a model Groq shut down, it stays selected, because enterprise accounts can still use some of them; **Settings > AI & Models** explains this and offers the replacement, and a refused request now names it.
 - A step that names a file outside the project folder, such as `/etc/app.cfg` or `/usr/local/bin/tool`, now counts as done when a shell command writes that file, also when a later part of the same command fails. Before, CoWork stopped such a step after a few rounds and called the task failed. Rounds spent building or installing also no longer use up the limit meant for steps that only read.
 - Files that a task changes with a shell command now count in its "files changed" and line totals, when the command names them. Before, only edits made with the file tools counted. The saved result of a finished task is now its final answer, not a longer text from an earlier step.
 - The final check no longer passes because its reply contains words such as "complete" or "verified". "Complete, but the totals are off by 400" counted as a pass. The check's stated verdict decides, and the model is asked once for it when the reply gives none.

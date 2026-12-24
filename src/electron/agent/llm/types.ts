@@ -24,6 +24,7 @@ import {
   GEMINI_NEON_MODEL,
   QWEN4_MAX_MODEL,
 } from "../../../shared/llm-provider-catalog";
+import { GROQ_DEFAULT_MODEL, GROQ_LARGE_MODEL } from "../../../shared/groq-models";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 
 export type { LLMProviderType, AzureReasoningEffort, OpenAIReasoningEffort, LLMTextVerbosity };
@@ -863,14 +864,14 @@ export const OPENAI_MODELS = {
  * Popular Groq models
  */
 export const GROQ_MODELS = {
-  "llama-3.1-8b-instant": {
-    id: "llama-3.1-8b-instant",
-    displayName: "Llama 3.1 8B Instant",
+  [GROQ_DEFAULT_MODEL]: {
+    id: GROQ_DEFAULT_MODEL,
+    displayName: "GPT-OSS 20B",
     description: "Fast, cost-efficient Groq model",
   },
-  "llama-3.3-70b-versatile": {
-    id: "llama-3.3-70b-versatile",
-    displayName: "Llama 3.3 70B Versatile",
+  [GROQ_LARGE_MODEL]: {
+    id: GROQ_LARGE_MODEL,
+    displayName: "GPT-OSS 120B",
     description: "Higher capability Groq model",
   },
 } as const;

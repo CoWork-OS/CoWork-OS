@@ -743,7 +743,12 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
   }
 
-  async testConnection(): Promise<{ success: boolean; error?: string }> {
+  async testConnection(): Promise<{
+    success: boolean;
+    error?: string;
+    status?: number;
+    code?: string;
+  }> {
     const deadline = createRequestDeadline(
       undefined,
       this.isAtomicChatProvider()
@@ -788,6 +793,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
           success: false,
           error:
             this.getErrorMessage(errorData) || `HTTP ${response.status}: ${response.statusText}`,
+          status: response.status,
+          code: (errorData as Any)?.error?.code,
         };
       }
 

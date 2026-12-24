@@ -124,6 +124,24 @@ export function hasArtifactExtensionMention(text: string): boolean {
   return CANONICAL_ARTIFACT_EXTENSION_REGEX.test(String(text || ""));
 }
 
+/**
+ * Whether a bare format word ("csv", "markdown") asks for a file of that type rather than naming
+ * one to read. "Read the CSV file using pandas" names the input of the work, not its output, so a
+ * mention that every time follows a reading cue does not make the type a required artifact.
+ */
+function namesOutputFormat(normalized: string, word: string): boolean {
+  const mentions = [...normalized.matchAll(new RegExp(String.raw`\b(?:${word})\b`, "g"))];
+  if (mentions.length === 0) return false;
+  const readingCue =
+    /\b(?:read|reads|reading|load|loads|loading|parse|parses|parsing|import|imports|importing|open|opens|opening|from|input|inputs|source|sources|existing|original|legacy|provided|given|attached)\b[^.!?\n]{0,40}$/;
+  const creationCue =
+    /\b(?:write|writes|writing|save|saves|saving|create|creates|creating|export|exports|exporting|produce|produces|producing|generate|generates|generating|output|outputs|emit|emits|emitting|render|renders|rendering)\b[^.!?\n]{0,40}$/;
+  return mentions.some((mention) => {
+    const before = normalized.slice(0, mention.index);
+    return creationCue.test(before) || !readingCue.test(before);
+  });
+}
+
 export function extractArtifactExtensionsFromText(text: string): string[] {
   // An extension shorthand names alternative files, not two required output
   // formats. Concrete paths selected by the caller contribute their extension.
@@ -145,11 +163,11 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
     }
   }
 
-  if (/\bmarkdown\b|\bmd file\b/.test(normalized)) extensions.add(".md");
-  if (/\bmd\b/.test(normalized)) extensions.add(".md");
-  if (/\bdocx\b|\bword document\b/.test(normalized)) extensions.add(".docx");
-  if (/\bcsv\b/.test(normalized)) extensions.add(".csv");
-  if (/\bjsonl\b/.test(normalized)) extensions.add(".jsonl");
+  if (namesOutputFormat(normalized, String.raw`markdown|md file`)) extensions.add(".md");
+  if (namesOutputFormat(normalized, String.raw`md`)) extensions.add(".md");
+  if (namesOutputFormat(normalized, String.raw`docx|word document`)) extensions.add(".docx");
+  if (namesOutputFormat(normalized, String.raw`csv`)) extensions.add(".csv");
+  if (namesOutputFormat(normalized, String.raw`jsonl`)) extensions.add(".jsonl");
   // App capabilities and checks do not request a separately created JSON file.
   // Explicit .json paths were collected above and remain authoritative.
   // Neither does JSON described as data the app handles ("valid JSON round trips",

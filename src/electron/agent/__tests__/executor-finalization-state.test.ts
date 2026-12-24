@@ -411,7 +411,11 @@ describe("TaskExecutor terminal finalization state", () => {
       reconciled?: boolean;
     }) => {
       const executor = createExecutorForFinalization({
-        workspace: { id: "workspace-finalization", path: opts.root ?? "/tmp", permissions: { read: true } },
+        workspace: {
+          id: "workspace-finalization",
+          path: opts.root ?? "/tmp",
+          permissions: { read: true },
+        },
         plan: {
           description: "Plan",
           steps: [

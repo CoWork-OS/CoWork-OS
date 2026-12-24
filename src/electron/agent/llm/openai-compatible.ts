@@ -404,7 +404,28 @@ export function finalizeCompatibleToolCalls(response: LLMResponse): LLMResponse 
   return normalizeResponseToolMetadata(response);
 }
 
+/** Length of the thinking text in a raw chat message, wherever the server put it. */
+function reasoningChars(message: Any): number {
+  const lengthOf = (value: unknown) => (typeof value === "string" ? value.length : 0);
+  const inContent =
+    typeof message?.content === "string"
+      ? splitReasoningFromText(message.content).reasoning.length
+      : 0;
+  // Some servers send the same text under both field names.
+  return inContent + Math.max(lengthOf(message?.reasoning_content), lengthOf(message?.reasoning));
+}
+
 export function fromOpenAICompatibleResponse(
+  response: Any,
+  options?: { captureVertexThoughtSignatures?: boolean },
+): LLMResponse {
+  const result = convertOpenAICompatibleResponse(response, options);
+  if (result.usage?.inputTokens || result.usage?.outputTokens) return result;
+  const chars = reasoningChars(response?.choices?.[0]?.message);
+  return chars > 0 ? { ...result, unreportedReasoningChars: chars } : result;
+}
+
+function convertOpenAICompatibleResponse(
   response: Any,
   options?: { captureVertexThoughtSignatures?: boolean },
 ): LLMResponse {

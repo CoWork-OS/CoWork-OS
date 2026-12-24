@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { ContextManager } from "../context-manager";
 import { TaskExecutor } from "../executor";
+import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
+import { ProviderResponseError } from "../llm/provider-outcome";
 
 const responsibilityRun = {
   id: "responsibility",
@@ -86,6 +88,34 @@ describe("bot runs on a model without a known price", () => {
     }
     expect(executor.recordLlmTurnWithoutUsage).not.toHaveBeenCalled();
   });
+
+  it("counts thinking that the adapter leaves out of the answer", async () => {
+    const thinking = "t".repeat(40_000);
+    for (const message of [
+      { content: `<think>${thinking}</think>Done` },
+      { content: "Done", reasoning_content: thinking, reasoning: thinking },
+    ]) {
+      const executor = createExecutor({ agentConfig: { responsibilityRun } });
+      executor.provider.createMessage.mockResolvedValueOnce(
+        fromOpenAICompatibleResponse({ choices: [{ finish_reason: "stop", message }] }),
+      );
+      const { usage } = await send(executor);
+      expect(usage.outputTokens).toBeGreaterThanOrEqual(10_000);
+      expect(usage.outputTokens).toBeLessThan(11_000);
+    }
+  });
+
+  it.each([[{ text: "not a list" }], [[null]]])(
+    "still reports malformed content %j as malformed",
+    async (content) => {
+      const executor = createExecutor({ agentConfig: { responsibilityRun } });
+      executor.updateTracking = vi.fn();
+      executor.provider.createMessage.mockResolvedValueOnce({ content, stopReason: "end_turn" });
+      await expect(send(executor)).rejects.toBeInstanceOf(ProviderResponseError);
+      expect(executor.task.providerStop).toBe("malformed");
+      expect(executor.updateTracking).toHaveBeenCalledOnce();
+    },
+  );
 
   it("leaves reported usage and other tasks alone", async () => {
     const reported = createExecutor({ agentConfig: { responsibilityRun } });

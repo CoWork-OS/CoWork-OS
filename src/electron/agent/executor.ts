@@ -331,6 +331,7 @@ import { resolveEffectiveAccessProfile } from "../security/access-profile-resolv
 import { PersonalityManager } from "../settings/personality-manager";
 import { detectContextMode } from "./context-mode-detector";
 import { calculateCost, formatCost, isModelPriced } from "./llm/pricing";
+import { estimateUnreportedUsage, lacksReportedUsage } from "./executor-usage-estimate";
 import {
   LLMRefusalError,
   classifyProviderError,
@@ -10970,20 +10971,16 @@ ${transcript}
       if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
       if (
         response &&
-        !(response.usage?.inputTokens || response.usage?.outputTokens) &&
+        lacksReportedUsage(response) &&
         this.isTokenCappedBotRun() &&
         !isModelPriced(String(effectiveModelId || ""), effectiveProvider.type)
       ) {
         // The token limit is this run's only cap, so it must count even when the endpoint
         // reports no usage. The caller records these numbers like reported ones.
-        response.usage = {
-          inputTokens:
-            estimateTotalTokens(normalizedMessages, request.system) +
-            estimateToolSchemaTokens(request.tools || []),
-          outputTokens: estimateTotalTokens([
-            { role: "assistant", content: response.content || [] },
-          ]),
-        };
+        response.usage = estimateUnreportedUsage(
+          { messages: normalizedMessages, system: request.system, tools: request.tools },
+          response,
+        );
       }
       if (response && !response.usage) {
         this.recordLlmTurnWithoutUsage();

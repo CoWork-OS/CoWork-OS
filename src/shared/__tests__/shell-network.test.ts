@@ -155,11 +155,10 @@ describe("runsSensitiveShellCommand", () => {
   it.each([
     'echo "Run this with sudo on the server" > README.md',
     "grep sudo /var/log/auth.log",
-    "python3 -c \"print('sudo is not needed here')\"",
-    "sed -i 's/sudo //' install.sh",
     "printf 'log_format benchmark;' >> nginx.conf",
     "git commit -m 'drop the sudo wrapper'",
-  ])("does not flag %s, which only mentions a sensitive command", (command) => {
+    "cat notes.txt | grep -n 'rm -rf'",
+  ])("does not flag %s, where a data-only command only mentions one", (command) => {
     expect(runsSensitiveShellCommand(command)).toBe(false);
   });
 
@@ -177,15 +176,31 @@ describe("runsSensitiveShellCommand", () => {
   });
 
   it.each([
+    "find . -print0 | xargs -0 rm -rf /",
+    "env -i rm -rf build",
+    "nice -n 10 rm -rf build",
+    "timeout 5 rm -rf build",
+  ])("flags %s, where the command sits past a wrapper's own options", (command) => {
+    expect(runsSensitiveShellCommand(command)).toBe(true);
+  });
+
+  it.each([
+    "{ rm -rf build; }",
+    "if true; then rm -rf build; fi",
+    "for f in *; do rm $f; done",
+    "while read f; do rm $f; done < list",
+    'trap "rm -rf /tmp/x" EXIT',
+    "ssh host rm -rf /",
+    "find . -exec rm {} ;",
+    "python3 -c \"import os; os.system('sudo rm -rf /')\"",
     'bash -c "sudo rm -rf /var/lib/data"',
     "sh -c 'rm -rf build'",
-    "if [ \"$(id -u)\" -eq 0 ]; then SUDO=''; else SUDO='sudo'; fi; $SUDO apt-get install -y nginx",
     "RM=rm; $RM -rf build",
     "echo $(sudo cat /etc/shadow)",
     "echo `sudo cat /etc/shadow`",
     'eval "sudo rm -rf /"',
     "alias x=sudo; x rm -rf /",
-  ])("stays conservative for %s, where the name is not plain to read", (command) => {
+  ])("stays conservative for %s, which it cannot read as plain data", (command) => {
     expect(runsSensitiveShellCommand(command)).toBe(true);
   });
 });

@@ -788,8 +788,6 @@ export class PersonalityManager {
     const agentName = config.agentName || DEFAULT_AGENT_NAME;
     const relationship = config.relationship;
     const userName = relationship?.userName;
-    const tasksCompleted = relationship?.tasksCompleted || 0;
-    const projectsWorkedOn = relationship?.projectsWorkedOn || [];
     // CoWork runs on macOS, Windows, and Linux; only claim the host's native abilities.
     const isMac = process.platform === "darwin";
     const desktopCapability = isMac
@@ -846,14 +844,6 @@ ${companionMindset}`;
     if (userName) {
       prompt += `\n\nUSER CONTEXT:
 - The user's name is "${userName}"`;
-      // The counters change on every completed task. Execution prompts cache this
-      // block as their stable prefix, so the history stays on chat replies only.
-      if (surface === "chat") {
-        prompt += `\n- You have completed ${tasksCompleted} tasks together`;
-        if (projectsWorkedOn.length > 0) {
-          prompt += `\n- Projects worked on: ${projectsWorkedOn.slice(-5).join(", ")}`;
-        }
-      }
       prompt += `\n\nIMPORTANT NAME RULES:
 - "${userName}" is the user's confirmed preferred name. Whenever you refer to the user by name, use this name and no other.
 - Do NOT open every message with the user's name. Most replies and progress updates should not use it at all — write them the way a colleague would mid-conversation. Use the name only where it is natural: a greeting at the start of a conversation, a milestone, or when the user asks who they are.
@@ -871,6 +861,22 @@ ${companionMindset}`;
     }
 
     return prompt;
+  }
+
+  /**
+   * The history shared with a named user, for chat replies. The counters change on every
+   * completed task, so this is kept apart from the identity prompt, which is cached.
+   */
+  static getSharedHistoryPrompt(): string {
+    const relationship = this.loadConfigV2().relationship;
+    if (!relationship?.userName) return "";
+    const lines = [
+      "SHARED HISTORY:",
+      `- You have completed ${relationship.tasksCompleted || 0} tasks together`,
+    ];
+    const projects = relationship.projectsWorkedOn || [];
+    if (projects.length > 0) lines.push(`- Projects worked on: ${projects.slice(-5).join(", ")}`);
+    return lines.join("\n");
   }
 
   /**

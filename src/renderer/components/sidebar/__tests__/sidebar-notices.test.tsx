@@ -143,7 +143,7 @@ describe("Google search ended notice (#914)", () => {
   const visibility = {
     composerPredictionAvailable: false,
     searchMovedOffRetiredProvider: false,
-    hasFileDeletionDisabledWorkspaces: false,
+    fileDeletionDisabled: false,
   };
 
   it("shows only after search was moved off Google", () => {
@@ -176,20 +176,20 @@ describe("file deletion disabled notice (#609)", () => {
   const visibility = {
     composerPredictionAvailable: false,
     searchMovedOffRetiredProvider: false,
-    hasFileDeletionDisabledWorkspaces: false,
+    fileDeletionDisabled: false,
   };
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows only when a workspace still has a stored delete: false", () => {
+  it("shows only when the selected workspace has a stored delete: false", () => {
     expect(notice.isVisible?.(visibility)).toBe(false);
-    expect(notice.isVisible?.({ ...visibility, hasFileDeletionDisabledWorkspaces: true })).toBe(
-      true,
-    );
+    expect(notice.isVisible?.({ ...visibility, fileDeletionDisabled: true })).toBe(true);
   });
 
-  it("explains the setting and opens System & Security settings", () => {
-    expect(notice.description).toMatch(/Settings → System & Security → File deletion/);
+  it("explains the setting concisely and opens System & Security settings", () => {
+    expect(notice.description).toBe(
+      "The agent can't delete files in this workspace, so commands like rm are refused. You can allow it in settings.",
+    );
     const events = new EventTarget();
     vi.stubGlobal("window", events);
     const opened = vi.fn();

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { FinishHookGate } from "../executor-finish-hooks";
@@ -401,13 +404,14 @@ describe("TaskExecutor terminal finalization state", () => {
       size_bytes: 12,
     });
     const stillBlocking = (opts: {
+      root?: string;
       targetPaths?: string[];
       recovery?: "completed" | "failed";
       wrote?: { path: string; stepId: string };
       reconciled?: boolean;
     }) => {
       const executor = createExecutorForFinalization({
-        workspace: { id: "workspace-finalization", path: "/tmp", permissions: { read: true } },
+        workspace: { id: "workspace-finalization", path: opts.root ?? "/tmp", permissions: { read: true } },
         plan: {
           description: "Plan",
           steps: [
@@ -445,6 +449,18 @@ describe("TaskExecutor terminal finalization state", () => {
       expect(stillBlocking({ wrote, targetPaths: ["/tmp/out/report.txt"] })).toEqual([]);
       expect(stillBlocking({ wrote, targetPaths: ["/tmp/out"] })).toEqual([]);
       expect(stillBlocking({ reconciled: true })).toEqual([]);
+    });
+
+    it("recognises a folder whose name looks like a file name", () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-recovered-"));
+      try {
+        const folder = path.join(root, "povray-2.2");
+        fs.mkdirSync(folder);
+        const wrote = { path: path.join(folder, "Makefile"), stepId: "recovery-1" };
+        expect(stillBlocking({ root, wrote, targetPaths: [folder] })).toEqual([]);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it("still blocks without proof of the change", () => {

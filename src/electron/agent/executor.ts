@@ -27141,6 +27141,15 @@ You are continuing a previous conversation. The context from the previous conver
     );
   }
 
+  private isExistingFolder(target: string): boolean {
+    try {
+      const folder = path.resolve(this.workspace.path, target);
+      return this.canReadWorkspacePath(folder) && fs.statSync(folder).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   private findArtifactMutationLedgerEntryForTargetPath(
     targetPath: string,
   ): { normalizedKey: string; entry: ArtifactMutationLedgerEntry } | null {
@@ -27157,8 +27166,8 @@ You are continuing a previous conversation. The context from the previous conver
       return { normalizedKey: normalizedTarget, entry: direct };
     }
 
-    const hasExtension = Boolean(path.extname(normalizedTarget));
-    if (!hasExtension) {
+    // A folder name can look like it has an extension ("povray-2.2").
+    if (!path.extname(normalizedTarget) || this.isExistingFolder(aliasNormalizedTarget)) {
       const normalizedDirPrefix = normalizedTarget.endsWith("/")
         ? normalizedTarget
         : `${normalizedTarget}/`;

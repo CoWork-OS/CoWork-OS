@@ -120,11 +120,14 @@ function initMermaid(mermaid: MermaidRenderingApi) {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
-    suppressErrorRendering: true,
-    htmlLabels: false,
+    // A chart that names its own theme would mix that theme's boxes with the text colours below.
+    // Charts can still set single colours through themeVariables, classDef and style.
+    secure: ["theme"],
     theme: "base",
     themeVariables: {
       darkMode: isDark,
+      // The panel behind the diagram (.mermaid-diagram); Mermaid picks readable label colours for it.
+      background: isDark ? "#1e1e2e" : "#f5f5f7",
       fontFamily: "system-ui, -apple-system, Segoe UI, sans-serif",
       primaryTextColor: isDark ? "#e8e8e8" : "#333333",
       primaryColor: isDark ? "#363754" : "#fff4dd",
@@ -140,23 +143,39 @@ function initMermaid(mermaid: MermaidRenderingApi) {
       clusterBorder: isDark ? "#4a4a6a" : "#e0e0e0",
       titleColor: isDark ? "#e8e8e8" : "#333333",
       edgeLabelBackground: isDark ? "#363754" : "#fff4dd",
+      // Without these, chart lines take primaryColor, which all but matches the panel.
+      xyChart: {
+        plotColorPalette: isDark
+          ? "#5b8def,#d9706a,#b8923a,#4fa36a"
+          : "#3b6fd4,#c5472f,#a66a00,#2f7d4f",
+      },
+      // These don't follow the colours above and are hard to read on the dark panel.
+      ...(isDark && {
+        treeViewLabelColor: "#e8e8e8",
+        treeViewLineColor: "#6b6b8a",
+        packetStartByteColor: "#e8e8e8",
+        packetEndByteColor: "#e8e8e8",
+        packetTitleColor: "#e8e8e8",
+        c4BoundaryColor: "#a0a0c0",
+        commitLabelColor: "#e8e8e8",
+        excludeBkgColor: "#2d2d3a",
+        venn1: "#5b8def",
+        venn2: "#d9706a",
+        venn3: "#b8923a",
+        venn4: "#4fa36a",
+        vennSetTextColor: "#e8e8e8",
+        emTextColor: "#1e1e2e",
+        emSwimlaneBackgroundOdd: "#2d2d3a",
+        emSwimlaneLabelColor: "#e8e8e8",
+      }),
     },
   });
 }
 
-/** Give Mermaid a measurement container we own, including on rejected renders. */
+/** Rejects when the chart is invalid; Mermaid draws without touching the page. */
 export async function renderMermaidChart(mermaid: MermaidRenderingApi, id: string, chart: string) {
   initMermaid(mermaid);
-  const target = document.createElement("div");
-  target.setAttribute("aria-hidden", "true");
-  target.style.cssText =
-    "position:absolute;top:0;left:0;width:100%;visibility:hidden;pointer-events:none";
-  document.body.appendChild(target);
-  try {
-    return await mermaid.render(id, chart, target);
-  } finally {
-    target.remove();
-  }
+  return mermaid.render(id, chart);
 }
 
 function sanitizeMermaidSvg(svgMarkup: string): SVGSVGElement | null {

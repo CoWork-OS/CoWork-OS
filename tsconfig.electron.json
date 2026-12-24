@@ -3,7 +3,7 @@
     "types": ["node"],
     "target": "ES2022",
     "module": "commonjs",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2023", "DOM"],
     "outDir": "dist/electron",
     "rootDir": "src",
     "moduleResolution": "bundler",

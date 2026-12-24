@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-export { mermaidParserPlugin } from "./mermaid-parser-plugin.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -28,24 +27,6 @@ export const rendererCodeSplitting = {
       priority: 15,
     },
   ],
-};
-
-export const rendererVendorAliases = [
-  {
-    find: /^elkjs\/lib\/elk\.bundled\.js$/,
-    replacement: path.join(root, "src/renderer/lib/elk-worker-adapter.ts"),
-  },
-];
-
-// The dev dependency optimizer applies aliases too, so pre-bundling Mermaid
-// would inline the adapter, whose `?url` worker import only Vite's own asset
-// pipeline can load. Leave the aliased import external to the pre-bundle; the
-// dev server then resolves it to the adapter like any other source module.
-// The import scan cannot see the adapter's CommonJS ELK client behind the
-// alias; include it up front so the first ELK diagram does not reload the page.
-export const rendererOptimizeDeps = {
-  exclude: ["elkjs/lib/elk.bundled.js"],
-  include: ["elkjs/lib/elk-api.js"],
 };
 
 /** Record actual emitted chunks, separately from assets such as worker engines. */

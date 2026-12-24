@@ -18,7 +18,7 @@ test("bundle gate accepts the unchanged limit and accounts for separately emitte
   assert.deepEqual(
     checkRendererBundle({
       chunks: [{ fileName: "assets/app.js", bytes: 500_000 }],
-      javascriptAssets: [{ fileName: "assets/elk-worker.min.js", bytes: 1_594_464 }],
+      javascriptAssets: [{ fileName: "assets/pdf.worker.mjs", bytes: 2_248_830 }],
     }),
     [],
   );

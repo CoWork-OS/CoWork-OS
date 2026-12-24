@@ -1184,6 +1184,7 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "tavily",
         "exa",
         "keenable",
+        "webrouter",
         "duckduckgo",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "search" },

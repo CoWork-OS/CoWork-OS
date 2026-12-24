@@ -35,6 +35,10 @@ vi.mock("../../../database/SecureSettingsRepository", () => ({
 // Import after mocking
 import { SearchProviderFactory } from "../provider-factory";
 import { SecureSettingsRepository } from "../../../database/SecureSettingsRepository";
+import {
+  WEBROUTER_SEARCH_SERVICES,
+  WEBROUTER_VERSION,
+} from "../../../../shared/webrouter-services";
 
 describe("SearchProviderFactory", () => {
   beforeEach(() => {
@@ -807,6 +811,136 @@ describe("SearchProviderFactory", () => {
 
       expect(provider.type).toBe("keenable");
       expect((provider as Any).apiKey).toBe("keen_saved");
+    });
+  });
+
+  describe("WebRouter (#1172)", () => {
+    const repo = () => SecureSettingsRepository.getInstance() as Any;
+    const accepted = {
+      enabled: true,
+      acceptedServices: WEBROUTER_SEARCH_SERVICES.map((service) => service.id),
+      acceptedVersion: WEBROUTER_VERSION,
+    };
+
+    it("is offered but off until it is turned on", () => {
+      repo().load.mockReturnValue({ primaryProvider: null, fallbackProvider: null });
+
+      const status = SearchProviderFactory.getConfigStatus();
+
+      expect(status.providers.find((p) => p.type === "webrouter")).toMatchObject({
+        configured: false,
+        supportedTypes: ["web"],
+      });
+      expect(status.webrouter).toEqual({ enabled: false, consentCurrent: false });
+    });
+
+    it("is never auto-selected, even when it is the only provider turned on", () => {
+      repo().load.mockReturnValue({
+        primaryProvider: null,
+        fallbackProvider: null,
+        webrouter: accepted,
+      });
+
+      const settings = SearchProviderFactory.loadSettings();
+
+      expect(settings.primaryProvider).toBeNull();
+      expect((SearchProviderFactory as Any).getProviderExecutionOrder(settings)).toEqual([
+        "duckduckgo",
+      ]);
+    });
+
+    it("is skipped as an implicit primary when the saved primary is not usable", () => {
+      const settings = {
+        primaryProvider: "brave",
+        fallbackProvider: null,
+        tavily: { apiKey: "tavily" },
+        webrouter: accepted,
+      } as Any;
+
+      expect((SearchProviderFactory as Any).getProviderExecutionOrder(settings)).toEqual([
+        "tavily",
+      ]);
+    });
+
+    it("runs as an explicitly chosen primary or fallback", () => {
+      expect(
+        (SearchProviderFactory as Any).getProviderExecutionOrder({
+          primaryProvider: "webrouter",
+          fallbackProvider: null,
+          webrouter: accepted,
+        }),
+      ).toEqual(["webrouter"]);
+      expect(
+        (SearchProviderFactory as Any).getProviderExecutionOrder({
+          primaryProvider: "tavily",
+          fallbackProvider: "webrouter",
+          tavily: { apiKey: "tavily" },
+          webrouter: accepted,
+        }),
+      ).toEqual(["tavily", "webrouter"]);
+    });
+
+    it("never receives a SearXNG query", () => {
+      expect(
+        (SearchProviderFactory as Any).getProviderExecutionOrder({
+          primaryProvider: "searxng",
+          fallbackProvider: "webrouter",
+          searxng: { baseUrl: "https://search.example.com" },
+          webrouter: accepted,
+        }),
+      ).toEqual(["searxng"]);
+
+      repo().load.mockReturnValueOnce(null);
+      SearchProviderFactory.saveSettings({
+        primaryProvider: "searxng",
+        fallbackProvider: "webrouter",
+        searxng: { baseUrl: "https://search.example.com" },
+        webrouter: { enabled: true, acceptedServices: accepted.acceptedServices },
+      });
+      expect(repo().save).toHaveBeenCalledWith(
+        "search",
+        expect.objectContaining({ primaryProvider: "searxng", fallbackProvider: null }),
+      );
+    });
+
+    it("turns on only with the current service list, and stores the accepted version", () => {
+      repo().load.mockReturnValueOnce(null);
+      SearchProviderFactory.saveSettings({
+        primaryProvider: "webrouter",
+        fallbackProvider: null,
+        webrouter: { enabled: true, acceptedServices: accepted.acceptedServices },
+      });
+      expect(repo().save).toHaveBeenLastCalledWith(
+        "search",
+        expect.objectContaining({ primaryProvider: "webrouter", webrouter: accepted }),
+      );
+
+      repo().load.mockReturnValueOnce(null);
+      SearchProviderFactory.saveSettings({
+        primaryProvider: "webrouter",
+        fallbackProvider: null,
+        webrouter: { enabled: true, acceptedServices: ["nimble", "tavily"] },
+      });
+      expect(repo().save).toHaveBeenLastCalledWith(
+        "search",
+        expect.objectContaining({ primaryProvider: null, webrouter: { enabled: false } }),
+      );
+    });
+
+    it("reports an out-of-date acceptance so Settings asks again", () => {
+      repo().load.mockReturnValue({
+        primaryProvider: "webrouter",
+        fallbackProvider: null,
+        webrouter: { ...accepted, acceptedVersion: "0.18.0" },
+      });
+
+      expect(SearchProviderFactory.getConfigStatus().webrouter).toEqual({
+        enabled: true,
+        consentCurrent: false,
+      });
+      const provider = SearchProviderFactory.createProvider() as Any;
+      expect(provider.type).toBe("webrouter");
+      expect(provider.consentCurrent).toBe(false);
     });
   });
 

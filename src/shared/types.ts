@@ -8887,6 +8887,7 @@ export const IPC_CHANNELS = {
   SEARCH_SAVE_SETTINGS: "search:saveSettings",
   SEARCH_GET_CONFIG_STATUS: "search:getConfigStatus",
   SEARCH_TEST_PROVIDER: "search:testProvider",
+  SEARCH_SETUP_WEBROUTER: "search:setupWebRouter",
 
   // Notion Settings
   NOTION_GET_SETTINGS: "notion:getSettings",
@@ -10699,6 +10700,7 @@ export type SearchProviderType =
   | "serpapi"
   | "searxng"
   | "keenable"
+  | "webrouter"
   | "duckduckgo";
 export type SearchType = "web" | "news" | "images";
 export type WebSearchMode = "disabled" | "cached" | "live";
@@ -11025,6 +11027,11 @@ export interface SearchConfigStatus {
   keenable?: {
     enabled: boolean;
     hasApiKey: boolean;
+  };
+  /** WebRouter is opt-in; `consentCurrent` is false once the accepted service list is out of date. */
+  webrouter?: {
+    enabled: boolean;
+    consentCurrent: boolean;
   };
 }
 

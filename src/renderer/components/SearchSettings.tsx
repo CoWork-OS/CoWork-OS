@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { SearchProviderType, SearchConfigStatus } from "../../shared/types";
+import { WEBROUTER_SEARCH_SERVICES, WEBROUTER_VERSION } from "../../shared/webrouter-services";
 import { SEARCH_SETTINGS_CHANGED } from "../hooks/useRetiredSearchSwitch";
 import {
   resolvePrimarySearchProvider,
@@ -34,6 +35,12 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
   const [searxngAllowPrivate, setSearxngAllowPrivate] = useState(false);
   const [keenableEnabled, setKeenableEnabled] = useState(false);
   const [keenableApiKey, setKeenableApiKey] = useState("");
+  const [webrouterEnabled, setWebrouterEnabled] = useState(false);
+  const [webrouterSetup, setWebrouterSetup] = useState<{
+    running: boolean;
+    success?: boolean;
+    error?: string;
+  } | null>(null);
 
   // Track which provider is active in the tab view
   const [activeProvider, setActiveProvider] = useState<SearchProviderType | null>(null);
@@ -52,6 +59,9 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
       setSearxngBaseUrl(status.searxng.baseUrl || "");
       setSearxngAllowPrivate(status.searxng.allowPrivate);
       setKeenableEnabled(status.keenable?.enabled === true);
+      setWebrouterEnabled(
+        status.webrouter?.enabled === true && status.webrouter.consentCurrent === true,
+      );
       const providers = status.providers;
       setActiveProvider((prev) => {
         if (prev && providers.some((provider) => provider.type === prev)) {
@@ -71,7 +81,21 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
     }
   };
 
+  // Fetches WebRouter's pinned packages once, so searches can run offline.
+  const handleSetupWebRouter = async () => {
+    setWebrouterSetup({ running: true });
+    try {
+      const result = await window.electronAPI.setupWebRouter();
+      setWebrouterSetup({ running: false, ...result });
+    } catch (error: Any) {
+      setWebrouterSetup({ running: false, success: false, error: error.message });
+    }
+  };
+
   const handleSave = async () => {
+    const turningOnWebRouter =
+      webrouterEnabled &&
+      !(configStatus?.webrouter?.enabled === true && configStatus.webrouter.consentCurrent);
     try {
       setSaving(true);
       setTestResult(null);
@@ -90,6 +114,12 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
           enabled: keenableEnabled,
           apiKey: keenableApiKey.trim() || undefined,
         },
+        webrouter: webrouterEnabled
+          ? {
+              enabled: true,
+              acceptedServices: WEBROUTER_SEARCH_SERVICES.map((service) => service.id),
+            }
+          : { enabled: false },
       });
       // Clear the input fields after saving
       setTavilyApiKey("");
@@ -99,6 +129,7 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
       setKeenableApiKey("");
       await loadConfig();
       window.dispatchEvent(new Event(SEARCH_SETTINGS_CHANGED));
+      if (turningOnWebRouter) await handleSetupWebRouter();
     } catch (error: Any) {
       console.error("Failed to save search settings:", error);
     } finally {
@@ -322,6 +353,67 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
                       </a>
                     </p>
                   </div>
+                </>
+              )}
+
+              {activeProviderConfig.type === "webrouter" && (
+                <>
+                  <p className="settings-hint">
+                    WebRouter sends each search to these services in this order, and stops at the
+                    first one that answers. No API keys are passed to it. Each result says which
+                    service answered.
+                  </p>
+                  <ol className="settings-hint">
+                    {WEBROUTER_SEARCH_SERVICES.map((service) => (
+                      <li key={service.id}>
+                        {service.name} (<code>{service.host}</code>)
+                      </li>
+                    ))}
+                  </ol>
+                  {configStatus?.webrouter?.enabled && !configStatus.webrouter.consentCurrent && (
+                    <p className="settings-hint">
+                      This list changed since you turned WebRouter on. Searches through it stop
+                      until you turn it on again.
+                    </p>
+                  )}
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={webrouterEnabled}
+                      onChange={(e) => setWebrouterEnabled(e.target.checked)}
+                    />
+                    <span>Use WebRouter for web search with the services listed above</span>
+                  </label>
+                  <p className="settings-hint">
+                    Needs uv. Saving with this on downloads WebRouter {WEBROUTER_VERSION} and its
+                    pinned dependencies from PyPI once (and Python 3.12 if uv has none). Searches
+                    then run offline from that copy.{" "}
+                    <a
+                      href="https://github.com/Nimbleway/webrouter"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      WebRouter on GitHub
+                    </a>
+                  </p>
+                  {configStatus?.webrouter?.enabled && configStatus.webrouter.consentCurrent && (
+                    <button
+                      className="button-small button-secondary"
+                      onClick={handleSetupWebRouter}
+                      disabled={webrouterSetup?.running === true}
+                    >
+                      {webrouterSetup?.running ? "Setting up..." : "Set up WebRouter"}
+                    </button>
+                  )}
+                  {webrouterSetup && !webrouterSetup.running && (
+                    <div
+                      className={`test-result-inline ${webrouterSetup.success ? "success" : "error"}`}
+                    >
+                      {webrouterSetup.success
+                        ? "✓ WebRouter is set up"
+                        : `✗ ${webrouterSetup.error || "WebRouter setup failed"}`}
+                    </div>
+                  )}
                 </>
               )}
 

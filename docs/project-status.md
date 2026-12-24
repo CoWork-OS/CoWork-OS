@@ -149,6 +149,7 @@ See [Release Notes 0.5.60](release-notes-0.5.60.md).
 - [x] Brave Search
 - [x] SerpAPI (Google results)
 - [x] Keenable (opt-in, keyless or with an API key, #893)
+- [x] WebRouter (opt-in, keyless services in a fixed order, pinned and run offline through uvx, #1172)
 - [x] Primary + fallback provider support
 - [x] web_search tool always available (DuckDuckGo ensures zero-config search)
 - [x] Located: `src/electron/agent/search/`

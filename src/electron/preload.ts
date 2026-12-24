@@ -3663,6 +3663,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getSearchConfigStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SEARCH_GET_CONFIG_STATUS),
   testSearchProvider: (providerType: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.SEARCH_TEST_PROVIDER, providerType),
+  setupWebRouter: () => ipcRenderer.invoke(IPC_CHANNELS.SEARCH_SETUP_WEBROUTER),
   listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.PROFILE_LIST) as Promise<AppProfileSummary[]>,
   createProfile: (name: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROFILE_CREATE, name) as Promise<AppProfileSummary>,
@@ -7351,6 +7352,7 @@ export interface ElectronAPI {
       | "serpapi"
       | "searxng"
       | "keenable"
+      | "webrouter"
       | "duckduckgo"
       | null;
     fallbackProvider:
@@ -7360,6 +7362,7 @@ export interface ElectronAPI {
       | "serpapi"
       | "searxng"
       | "keenable"
+      | "webrouter"
       | "duckduckgo"
       | null;
   }>;
@@ -7372,6 +7375,7 @@ export interface ElectronAPI {
       | "serpapi"
       | "searxng"
       | "keenable"
+      | "webrouter"
       | "duckduckgo"
       | null;
     fallbackProvider:
@@ -7381,10 +7385,19 @@ export interface ElectronAPI {
       | "serpapi"
       | "searxng"
       | "keenable"
+      | "webrouter"
       | "duckduckgo"
       | null;
     providers: Array<{
-      type: "tavily" | "exa" | "brave" | "serpapi" | "searxng" | "keenable" | "duckduckgo";
+      type:
+        | "tavily"
+        | "exa"
+        | "brave"
+        | "serpapi"
+        | "searxng"
+        | "keenable"
+        | "webrouter"
+        | "duckduckgo";
       name: string;
       description: string;
       configured: boolean;
@@ -7397,8 +7410,10 @@ export interface ElectronAPI {
       allowPrivate: boolean;
     };
     keenable?: { enabled: boolean; hasApiKey: boolean };
+    webrouter?: { enabled: boolean; consentCurrent: boolean };
   }>;
   testSearchProvider: (providerType: string) => Promise<{ success: boolean; error?: string }>;
+  setupWebRouter: () => Promise<{ success: boolean; error?: string }>;
   listProfiles: () => Promise<AppProfileSummary[]>;
   createProfile: (name: string) => Promise<AppProfileSummary>;
   switchProfile: (profileId: string) => Promise<{ success: true; relaunching: true }>;

@@ -764,6 +764,7 @@ Multi-provider web search for research tasks with automatic retry and fallback. 
 | **Brave Search**         | Web, News, Images | Required                | Privacy-focused                              |
 | **SerpAPI**              | Web, News, Images | Required                | Google results                               |
 | **Keenable**             | Web               | Optional                | Opt-in; keyless up to 1,000 searches/hour    |
+| **WebRouter**            | Web               | Not required            | Opt-in; tries six keyless services in order  |
 
 Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. SearXNG searches never go to another provider. A provider that hits a quota or rate limit is skipped for a while when another selected provider is available.
 
@@ -772,6 +773,13 @@ Configure paid providers in **Settings** > **Web Search**.
 Google Custom Search was removed after Google shut the API down on 1 January 2027 ([Google's notice](https://developers.google.com/custom-search/v1/overview), #914). Settings saved with Google move on the next load: a Google primary moves to your fallback, or to the next configured provider, or to DuckDuckGo; a Google fallback is cleared; the saved Google key is deleted. A one-time sidebar notice says search moved. `GOOGLE_API_KEY` and `GOOGLE_SEARCH_ENGINE_ID` are no longer imported from `.env`.
 
 Keenable is off until you turn it on in **Settings** > **Web Search** > **Keenable**. It then works as a primary or fallback provider without an account: keyless calls go to `POST https://api.keenable.ai/v1/search/public` with an `X-Keenable-Title: CoWork OS` header and are limited to 1,000 requests an hour per IP. An optional API key switches to `/v1/search` and removes that cap. Keenable logs and stores queries for keyless use and on its default data policy ([data privacy](https://docs.keenable.ai/data-privacy)).
+
+WebRouter is off until you turn it on in **Settings** > **Web Search** > **WebRouter**, and it is never picked automatically: it runs only as the primary or fallback you choose, and SearXNG searches never go to it. [WebRouter](https://github.com/Nimbleway/webrouter) is an open-source search router (Apache-2.0) that CoWork runs as a command through `uvx`, so it needs [uv](https://docs.astral.sh/uv/). It sends a search to these keyless services in this order and stops at the first that answers: Nimble (`sdk.nimbleway.com`), Tavily (`api.tavily.com`), You.com (`api.you.com`), Exa (`mcp.exa.ai`), Parallel (`search.parallel.ai`) and Keenable (`api.keenable.ai`). Settings lists them before you can turn it on, and each result names the service that answered.
+
+- **Setup.** Saving with WebRouter on (or **Set up WebRouter**) runs `uvx` once online to fetch `webrouter==0.19.0` and its dependencies, pinned to exact versions by `resources/webrouter/constraints.txt`. If uv has no Python 3.12, it downloads one too.
+- **Searches.** Every search runs `uvx --offline` with the same constraints file, so nothing is downloaded during a search. If the packages are not in uv's cache, the search fails with a hint to set it up again.
+- **Service list check.** Before each search CoWork runs `webrouter providers` and compares its keyless search order with the list shown in Settings. If they differ, no search is sent. The setting stores the list and WebRouter version you accepted; when an update changes either, Settings asks you to turn it on again.
+- **Network and keys.** Before starting the command, CoWork checks the six service hosts and `pypi.org` and `files.pythonhosted.org` against your network policy and refuses if any is blocked. The process gets no API keys: only `PATH`, home, temp, locale, proxy and certificate variables and uv's cache, index and Python-install settings are passed. It runs without a shell, with stdin closed, and is killed after 30 seconds.
 
 ## Setup in Settings
 

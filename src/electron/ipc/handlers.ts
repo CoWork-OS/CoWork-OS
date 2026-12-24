@@ -1373,6 +1373,7 @@ rateLimiter.configure(IPC_CHANNELS.LLM_GET_OPENAI_COMPATIBLE_MODELS, RATE_LIMIT_
 rateLimiter.configure(IPC_CHANNELS.LLM_DISCOVER_ATOMIC_CHAT_MODELS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SEARCH_SAVE_SETTINGS, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.SEARCH_TEST_PROVIDER, RATE_LIMIT_CONFIGS.expensive);
+rateLimiter.configure(IPC_CHANNELS.SEARCH_SETUP_WEBROUTER, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.GATEWAY_ADD_CHANNEL, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.GATEWAY_TEST_CHANNEL, RATE_LIMIT_CONFIGS.expensive);
 rateLimiter.configure(IPC_CHANNELS.GUARDRAIL_SAVE_SETTINGS, RATE_LIMIT_CONFIGS.limited);
@@ -8530,6 +8531,11 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.SEARCH_TEST_PROVIDER, async (_, providerType: SearchProviderType) => {
     checkRateLimit(IPC_CHANNELS.SEARCH_TEST_PROVIDER);
     return SearchProviderFactory.testProvider(providerType);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.SEARCH_SETUP_WEBROUTER, async () => {
+    checkRateLimit(IPC_CHANNELS.SEARCH_SETUP_WEBROUTER);
+    return SearchProviderFactory.setupWebRouter();
   });
 
   // Notion Settings handlers

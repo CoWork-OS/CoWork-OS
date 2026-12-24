@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Connectors) | 112 |
+| MCP connectors (Settings > Connectors) | 113 |
 | Bundled skills | 156 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -127,6 +127,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `meshy` | Meshy | read, write | api-key | third-party-package |
 | `metabase` | Metabase | read, write | api-key | third-party-package |
 | `microsoft-learn` | Microsoft Learn |  |  | first-party-api |
+| `mint` | Mint |  | oauth-consent | first-party-api |
 | `miro` | Miro | read, write | oauth-consent | third-party-package |
 | `mixpanel` | Mixpanel |  | oauth-consent | first-party-api |
 | `monday` | monday.com | read | api-key | first-party-api |

@@ -433,6 +433,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "mint",
+    name: "Mint",
+    description:
+      "Mint: generate and edit 3D models, images, video, and audio with paid Credits. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Mint",
+    homepage: "https://docs.mint.gg/integrations/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.mint.gg/mcp",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["mint", "3d", "design", "oauth", "streamable-http"],
+    category: "creative",
+    verified: true,
+  },
+  {
     id: "mixpanel",
     name: "Mixpanel",
     description: "Mixpanel analytics: events, funnels, retention, dashboards. Sign in with OAuth.",

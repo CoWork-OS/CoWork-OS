@@ -16,6 +16,7 @@ import type { Workspace, CommandTerminationReason } from "../../../shared/types"
 import type { AgentDaemon } from "../daemon";
 import { GuardrailManager, containsShellControlOperator } from "../../guardrails/guardrail-manager";
 import { BuiltinToolsSettingsManager, type RunCommandApprovalMode } from "./builtin-settings";
+import { extractArtifactPathCandidates } from "../step-contract";
 import { ShellSessionManager, isLikelyInteractiveCommand } from "./shell-session-manager";
 import { createSandbox, type ISandbox } from "../sandbox/sandbox-factory";
 import {
@@ -110,6 +111,8 @@ type RunCommandResult = {
 
 /** Workbooks restored after one command; more are left as the command saved them. */
 const MAX_RESTORED_WORKBOOKS = 10;
+/** Files named in one command whose changes are counted. */
+const MAX_TRACKED_FILES = 50;
 
 /**
  * Strip ANSI/VT control sequences and normalize line endings produced by the
@@ -1809,21 +1812,57 @@ export class ShellTools {
       options,
     );
     const workbooks = await snapshotWorkbooks(command, cwd, [cwd, this.workspace.path]);
-    const result = await this.runAuthorizedCommand(
-      command,
-      cwd,
-      policies,
-      beforeEffect,
-      networkApproved,
-      options,
-    );
-    return withShellAppleScriptHint(
-      command,
-      withLongRunningCommandHint(
+    const stopTracking = await this.trackCommandFiles(command, cwd);
+    try {
+      const result = await this.runAuthorizedCommand(
         command,
-        await this.restoreWorkbookFormulaResults(workbooks, result),
-      ),
-    );
+        cwd,
+        policies,
+        beforeEffect,
+        networkApproved,
+        options,
+      );
+      return withShellAppleScriptHint(
+        command,
+        withLongRunningCommandHint(
+          command,
+          await this.restoreWorkbookFormulaResults(workbooks, result),
+        ),
+      );
+    } finally {
+      await stopTracking?.().catch((error) => {
+        log.warn("Could not record files changed by a command:", error);
+      });
+    }
+  }
+
+  /** Lets the task's file count include workspace files this command names and changes. */
+  private async trackCommandFiles(
+    command: string,
+    cwd: string,
+  ): Promise<(() => Promise<void>) | undefined> {
+    try {
+      const files: string[] = [];
+      for (const candidate of extractArtifactPathCandidates(command).slice(0, MAX_TRACKED_FILES)) {
+        const file = path.resolve(cwd, candidate);
+        const relative = path.relative(this.workspace.path, file);
+        if (relativePathEscapes(relative) || relative.split(path.sep)[0] === ".cowork") continue;
+        // A link may lead out of the workspace.
+        const real = await fsp.realpath(file).catch(() => file);
+        const root = await fsp.realpath(this.workspace.path);
+        if (real !== file && real !== path.join(root, relative)) continue;
+        if (evaluateWorkspaceFilesystemAccess(this.workspace, real, "read").decision !== "allow") {
+          continue;
+        }
+        files.push(file);
+      }
+      return files.length > 0
+        ? await this.daemon.trackCommandFiles?.(this.taskId, files)
+        : undefined;
+    } catch (error) {
+      log.warn("Could not track files named by a command:", error);
+      return undefined;
+    }
   }
 
   /**

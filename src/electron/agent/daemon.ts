@@ -12953,6 +12953,19 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /** Count the changes a shell command makes to the files it names; call the result afterwards. */
+  async trackCommandFiles(
+    taskId: string,
+    candidatePaths: string[],
+  ): Promise<(() => Promise<void>) | undefined> {
+    const task = this.taskRepo.findById(taskId);
+    // A task in its own worktree is counted from the Git diff.
+    if (!task || task.worktreePath) return undefined;
+    const workspaceRoot = this.workspaceRepo.findById(task.workspaceId)?.path;
+    if (!workspaceRoot) return undefined;
+    return this.taskMutationLedger?.trackCommandFiles(taskId, workspaceRoot, candidatePaths);
+  }
+
   /**
    * The top task of a task's parent/child tree (bounded, so a cycle cannot hang it). Build
    * Compare variants are alternatives to each other, so a Compare group is one family.

@@ -33009,7 +33009,7 @@ ${this.formatGoalStatusMessage()}`;
   async execute(): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
-      await this.toolRegistry.refreshUnreachableTools?.();
+      await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
   }
@@ -36035,7 +36035,7 @@ Return ONLY a JSON object:
 
   private async executeStepUnified(step: PlanStep): Promise<void> {
     const verificationRewindAlreadyAttempted = (step as Any).__verificationRewindAttempted === true;
-    await this.toolRegistry.refreshUnreachableTools?.();
+    await this.toolRegistry?.refreshUnreachableTools?.();
     // Planning uses the strong profile, but ordinary execution should prefer the
     // cheap/execution profile. Verification stays on strong when profile routing
     // is enabled so the settings contract ("Strong / Planning", "Cheap / Execution")
@@ -44238,7 +44238,7 @@ Return ONLY a JSON object:
       this.markRequiredDecisionAddressedByUserInput();
       this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${executionMessage}`;
     }
-    await this.toolRegistry.refreshUnreachableTools?.();
+    await this.toolRegistry?.refreshUnreachableTools?.();
     this.toolRegistry.setCanvasSessionCutoff(shouldStartNewCanvasSession ? Date.now() : null);
     this.toolRegistry.beginTaskProposalTurn();
     // Reset deduplicator so follow-up messages can re-invoke tools used in the previous run

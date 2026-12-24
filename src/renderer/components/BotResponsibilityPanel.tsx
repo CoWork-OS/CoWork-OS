@@ -17,7 +17,8 @@ import {
 import "./bot-responsibility.css";
 
 /** A run reserves its estimated input up front, and one prompt with the tool list is about
- * 10,000 tokens, so a small one-file run needs about 30,000. The cost budget limits spending. */
+ * 10,000 tokens, so a small one-file run needs about 30,000. The cost budget only limits
+ * spending on models with a known price. */
 const DEFAULT_TOKEN_BUDGET = 200_000;
 
 const blank = (): BotResponsibilityDefinition => ({
@@ -791,6 +792,10 @@ export function BotResponsibilityPanel({
                 />
               </label>
             </div>
+            <p className="responsibility-help">
+              The cost budget only works for models with a known price. On any other model, the
+              token budget is the only limit.
+            </p>
             {preview && (
               <div className="responsibility-preview" aria-live="polite">
                 <h4>Run preview</h4>

@@ -85,8 +85,8 @@ function seedProfile() {
   return JSON.parse(line.slice("FIXTURE=".length));
 }
 
-// A responsibility has a cost limit, so its model needs a known price. ":free" is priced at zero.
-const providerModel = "node-fixture-model:free";
+// This model has no known price: a responsibility still runs on it, limited by its token budget.
+const providerModel = "node-fixture-model";
 
 function startProviderStub() {
   const calls = [];

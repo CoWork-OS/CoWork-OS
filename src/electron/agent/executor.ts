@@ -331,6 +331,7 @@ import { resolveEffectiveAccessProfile } from "../security/access-profile-resolv
 import { PersonalityManager } from "../settings/personality-manager";
 import { detectContextMode } from "./context-mode-detector";
 import { calculateCost, formatCost, isModelPriced } from "./llm/pricing";
+import { estimateUnreportedUsage, lacksReportedUsage } from "./executor-usage-estimate";
 import {
   LLMRefusalError,
   classifyProviderError,
@@ -10865,9 +10866,20 @@ ${transcript}
         requirePricedRoute:
           typeof this.task?.budgetCost === "number" &&
           Number.isFinite(this.task.budgetCost) &&
-          this.task.budgetCost >= 0,
+          this.task.budgetCost >= 0 &&
+          !this.isTokenCappedBotRun(),
       }),
     };
+  }
+
+  /**
+   * A bot responsibility always has a token limit, so it may use a model without a known
+   * price. Any other task with its own cost limit needs a price to enforce that limit.
+   */
+  private isTokenCappedBotRun(): boolean {
+    return (
+      this.task?.agentConfig?.responsibilityRun !== undefined && Number(this.task.budgetTokens) > 0
+    );
   }
 
   /**
@@ -10957,6 +10969,19 @@ ${transcript}
         () => requestAbort.abort(),
       );
       if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      if (
+        response &&
+        lacksReportedUsage(response) &&
+        this.isTokenCappedBotRun() &&
+        !isModelPriced(String(effectiveModelId || ""), effectiveProvider.type)
+      ) {
+        // The token limit is this run's only cap, so it must count even when the endpoint
+        // reports no usage. The caller records these numbers like reported ones.
+        response.usage = estimateUnreportedUsage(
+          { messages: normalizedMessages, system: request.system, tools: request.tools },
+          response,
+        );
+      }
       if (response && !response.usage) {
         this.recordLlmTurnWithoutUsage();
       }

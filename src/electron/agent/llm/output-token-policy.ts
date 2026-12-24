@@ -39,6 +39,7 @@ export interface OutputBudgetLimits {
   remainingCostUsd?: number;
   costCeilingSource?: "global" | "task";
   tokenCeilingSource?: "global" | "task";
+  /** Refuse a model without a known price. Defaults to true for a task's own cost limit. */
   requirePricedRoute?: boolean;
   /** A lower deployment-specific ceiling may be known independently of the catalog. */
   endpointMaxOutputTokens?: number;
@@ -600,7 +601,7 @@ export function resolveOutputTokenBudget(input: OutputTokenPolicyInput): Resolve
     if (
       available < 0 ||
       input.remainingCostUsd! <= 0 ||
-      (!rates && (input.requirePricedRoute || input.costCeilingSource === "task"))
+      (!rates && (input.requirePricedRoute ?? input.costCeilingSource === "task"))
     ) {
       costLimit = 0;
     } else if (rates && rates.outputPer1M > 0) {

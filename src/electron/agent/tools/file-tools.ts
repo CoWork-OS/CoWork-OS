@@ -10,6 +10,7 @@ import { getAutomationRuntime } from "../../automation/AutomationRuntime";
 import { openDocumentArchive, readDocumentArchiveBuffer } from "../../security/document-archive";
 import { ARTIFACT_FINDING_LIMIT, describeArtifactFinding } from "../../../shared/artifact-review";
 import { inspectOfficeArtifact } from "./office-artifact-inspection";
+import { BINARY_CHECK_BYTES, looksBinary } from "./looks-binary";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
@@ -1580,6 +1581,16 @@ export class FileTools {
       let content = "";
       let deliveredBytes = 0;
       try {
+        // Binary bytes decoded as text tell the model nothing and fill its context.
+        const head = Buffer.alloc(Math.min(BINARY_CHECK_BYTES, stats.size));
+        const { bytesRead } = await fileHandle.read(head, 0, head.length, 0);
+        if (looksBinary(head.subarray(0, bytesRead))) {
+          throw new Error(
+            `"${path.basename(fullPath)}" is a binary file (${stats.size} bytes), not text, so read_file cannot show it. ` +
+              "Use a tool made for this kind of file if you have one, or a command-line program that can decode it. " +
+              "If neither can open it, say so instead of guessing what it contains.",
+          );
+        }
         if (bytesToRead > 0) {
           const buffer = Buffer.alloc(bytesToRead);
           const readRes = await fileHandle.read(buffer, 0, bytesToRead, start);

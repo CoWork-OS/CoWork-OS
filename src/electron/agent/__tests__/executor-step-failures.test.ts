@@ -6168,7 +6168,7 @@ relationship_memory:
 
     expect(check.status, String(check.error || "")).toBe("completed");
     expect(contexts).toHaveLength(2);
-    expect(contexts[0]).toContain("state what you checked with the figures you measured");
+    expect(contexts[0]).toContain("After OK, give the figures you measured");
     expect(contexts[1]).toContain("440 words; all 6 headings covered.");
   });
 
@@ -6195,6 +6195,16 @@ relationship_memory:
     expect(
       runner.buildCompletionNotes({ terminalStatus: "needs_user_action", waivedStepIds: [] }),
     ).toBe("Left for you to do: Sign in to the portal to confirm the upload.");
+    // Once a later step has written the message from these findings, they are not repeated.
+    runner.plan.steps.push({
+      id: "2",
+      description: GENERATED_HANDOFF_STEP_DESCRIPTION,
+      status: "completed",
+      kind: "primary",
+    });
+    expect(
+      runner.buildCompletionNotes({ terminalStatus: "needs_user_action", waivedStepIds: [] }),
+    ).toBe("");
     expect(runner.daemon.logEvent).toHaveBeenCalledWith(
       "task-1",
       "verification_pending_user_action",
@@ -9505,8 +9515,10 @@ describe("TaskExecutor step loop control", () => {
       const notes = executor.buildCompletionNotes({
         terminalStatus: "partial_success",
         reason: "Execution completed with partial results.",
+        cause: String((error as Error)?.message),
         waivedStepIds: waived,
       });
+      expect(notes).not.toContain("Cause:");
       expect(waived).toEqual([]);
       expect(notes).not.toContain("(waived)");
       expect(notes.split("\n").slice(0, 2)).toEqual([

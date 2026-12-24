@@ -18174,7 +18174,14 @@ ${transcript}
       params.terminalStatus === "needs_user_action" &&
       verification?.verificationOutcome === "pending_user_action"
     ) {
-      return `Left for you to do: ${String(verification.verificationMessage || "").trim()}`;
+      // A step that ran after the check wrote its message from these findings already.
+      const checkIndex = (this.plan?.steps || []).findLastIndex((step) => step.checkFindings);
+      const messageFollowed = (this.plan?.steps || [])
+        .slice(checkIndex + 1)
+        .some((step) => step.status === "completed" && !this.isVerificationStep(step));
+      return checkIndex >= 0 && messageFollowed
+        ? ""
+        : `Left for you to do: ${String(verification.verificationMessage || "").trim()}`;
     }
     if (params.terminalStatus !== "partial_success") return "";
     const maxListedSteps = 4;
@@ -18195,7 +18202,9 @@ ${transcript}
     const reason = compact(params.reason, 240);
     if (reason) lines.push(`- ${reason}`);
     const cause = compact(params.cause, 240);
-    if (cause && cause !== reason) lines.push(`- Cause: ${cause}`);
+    // "Task failed: 1 step(s) failed - Re-check the fixes" adds nothing to a named requirement.
+    const causeIsListed = unmetRequirements.length > 0 && cause.startsWith("Task failed: ");
+    if (cause && cause !== reason && !causeIsListed) lines.push(`- Cause: ${cause}`);
 
     const steps = this.plan?.steps || [];
     const waived = new Set(params.waivedStepIds.map((stepId) => String(stepId || "").trim()));

@@ -161,7 +161,9 @@ export const VERIFICATION_REPLY_GUIDANCE = `INTERNAL VERIFICATION RESPONSE (REQU
 - WARN_NON_BLOCKING: only optional or cosmetic issues remain.
 - PENDING_USER_ACTION: only the user can do what is left, such as signing in. A tool you lack is not a user action.
 - FAIL_BLOCKING: a check failed or could not be carried out.
-Below it, in at most three short lines, state what you checked with the figures you measured (counts, totals, test results), or what is wrong or needed. The user does not see this reply; the final message is written from it.`;
+Below it, write at most three short lines in plain words, without folder paths. They are used in the message to the user.
+- After OK, give the figures you measured (counts, totals, test results).
+- After any other word, start with the problem itself ("The totals do not match: 900 against 1300") or with what the user has to do. Leave out what passed.`;
 
 export function normalizePromptForContracts(taskPrompt: string): string {
   // Other agents' quoted outputs are evidence, not requirements of this task.

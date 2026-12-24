@@ -445,6 +445,22 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     });
   });
 
+  it("says that no test ran when python only loads a pytest file", async () => {
+    await writeFile(path.join(workspacePath, "test_app.py"), "def test_app():\n    assert False\n");
+    const shellTools = new ShellTools(
+      createWorkspace(),
+      createDaemon() as unknown as AgentDaemon,
+      `task-${randomUUID()}`,
+    );
+
+    const result = await shellTools.runCommand("python3 test_app.py | cat", {
+      cwd: workspacePath,
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.hint).toContain("No test ran");
+  });
+
   describe("non-interactive environment", () => {
     const defaults = [
       "GIT_TERMINAL_PROMPT=0",

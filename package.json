@@ -310,7 +310,7 @@
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "eslint": "^10.11.0",
-    "fast-check": "^4.11.0",
+    "fast-check": "^5.0.1",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.47.0",
     "twilio": "^6.1.1",

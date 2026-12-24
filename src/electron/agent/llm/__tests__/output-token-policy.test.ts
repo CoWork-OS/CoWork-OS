@@ -9,6 +9,7 @@ import {
   resolveOutputTokenParamName,
   withReasoningOutputHeadroom,
 } from "../output-token-policy";
+import { getModelPricing } from "../pricing";
 
 describe("output-token-policy", () => {
   const envSnapshot = { ...process.env };
@@ -144,7 +145,10 @@ describe("output-token-policy", () => {
     );
     expect(a).toMatchObject({ limitingFactor: "cost", chosenBudget: 1_000, priceStatus: "priced" });
     expect(b.limitingFactor).toBe("cost");
-    expect(b.chosenBudget).toBe(Math.floor(1_980 / 1.5625));
+    // Read the rate from the catalogue: the weekly price sync changes it.
+    const routedOutputRate = getModelPricing(routed.modelId)?.outputPer1M;
+    expect(routedOutputRate).toBeGreaterThan(0);
+    expect(b.chosenBudget).toBe(Math.floor(1_980 / routedOutputRate!));
     expect(
       resolveOutputTokenBudget({ ...direct, messages: [], remainingCostUsd: 0 }).chosenBudget,
     ).toBe(0);

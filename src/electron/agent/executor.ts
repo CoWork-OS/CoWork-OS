@@ -17952,6 +17952,26 @@ ${transcript}
     return Array.from(waivable.values());
   }
 
+  /**
+   * A step that only looks something up ("read the image and extract the pseudocode") can fail
+   * while the work it was for still gets done another way. It stops counting against the task
+   * once every later step finished and one of them was a check that passed: the deliverable was
+   * confirmed after the failure, so the lookup no longer decides the outcome. A step that had to
+   * change a file, or the check itself, is never treated this way.
+   */
+  private isFailedLookupStepSupersededByVerification(step: PlanStep): boolean {
+    const steps = this.plan?.steps || [];
+    const failedStepIndex = steps.findIndex((candidate) => candidate.id === step.id);
+    if (failedStepIndex < 0) return false;
+    if (this.isVerificationStep(step)) return false;
+    if (this.resolveStepExecutionContract(step).mode === "mutation_required") return false;
+
+    const laterSteps = steps.slice(failedStepIndex + 1);
+    if (laterSteps.length === 0) return false;
+    if (laterSteps.some((candidate) => candidate.status !== "completed")) return false;
+    return laterSteps.some((candidate) => this.isVerificationStep(candidate));
+  }
+
   private getFailedMutationRequiredStepIdsAtCompletion(): string[] {
     if (!this.plan?.steps?.length) return [];
     return this.plan.steps
@@ -35950,6 +35970,26 @@ Return ONLY a JSON object:
       if (reconciledStepIds.size > 0) {
         unrecoveredFailedSteps = unrecoveredFailedSteps.filter(
           (candidate) => !reconciledStepIds.has(candidate.id),
+        );
+      }
+    }
+
+    if (unrecoveredFailedSteps.length > 0) {
+      const supersededStepIds = unrecoveredFailedSteps
+        .filter((failedStep) => this.isFailedLookupStepSupersededByVerification(failedStep))
+        .map((failedStep) => failedStep.id);
+      for (const stepId of supersededStepIds) {
+        this.getRecoveredFailureStepIdSet().add(stepId);
+        this.emitEvent("log", {
+          metric: "failed_lookup_step_superseded_by_verification",
+          taskId: this.task.id,
+          stepId,
+        });
+      }
+      if (supersededStepIds.length > 0) {
+        const superseded = new Set(supersededStepIds);
+        unrecoveredFailedSteps = unrecoveredFailedSteps.filter(
+          (candidate) => !superseded.has(candidate.id),
         );
       }
     }

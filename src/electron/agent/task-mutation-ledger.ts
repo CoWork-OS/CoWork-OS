@@ -252,6 +252,47 @@ export class TaskMutationLedger {
     });
   }
 
+  /**
+   * Track files a shell command names while it runs. Commands announce no file changes, so
+   * their edits are found by comparing with the content from before the command. The returned
+   * function ends the tracking: files the command left as they were are forgotten, so a file
+   * it only read leaves no copy behind and a later edit by the user is not counted.
+   */
+  async trackCommandFiles(
+    taskId: string,
+    workspaceRoot: string,
+    candidatePaths: string[],
+  ): Promise<() => Promise<void>> {
+    const known = new Set(
+      this.load(taskId, workspaceRoot).records.map((record) => record.relativePath),
+    );
+    const tracked = new Set<string>();
+    for (const candidatePath of candidatePaths) {
+      const relativePath = this.resolveCandidate(workspaceRoot, candidatePath)?.relativePath;
+      if (!relativePath || known.has(relativePath)) continue;
+      await this.captureBaseline(taskId, workspaceRoot, candidatePath);
+      tracked.add(relativePath);
+    }
+    return () =>
+      this.exclusive(taskId, async () => {
+        const ledger = this.load(taskId, workspaceRoot);
+        const kept = ledger.records.filter((record) => {
+          // An edit tool recorded the file meanwhile.
+          if (!tracked.has(record.relativePath) || record.sourceEventIds.length > 0) return true;
+          const current = this.currentState(record);
+          const changed =
+            record.captured &&
+            (record.existed !== current.exists || record.originalHash !== current.hash);
+          if (!changed && record.baselinePath) fs.rmSync(record.baselinePath, { force: true });
+          return changed;
+        });
+        if (kept.length === ledger.records.length) return;
+        ledger.records = kept;
+        ledger.updatedAt = this.now();
+        this.persist(ledger);
+      });
+  }
+
   private async diffNumstat(
     beforePath: string,
     afterPath: string,

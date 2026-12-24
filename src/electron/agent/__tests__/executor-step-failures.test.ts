@@ -4762,6 +4762,17 @@ relationship_memory:
     },
   );
 
+  it("records the final answer of a finished run instead of a longer earlier text", () => {
+    executor = createExecutorWithStubs([], {});
+    (executor as Any).persistBestKnownOutcome(
+      `No files were modified, and no tests were run. ${"Details of the inspection. ".repeat(20)}`,
+    );
+    (executor as Any).persistBestKnownOutcome("Fixed the total. All 3 tests pass.", "ok");
+    expect((executor as Any).bestKnownOutcome.resultSummary).toBe(
+      "Fixed the total. All 3 tests pass.",
+    );
+  });
+
   it("does not require a file write for an existing packaging audit", () => {
     executor = createExecutorWithStubs([], {});
     const step: Any = {

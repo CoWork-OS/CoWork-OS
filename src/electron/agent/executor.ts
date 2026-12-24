@@ -11701,6 +11701,10 @@ ${transcript}
     );
     const merged = mergeBestKnownOutcome(this.bestKnownOutcome, snapshot);
     if (!merged) return;
+    // The answer of a finished run replaces longer texts from earlier steps.
+    if (resultSummary?.trim() && terminalStatus && terminalStatus !== "failed") {
+      merged.resultSummary = snapshot?.resultSummary;
+    }
     this.bestKnownOutcome = merged;
     this.task.bestKnownOutcome = merged;
     this.daemon.updateTask?.(this.task.id, { bestKnownOutcome: merged });

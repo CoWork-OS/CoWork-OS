@@ -9983,6 +9983,8 @@ ${transcript}
       roleContext: string;
       profileContext: string;
       personalityPrompt: string;
+      sharedHistory?: string;
+      relevantMemory?: string;
       extraChatRules?: string[];
     },
   ): LLMSystemBlock[] {
@@ -10026,27 +10028,15 @@ ${transcript}
         "session",
       ),
       buildSystemBlock(
-        `chat_workspace:${hashPromptCacheValue(this.workspace.path)}`,
-        `WORKSPACE: ${this.workspace.path}`,
+        `chat_identity_prompt:${hashPromptCacheValue(ctx.identityPrompt)}`,
+        ctx.identityPrompt,
         "session",
       ),
       buildSystemBlock(
-        "chat_current_time",
-        `Current time: ${getCurrentDateTimeContext()}`,
-        "turn",
-        false,
-      ),
-      buildSystemBlock(
-        `side_chat_live_parent:${hashPromptCacheValue(this.task.agentConfig?.sideChatTurnContext || "")}`,
-        isSideChat && this.task.agentConfig?.sideChatTurnContext
-          ? this.task.agentConfig.sideChatTurnContext
+        "chat_answer_surfaces",
+        !isThinkMode && this.shouldOfferAnswerSurfaces()
+          ? `${ANSWER_SURFACE_PROMPT}\n\n${NEXT_ACTION_PROMPT}`
           : "",
-        "turn",
-        false,
-      ),
-      buildSystemBlock(
-        `chat_identity_prompt:${hashPromptCacheValue(ctx.identityPrompt)}`,
-        ctx.identityPrompt,
         "session",
       ),
       buildSystemBlock(
@@ -10064,14 +10054,26 @@ ${transcript}
         ctx.personalityPrompt,
         "session",
       ),
-      buildSystemBlock(
-        "chat_answer_surfaces",
-        !isThinkMode && this.shouldOfferAnswerSurfaces()
-          ? `${ANSWER_SURFACE_PROMPT}\n\n${NEXT_ACTION_PROMPT}`
-          : "",
-        "session",
-      ),
       buildSystemBlock(`chat_rules:${hashPromptCacheValue(rules)}`, rules, "session"),
+      // Everything below can change between chats or messages. It stays out of the cached
+      // prefix, so the fixed instructions above are reused (#1205).
+      buildSystemBlock("chat_workspace", `WORKSPACE: ${this.workspace.path}`, "turn", false),
+      buildSystemBlock("chat_shared_history", ctx.sharedHistory || "", "turn", false),
+      buildSystemBlock("chat_relevant_memory", ctx.relevantMemory || "", "turn", false),
+      buildSystemBlock(
+        "chat_current_time",
+        `Current time: ${getCurrentDateTimeContext()}`,
+        "turn",
+        false,
+      ),
+      buildSystemBlock(
+        `side_chat_live_parent:${hashPromptCacheValue(this.task.agentConfig?.sideChatTurnContext || "")}`,
+        isSideChat && this.task.agentConfig?.sideChatTurnContext
+          ? this.task.agentConfig.sideChatTurnContext
+          : "",
+        "turn",
+        false,
+      ),
       buildSystemBlock(
         "chat_turn_rules",
         !isThinkMode ? (ctx.extraChatRules || []).join("\n") : "",
@@ -10168,6 +10170,8 @@ ${transcript}
       roleContext: string;
       profileContext: string;
       personalityPrompt: string;
+      sharedHistory?: string;
+      relevantMemory?: string;
       extraChatRules?: string[];
     },
   ): string {
@@ -10234,9 +10238,7 @@ ${transcript}
       l0: true,
       l1Tokens: MEMORY_L1_COMPACT_TOKENS,
     });
-    const profileContext = [chatMemory.l0, chatMemory.repo, chatMemory.l1]
-      .filter(Boolean)
-      .join("\n");
+    const profileContext = [chatMemory.l0, chatMemory.repo].filter(Boolean).join("\n");
     const isExplicitChatMode = this.isExplicitChatExecutionMode();
 
     const isThinkMode = this.task.agentConfig?.conversationMode === "think";
@@ -10249,6 +10251,8 @@ ${transcript}
         roleContext,
         profileContext,
         personalityPrompt,
+        sharedHistory: PersonalityManager.getSharedHistoryPrompt(),
+        relevantMemory: chatMemory.l1,
         extraChatRules: ["- Do not claim to run tools in this turn."],
       }),
       executionMode: effectiveChatExecutionMode,
@@ -32570,9 +32574,7 @@ ${this.formatGoalStatusMessage()}`;
       l0: true,
       l1Tokens: MEMORY_L1_COMPACT_TOKENS,
     });
-    const profileContext = [chatMemory.l0, chatMemory.repo, chatMemory.l1]
-      .filter(Boolean)
-      .join("\n");
+    const profileContext = [chatMemory.l0, chatMemory.repo].filter(Boolean).join("\n");
 
     this.daemon.updateTaskStatus(this.task.id, "executing");
 
@@ -32587,6 +32589,8 @@ ${this.formatGoalStatusMessage()}`;
         roleContext,
         profileContext,
         personalityPrompt,
+        sharedHistory: PersonalityManager.getSharedHistoryPrompt(),
+        relevantMemory: chatMemory.l1,
         extraChatRules: [
           "- If the user asks about your capabilities, answer briefly and invite them to share a concrete request.",
           "Do NOT pretend to run tools or provide a technical plan for this turn.",

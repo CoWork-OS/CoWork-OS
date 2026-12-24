@@ -472,11 +472,11 @@ describe("PersonalityManager - agent name", () => {
 
       expect(prompt).toContain("USER CONTEXT");
       expect(prompt).toContain("Alice");
-      expect(prompt).toContain("25 tasks");
-      expect(prompt).toContain("project-a");
     });
 
-    it("keeps changing relationship counters out of the execution identity", () => {
+    it("returns the shared history on its own", () => {
+      expect(PersonalityManager.getSharedHistoryPrompt()).toBe("");
+
       mockStoredSettings = {
         relationship: {
           userName: "Alice",
@@ -486,15 +486,33 @@ describe("PersonalityManager - agent name", () => {
       };
       PersonalityManager.clearCache();
 
-      const before = PersonalityManager.getIdentityPrompt({ surface: "execution" });
-      PersonalityManager.recordTaskCompleted("project-c");
-      const after = PersonalityManager.getIdentityPrompt({ surface: "execution" });
-
-      expect(after).toBe(before);
-      expect(after).toContain('The user\'s name is "Alice"');
-      expect(after).not.toContain("tasks together");
-      expect(after).not.toContain("project-a");
+      expect(PersonalityManager.getSharedHistoryPrompt()).toBe(
+        "SHARED HISTORY:\n- You have completed 25 tasks together\n- Projects worked on: project-a, project-b",
+      );
     });
+
+    it.each(["chat", "execution"] as const)(
+      "keeps changing counters out of the %s identity",
+      (surface) => {
+        mockStoredSettings = {
+          relationship: {
+            userName: "Alice",
+            tasksCompleted: 25,
+            projectsWorkedOn: ["project-a", "project-b"],
+          },
+        };
+        PersonalityManager.clearCache();
+
+        const before = PersonalityManager.getIdentityPrompt({ surface });
+        PersonalityManager.recordTaskCompleted("project-c");
+        const after = PersonalityManager.getIdentityPrompt({ surface });
+
+        expect(after).toBe(before);
+        expect(after).toContain('The user\'s name is "Alice"');
+        expect(after).not.toContain("tasks together");
+        expect(after).not.toContain("project-a");
+      },
+    );
 
     it('should include instructions for handling "who am I" when user name is set', () => {
       mockStoredSettings = { relationship: { userName: "Bob" } };

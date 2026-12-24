@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { LLMRefusalError } from "../llm/provider-error-classifier";
+import { flattenSystemBlocks, orderSystemBlocksForStablePrefix } from "../llm/prompt-cache";
+import { ANSWER_SURFACE_PROMPT } from "../../../shared/answer-surfaces/prompt";
 import { DurableContextService } from "../../memory/DurableContextService";
 
 vi.mock("electron", () => ({
@@ -36,6 +38,7 @@ vi.mock("../../settings/personality-manager", () => ({
     getPersonalityPrompt: vi.fn().mockReturnValue(""),
     getPersonalityPromptById: vi.fn().mockReturnValue(""),
     getIdentityPrompt: vi.fn().mockReturnValue(""),
+    getSharedHistoryPrompt: vi.fn().mockReturnValue(""),
   },
 }));
 
@@ -577,6 +580,66 @@ describe("TaskExecutor chat mode", () => {
     expect(followUp.find((block: Any) => block.stableKey === "chat_turn_rules").text).toBe(
       "Follow-up reminder",
     );
+  });
+
+  describe("Ask prompt order (#1205)", () => {
+    const base = {
+      identityPrompt: "Identity",
+      roleContext: "Role",
+      profileContext: "Profile",
+      personalityPrompt: "Personality",
+      sharedHistory: "SHARED HISTORY:\n- You have completed 25 tasks together",
+      relevantMemory: "<cowork_relevant_memory>\nLikes tea\n</cowork_relevant_memory>",
+      extraChatRules: ["Turn reminder"],
+    };
+    const render = (path: string, overrides: Partial<typeof base> = {}) => {
+      const executor = Object.create(TaskExecutor.prototype) as Any;
+      executor.task = { agentConfig: {} };
+      executor.workspace = { path };
+      executor.shouldOfferAnswerSurfaces = () => true;
+      const blocks = orderSystemBlocksForStablePrefix(
+        executor.buildChatOrThinkSystemBlocks(false, { ...base, ...overrides }),
+      );
+      return {
+        text: flattenSystemBlocks(blocks),
+        stable: flattenSystemBlocks(blocks.filter((block) => block.scope === "session")),
+      };
+    };
+    const original = render("/tmp/chat-one");
+
+    it.each([
+      ["workspace path", render("/tmp/chat-two"), "/tmp/chat-one", "/tmp/chat-two"],
+      [
+        "shared history",
+        render("/tmp/chat-one", {
+          sharedHistory: "SHARED HISTORY:\n- You have completed 26 tasks together",
+        }),
+        "25 tasks",
+        "26 tasks",
+      ],
+      [
+        "recalled memory",
+        render("/tmp/chat-one", { relevantMemory: "Likes coffee" }),
+        "Likes tea",
+        "Likes coffee",
+      ],
+    ])("keeps every fixed instruction in the shared prefix when the %s changes", (...args) => {
+      const [, changed, before, after] = args;
+      expect(changed.stable).toBe(original.stable);
+      expect(changed.text.startsWith(original.stable)).toBe(true);
+      expect(original.text.split(before)).toHaveLength(2);
+      expect(changed.text.split(after)).toHaveLength(2);
+      expect(changed.text).not.toContain(before);
+      for (const fixed of [ANSWER_SURFACE_PROMPT, "Personality", "Response rules:"]) {
+        expect(original.stable).toContain(fixed);
+      }
+    });
+
+    it("shares the answer instructions between chats with a different role or profile", () => {
+      const other = render("/tmp/chat-one", { roleContext: "Other", profileContext: "New" });
+      const end = original.text.indexOf(ANSWER_SURFACE_PROMPT) + ANSWER_SURFACE_PROMPT.length;
+      expect(other.text.slice(0, end)).toBe(original.text.slice(0, end));
+    });
   });
 
   it.each([false, true])(

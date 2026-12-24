@@ -303,6 +303,7 @@
     "@types/ws": "^8.5.13",
     "@typescript-eslint/eslint-plugin": "^8.70.1",
     "@typescript-eslint/parser": "^8.70.1",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@vitejs/plugin-react": "^6.1.1",
     "@vitest/coverage-v8": "^5.0.1",
     "concurrently": "^10.0.5",
@@ -315,7 +316,7 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.47.0",
     "twilio": "^6.1.1",
-    "typescript": "^5.9.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "^8.3.0",
     "vitest": "^5.0.1"
   },

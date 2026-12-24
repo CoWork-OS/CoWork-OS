@@ -8459,6 +8459,50 @@ describe("TaskExecutor step loop control", () => {
       expect(executedTools(executor)).toHaveLength(9);
     });
 
+    it.each([
+      { written: true, status: "completed" },
+      { written: false, status: "failed" },
+    ])("checks a folder the step names (written: $written)", async ({ written, status }) => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-outside-"));
+      tempDirs.push(outside);
+      const repo = path.join(outside, "server");
+      fs.mkdirSync(repo);
+      const old = path.join(repo, "old.txt");
+      fs.writeFileSync(old, "before");
+      fs.utimesSync(old, new Date(0), new Date(0));
+      const executor = createCodeStepExecutor(
+        [
+          toolCall("run_command", { command: "git init --bare server" }, "w1"),
+          ...Array.from({ length: 4 }, () => textResponse(`The repository is ready at ${repo}.`)),
+        ],
+        {
+          run_command: () => {
+            if (written) {
+              fs.mkdirSync(path.join(repo, "refs"));
+              fs.writeFileSync(path.join(repo, "refs", "HEAD"), "ref: refs/heads/main\n");
+            }
+            return { success: true, exitCode: 0, stdout: "" };
+          },
+        },
+      );
+      Object.assign((executor as Any).workspace.permissions, {
+        accessProfileId: "full_access",
+        accessSandboxMode: "danger-full-access",
+        accessApprovalPolicy: "never",
+        unrestrictedFileAccess: true,
+      });
+      const step: Any = {
+        id: "folder",
+        description: `Create the bare Git repository at ${repo}.`,
+        outputs: [repo],
+        status: "pending",
+      };
+
+      await (executor as Any).executeStep(step);
+
+      expect(step.status, String(step.error || "")).toBe(status);
+    });
+
     it("does not count the empty file a failed redirect leaves behind", async () => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-outside-"));
       tempDirs.push(outside);

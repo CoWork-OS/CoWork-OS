@@ -29157,6 +29157,33 @@ You are continuing a previous conversation. The context from the previous conver
     };
   }
 
+  /** A step may name a folder ("create the repository at /git/server"): find a file written in it. */
+  private findFreshFileInDeclaredFolder(target: string, thresholdMs: number): string | null {
+    const folder = target && path.resolve(this.workspace.path, target);
+    if (!folder || !this.canReadWorkspacePath(folder)) return null;
+    let entriesLeft = 2000;
+    const pending = [folder];
+    try {
+      // lstat: a link inside the folder must not lead the search somewhere else.
+      if (!fs.lstatSync(folder).isDirectory()) return null;
+      while (pending.length > 0 && entriesLeft > 0) {
+        const current = pending.shift()!;
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          if (--entriesLeft < 0) break;
+          const child = path.join(current, entry.name);
+          if (entry.isDirectory()) pending.push(child);
+          else if (entry.isFile()) {
+            const stats = fs.statSync(child);
+            if (stats.size > 0 && stats.mtimeMs >= thresholdMs) return child;
+          }
+        }
+      }
+    } catch {
+      // Unreadable or changing while a command still writes to it: no proof from this folder.
+    }
+    return null;
+  }
+
   /**
    * A file the step names that a command just wrote. The file on disk is the proof, so this
    * also holds outside the workspace, where only a command can write, and for a script that
@@ -29170,10 +29197,12 @@ You are continuing a previous conversation. The context from the previous conver
   ): MutationEvidence | null {
     if (stepContract?.mode !== "mutation_required") return null;
     for (const targetPath of stepContract.targetPaths || []) {
+      const thresholdMs = Math.max(0, writtenSince - 1000);
+      const target = String(targetPath || "").trim();
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
-        reportedPath: String(targetPath || ""),
-        thresholdMs: Math.max(0, writtenSince - 1000),
+        reportedPath: this.findFreshFileInDeclaredFolder(target, thresholdMs) ?? target,
+        thresholdMs,
         declaredTarget: true,
       });
       if (evidence && !(commandFailed && !evidence.size_bytes)) return evidence;

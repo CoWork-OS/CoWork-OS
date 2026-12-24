@@ -97,6 +97,11 @@ export const PRICING_OVERRIDES: Record<string, ModelPricing> = {
   "o1-mini": { inputPer1M: 3.0, outputPer1M: 12.0 },
   "o1-preview": { inputPer1M: 15.0, outputPer1M: 60.0 },
   "llama-3.1-405b-instruct": { inputPer1M: 3.0, outputPer1M: 3.0 },
+  // Groq shut these down for free and developer accounts on 2026-08-16, and they left the
+  // catalogue on 2026-12-21. CoWork still offers them; these are their last catalogue rates.
+  // https://console.groq.com/docs/deprecations
+  "llama-3.1-8b-instant": { inputPer1M: 0.05, outputPer1M: 0.08 },
+  "llama-3.3-70b-versatile": { inputPer1M: 0.59, outputPer1M: 0.79 },
   // OpenRouter's "mistralai/mistral-large" left the catalogue on 2026-12-07 and is still in
   // the offered OpenRouter list; these are its last catalogue rates. Current ids such as
   // "mistral-large-latest" and "mistralai/mistral-large-2512" still match the catalogue first.

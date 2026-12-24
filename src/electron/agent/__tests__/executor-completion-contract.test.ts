@@ -26,6 +26,27 @@ import {
   responseHasExecutionReportEvidenceSignal,
 } from "../executor-completion-utils";
 
+describe("a sample command's redirect", () => {
+  const elf =
+    "Write me a program extract.js that, when run with `node extract.js /app/a.out > out.json` " +
+    "will extract memory values from the binary and output them as a JSON object.";
+
+  it("is not a requested output file", () => {
+    expect(extractExplicitOutputRequirements("Task", elf).paths).toEqual([]);
+    expect(extractExplicitOutputExtensions("Task", elf)).toEqual([]);
+  });
+
+  it("still keeps a file the user asks us to save", () => {
+    const prompt = `${elf} Also save your notes to notes.md.`;
+    expect(extractExplicitOutputExtensions("Task", prompt)).toEqual([".md"]);
+  });
+
+  it("keeps a redirect the user asks us to run", () => {
+    const prompt = "Run the importer and save its output to out.json.";
+    expect(extractExplicitOutputExtensions("Task", prompt)).toEqual([".json"]);
+  });
+});
+
 describe("verification of referenced material", () => {
   it.each([
     ["Read the schedule and verify the launch date.", true],

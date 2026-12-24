@@ -100,6 +100,8 @@ describe("run_command auto-approve setting", () => {
     "sudo apt-get install -y nginx",
     "sudo rm -rf build",
     "doas rm -rf build",
+    // `doas` is barred in its own right, not only when it carries `rm`.
+    "doas apt-get install -y nginx",
     "dd if=/dev/zero of=/dev/disk2",
     "mkfs.ext4 /dev/sda1",
     "shutdown -h now",
@@ -111,5 +113,10 @@ describe("run_command auto-approve setting", () => {
   it("leaves an ordinary command auto-approvable either way", async () => {
     expect(await runsUnattended("ls -la", false)).toBe(true);
     expect(await runsUnattended("ls -la", true)).toBe(true);
+  });
+
+  it("bars a privilege escalation the sensitive-command list does not name", async () => {
+    // `doas` is absent from SENSITIVE_COMMAND_NAMES, so the older check alone would clear it.
+    expect(await runsUnattended("doas apt-get install -y nginx", false)).toBe(false);
   });
 });

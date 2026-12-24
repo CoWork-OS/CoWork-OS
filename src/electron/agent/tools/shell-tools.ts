@@ -2005,15 +2005,18 @@ export class ShellTools {
     const approvalMode: RunCommandApprovalMode =
       BuiltinToolsSettingsManager.getRunCommandApprovalMode();
     const safeForAutoApproval = this.isAutoApprovalSafe(command);
+    // Taking another identity, overwriting a device or stopping the machine always needs
+    // consent, whatever else says the command is safe. This is the outer bar: it must sit
+    // outside the widening below, or the older `safeForAutoApproval` check would clear a name
+    // it happens not to list, such as `doas`.
+    const barredFromAutoApproval = runsAutoApprovalBarredCommand(maskShellDataArguments(command));
     // Turning the setting on is the person's own decision to let ordinary destructive commands
     // such as `rm` run unattended, which is what `cowork tools auto-approve run_command on`
     // tells them it does. It widens only this one lane: the permission engine still refuses
-    // taking another identity, discarding Git work, force-pushing and publishing, the access
-    // profile still decides which paths may be written, and the barred commands below are
-    // never cleared. Trusted *prefix* patterns keep the stricter check, because a bare prefix
-    // match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
-    const safeForSettingAutoApproval =
-      autoApproveEnabled && !runsAutoApprovalBarredCommand(maskShellDataArguments(command));
+    // discarding Git work, force-pushing and publishing, and the access profile still decides
+    // which paths may be written. Trusted *prefix* patterns keep the stricter check, because a
+    // bare prefix match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
+    const safeForSettingAutoApproval = autoApproveEnabled && !barredFromAutoApproval;
     const bundleEligible =
       !networkRequiresApproval && approvalMode === "single_bundle" && safeForAutoApproval;
     let approved = false;
@@ -2054,7 +2057,9 @@ export class ShellTools {
         // same guards the legacy branches below apply; they must gate the
         // typed path too, or they are dead code in every shipping build.
         allowAutoApprove:
-          (safeForAutoApproval || safeForSettingAutoApproval) && !networkRequiresApproval,
+          (safeForAutoApproval || safeForSettingAutoApproval) &&
+          !barredFromAutoApproval &&
+          !networkRequiresApproval,
         ...(networkRequiresApproval
           ? { requireExplicitApproval: true, noStandingApproval: true }
           : {}),

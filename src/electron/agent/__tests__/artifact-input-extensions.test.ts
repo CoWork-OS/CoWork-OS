@@ -56,6 +56,7 @@ describe("inferRequiredArtifactExtensions input references", () => {
     ).toEqual({
       extensions: [".pdf"],
       paths: ["my report.pdf"],
+      alternatives: [],
     });
     expect(
       extractExplicitOutputRequirements("", "Convert notes.md and save as summary.md").paths,

@@ -41,6 +41,7 @@ function directDocumentRequest(prompt: string) {
     return {
       paths: stem ? [stem + format] : [],
       extensions: ["." + format!.toLowerCase()],
+      alternatives: [],
     };
   }
   return undefined;
@@ -54,6 +55,8 @@ function directDocumentRequest(prompt: string) {
 export class TurnOutputEvidence {
   private readonly paths: Set<string>;
   private readonly extensions: Set<string>;
+  /** Files the user named as a choice ("a.txt or b.txt"): one of each group is enough. */
+  private readonly alternatives: string[][];
   private readonly writes = new Map<string, string>();
 
   constructor(
@@ -63,10 +66,11 @@ export class TurnOutputEvidence {
   ) {
     const prompt = normalizePromptForContracts(request);
     const outputs = detectReadOnlyConstraint(prompt)
-      ? { paths: [], extensions: [] }
+      ? { paths: [], extensions: [], alternatives: [] }
       : (directDocumentRequest(prompt) ?? extractExplicitOutputRequirements("", prompt));
     this.paths = new Set(outputs.paths.map((file) => this.key(file)));
     this.extensions = new Set(outputs.extensions);
+    this.alternatives = outputs.alternatives.map((group) => group.map((file) => this.key(file)));
   }
 
   get required(): boolean {
@@ -117,6 +121,17 @@ export class TurnOutputEvidence {
       if (this.digest(filename) !== digest) continue;
       missingPaths.delete(this.key(filename));
       missingExtensions.delete(path.extname(filename).toLowerCase());
+    }
+    for (const group of this.alternatives) {
+      if (group.every((file) => missingPaths.has(file))) continue;
+      for (const file of group) {
+        if (!missingPaths.delete(file)) continue;
+        const extension = path.extname(file).toLowerCase();
+        const stillWanted = [...missingPaths].some(
+          (other) => path.extname(other).toLowerCase() === extension,
+        );
+        if (!stillWanted) missingExtensions.delete(extension);
+      }
     }
     // When the user named a file, report its path instead of repeating its format.
     const labels = [...missingPaths].map((filename) => {

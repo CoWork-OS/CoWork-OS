@@ -516,7 +516,11 @@ describe("TaskExecutor completion contract integration", () => {
     (filename) => {
       expect(
         extractExplicitOutputRequirements("", "Read prior.csv and create " + filename),
-      ).toEqual({ extensions: [".pdf"], paths: ["Q4 Analysis.pdf"] });
+      ).toEqual({
+        extensions: [".pdf"],
+        paths: ["Q4 Analysis.pdf"],
+        alternatives: [],
+      });
     },
   );
 

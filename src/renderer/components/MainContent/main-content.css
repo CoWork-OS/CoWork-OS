@@ -8009,6 +8009,7 @@ button.collab-timeline-thought-agent:hover {
 }
 
 /* Mermaid diagram rendering */
+/* Keep both panel colours in step with initMermaid in markdown-components.tsx. */
 .mermaid-diagram {
   display: flex;
   justify-content: center;
@@ -8027,23 +8028,8 @@ button.collab-timeline-thought-agent:hover {
   height: auto;
 }
 
-/* Ensure text/labels in Mermaid SVGs are visible (fallback for theme quirks) */
-.mermaid-diagram svg text,
-.mermaid-diagram svg .nodeLabel,
-.mermaid-diagram svg .edgeLabel,
-.mermaid-diagram svg .label {
-  fill: #e8e8e8 !important;
-}
-
 .theme-light .mermaid-diagram {
   background: #f5f5f7;
-}
-
-.theme-light .mermaid-diagram svg text,
-.theme-light .mermaid-diagram svg .nodeLabel,
-.theme-light .mermaid-diagram svg .edgeLabel,
-.theme-light .mermaid-diagram svg .label {
-  fill: #333333 !important;
 }
 
 .mermaid-loading {

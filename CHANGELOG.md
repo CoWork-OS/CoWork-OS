@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Plans now state each step's type, the files it changes and the tools it needs. Before, the app guessed the tools from the wording of the step, which depended on English phrasing.
+- Diagrams now use Mermaid 13. It draws them faster and checks every diagram the agent makes for mistakes before showing it; before, most kinds were shown unchecked. Diagrams that ask for the ELK layout or the hand-drawn look now use the standard ones. A diagram keeps the colours of the app's light or dark theme even when it names another Mermaid theme.
 
 ### Fixed
 
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".
 - On an overloaded computer, a "matches" condition no longer treats text it had no time to check as not matching.
 - On a slow disk, the connector pause journal no longer times out while it is created for the first time.
+- Text in diagrams is easier to read, above all in the dark theme: labels on coloured boxes, notes, charts, timelines and packet diagrams no longer take a colour that disappears into the background.
 
 ## [0.5.66]
 

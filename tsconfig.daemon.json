@@ -3,7 +3,7 @@
     "types": ["node"],
     "target": "ES2022",
     "module": "commonjs",
-    "lib": ["ES2022"],
+    "lib": ["ES2023"],
     "outDir": "dist/daemon",
     "rootDir": "src",
     "moduleResolution": "bundler",

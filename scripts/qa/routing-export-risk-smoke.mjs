@@ -40,7 +40,7 @@ const diagramCases = [
     title: "Bundle diagrams",
     charts: [
       "---\nconfig:\n  layout: dagre\n---\nflowchart TD\nA[Start] --> B[Finish]",
-      "---\nconfig:\n  layout: elk\n---\nflowchart TD\nA[Input] --> B[Worker]\nB --> C[Output]",
+      'flowchart TD\nA["<img src=x onerror=alert(1)>"] --> B["[Markdown](https://example.com/b)"]\nclick A href "javascript:alert(1)"',
       'packet-beta\n0-15: "Header"\n16-31: "Payload"',
       "architecture-beta\nservice a[Client]\nservice b[Server]\na:R -- L:b",
     ],
@@ -48,9 +48,9 @@ const diagramCases = [
   { title: "Invalid diagram", charts: ["flowchart TD\nA -->"] },
   { title: "Diagram recovery", charts: ["flowchart LR\nRecovered --> Safe"] },
   {
-    title: "ELK interrupted",
+    title: "Large diagram",
     charts: [
-      "---\nconfig:\n  layout: elk\n---\nflowchart TD\n" +
+      "flowchart TD\n" +
         Array.from({ length: 350 }, (_, index) => `N${index} --> N${index + 1}`).join("\n"),
     ],
   },
@@ -251,19 +251,6 @@ try {
     }
     await page.evaluate(() => {
       performance.setResourceTimingBufferSize(10000);
-      const NativeWorker = window.Worker;
-      window.__bundleWorkers = [];
-      window.Worker = class extends NativeWorker {
-        constructor(...args) {
-          super(...args);
-          this.trace = { url: String(args[0]), terminated: false };
-          window.__bundleWorkers.push(this.trace);
-        }
-        terminate() {
-          this.trace.terminated = true;
-          super.terminate();
-        }
-      };
     });
     await page.getByRole("button", { name: "Bundle diagrams", exact: true }).click();
     await page.waitForFunction(
@@ -279,7 +266,7 @@ try {
     assert.equal(
       await page
         .locator(
-          ".mermaid-diagram script, .mermaid-diagram foreignObject, .mermaid-diagram [onclick], .mermaid-diagram [href^='javascript:']",
+          ".mermaid-diagram script, .mermaid-diagram foreignObject, .mermaid-diagram [onclick], .mermaid-diagram [onerror], .mermaid-diagram [href^='javascript:']",
         )
         .count(),
       0,
@@ -311,15 +298,8 @@ try {
     assert.equal(await page.locator('body > div[id^="dmermaid-"]').count(), 0);
     await composer.fill("");
     await page.screenshot({ path: path.join(output, "production-diagrams.png"), fullPage: true });
-    results.diagramWorkers = await page.evaluate(() => window.__bundleWorkers);
-    const elkWorkers = results.diagramWorkers.filter((worker) => worker.url.includes("elk-worker"));
-    assert(elkWorkers.length >= 2, "Repeated ELK renders must execute in native workers");
-    assert(
-      elkWorkers.every((worker) => worker.terminated),
-      "Every ELK worker must be released",
-    );
     results.checks.push(
-      "production chunks: Dagre/ELK/packet/architecture diagrams, parse error and recovery, strict SVG content, task-scoped unsent draft restoration, repeated worker cleanup",
+      "production chunks: flowchart/packet/architecture diagrams, parse error and recovery, strict SVG content, task-scoped unsent draft restoration",
     );
     await page.locator('.sidebar-rail button[aria-label="Home"]').click();
     for (const [name, selector] of [
@@ -363,21 +343,12 @@ try {
       "production lazy Settings and appearance change retain diagram rendering in dark mode",
     );
     await page.locator('.sidebar-rail button[aria-label="Home"]').click();
-    await page.getByRole("button", { name: "ELK interrupted", exact: true }).click();
-    await page.waitForFunction(() =>
-      window.__bundleWorkers.some(
-        (worker) => worker.url.includes("elk-worker") && !worker.terminated,
-      ),
-    );
+    await page.getByRole("button", { name: "Large diagram", exact: true }).click();
+    await page.locator(".mermaid-diagram").waitFor();
     // Home returns to the current conversation; New session actually deselects
     // it and unmounts its history while retaining the workspace.
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll(".mermaid-diagram").length === 0);
-    await page.waitForFunction(() =>
-      window.__bundleWorkers
-        .filter((worker) => worker.url.includes("elk-worker"))
-        .every((worker) => worker.terminated),
-    );
     assert.equal(
       await page.locator(".mermaid-diagram").count(),
       0,
@@ -386,7 +357,7 @@ try {
     await page.getByRole("button", { name: "Diagram recovery", exact: true }).click();
     await page.locator(".mermaid-diagram svg").waitFor();
     results.checks.push(
-      "unmount during ELK work does not commit stale SVG; worker is released after settlement and a later chart renders",
+      "leaving a large diagram does not commit stale SVG and a later chart renders",
     );
     results.finalResources = await resources();
     for (const feature of [
@@ -829,14 +800,6 @@ try {
     );
   }
   assert.deepEqual(results.rendererErrors, []);
-  if (productionRenderer) {
-    results.diagramWorkers = await page.evaluate(() => window.__bundleWorkers);
-    assert(
-      results.diagramWorkers
-        .filter((worker) => worker.url.includes("elk-worker"))
-        .every((worker) => worker.terminated),
-    );
-  }
   results.success = true;
 } finally {
   if (!results.success && page && !page.isClosed()) {

@@ -5,10 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import {
   rendererBundleReport,
-  mermaidParserPlugin,
   rendererCodeSplitting,
-  rendererOptimizeDeps,
-  rendererVendorAliases,
 } from "./scripts/build/renderer-bundle-config.mjs";
 
 // Keep this build artifact version explicit; the host refuses assets whose
@@ -25,7 +22,6 @@ const webBuildId = `${packageManifest.version}-${randomUUID()}`;
 export default defineConfig({
   plugins: [
     react(),
-    mermaidParserPlugin(),
     rendererBundleReport("web"),
     {
       name: "cowork-web-artifact-manifest",
@@ -57,12 +53,10 @@ export default defineConfig({
   },
   resolve: {
     alias: [
-      ...rendererVendorAliases,
       { find: "@", replacement: path.resolve(import.meta.dirname, "src") },
       { find: "@shared", replacement: path.resolve(import.meta.dirname, "src/shared") },
     ],
   },
-  optimizeDeps: rendererOptimizeDeps,
   define: {
     __WEB_BUILD_ID__: JSON.stringify(webBuildId),
   },

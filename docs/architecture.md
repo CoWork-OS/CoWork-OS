@@ -7,14 +7,14 @@ CoWork OS is a free, open-source, GUI-first, CLI-capable local AI super app, eve
 The local daemon coordinates a run against the profile's SQLite database. An open conversation can
 span several runs. A project can contain several tasks. Each task run has its own evidence.
 
-| Decision | Owner | Durable boundary |
-| --- | --- | --- |
-| Who starts the request | Composer, task admission and the configured runtime | A submission ID binds the request and its attachments. Repeating an identical submission returns the original task. |
-| Which changes can be attempted | Permissions, tool policy and `ToolAttemptTracker` | Each write or unknown effect has a recorded intent before dispatch. The host supplies the attempt identity. |
-| What the tool reported | `runtime/tool-outcome.ts` | The classified result feeds the model, timeline and attempt store. A submitted job awaits a final receipt. |
-| Whether the result meets the request | `src/shared/run-outcome.ts` and the run's evidence checks | The decision includes the outcome, reason, missing work and next action. |
-| Which transition wins | `TaskStore.transitionAndRead` | The database checks the expected run, revision, prior state and outstanding changes before saving a decision, event and projection work together. |
-| What can advance | `classifyRunOutcome` and declared project output checks | Clients share the outcome. A project can also require the exact output revision and human acceptance. |
+| Decision                             | Owner                                                     | Durable boundary                                                                                                                                  |
+| ------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who starts the request               | Composer, task admission and the configured runtime       | A submission ID binds the request and its attachments. Repeating an identical submission returns the original task.                               |
+| Which changes can be attempted       | Permissions, tool policy and `ToolAttemptTracker`         | Each write or unknown effect has a recorded intent before dispatch. The host supplies the attempt identity.                                       |
+| What the tool reported               | `runtime/tool-outcome.ts`                                 | The classified result feeds the model, timeline and attempt store. A submitted job awaits a final receipt.                                        |
+| Whether the result meets the request | `src/shared/run-outcome.ts` and the run's evidence checks | The decision includes the outcome, reason, missing work and next action.                                                                          |
+| Which transition wins                | `TaskStore.transitionAndRead`                             | The database checks the expected run, revision, prior state and outstanding changes before saving a decision, event and projection work together. |
+| What can advance                     | `classifyRunOutcome` and declared project output checks   | Clients share the outcome. A project can also require the exact output revision and human acceptance.                                             |
 
 The run ID identifies a particular execution within a task. A revision changes when its lifecycle
 or a recovery decision changes. A delayed reply cannot take ownership of a newer run. Terminal
@@ -143,30 +143,26 @@ Task conversation history loads separately from `MainContent`, so its composer
 and task-scoped unsent drafts keep their existing owner during history loading.
 React, React DOM and the scheduler share one cached runtime chunk.
 
-Mermaid keeps all 15 parser grammars and its complete public parser API. The
-production-only build adapter reconstructs the original modular TypeScript from
-the installed parser's source maps and retained upstream forwarding barrels,
-then preserves per-language grammar caches and lazy initialization. It accepts
-only the reviewed Mermaid 12.4.1, parser 2.0.1 and Langium 4.4.2 sources; version,
-source hash or source-shape drift fails the build. Development uses the published
-parser. See the [parser adaptation contract](../scripts/build/mermaid-parser/README.md)
-before upgrading those dependencies.
+Mermaid loads on the first diagram, and each diagram type is its own chunk that
+loads when a chart needs it. It draws without touching the page, so charts leave
+no temporary elements behind and `create_diagram` checks a chart's syntax in the
+main process before showing it. `initMermaid` in
+`src/renderer/components/markdown-components.tsx` sets the colours for both
+themes. Charts can change single colours but not the theme, security level or
+size limits.
 
-ELK layout uses the full engine in real short-lived workers. The adapter retains
-render callbacks and DOM handles in the renderer, transports structured graph
-data and restores worker geometry into the original graph identities. Success,
-failure and explicit adapter cancellation release the workers; component
-unmount prevents stale SVG updates and releases the worker after settlement.
-Vite supplies the worker URL for HTTP and production file assets without
-loosening the renderer's content security policy. Mermaid rendering also owns
-and cleans its measurement container, while invalid charts keep visible inline
-errors.
+Diagram text can come from agents and web pages. Mermaid runs with
+`securityLevel: "strict"`, which keeps only web, email and relative links, and
+`sanitizeMermaidSvg` then removes scripts, `foreignObject`, event handlers and
+`javascript:` links before the SVG enters the page. Invalid charts show their
+error and source inline. The optional ELK layout engine is not bundled, because
+its single 1.6 MB script exceeds the chunk budget and would run on the UI thread;
+a chart that asks for it is drawn with the built-in layout.
 
 Both production build commands enforce the unchanged 500,000-byte budget for
 every emitted JavaScript chunk, including optional chunks. The gate binds its
 inventory to the actual output directory, complete script list, byte lengths and
-SHA-256 hashes. Full worker assets are accounted separately and remain shipped;
-moving ELK off the UI thread is not a reduction of its engine download size.
+SHA-256 hashes. The pdf.js worker is accounted separately and remains shipped.
 Run `npm run qa:bundle-sizes` after building to recheck the emitted artifacts.
 
 ## Profiles and Isolation
@@ -308,7 +304,6 @@ budgets. The context cache includes query terms, and selected refs/hashes drive 
 and L0/L1 deduplication. The memory quality benchmark compares selective, file-order and
 no-memory arms with accuracy, recall, retention and token-overhead gates. See
 [Selective memory recall](selective-memory-recall.md).
-
 
 ## Workspace Kit
 

@@ -4663,7 +4663,6 @@ export class ToolRegistry {
       return {
         success: true,
         message: `Diagram "${title}" is now displayed in the UI.`,
-        ...(validation.warning ? { warning: validation.warning } : {}),
       };
     });
     register("task_history", async ({ request }) => this.taskHistory(request.input));
@@ -6871,7 +6870,6 @@ ${skillDescriptions}`;
       return {
         success: true,
         message: `Diagram "${title}" is now displayed in the UI.`,
-        ...(validation.warning ? { warning: validation.warning } : {}),
       };
     }
 
@@ -15933,7 +15931,6 @@ ${skillDescriptions}`;
   private static async validateMermaidDiagram(diagram: string): Promise<{
     success: boolean;
     error?: string;
-    warning?: string;
   }> {
     try {
       const mermaid = await ToolRegistry.loadMermaidForValidation();
@@ -15942,27 +15939,11 @@ ${skillDescriptions}`;
     } catch (error) {
       const message =
         error instanceof Error && error.message ? error.message : "invalid Mermaid syntax";
-      if (ToolRegistry.isRecoverableMermaidValidationRuntimeError(message)) {
-        return {
-          success: true,
-          warning:
-            "Mermaid pre-validation is unavailable in this runtime; accepted without parser validation.",
-        };
-      }
       return {
         success: false,
         error: `invalid Mermaid syntax: ${message}`,
       };
     }
-  }
-
-  private static isRecoverableMermaidValidationRuntimeError(message: string): boolean {
-    const lower = String(message || "").toLowerCase();
-    return (
-      lower.includes("dompurify.addhook is not a function") ||
-      lower.includes("window is not defined") ||
-      lower.includes("document is not defined")
-    );
   }
 
   private getProtectedCredentialToolDefinition(): LLMTool {

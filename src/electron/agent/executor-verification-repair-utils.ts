@@ -173,6 +173,7 @@ export function buildVerificationRepairStepContext(findings: string): string {
     `- First confirm each issue against the actual output. For .xlsx, .docx, .pptx, and .pdf files use parse_document; if it shows an issue is not present, leave that part unchanged and state the parse_document evidence.\n` +
     `- When files that must match differ (for example a .docx and its PDF), decide the correct content from the task's facts, fix the source file, then regenerate every other copy from that corrected content so all of them match. Check each file with parse_document afterwards.\n` +
     `- When a fact in the answer has no source link, add the link to the official page already fetched in this task that supports it. Never invent, guess, or construct URLs. If no fetched page supports the fact, reword it as not documented and name the page that was checked instead of keeping the unsupported claim.\n` +
+    `- Some issues cannot be fixed in the output, such as two source figures that disagree. Leave the files as they are and state the issue plainly in the final answer. Do not add notes about the checking process to a deliverable.\n` +
     `- Do not start unrelated work and do not ask the user for input.\n` +
     `- End with the complete final answer for the user that matches the corrected deliverable, not only a list of changes. Link every file the user asked for. Do not claim a requirement is met unless the output now meets it.`
   );
@@ -182,7 +183,8 @@ export function buildVerificationRepairStepContext(findings: string): string {
 export function buildVerificationRecheckStepContext(findings: string): string {
   return (
     `\n\nISSUES REPORTED BY THE FIRST CHECK (now repaired):\n${findings}\n` +
-    `- Confirm each of these is resolved in the actual deliverable, then apply the normal checks.`
+    `- Confirm each of these is resolved in the actual deliverable, then apply the normal checks.\n` +
+    `- The user has not seen the first check. Describe what is still wrong as a plain fact, without mentioning earlier checks or repairs.`
   );
 }
 
@@ -606,7 +608,7 @@ export function buildVerificationSeverityGuidance(input: {
 }): string {
   const prompt = String(input.prompt || "");
   const lines = [
-    `- Severity: answer FAIL_BLOCKING when the deliverable misses, contradicts, or leaves out an explicit requirement of the request. Use WARN_NON_BLOCKING only for optional or cosmetic issues (wording, styling, layout polish) that leave every explicit requirement met.`,
+    `- Severity: answer FAIL_BLOCKING when the deliverable misses, contradicts, or leaves out an explicit requirement of the request, or when a condition the user asked to verify does not hold. Use WARN_NON_BLOCKING only for optional or cosmetic issues (wording, styling, layout polish) that leave every explicit requirement met.`,
   ];
   if (
     /\bpreserve\b[^.!?]{0,100}\b(?:sources?|inputs?|files?)\b[^.!?]{0,60}\bunchanged\b/i.test(

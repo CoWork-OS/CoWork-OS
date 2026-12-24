@@ -4802,6 +4802,7 @@ relationship_memory:
     before: string;
     after: string;
     taskPrompt?: string;
+    outputs?: string[];
   }): Promise<{ step: Any; contract: Any; fileNow: string }> {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-inspect-edit-"));
     const target = path.join(tempDir, opts.relPath);
@@ -4830,7 +4831,12 @@ relationship_memory:
       }
       return { success: true };
     });
-    const step: Any = { id: "inspect-edit", description: opts.description, status: "pending" };
+    const step: Any = {
+      id: "inspect-edit",
+      description: opts.description,
+      status: "pending",
+      ...(opts.outputs ? { kind: "primary", outputs: opts.outputs, requiredTools: [] } : {}),
+    };
     try {
       const contract = (executor as Any).resolveStepExecutionContract(step);
       await (executor as Any).executeStep(step);
@@ -4880,6 +4886,22 @@ relationship_memory:
     expect(String(step.error || "")).toContain(
       "Analysis/inspection step performed a workspace mutation",
     );
+  });
+
+  it.each([
+    ["Fix the failing test, then verify all tests pass and tell me how many ran.", "completed"],
+    ["Find out why the test fails. Do not change any files.", "failed"],
+  ])("judges an edit the plan did not list by the task: %s", async (taskPrompt, status) => {
+    const { step } = await runInspectThenEditStep({
+      description:
+        "Apply the smallest justified correction to the affected implementation or test without weakening assertions or changing unrelated code; identify the changed paths once the failure is diagnosed.",
+      relPath: "sum.js",
+      before: "value = 1",
+      after: "value = 2",
+      taskPrompt,
+      outputs: [],
+    });
+    expect(step.status, String(step.error || "")).toBe(status);
   });
 
   it("reuses prior mutation evidence for refinement steps when current-step target verification is present", async () => {
@@ -6009,6 +6031,7 @@ relationship_memory:
             "- Style: PASS (tone and style align with template)",
           ].join("\n"),
         ),
+        textResponse("OK"),
       ],
       {},
     );
@@ -6025,14 +6048,6 @@ relationship_memory:
     await (executor as Any).executeStep(step);
 
     expect(step.status, String(step.error || "")).toBe("completed");
-    expect((executor as Any).daemon.logEvent).toHaveBeenCalledWith(
-      "task-1",
-      "verification_text_checklist_evaluated",
-      expect.objectContaining({
-        stepId: "verify-checklist-pass",
-        passed: true,
-      }),
-    );
   });
 
   it("completes a final run-tests-and-fix step that reports the tests now pass", async () => {
@@ -6091,18 +6106,26 @@ relationship_memory:
   });
 
   it.each([
-    ["All 12 tests now pass.", "completed"],
+    ["All 12 tests now pass.", "OK", "completed"],
+    ["OK — all 12 tests pass.", "OK", "completed"],
+    ["12 tests passed, 2 failed: test_a and test_b.", "FAIL_BLOCKING", "failed"],
+    // These read as a pass when single words are counted.
     [
-      "Re-ran the suite after the earlier failure; all tests pass and the build is green.",
-      "completed",
+      "The report is complete and verified, but the totals are off by 400.",
+      "FAIL_BLOCKING",
+      "failed",
     ],
-    ["42 tests passed, 0 tests failed.", "completed"],
-    ["12 tests passed, 2 failed: test_a and test_b.", "failed"],
-    ["All tests pass except test_login, which still fails.", "failed"],
-    ["No tests were found; the build succeeded.", "failed"],
-  ])("judges a final verification report by its outcome: %s", async (report, expected) => {
+    ["OK, except that the totals are off by 400.", "FAIL_BLOCKING", "failed"],
+    ["Everything matches; the footer could use a larger font.", "WARN_NON_BLOCKING", "completed"],
+    ["Verified and confirmed, all good.", "I am not sure.", "failed"],
+    ["Verified and confirmed, all good.", "OK, but the totals are off.", "failed"],
+  ])("asks what a reply without a verdict says: %s -> %s", async (report, verdict, expected) => {
     executor = createExecutorWithStubs(
-      [toolUseResponse("run_command", { command: "npm test" }), textResponse(report)],
+      [
+        toolUseResponse("run_command", { command: "npm test" }),
+        textResponse(report),
+        textResponse(verdict),
+      ],
       { run_command: { success: true, exitCode: 0, stdout: "test output" } },
     );
     const step: Any = {
@@ -6115,9 +6138,107 @@ relationship_memory:
     await (executor as Any).executeStep(step);
 
     expect(step.status, String(step.error || "")).toBe(expected);
+    expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(3);
     if (expected === "failed") {
       expect(String(step.error || "")).toContain("Verification failed");
+      expect(String(step.error || "")).toContain(report);
     }
+  });
+
+  it.each([
+    ["OK", "completed"],
+    ["**OK**.", "completed"],
+    ["FAIL_BLOCKING — The chat report accurately reflects that incomplete state.", "failed"],
+  ])("uses a stated verdict without asking again: %s", async (reply, expected) => {
+    executor = createExecutorWithStubs([textResponse(reply)], {});
+    const step: Any = {
+      id: "verify-stated",
+      description: "Final verification: Review the completed whitepaper",
+      status: "pending",
+    };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+
+    await (executor as Any).executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe(expected);
+    expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes what a check measured on to the step that writes the final message", async () => {
+    const contexts: string[] = [];
+    const replies = ["OK\n440 words; all 6 headings covered.", "summary.md is ready (440 words)."];
+    const runner = createExecutorWithLLMHandler((messages) => {
+      contexts.push(String(messages?.[0]?.content || ""));
+      return textResponse(replies[contexts.length - 1]!);
+    }) as Any;
+    const check: Any = {
+      id: "1",
+      description: "Verify: summary.md covers every heading",
+      status: "pending",
+      kind: "verification",
+    };
+    const handoff: Any = {
+      id: "2",
+      description: GENERATED_HANDOFF_STEP_DESCRIPTION,
+      status: "pending",
+      kind: "primary",
+    };
+    runner.plan = { description: "Plan", steps: [check, handoff] };
+
+    await runner.executeStep(check);
+    await runner.executeStep(handoff);
+
+    expect(check.status, String(check.error || "")).toBe("completed");
+    expect(contexts).toHaveLength(2);
+    expect(contexts[0]).toContain("After OK, give the figures you measured");
+    expect(contexts[1]).toContain("440 words; all 6 headings covered.");
+  });
+
+  it.each([
+    ["stated", ["PENDING_USER_ACTION\nSign in to the portal to confirm the upload."]],
+    ["read", ["Sign in to the portal to confirm the upload.", "PENDING_USER_ACTION"]],
+  ])("ends as needing the user when only they can finish a check (%s)", async (_name, replies) => {
+    const runner = createExecutorWithStubs(replies.map(textResponse), {}) as Any;
+    const step: Any = {
+      id: "verify-upload",
+      description: "Final verification: confirm the upload",
+      status: "pending",
+      kind: "verification",
+    };
+    runner.plan = { description: "Plan", steps: [step] };
+
+    await runner.executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(runner.applyVerificationOutcomeToTerminalStatus("ok", undefined)).toEqual({
+      terminalStatus: "needs_user_action",
+      failureClass: undefined,
+    });
+    expect(
+      runner.buildCompletionNotes({ terminalStatus: "needs_user_action", waivedStepIds: [] }),
+    ).toBe("Left for you to do: Sign in to the portal to confirm the upload.");
+    // Once a later step has written the message from these findings, they are not repeated.
+    runner.plan.steps.push({
+      id: "2",
+      description: GENERATED_HANDOFF_STEP_DESCRIPTION,
+      status: "completed",
+      kind: "primary",
+    });
+    expect(
+      runner.buildCompletionNotes({ terminalStatus: "needs_user_action", waivedStepIds: [] }),
+    ).toBe("");
+    expect(runner.daemon.logEvent).toHaveBeenCalledWith(
+      "task-1",
+      "verification_pending_user_action",
+      expect.objectContaining({ stepId: "verify-upload" }),
+    );
+  });
+
+  it("keeps a stated failure blocking even when its text mentions a warning", () => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    expect(
+      runner.classifyVerificationOutcomeV2("FAIL_BLOCKING — The warning banner is missing.", ""),
+    ).toBe("required_fail");
   });
 
   it("fails final verification steps unless the response is exactly OK", async () => {
@@ -6553,7 +6674,10 @@ relationship_memory:
 
   it("retries final verification once via rewind and completes after returning OK", async () => {
     executor = createExecutorWithStubs(
-      [textResponse("The whitepaper is missing required sections."), textResponse("OK")],
+      [
+        textResponse("FAIL_BLOCKING — The whitepaper is missing required sections."),
+        textResponse("OK"),
+      ],
       {},
     );
     (executor as Any).verificationOutcomeV2Enabled = true;
@@ -6803,6 +6927,9 @@ relationship_memory:
       if (callCount === 1) {
         return textResponse("Summary: Key F1 headlines from today.");
       }
+
+      // The reply below states no verdict, so the model is asked what it says.
+      if (callCount === 3) return textResponse("OK");
 
       verifyContextHasFinalStep = stepContext.includes("FINAL step");
       verifyContextHasDeliverable = stepContext.includes("MOST RECENT DELIVERABLE");
@@ -9234,16 +9361,6 @@ describe("TaskExecutor step loop control", () => {
     );
   });
 
-  it("never scores an explicit FAIL_BLOCKING verdict as a pass", () => {
-    const executor = createExecutorWithStubs([], {}) as Any;
-    expect(
-      executor.isVerificationPassing(
-        "FAIL_BLOCKING — fresh native state from Calculator window 221212 shows 17×, not 400. The chat report accurately reflects that incomplete state, but the required final result is missing.",
-      ),
-    ).toBe(false);
-    expect(executor.isVerificationPassing("OK")).toBe(true);
-  });
-
   describe("verification repair pass", () => {
     const pdfFinding =
       "FAIL_BLOCKING — The PDF has 3 pages, not 2; the open decisions section overflows onto page 3.";
@@ -9420,21 +9537,18 @@ describe("TaskExecutor step loop control", () => {
       const notes = executor.buildCompletionNotes({
         terminalStatus: "partial_success",
         reason: "Execution completed with partial results.",
+        cause: String((error as Error)?.message),
         waivedStepIds: waived,
       });
+      expect(notes).not.toContain("Cause:");
       expect(waived).toEqual([]);
       expect(notes).not.toContain("(waived)");
-      expect(notes.split("\n").slice(0, 2)).toEqual([
-        "Completion notes:",
-        "- Unmet requirement: The PDF still has 3 pages.",
-      ]);
+      expect(notes).toBe("The PDF still has 3 pages.");
       const summary = executor.appendCompletionFooters(
         "Created both files with pagination.",
         notes,
       );
-      expect(
-        summary.startsWith("Completion notes:\n- Unmet requirement: The PDF still has 3 pages."),
-      ).toBe(true);
+      expect(summary).toMatch(/^The PDF still has 3 pages\.\n\nCreated both files/);
     });
 
     it("recovers the findings from the failed verification step after a resume", () => {

@@ -18,6 +18,7 @@ import {
   hasVerificationEvidence,
   getBestFinalResponseCandidate,
   parseVerificationProtocolOutcome,
+  readVerificationReply,
   responseDirectlyAddressesPrompt,
   responseHasDecisionSignal,
   responseIsStructuredRecommendation,
@@ -3701,6 +3702,24 @@ describe("parseVerificationProtocolOutcome", () => {
   ])("reads %s as %s", (text, expected) => {
     expect(parseVerificationProtocolOutcome(text)).toBe(expected);
   });
+});
+
+describe("readVerificationReply", () => {
+  it.each([
+    ["OK", "pass", ""],
+    ["**OK**\n\n440 words.", "pass", "440 words."],
+    ["FAIL_BLOCKING\nThe totals are off by 400.", "fail_blocking", "The totals are off by 400."],
+    ["**WARN_NON_BLOCKING** — small font.", "warn_non_blocking", "small font."],
+  ])("splits %j into verdict and findings", (text, verdict, findings) => {
+    expect(readVerificationReply(text)).toEqual({ verdict, findings });
+  });
+
+  it.each(["OK, but the totals are off by 400.", "OK — all good.", "All 12 tests pass.", ""])(
+    "finds no stated verdict in %j",
+    (text) => {
+      expect(readVerificationReply(text)).toBeNull();
+    },
+  );
 });
 
 describe("buildCompletionGuidancePrompt", () => {

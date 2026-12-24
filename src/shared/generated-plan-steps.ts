@@ -5,7 +5,7 @@
 
 /** The user-facing summary step appended after a plan's final verification. */
 export const GENERATED_HANDOFF_STEP_DESCRIPTION =
-  "Summarize completed work for the user. Link every requested deliverable that actually exists. Use the completed checks and actual artifact metadata to report the final outcome, page or sheet counts, and remaining limitations. Replace stale intermediate statements about pending checks. Do not modify files or repeat completed work.";
+  "Summarize completed work for the user. Link every requested deliverable that actually exists. Use the completed checks and actual artifact metadata to report the final outcome, page or sheet counts only where they apply, and remaining limitations. Replace stale intermediate statements about pending checks. Do not modify files or repeat completed work.";
 
 // Starts with "Repair", which marks the step as remediation rather than a
 // verification checkpoint, and names no file so the step contract does not

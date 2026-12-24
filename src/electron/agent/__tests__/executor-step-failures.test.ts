@@ -4802,6 +4802,7 @@ relationship_memory:
     before: string;
     after: string;
     taskPrompt?: string;
+    outputs?: string[];
   }): Promise<{ step: Any; contract: Any; fileNow: string }> {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-inspect-edit-"));
     const target = path.join(tempDir, opts.relPath);
@@ -4830,7 +4831,12 @@ relationship_memory:
       }
       return { success: true };
     });
-    const step: Any = { id: "inspect-edit", description: opts.description, status: "pending" };
+    const step: Any = {
+      id: "inspect-edit",
+      description: opts.description,
+      status: "pending",
+      ...(opts.outputs ? { kind: "primary", outputs: opts.outputs, requiredTools: [] } : {}),
+    };
     try {
       const contract = (executor as Any).resolveStepExecutionContract(step);
       await (executor as Any).executeStep(step);
@@ -4880,6 +4886,22 @@ relationship_memory:
     expect(String(step.error || "")).toContain(
       "Analysis/inspection step performed a workspace mutation",
     );
+  });
+
+  it.each([
+    ["Fix the failing test, then verify all tests pass and tell me how many ran.", "completed"],
+    ["Find out why the test fails. Do not change any files.", "failed"],
+  ])("judges an edit the plan did not list by the task: %s", async (taskPrompt, status) => {
+    const { step } = await runInspectThenEditStep({
+      description:
+        "Apply the smallest justified correction to the affected implementation or test without weakening assertions or changing unrelated code; identify the changed paths once the failure is diagnosed.",
+      relPath: "sum.js",
+      before: "value = 1",
+      after: "value = 2",
+      taskPrompt,
+      outputs: [],
+    });
+    expect(step.status, String(step.error || "")).toBe(status);
   });
 
   it("reuses prior mutation evidence for refinement steps when current-step target verification is present", async () => {

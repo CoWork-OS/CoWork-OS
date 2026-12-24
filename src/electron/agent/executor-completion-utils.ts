@@ -161,6 +161,7 @@ export const VERIFICATION_REPLY_GUIDANCE = `INTERNAL VERIFICATION RESPONSE (REQU
 - WARN_NON_BLOCKING: only optional or cosmetic issues remain.
 - PENDING_USER_ACTION: only the user can do what is left, such as signing in. A tool you lack is not a user action.
 - FAIL_BLOCKING: a check failed or could not be carried out.
+Judge the condition the user asked to have verified, even if this step words it differently. If that condition does not hold, the check failed, also when the output reports the mismatch correctly.
 Below it, write at most three short lines in plain words, without folder paths. They are used in the message to the user.
 - After OK, give the figures you measured (counts, totals, test results).
 - After any other word, start with the problem itself ("The totals do not match: 900 against 1300") or with what the user has to do. Leave out what passed.`;
@@ -703,7 +704,7 @@ export function detectReadOnlyConstraint(prompt: string): boolean {
   // Scoped ("any other files") or partial ("do not delete any files")
   // prohibitions attached to a requested change are not read-only.
   const hasNegatedFileOperationList =
-    /\b(?:do\s+not|don'?t|must\s+not|should\s+not|never)\s+(?:create|write|edit|modify|move|delete|remove|rename|access|touch)(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:create|write|edit|modify|move|delete|remove|rename|access|touch))*\s+(?:any\s+)?(?:files?|directories|folders?|paths?)\b/.test(
+    /\b(?:do\s+not|don'?t|must\s+not|should\s+not|never)\s+(?:create|write|edit|modify|change|move|delete|remove|rename|access|touch)(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:create|write|edit|modify|move|delete|remove|rename|access|touch))*\s+(?:any\s+)?(?:files?|directories|folders?|paths?)\b/.test(
       lower,
     );
   const requestsChangeOutsideProhibition =

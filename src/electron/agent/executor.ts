@@ -14883,7 +14883,9 @@ ${transcript}
   }
 
   private shouldEnforceAnalysisOnlyMutationGuard(step: PlanStep): boolean {
-    if (step.outputs?.length) {
+    // The planner may not know yet which file a fix will touch, so an edit it did
+    // not list is only wrong when the task itself is read-only.
+    if (step.outputs) {
       return this.promptHasReadOnlyConstraint(
         `${this.task?.title || ""}\n${this.getContractPrompt()}`,
       );
@@ -34007,7 +34009,7 @@ PLANNING RULES:
 ${this.getPlanningStepCountRule()}
 - Use specific file names/paths when known.
 - For requests that specify literal file content, preserve the literal value exactly in the plan and write only that value; never use the task prompt, task context, or execution instructions as the file content.
-- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured')." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
+- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured'). When the user names a condition to verify, keep it as they put it ('the total equals the approved number'); do not turn it into a check that the output describes the result correctly." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
 - Avoid redundant review/verify steps and repeated file reads.
 - When the deliverable is a reply in chat (no files), the last non-verification step must produce the complete final answer; earlier step text is not shown to the user, so do not split the answer into one step per section.
 - If the plan needs user choices/preferences, include a concrete decision-collection step instead of vague free-text questioning.
@@ -36349,7 +36351,7 @@ Return ONLY a JSON object:
               return `- Step ${(planIndex ?? currentPlanStepIndex + 1) + 1}: ${candidate.description}`;
             })
             .join("\n") +
-          `\nComplete only the active step and return its findings. The executor will run these later steps in order and expose their tools when each step begins.` +
+          `\nComplete only the active step and return its findings. The executor will run these later steps in order and expose their tools when each step begins. Do not mention them in files you write.` +
           `\nDo not claim a tool is unavailable only because it is not exposed in the active step; report a tool as unavailable only after its relevant step has attempted and failed to use it.`;
       }
 

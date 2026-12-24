@@ -607,7 +607,7 @@ export function buildVerificationSeverityGuidance(input: {
 }): string {
   const prompt = String(input.prompt || "");
   const lines = [
-    `- Severity: answer FAIL_BLOCKING when the deliverable misses, contradicts, or leaves out an explicit requirement of the request. Use WARN_NON_BLOCKING only for optional or cosmetic issues (wording, styling, layout polish) that leave every explicit requirement met.`,
+    `- Severity: answer FAIL_BLOCKING when the deliverable misses, contradicts, or leaves out an explicit requirement of the request, or when a condition the user asked to verify does not hold. Use WARN_NON_BLOCKING only for optional or cosmetic issues (wording, styling, layout polish) that leave every explicit requirement met.`,
   ];
   if (
     /\bpreserve\b[^.!?]{0,100}\b(?:sources?|inputs?|files?)\b[^.!?]{0,60}\bunchanged\b/i.test(

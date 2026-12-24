@@ -23,11 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file the task asked for is now accepted when a shell command wrote it, not only when a file tool did. Runs that saved the requested file with `openssl` or a script were reported as failed with "expected an output artifact ... but no matching created file was detected".
 
+- A check step that builds something no longer fails before it runs because the file it is about to build is not there yet. A step's own listed outputs are no longer required to exist beforehand.
+
+- A step check no longer asks for both files when the task offers a choice, as in "create `requirements.txt` OR `pyproject.toml`". Saving one of them now satisfies the step.
+
 - A task that shows how to run its deliverable, such as "run it with `node extract.js a.out > out.json`", no longer counts the file in that example as something CoWork must save. Before, the task was reported as failed for a missing output file even when the requested program was written and worked.
 
 - A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
-
-- A check step that builds something no longer fails before it runs because the file it is about to build is not there yet. A step's own listed outputs are no longer required to exist beforehand.
 
 - New Groq setups start on `openai/gpt-oss-20b`. The old default, `llama-3.1-8b-instant`, and `llama-3.3-70b-versatile` were shut down for free and developer accounts on 2026-08-16. If you saved a model Groq shut down, it stays selected, because enterprise accounts can still use some of them; **Settings > AI & Models** explains this and offers the replacement, and a refused request now names it.
 - A task whose first step could not read something, but which then got the work done another way and checked it, is reported as done instead of "Partly done". The failed look-up no longer decides the outcome once every later step finished and a check passed.
@@ -50,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step that runs the tests to reproduce a failure no longer counts as failed because those tests fail. A failed command now also reports its exit code instead of only "error".
 - A coding task that mentions a simulator, a calculator, a terminal, mail, music or a preview no longer loses its shell. CoWork read those words as a request to drive a desktop app; it now needs app context, such as "Calculator.app", "the Notes app" or "open Preview".
 - Words such as "from scratch" or "comprehensive" in a request no longer turn on autonomous mode or auto-approve terminal commands. Only the autonomous switch, or an operator policy, does that. Tasks created before this change keep the settings they were saved with.
+- A command that times out after starting a daemon, such as a mail server, now ends at its time limit and returns its output. The daemon kept the command's output open, so the call ran on for minutes, ended as "Outcome unknown", and every later command in the task was refused.
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
 - Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - Stopping a terminal command while its shell was still starting now reports it as stopped, not as "Persistent shell unavailable".

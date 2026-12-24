@@ -18,6 +18,7 @@ import { SpaceSandbox } from "./space-sandbox";
 import { spawn, type ChildProcess } from "child_process";
 import { createSecureTempFile } from "./security-utils";
 import { BoundedOutputBuffer } from "./bounded-output";
+import { releaseHeldOutput } from "./release-held-output";
 
 /**
  * Sandbox type enumeration
@@ -185,6 +186,7 @@ export class NoSandbox implements ISandbox {
         timedOut = true;
         killed = true;
         proc.kill("SIGKILL");
+        releaseHeldOutput(proc);
       }, timeout);
 
       proc.stdout?.on("data", (data: Buffer) => stdout.append(data.toString()));

@@ -43,6 +43,7 @@ import {
   type MacOSToolchainAccess,
 } from "./macos-toolchain-access";
 import { BoundedOutputBuffer } from "./bounded-output";
+import { releaseHeldOutput } from "./release-held-output";
 import { createLogger } from "../../utils/logger";
 import { isPathInside } from "../../utils/path-containment";
 
@@ -236,6 +237,7 @@ export class MacOSSandbox implements ISandbox {
         timedOut = true;
         killed = true;
         killProcessGroup(proc);
+        releaseHeldOutput(proc);
       }, opts.timeout);
 
       proc.stdout?.on("data", (data: Buffer) => stdout.append(data.toString()));

@@ -82,7 +82,8 @@ describe.skipIf(process.platform !== "darwin")("macOS sandbox command timeouts",
     let daemonPid = 0;
     try {
       const result = await sandbox.execute(
-        `perl -MPOSIX -e '$|=1; if (my $p = fork) { print "daemon:$p\\n"; exit } setsid; sleep 20'; sleep 20`,
+        // LC_ALL=C: perl refuses to start in the sandbox under some inherited locales.
+        `LC_ALL=C perl -MPOSIX -e '$|=1; if (my $p = fork) { print "daemon:$p\\n"; exit } setsid; sleep 20'; sleep 20`,
         [],
         { cwd: workspace.path, timeout: 1_000 },
       );

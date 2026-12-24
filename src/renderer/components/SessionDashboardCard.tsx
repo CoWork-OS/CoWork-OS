@@ -93,7 +93,7 @@ export function SessionDashboardCard({
       return;
     }
     void Promise.all([
-      window.electronAPI.getSessionProgress(task.id),
+      window.electronAPI.getSessionProgress?.(task.id),
       window.electronAPI.listArtifacts(task.id).catch(() => []),
       window.electronAPI
         .getSessionMembers({ taskId: task.id })

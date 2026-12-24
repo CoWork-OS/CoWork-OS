@@ -85,6 +85,9 @@ function seedProfile() {
   return JSON.parse(line.slice("FIXTURE=".length));
 }
 
+// This model has no known price: a responsibility still runs on it, limited by its token budget.
+const providerModel = "node-fixture-model";
+
 function startProviderStub() {
   const calls = [];
   let sequence = 0;
@@ -93,7 +96,7 @@ function startProviderStub() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     if (request.method === "GET" && request.url === "/v1/models") {
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ data: [{ id: "node-fixture-model", object: "model" }] }));
+      response.end(JSON.stringify({ data: [{ id: providerModel, object: "model" }] }));
       return;
     }
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -127,10 +130,15 @@ function startProviderStub() {
       .map((message) =>
         typeof message?.content === "string" ? message.content : JSON.stringify(message?.content),
       );
+    // After the run answers, a text-only pass may polish the reply. It has no tools.
+    const isQualityPass = JSON.stringify(messages).includes(
+      "You edit or critique an assistant response",
+    );
     const record = {
       model: body.model,
       toolNames,
       isPlanning,
+      isQualityPass,
       hasToolResult,
       readResultHasEvidence: false,
     };
@@ -163,6 +171,12 @@ function startProviderStub() {
         }),
       };
       finishReason = "stop";
+    } else if (isQualityPass) {
+      message = {
+        role: "assistant",
+        content: "The selected evidence says the service window starts at 07:40 UTC.",
+      };
+      finishReason = "stop";
     } else if (!hasToolResult && toolNames.includes("read_file")) {
       sequence += 1;
       message = {
@@ -192,7 +206,7 @@ function startProviderStub() {
         id: `chatcmpl-node-fixture-${calls.length}`,
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
-        model: "node-fixture-model",
+        model: providerModel,
         choices: [{ index: 0, message, finish_reason: finishReason }],
         usage: { prompt_tokens: 48, completion_tokens: 16, total_tokens: 64 },
       }),
@@ -334,7 +348,7 @@ try {
   const configure = await rpc(socket, "llm.configure", {
     providerType: "openai-compatible",
     apiKey: "node-fixture-only",
-    model: "node-fixture-model",
+    model: providerModel,
     settings: { baseUrl: provider.baseUrl },
   });
   assert.equal(configure.ok, true, JSON.stringify(configure.error));
@@ -354,7 +368,9 @@ try {
     reviewBoundary: "all_effects",
     destination: { channel: "internal", id: "node-fixture-results" },
     backend: "node",
-    budget: { maxTokens: 1000, maxCost: 0.25 },
+    // The run reserves its estimated input up front, and one prompt with the
+    // tool list is already about 10,000 tokens.
+    budget: { maxTokens: 200_000, maxCost: 0.25 },
   });
   const first = await rpc(socket, "bot.responsibility.create", {
     scope,

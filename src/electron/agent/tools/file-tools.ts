@@ -105,6 +105,8 @@ function utf8CompleteLength(buffer: Buffer, length: number): number {
 interface WriteFileOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Records that a reviewed write is still waiting for its approval, across a restart. */
+  approvalBarrier?: { hold: () => Promise<void>; release: () => Promise<void> };
 }
 
 interface ResolvedFilesystemPath {
@@ -2078,6 +2080,7 @@ export class FileTools {
         };
         if (typeof this.daemon.requestResponsibilityActionApproval !== "function")
           throw new Error("Exact reviewed write approval is unavailable.");
+        await options.approvalBarrier?.hold();
         const approval = await this.daemon.requestResponsibilityActionApproval(
           this.taskId,
           reviewPayload,
@@ -2085,6 +2088,8 @@ export class FileTools {
         );
         if (!approval)
           throw new Error("The proposed write was not approved for this exact operation.");
+        // Before the first effect below, so an interruption from here on counts as uncertain.
+        await options.approvalBarrier?.release();
         reviewedExecution = {
           approvalId: approval.approvalId,
           requestRevisionHash: approval.requestRevisionHash,

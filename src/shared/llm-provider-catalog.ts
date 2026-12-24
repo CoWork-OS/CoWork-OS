@@ -489,7 +489,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     ],
     apiKeyLabel: "Hopscotch API Key",
     apiKeyPlaceholder: "Paste your Hopscotch API key",
-    apiKeyUrl: "https://docs.hopscotchlabs.ai/integrations/overview",
+    apiKeyUrl: "https://platform.hopscotchlabs.ai/keys",
     description: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices.",
   },
   {

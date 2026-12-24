@@ -155,8 +155,14 @@ function seedDisposableProfile() {
   return JSON.parse(line.slice("FIXTURE=".length));
 }
 
+// ":free" models are priced at zero, so the cost budget stays in force here.
+const providerModel = "stage73-local-model:free";
+
 async function startProviderStub() {
   const requests = [];
+  // The app's memory upkeep runs on its own schedule. It is not part of the
+  // bot's run, so it is kept out of the request order and counts below.
+  const memoryUpkeepRequests = [];
   let toolCallCount = 0;
   let planResponseCount = 0;
   const server = http.createServer(async (request, response) => {
@@ -164,7 +170,7 @@ async function startProviderStub() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     if (request.url === "/v1/models" && request.method === "GET") {
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ data: [{ id: "stage73-local-model", object: "model" }] }));
+      response.end(JSON.stringify({ data: [{ id: providerModel, object: "model" }] }));
       return;
     }
     if (request.url !== "/v1/chat/completions" || request.method !== "POST") {
@@ -198,10 +204,21 @@ async function startProviderStub() {
         .toLowerCase()
         .includes("create an execution plan."),
     };
-    requests.push(record);
+    const isMemoryUpkeep = (Array.isArray(body.messages) ? body.messages : []).some(
+      (entry) =>
+        entry?.role === "system" &&
+        JSON.stringify(entry.content ?? "").includes("You maintain a user's memory folder"),
+    );
+    (isMemoryUpkeep ? memoryUpkeepRequests : requests).push(record);
     let message;
     let finishReason;
-    if (record.isPlanningRequest) {
+    if (isMemoryUpkeep) {
+      message = {
+        role: "assistant",
+        content: JSON.stringify({ summary: "Nothing to change.", operations: [] }),
+      };
+      finishReason = "stop";
+    } else if (record.isPlanningRequest) {
       planResponseCount += 1;
       message = {
         role: "assistant",
@@ -245,7 +262,7 @@ async function startProviderStub() {
         id: `chatcmpl-stage73-${requests.length}`,
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
-        model: "stage73-local-model",
+        model: providerModel,
         choices: [{ index: 0, message, finish_reason: finishReason }],
         usage: { prompt_tokens: 72, completion_tokens: 20, total_tokens: 92 },
       }),
@@ -269,6 +286,7 @@ async function startProviderStub() {
     diagnostics() {
       return {
         requestCount: requests.length,
+        memoryUpkeepRequestCount: memoryUpkeepRequests.length,
         planResponseCount,
         toolCallCount,
         recentRequests: requests.slice(-8),
@@ -666,12 +684,9 @@ async function pairBrowser(host, socket, manifest, browser, routeHarness) {
   const skip = page.getByRole("button", { name: "Skip onboarding" });
   await skip.waitFor({ state: "visible" });
   await skip.click();
-  const understand = page.getByText("Yes, I understand", { exact: true });
+  const understand = page.getByRole("button", { name: "I understand the risks", exact: true });
   await understand.waitFor({ state: "visible" });
   await understand.click();
-  const proceed = page.getByRole("button", { name: "Continue", exact: true });
-  await proceed.waitFor({ state: "visible" });
-  await proceed.click();
   try {
     await waitFor(
       () =>
@@ -865,8 +880,8 @@ async function webRpc(host, pairedSession, manifest, method, params, operationKe
 }
 
 async function inspectReviewUi(page, expectedTaskId, mode) {
-  const allow = page.getByRole("button", { name: /Allow once/i });
-  const deny = page.getByRole("button", { name: /Deny once/i });
+  const allow = page.getByRole("radio", { name: /^Allow once\b/ });
+  const deny = page.getByRole("radio", { name: /^Deny once\b/ });
   const submit = page.getByRole("button", { name: "Submit", exact: true });
   if (mode === "loading") {
     await page.getByText(/Loading the exact proposed content/).waitFor({ state: "visible" });
@@ -975,7 +990,9 @@ async function main() {
       reviewBoundary: "all_effects",
       destination: { channel: "internal", id: "results" },
       backend: "node",
-      budget: { maxTokens: 1000, maxCost: 0.25 },
+      // The run reserves its estimated input up front, and one prompt with the
+      // tool list is already about 10,000 tokens.
+      budget: { maxTokens: 200_000, maxCost: 0.25 },
     };
     const observeDefinition = {
       objective: "Observe the selected file and prepare an internal note.",
@@ -987,7 +1004,7 @@ async function main() {
       reviewBoundary: "all_effects",
       destination: { channel: "internal", id: "results" },
       backend: "node",
-      budget: { maxTokens: 800, maxCost: 0.1 },
+      budget: { maxTokens: 100_000, maxCost: 0.1 },
     };
     phase = "starting local provider stub";
     stub = await startProviderStub();
@@ -1007,11 +1024,11 @@ async function main() {
     const configured = await callControlPlane(socket, "llm.configure", {
       providerType: "openai-compatible",
       apiKey: "stage73-local-only",
-      model: "stage73-local-model",
+      model: providerModel,
       settings: { baseUrl: stub.baseUrl },
     });
     assert.equal(configured?.llm?.currentProvider, "openai-compatible");
-    assert.equal(configured?.llm?.currentModel, "stage73-local-model");
+    assert.equal(configured?.llm?.currentModel, providerModel);
 
     const actPaused = await callControlPlane(socket, "bot.responsibility.create", {
       scope,
@@ -1123,7 +1140,7 @@ async function main() {
     oldUi.setMode("stale", firstTaskId);
     await page.reload({ waitUntil: "domcontentloaded" });
     await inspectReviewUi(page, firstTaskId, "stale");
-    const staleAllow = page.getByRole("button", { name: /Allow once/i });
+    const staleAllow = page.getByRole("radio", { name: /^Allow once\b/ });
     await page.keyboard.press("2");
     await sleep(150);
     assert.equal(await staleAllow.isDisabled(), true);
@@ -1220,9 +1237,9 @@ async function main() {
     page = recoveredBrowserSession.page;
     activePage = page;
     await selectTaskById(page, recoveryUi, finalTaskId);
-    await page.getByRole("button", { name: /Allow once/i }).waitFor({ state: "visible" });
+    await page.getByRole("radio", { name: /^Allow once\b/ }).waitFor({ state: "visible" });
     await inspectReviewUi(page, finalTaskId, "valid");
-    const allow = page.getByRole("button", { name: /Allow once/i });
+    const allow = page.getByRole("radio", { name: /^Allow once\b/ });
     assert.equal(await allow.isDisabled(), false);
     await allow.click();
     await page.getByRole("button", { name: "Submit", exact: true }).click();

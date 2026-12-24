@@ -3785,6 +3785,9 @@ export class ToolRegistry {
             request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
           timeoutMs:
             typeof request.runtime?.timeoutMs === "number" ? request.runtime.timeoutMs : undefined,
+          approvalBarrier: this.attemptSource?.().reviewedWriteBarrier(
+            readToolAttempt(request.runtime),
+          ),
         }),
       exclusiveSchedulerSpec,
     );
@@ -6429,6 +6432,7 @@ ${skillDescriptions}`;
       return await this.fileTools.writeFile(input.path, input.content, {
         signal: _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
         timeoutMs: typeof _runtime?.timeoutMs === "number" ? _runtime.timeoutMs : undefined,
+        approvalBarrier: this.attemptSource?.().reviewedWriteBarrier(readToolAttempt(_runtime)),
       });
     if (name === "copy_file")
       return await this.fileTools.copyFile(input.sourcePath, input.destPath);

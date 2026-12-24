@@ -511,6 +511,8 @@ export interface LLMResponse {
     /** TTL reported by the provider for the cache write, when available. */
     cacheWriteTtl?: "5m" | "1h";
   };
+  /** Length of thinking text left out of `content`; set only when the endpoint reported no usage. */
+  unreportedReasoningChars?: number;
 }
 
 export interface LLMProviderError extends Error {

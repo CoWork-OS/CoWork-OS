@@ -16,6 +16,11 @@ import {
 } from "../../shared/bot-responsibility-routine";
 import "./bot-responsibility.css";
 
+/** A run reserves its estimated input up front, and one prompt with the tool list is about
+ * 10,000 tokens, so a small one-file run needs about 30,000. The cost budget only limits
+ * spending on models with a known price. */
+const DEFAULT_TOKEN_BUDGET = 200_000;
+
 const blank = (): BotResponsibilityDefinition => ({
   objective: "",
   engine: { kind: "routine", id: "" },
@@ -26,7 +31,7 @@ const blank = (): BotResponsibilityDefinition => ({
   reviewBoundary: "all_effects",
   destination: { channel: "internal", id: "results" },
   backend: "node",
-  budget: { maxTokens: 8000, maxCost: 2 },
+  budget: { maxTokens: DEFAULT_TOKEN_BUDGET, maxCost: 2 },
 });
 const modeLabels = { observe: "Observe", propose: "Propose", act: "Act within granted scope" };
 function message(error: unknown) {
@@ -787,6 +792,10 @@ export function BotResponsibilityPanel({
                 />
               </label>
             </div>
+            <p className="responsibility-help">
+              The cost budget only works for models with a known price. On any other model, the
+              token budget is the only limit.
+            </p>
             {preview && (
               <div className="responsibility-preview" aria-live="polite">
                 <h4>Run preview</h4>

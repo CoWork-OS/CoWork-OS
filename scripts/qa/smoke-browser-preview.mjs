@@ -774,7 +774,9 @@ async function runBrowserUiSmoke({ base, port, token, profile, awarenessWorkspac
 
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page
-      .getByRole("heading", { name: /Tell me what you want to make/ })
+      .getByRole("heading", {
+        name: /^(What would you like to work on\?|Good (morning|afternoon|evening)\b)/,
+      })
       .waitFor({ state: "visible" });
 
     await page.getByRole("button", { name: "Organize projects" }).click();

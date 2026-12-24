@@ -2020,6 +2020,63 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(verifier.applyQualityPassesToDraft).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["empty", undefined],
+    ["max_tokens", undefined],
+    ["refusal", "refusal"],
+  ])("keeps a finished answer when its optional rewrite ends as %s", async (stop, expected) => {
+    const polished = Object.create(TaskExecutor.prototype) as Any;
+    polished.task = { id: "task-1", title: "Report", runId: "run-1" };
+    polished.daemon = { updateTask: vi.fn() };
+    polished.emitEvent = vi.fn();
+    polished.getQualityPassCount = vi.fn(() => 2);
+    polished.applyQualityPassesToDraft = vi.fn(async ({ draft }: { draft: string }) => {
+      polished.recordProviderStop({ providerStop: stop });
+      return { text: draft, accepted: false };
+    });
+    const response = {
+      stopReason: "end_turn",
+      content: [{ type: "text", text: "The service window starts at 07:40 UTC." }],
+    };
+
+    const result = await polished.maybeApplyQualityPasses({
+      response,
+      enabled: true,
+      contextLabel: "step:1",
+      userIntent: "Report the service window.",
+    });
+
+    expect(result).toBe(response);
+    expect(polished.task.providerStop).toBe(expected);
+    expect(polished.daemon.updateTask).toHaveBeenLastCalledWith(
+      "task-1",
+      { providerStop: expected },
+      "run-1",
+    );
+  });
+
+  it("leaves a newer run's stop alone when an old rewrite ends late", async () => {
+    const polished = Object.create(TaskExecutor.prototype) as Any;
+    polished.task = { id: "task-1", title: "Report", runId: "run-1" };
+    polished.daemon = { updateTask: vi.fn() };
+    polished.getQualityPassCount = vi.fn(() => 2);
+    polished.applyQualityPassesToDraft = vi.fn(async ({ draft }: { draft: string }) => {
+      polished.task.runId = "run-2";
+      polished.task.providerStop = "max_tokens";
+      return { text: draft, accepted: false };
+    });
+
+    await polished.maybeApplyQualityPasses({
+      response: { stopReason: "end_turn", content: [{ type: "text", text: "Done." }] },
+      enabled: true,
+      contextLabel: "step:1",
+      userIntent: "Report.",
+    });
+
+    expect(polished.task.providerStop).toBe("max_tokens");
+    expect(polished.daemon.updateTask).not.toHaveBeenCalled();
+  });
+
   it("rejects unrelated artifact inspection for generic verification steps", async () => {
     executor = createExecutorWithStubs(
       [toolUseResponse("read_file", { path: "other.docx" }), textResponse("OK")],

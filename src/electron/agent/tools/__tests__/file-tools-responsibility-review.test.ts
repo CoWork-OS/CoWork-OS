@@ -377,6 +377,43 @@ describe("FileTools exact responsibility action review", () => {
     return daemon;
   }
 
+  it("holds the write until its approval, then releases it before any effect", async () => {
+    const steps: string[] = [];
+    const test = await fixture({ afterDecision: () => steps.push("decided") });
+    fs.writeFileSync(test.targetPath, "Original text\n");
+    const approvalBarrier = {
+      hold: async () => void steps.push("hold"),
+      release: async () => {
+        expect(fs.readFileSync(test.targetPath, "utf8")).toBe("Original text\n");
+        steps.push("release");
+      },
+    };
+
+    await test.files.writeFile("notes.md", "Reviewed\n", { approvalBarrier });
+
+    expect(steps).toEqual(["hold", "decided", "release"]);
+    expect(fs.readFileSync(test.targetPath, "utf8")).toBe("Reviewed\n");
+  });
+
+  it("writes nothing when the run can no longer release the approved write", async () => {
+    const test = await fixture();
+    fs.writeFileSync(test.targetPath, "Original text\n");
+
+    await expect(
+      test.files.writeFile("notes.md", "Reviewed\n", {
+        approvalBarrier: {
+          hold: async () => undefined,
+          release: async () => {
+            throw new Error("This run is no longer active.");
+          },
+        },
+      }),
+    ).rejects.toThrow("no longer active");
+
+    expect(fs.readFileSync(test.targetPath, "utf8")).toBe("Original text\n");
+    expect(test.claimedInput()).toBeUndefined();
+  });
+
   it("writes the exact approved bytes once and keeps its committed claim across reopen", async () => {
     const test = await fixture();
     const base = "Original text\n";

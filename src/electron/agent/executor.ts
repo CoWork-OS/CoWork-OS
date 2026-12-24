@@ -331,6 +331,7 @@ import { resolveEffectiveAccessProfile } from "../security/access-profile-resolv
 import { PersonalityManager } from "../settings/personality-manager";
 import { detectContextMode } from "./context-mode-detector";
 import { calculateCost, formatCost, isModelPriced } from "./llm/pricing";
+import { estimateUnreportedUsage, lacksReportedUsage } from "./executor-usage-estimate";
 import {
   LLMRefusalError,
   classifyProviderError,
@@ -10411,13 +10412,13 @@ ${transcript}
 
   private recordProviderStop(stop?: ProviderStopDiagnostic): void {
     if (stop) this.emitEvent("llm_provider_stop", stop);
-    if (!this.task || this.task.providerStop === stop?.providerStop) return;
-    this.task.providerStop = stop?.providerStop;
-    this.daemon?.updateTask?.(
-      this.task.id,
-      { providerStop: stop?.providerStop },
-      this.task.runId ?? this.task.id,
-    );
+    this.setProviderStop(stop?.providerStop);
+  }
+
+  private setProviderStop(providerStop: Task["providerStop"]): void {
+    if (!this.task || this.task.providerStop === providerStop) return;
+    this.task.providerStop = providerStop;
+    this.daemon?.updateTask?.(this.task.id, { providerStop }, this.task.runId ?? this.task.id);
   }
 
   private requireUsableProviderResponse(response: LLMResponse): ProviderStopDiagnostic | undefined {
@@ -10858,9 +10859,20 @@ ${transcript}
         requirePricedRoute:
           typeof this.task?.budgetCost === "number" &&
           Number.isFinite(this.task.budgetCost) &&
-          this.task.budgetCost >= 0,
+          this.task.budgetCost >= 0 &&
+          !this.isTokenCappedBotRun(),
       }),
     };
+  }
+
+  /**
+   * A bot responsibility always has a token limit, so it may use a model without a known
+   * price. Any other task with its own cost limit needs a price to enforce that limit.
+   */
+  private isTokenCappedBotRun(): boolean {
+    return (
+      this.task?.agentConfig?.responsibilityRun !== undefined && Number(this.task.budgetTokens) > 0
+    );
   }
 
   /**
@@ -10950,6 +10962,19 @@ ${transcript}
         () => requestAbort.abort(),
       );
       if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      if (
+        response &&
+        lacksReportedUsage(response) &&
+        this.isTokenCappedBotRun() &&
+        !isModelPriced(String(effectiveModelId || ""), effectiveProvider.type)
+      ) {
+        // The token limit is this run's only cap, so it must count even when the endpoint
+        // reports no usage. The caller records these numbers like reported ones.
+        response.usage = estimateUnreportedUsage(
+          { messages: normalizedMessages, system: request.system, tools: request.tools },
+          response,
+        );
+      }
       if (response && !response.usage) {
         this.recordLlmTurnWithoutUsage();
       }
@@ -11052,13 +11077,25 @@ ${transcript}
     // text-only refiner cannot see; a rewrite can flip "file read, contents
     // checked" into "no file contents were supplied".
     if (resolveWorkerRoleKind(this.task?.workerRole) === "verifier") return opts.response;
-    return maybeApplyQualityPassesUtil({
+    const draftStop = this.task?.providerStop;
+    const expectedRunId = this.task?.runId ?? this.task?.id;
+    const result = await maybeApplyQualityPassesUtil({
       ...opts,
       getQualityPassCount: () => this.getQualityPassCount(),
       extractTextFromLLMContent: (content) => this.extractTextFromLLMContent(content),
       applyQualityPassesToDraft: ({ passes, contextLabel, userIntent, draft, maxTokens }) =>
         this.applyQualityPassesToDraft({ passes, contextLabel, userIntent, draft, maxTokens }),
     });
+    // The rewrite is optional. When the draft is kept, an empty or cut-off rewrite says nothing
+    // about the finished answer and must not fail the run. A refusal still ends it, and a
+    // rewrite that outlives its run leaves the next run's stop alone.
+    if (
+      result === opts.response &&
+      this.task?.providerStop !== "refusal" &&
+      this.isCurrentProviderRun(expectedRunId)
+    )
+      this.setProviderStop(draftStop);
+    return result;
   }
 
   private processAssistantResponseText(opts: {

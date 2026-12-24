@@ -1761,6 +1761,23 @@ export function installBrowserHostBridge(
     "onBrowserWorkbenchOpenRequest",
     "onNavigateToTask",
     "onNavigateToBotConversation",
+    // Subscriptions and background reads that run without a user action when the
+    // app starts or a session opens. A stub would announce an unavailable action.
+    "onNavigateToPersonalAppRecord",
+    "onWindowCapture",
+    "onComputerViewEvent",
+    "watchComputerView",
+    "onTasteChanged",
+    "detectAgentImports",
+    "getQueuedTaskInputs",
+    "getSearchConfigStatus",
+    "getSessionProgress",
+    "getTaskPullRequests",
+    "getTasteProfile",
+    "listTurnChanges",
+    // The queue settings hide the watchdog section on hosts without it.
+    "getWatchdogSettings",
+    "saveWatchdogSettings",
   ]);
   const unsupported = new Map<string, (...args: unknown[]) => Promise<never>>();
   const unsupportedSubscriptions = new Map<string, (...args: unknown[]) => () => void>();

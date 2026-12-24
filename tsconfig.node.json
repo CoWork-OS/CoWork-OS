@@ -1,6 +1,8 @@
 {
   "compilerOptions": {
+    "types": ["node"],
     "composite": true,
+    "strict": false,
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "bundler",

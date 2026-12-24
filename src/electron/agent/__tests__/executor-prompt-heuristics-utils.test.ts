@@ -81,6 +81,8 @@ describe("detectTestRequirement for runs the user describes", () => {
     "When I run the tests, 3 of them fail. Fix them.",
     "When I run `npm test` I get an error. Please fix it.",
     "When I run the tests they should pass but 3 fail.",
+    "When I run `npm test` it should pass. Right now it does not, please fix it.",
+    "If I run pytest it must be green.",
   ])("still is a request: %s", (prompt) => {
     expect(detectTestRequirement(prompt)).toBe(true);
   });

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Files that a task changes with a shell command now count in its "files changed" and line totals, when the command names them. Before, only edits made with the file tools counted. The saved result of a finished task is now its final answer, not a longer text from an earlier step.
 - The final check no longer passes because its reply contains words such as "complete" or "verified". "Complete, but the totals are off by 400" counted as a pass. The check's stated verdict decides, and the model is asked once for it when the reply gives none.
 - A task that asks for one file or another, such as "`a.txt` or `b.txt`", now counts as done when either is saved. Before, CoWork wanted both and reported the task as partly done.
+- Reading an image or another binary file as text now fails with a clear message. Before, the agent got the raw bytes, which filled its context and told it nothing.
 - When the final check finds a problem, the final message now opens with it in plain words, such as "The totals do not match: 900 against 1300", instead of with completion notes.
 - The figures a final check measured, such as a word count or a test result, now reach the final message. When only you can finish a check, for example by signing in, the task ends as needing you and says what to do, instead of as failed.
 - A step that fixes code no longer counts as failed because its plan did not name the file it would change. Tasks you ask to be read-only still fail when a file is edited.

@@ -14,9 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
+- A file the task asked for is now accepted when a shell command wrote it, not only when a file tool did. Runs that saved the requested file with `openssl` or a script were reported as failed with "expected an output artifact ... but no matching created file was detected".
 
 - A task that shows how to run its deliverable, such as "run it with `node extract.js a.out > out.json`", no longer counts the file in that example as something CoWork must save. Before, the task was reported as failed for a missing output file even when the requested program was written and worked.
+
+- A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
 
 - New Groq setups start on `openai/gpt-oss-20b`. The old default, `llama-3.1-8b-instant`, and `llama-3.3-70b-versatile` were shut down for free and developer accounts on 2026-08-16. If you saved a model Groq shut down, it stays selected, because enterprise accounts can still use some of them; **Settings > AI & Models** explains this and offers the replacement, and a refused request now names it.
 - A task whose first step could not read something, but which then got the work done another way and checked it, is reported as done instead of "Partly done". The failed look-up no longer decides the outcome once every later step finished and a check passed.
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reading an image or another binary file as text now fails with a clear message. Before, the agent got the raw bytes, which filled its context and told it nothing.
 - A coding task that mentions a simulator, a calculator, a terminal, mail, music or a preview no longer loses its shell. CoWork read those words as a request to drive a desktop app; it now needs app context, such as "Calculator.app", "the Notes app" or "open Preview".
 - A command left running in the background no longer blocks the task's later commands or makes a finished task end with "Needs attention". This affected 0.5.65 and 0.5.66.
+- When the agent runs a pytest file with plain `python`, such as `python3 test_app.py`, the result now says that no test ran. Before, the silent exit looked like a pass, and the task could be reported as checked although nothing was.
 - A bot responsibility now runs on a model without a known price instead of failing with "No model price is available to enforce this task's spending limit". Its cost budget can't be applied there, so its token budget is the only limit; the responsibility form says so. Other tasks with their own cost budget still refuse such a model.
 - Unattended runs, such as `cowork run` in a container, are no longer offered tools that need a person's consent, such as the browser and image analysis. Before, the agent called one, was refused, and the run stopped to wait for an answer nobody could give. A saved rule that allows such a tool keeps it available.
 - A request that says what the user will do, such as "when I run your test function, it should print the results", is no longer read as an order to run tests. Before, a finished task could be reported as partly done because no known test command had run.

@@ -738,6 +738,7 @@ import {
   VERIFICATION_REPLY_GUIDANCE,
   parseVerificationProtocolOutcome as parseVerificationProtocolOutcomeUtil,
   extractExplicitOutputExtensions as extractExplicitOutputExtensionsUtil,
+  extractExplicitOutputRequirements as extractExplicitOutputRequirementsUtil,
   buildCompletionGuidancePrompt as buildCompletionGuidancePromptUtil,
   hasUnrecoveredBlockingPlanFailureForAssistantOutput as hasUnrecoveredBlockingPlanFailureForAssistantOutputUtil,
   hasUnrecoveredToolFailureForAssistantOutput as hasUnrecoveredToolFailureForAssistantOutputUtil,
@@ -17582,6 +17583,57 @@ ${transcript}
     return Array.isArray(this.toolResultMemory) && this.toolResultMemory.length > 0;
   }
 
+  /**
+   * The run's start, for deciding whether a file on disk belongs to it. The first step's start is
+   * the closest mark the plan has; a task with no started step falls back to when it was created.
+   */
+  private getRunStartedAtForOutputs(): number {
+    const stepStarts = (this.plan?.steps || [])
+      .map((step) => step.startedAt)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    if (stepStarts.length > 0) return Math.min(...stepStarts);
+    return typeof this.task.createdAt === "number" ? this.task.createdAt : 0;
+  }
+
+  /**
+   * A file written by a shell command is not always registered by the file tools, so a finished
+   * deliverable can look missing. Before failing the task, look on disk for the paths the request
+   * itself named: in a run that wrote something, a named output that holds content and was
+   * written during the run counts as evidence, whichever tool wrote it.
+   */
+  private hasRequiredArtifactOnDisk(contract: CompletionContract, trackedWrites: number): boolean {
+    // Only for a run that did write something: a file nobody here wrote, or one the runtime laid
+    // down as a placeholder, is not a finished deliverable.
+    if (trackedWrites === 0) return false;
+    if (contract.requiredArtifactExtensions.length === 0) return false;
+    const requestedPaths = extractExplicitOutputRequirementsUtil(
+      this.task.title || "",
+      this.getContractPrompt(),
+    ).paths;
+    if (requestedPaths.length === 0) return false;
+
+    const since = this.getRunStartedAtForOutputs();
+    return contract.requiredArtifactExtensions.every((extension) =>
+      requestedPaths.some(
+        (candidate) =>
+          candidate.toLowerCase().endsWith(extension) &&
+          this.isFileWrittenDuringRun(candidate, since),
+      ),
+    );
+  }
+
+  private isFileWrittenDuringRun(candidatePath: string, since: number): boolean {
+    try {
+      const absolute = path.resolve(this.workspace.path, candidatePath);
+      if (!this.canReadWorkspacePath(absolute)) return false;
+      const stats = fs.statSync(absolute);
+      // File clocks can be coarser than Date.now(), so allow a second of slack.
+      return stats.isFile() && stats.size > 0 && stats.mtimeMs + 1000 >= since;
+    } catch {
+      return false;
+    }
+  }
+
   private hasArtifactEvidence(contract: CompletionContract): boolean {
     const createdFiles = (this.fileOperationTracker?.getCreatedFiles?.() || []).map((file) =>
       String(file),
@@ -17607,7 +17659,13 @@ ${transcript}
     ) {
       return this.hasMaterializedWebAppArtifacts();
     }
-    return hasArtifactEvidenceUtil({ contract, createdFiles, modifiedFiles, mutationFiles });
+    return (
+      hasArtifactEvidenceUtil({ contract, createdFiles, modifiedFiles, mutationFiles }) ||
+      this.hasRequiredArtifactOnDisk(
+        contract,
+        createdFiles.length + modifiedFiles.length + mutationFiles.length,
+      )
+    );
   }
 
   private hasSuccessfulToolEvidence(toolName: string): boolean {

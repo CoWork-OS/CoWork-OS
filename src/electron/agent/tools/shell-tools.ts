@@ -25,6 +25,7 @@ import {
 } from "../sandbox/loopback-listener-guard";
 import { getBackgroundProcessManager, type BackgroundProcessLaunch } from "./background-processes";
 import { startOutputRelay } from "./output-relay";
+import { unrunTestsHint } from "./unrun-tests-hint";
 import { terminalTabMarkdownLink } from "../../../shared/terminal-tab-links";
 import { applyNonInteractiveEnvDefaults } from "../sandbox/non-interactive-env";
 import { OUTPUT_TRUNCATED_MARKER, boundOutput } from "../sandbox/bounded-output";
@@ -1823,13 +1824,16 @@ export class ShellTools {
         networkApproved,
         options,
       );
-      return withShellAppleScriptHint(
+      const hinted = withShellAppleScriptHint(
         command,
         withLongRunningCommandHint(
           command,
           await this.restoreWorkbookFormulaResults(workbooks, result),
         ),
       );
+      if (!hinted.success || hinted.hint) return hinted;
+      const hint = await unrunTestsHint(command, cwd, this.workspace);
+      return hint ? { ...hinted, hint } : hinted;
     } finally {
       await stopTracking?.().catch((error) => {
         log.warn("Could not record files changed by a command:", error);

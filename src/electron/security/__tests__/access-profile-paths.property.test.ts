@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AccessFilesystemRule } from "../../../shared/access-profiles";
 import type { Workspace } from "../../../shared/types";
@@ -132,8 +132,8 @@ function positiveRulesArb(): fc.Arbitrary<AccessFilesystemRule[]> {
 }
 
 describe("isAccessPathWithin", () => {
-  it("agrees with a segment-by-segment reference for generated paths", () => {
-    fc.assert(
+  it("agrees with a segment-by-segment reference for generated paths", async () => {
+    await fc.assert(
       fc.property(fc.array(anySegment, { maxLength: 5 }), (segments) => {
         const candidate = path.join(root, ...segments);
         expect(isAccessPathWithin(root, candidate)).toBe(referenceInside(root, candidate));
@@ -151,8 +151,8 @@ describe("isAccessPathWithin", () => {
 });
 
 describe("evaluateWorkspaceFilesystemAccess", () => {
-  it("a deny rule wins for every spelling of the denied folder and every other grant", () => {
-    fc.assert(
+  it("a deny rule wins for every spelling of the denied folder and every other grant", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("secret", "future", NFC_CAFE).chain((denied) =>
           fc.record({
@@ -185,8 +185,8 @@ describe("evaluateWorkspaceFilesystemAccess", () => {
     );
   });
 
-  it("protected locations stay protected under any folder and any write grant or approval", () => {
-    fc.assert(
+  it("protected locations stay protected under any folder and any write grant or approval", async () => {
+    await fc.assert(
       fc.property(
         fc.array(insideSegment, { maxLength: 2 }),
         fc.constantFrom(
@@ -229,8 +229,8 @@ describe("evaluateWorkspaceFilesystemAccess", () => {
     );
   });
 
-  it("a write rule never grants delete", () => {
-    fc.assert(
+  it("a write rule never grants delete", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("secret", "future", NFC_CAFE).chain((granted) =>
           fc.record({
@@ -258,8 +258,8 @@ describe("evaluateWorkspaceFilesystemAccess", () => {
     );
   });
 
-  it("a one-shot external approval only changes an outside_workspace denial", () => {
-    fc.assert(
+  it("a one-shot external approval only changes an outside_workspace denial", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("inside", "outside"),
         fc.array(anySegment, { maxLength: 3 }),

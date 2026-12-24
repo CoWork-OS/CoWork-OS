@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A step that names a file outside the project folder, such as `/etc/app.cfg` or `/usr/local/bin/tool`, now counts as done when a shell command writes that file, also when a later part of the same command fails. Before, CoWork stopped such a step after a few rounds and called the task failed. Rounds spent building or installing also no longer use up the limit meant for steps that only read.
 - Files that a task changes with a shell command now count in its "files changed" and line totals, when the command names them. Before, only edits made with the file tools counted. The saved result of a finished task is now its final answer, not a longer text from an earlier step.
+- A task that says "implement the provided `BaseTerminal` interface" is no longer taken for a request to build a web page. CoWork then looked for a rendered app, found none and reported the finished work as failed; only "user interface" counts now.
+
 - A step that failed to write its file no longer fails the whole task once a later recovery step has written it. Before, the task was reported as failed although the work was done. The recovery step must really have changed the file.
 - The final check no longer passes because its reply contains words such as "complete" or "verified". "Complete, but the totals are off by 400" counted as a pass. The check's stated verdict decides, and the model is asked once for it when the reply gives none.
 - A task that asks for one file or another, such as "`a.txt` or `b.txt`", now counts as done when either is saved. Before, CoWork wanted both and reported the task as partly done.

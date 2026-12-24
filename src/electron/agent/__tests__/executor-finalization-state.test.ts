@@ -407,6 +407,7 @@ describe("TaskExecutor terminal finalization state", () => {
       root?: string;
       targetPaths?: string[];
       recovery?: "completed" | "failed";
+      secondRecovery?: "completed" | "failed";
       wrote?: { path: string; stepId: string };
       reconciled?: boolean;
     }) => {
@@ -426,6 +427,16 @@ describe("TaskExecutor terminal finalization state", () => {
               status: opts.recovery ?? "completed",
               kind: "recovery",
             },
+            ...(opts.secondRecovery
+              ? [
+                  {
+                    id: "recovery-2",
+                    description: "Complete the original step",
+                    status: opts.secondRecovery,
+                    kind: "recovery",
+                  },
+                ]
+              : []),
           ],
         },
         recoveredFailureStepIds: new Set(["write"]),
@@ -465,6 +476,14 @@ describe("TaskExecutor terminal finalization state", () => {
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
+    });
+
+    it("still blocks when a later recovery step did not finish the work", () => {
+      const marker = { path: "/tmp/out/.started", stepId: "recovery-1" };
+      const folder = { wrote: marker, targetPaths: ["/tmp/out"] };
+      expect(stillBlocking({ ...folder, secondRecovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ wrote: marker, secondRecovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ ...folder, secondRecovery: "completed" })).toEqual([]);
     });
 
     it("still blocks without proof of the change", () => {

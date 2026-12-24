@@ -17968,6 +17968,13 @@ ${transcript}
 
     const steps = this.plan?.steps || [];
     const failedStepIndex = steps.findIndex((candidate) => candidate.id === step.id);
+    // The first recovery step may only start the work ("write a minimal file first"), so one that
+    // finished does not make up for a later one that did not.
+    const recoverySteps = steps
+      .slice(failedStepIndex + 1)
+      .filter((candidate) => this.isRecoveryPlanStep(candidate));
+    if (recoverySteps.some((candidate) => candidate.status !== "completed")) return false;
+
     const stepContract = this.resolveStepExecutionContract(step);
     if (stepContract.targetPaths.length > 0) {
       return this.hasEquivalentArtifactEvidenceForStepTargets({
@@ -17976,14 +17983,7 @@ ${transcript}
         stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
       }).satisfied;
     }
-    const recoveryStepIds = new Set(
-      steps
-        .slice(failedStepIndex + 1)
-        .filter(
-          (candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
-        )
-        .map((candidate) => candidate.id),
-    );
+    const recoveryStepIds = new Set(recoverySteps.map((candidate) => candidate.id));
     return Object.values(this.ensureArtifactMutationLedger()).some(
       (entry) =>
         recoveryStepIds.has(entry.stepId) &&

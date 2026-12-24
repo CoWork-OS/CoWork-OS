@@ -1,3 +1,4 @@
+import { looksBinary } from "./looks-binary";
 import { Workspace } from "../../../shared/types";
 import type { DeclaredAgentSettings } from "../../../shared/browser-settings";
 import { getCoworkVersion } from "../../gateway/router-helpers";
@@ -63,14 +64,6 @@ function hasPdfSignature(body: Uint8Array): boolean {
   return Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, 1024)).includes(
     "%PDF-",
   );
-}
-
-/** NUL bytes in the first 8 KB mark binary data; UTF-16 text (with a byte order mark) is exempt. */
-function looksBinary(body: Uint8Array): boolean {
-  const utf16Bom =
-    body.length >= 2 &&
-    ((body[0] === 0xff && body[1] === 0xfe) || (body[0] === 0xfe && body[1] === 0xff));
-  return !utf16Bom && body.subarray(0, 8192).includes(0);
 }
 
 /**

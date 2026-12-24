@@ -5,6 +5,24 @@ const TEST_NOUN = String.raw`(?:tests?|test\s+suites?|specs?)`;
 // request to run tests now.
 const DESCRIBED_RUN_CONTEXT =
   /(?:\b(?:that|which)\s+(?:[\w-]+\s+){0,2}|\b(?:workflows?|jobs?|pipelines?|hooks?|actions?|scripts?|targets?|cron|ci)\b[^.;!?\n]{0,30}\bto\s+)$/;
+// "When I run your test function, it should print ..." says what the user will do and
+// expects. "When I run the tests, 3 fail" reports a problem and "it should pass" sets a goal,
+// so the tests still need a run.
+const USER_RUN_CONTEXT = /\b(?:when|whenever|if|once|after)\s+(?:i|we|they|someone)\s+(?:\w+\s+)?$/;
+
+function isDescribedRun(text: string, index: number, length: number): boolean {
+  const before = text.slice(Math.max(0, index - 60), index).toLowerCase();
+  if (DESCRIBED_RUN_CONTEXT.test(before)) return true;
+  if (!USER_RUN_CONTEXT.test(before)) return false;
+  const rest = sentenceAround(text, index, length).toLowerCase();
+  return (
+    /\b(?:should|must|will|needs?\s+to)\b/.test(rest) &&
+    !/\bbut\b|\b(?:should|must|will|needs?\s+to)\s+(?:(?:all|still|now|always|just|be)\s+)*(?:pass|succeed|work|green|passing)\b/.test(
+      rest,
+    )
+  );
+}
+
 const TEST_CONTEXT = /\b(?:tests?|specs?|suites?|pass(?:es|ing)?|green)\b/;
 
 function stripNegatedTestRequests(prompt: string): string {
@@ -43,9 +61,7 @@ export function extractNamedTestCommands(prompt: string): string[] {
   for (const match of text.matchAll(pattern)) {
     const command = match[1].replace(/\s+/g, " ").trim();
     const index = match.index ?? 0;
-    if (DESCRIBED_RUN_CONTEXT.test(text.slice(Math.max(0, index - 60), index).toLowerCase())) {
-      continue;
-    }
+    if (isDescribedRun(text, index, match[0].length)) continue;
     const sentence = sentenceAround(text, index, match[0].length).toLowerCase();
     const sentenceOutsideCommand = sentence.replace(/\x60[^\x60]*\x60/g, " ");
     if (isTestCommand(command) || TEST_CONTEXT.test(sentenceOutsideCommand)) {
@@ -69,7 +85,7 @@ export function detectTestRequirement(prompt: string): boolean {
   );
   for (const match of text.matchAll(runVerbPattern)) {
     const index = match.index ?? 0;
-    if (DESCRIBED_RUN_CONTEXT.test(text.slice(Math.max(0, index - 60), index))) continue;
+    if (isDescribedRun(text, index, match[0].length)) continue;
     const rest = text.slice(index + match[0].length, index + match[0].length + 120);
     const object = rest.split(/[.;!?\n]|,\s+(?:and|then|but)\b/)[0] || "";
     if (new RegExp(String.raw`^(?:[\w./-]+\s+){0,3}?${TEST_NOUN}\b`).test(object)) return true;

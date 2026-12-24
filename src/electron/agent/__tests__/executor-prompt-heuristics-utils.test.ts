@@ -65,6 +65,29 @@ describe("detectTestRequirement", () => {
   });
 });
 
+describe("detectTestRequirement for runs the user describes", () => {
+  it.each([
+    "Write ars.R. When I run your test function, it should print PASS or FAIL.",
+    "If I run the tests later, they should report the mean.",
+  ])("is not a request to run tests: %s", (prompt) => {
+    expect(detectTestRequirement(prompt)).toBe(false);
+  });
+
+  it.each([
+    "When the code is ready, run the tests.",
+    "When I say go, run the tests.",
+    "Can we run the tests?",
+    "When I run the tests they fail. Fix the code and make sure the tests pass.",
+    "When I run the tests, 3 of them fail. Fix them.",
+    "When I run `npm test` I get an error. Please fix it.",
+    "When I run the tests they should pass but 3 fail.",
+    "When I run `npm test` it should pass. Right now it does not, please fix it.",
+    "If I run pytest it must be green.",
+  ])("still is a request: %s", (prompt) => {
+    expect(detectTestRequirement(prompt)).toBe(true);
+  });
+});
+
 describe("isTestCommand", () => {
   it.each([
     "npm test",

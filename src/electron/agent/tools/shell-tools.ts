@@ -27,6 +27,7 @@ import { getBackgroundProcessManager, type BackgroundProcessLaunch } from "./bac
 import { startOutputRelay } from "./output-relay";
 import { terminalTabMarkdownLink } from "../../../shared/terminal-tab-links";
 import { applyNonInteractiveEnvDefaults } from "../sandbox/non-interactive-env";
+import { releaseHeldOutput } from "../sandbox/release-held-output";
 import { OUTPUT_TRUNCATED_MARKER, boundOutput } from "../sandbox/bounded-output";
 import { loadPolicies, type AdminPolicies } from "../../admin/policies";
 import { canEnableSubprocessNetwork } from "../../security/subprocess-network-policy";
@@ -1347,6 +1348,7 @@ export class ShellTools {
 
       try {
         signalProcessTree(pid, "SIGKILL", ownsProcessGroup);
+        releaseHeldOutput(this.activeProcess);
         if (byUser) {
           this.daemon.logEvent(this.taskId, "command_output", {
             type: "error",
@@ -1429,6 +1431,8 @@ export class ShellTools {
         }
       }, 4000);
       this.escalationTimeouts.push(sigkillTimeout);
+      // Wait past the last escalation: closing the output earlier would cancel it.
+      releaseHeldOutput(this.activeProcess, 5000);
 
       return true;
     } catch (error) {

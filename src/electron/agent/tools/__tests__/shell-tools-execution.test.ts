@@ -399,6 +399,40 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     expect(spawnCalls.some(({ args }) => args.includes("sleep 30"))).toBe(false);
   }, 15_000);
 
+  it("ends a timed-out command whose daemon still holds its output", async () => {
+    // A daemon leaves the command's process group, so stopping the command does not reach it.
+    await writeFile(
+      path.join(workspacePath, "daemon.cjs"),
+      `const child = require("node:child_process").spawn("sleep", ["30"], {
+        detached: true,
+        stdio: ["ignore", "inherit", "inherit"],
+      });
+      require("node:fs").writeFileSync("daemon.pid", String(child.pid));
+      child.unref();`,
+    );
+    const shellTools = new ShellTools(
+      createWorkspace(),
+      createDaemon() as unknown as AgentDaemon,
+      `task-${randomUUID()}`,
+    );
+    let daemonPid: number | undefined;
+    try {
+      const result = await waitFor(
+        shellTools.runCommand(`"${process.execPath}" daemon.cjs 2>&1 && echo started && sleep 30`, {
+          cwd: workspacePath,
+          timeout: 2_000,
+        }),
+        10_000,
+        "the timed-out command",
+      );
+      expect(result).toMatchObject({ success: false, terminationReason: "timeout" });
+      expect(result.stdout).toContain("started");
+    } finally {
+      daemonPid = Number(await readFile(path.join(workspacePath, "daemon.pid"), "utf8"));
+      if (isRunning(daemonPid)) process.kill(daemonPid, "SIGKILL");
+    }
+  }, 15_000);
+
   describe("long output", () => {
     const writeNoisyScript = () =>
       writeFile(

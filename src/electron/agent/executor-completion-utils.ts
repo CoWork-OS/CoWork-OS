@@ -555,6 +555,13 @@ export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt:
     let pathMatch = pathPattern.exec(clause);
     while (pathMatch) {
       const prefix = clause.slice(0, pathMatch.index);
+      // A path a sample command only redirects into shows how to run the
+      // deliverable ("run it with `node extract.js a.out > out.json`"); the file
+      // that run would write is the reader's, not one we were asked to save.
+      // A quoted span holding such a command is matched whole, so test both.
+      const quotedSpan = pathMatch[1] ?? "";
+      const redirectedByExample =
+        (/>>?\s*$/.test(prefix) && /`[^`\n]*$/.test(prefix)) || />>?\s/.test(quotedSpan);
       // A path after an input/source cue belongs to the source material, not
       // the requested deliverable ("create report from notes.txt", "write a
       // summary of README.md"). A path right after "as"/"to"/"into"/"at" is
@@ -563,12 +570,13 @@ export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt:
         prefix,
       );
       if (
-        namesDestination ||
-        // Extension dots may sit in between: "from scene-1.png and clip-1.mp4"
-        // cites both files as sources.
-        !/\b(?:read|from|based\s+on|using|input|source|original|prior|previous|include|including|of|about|for)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,60}$/i.test(
-          prefix,
-        )
+        !redirectedByExample &&
+        (namesDestination ||
+          // Extension dots may sit in between: "from scene-1.png and clip-1.mp4"
+          // cites both files as sources.
+          !/\b(?:read|from|based\s+on|using|input|source|original|prior|previous|include|including|of|about|for)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,60}$/i.test(
+            prefix,
+          ))
       ) {
         const filename = pathMatch[1] ?? pathMatch[0];
         const ext = path.extname(filename).toLowerCase();

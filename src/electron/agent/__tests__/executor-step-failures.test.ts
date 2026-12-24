@@ -8418,6 +8418,82 @@ describe("TaskExecutor step loop control", () => {
       expect((executor as Any).callLLMWithRetry.mock.calls.length).toBeLessThanOrEqual(13);
     });
 
+    it("counts a file the step names outside the workspace, though the script then fails", async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-outside-"));
+      tempDirs.push(outside);
+      const installed = path.join(outside, "app.cfg");
+      const executor = createCodeStepExecutor(
+        [
+          ...Array.from({ length: 7 }, (_, i) =>
+            toolCall("run_command", { command: `make stage${i}` }, `c${i}`),
+          ),
+          toolCall("run_command", { command: "./install.sh; missing-tool" }, "w1"),
+          toolCall("run_command", { command: "app --check" }, "v1"),
+          textResponse(`Wrote ${installed}.`),
+        ],
+        {
+          run_command: ({ command }) => {
+            if (!command.startsWith("./install.sh"))
+              return { success: true, exitCode: 0, stdout: command };
+            fs.writeFileSync(installed, "port = 1\n");
+            return { success: false, exitCode: 127, stderr: "missing-tool: command not found" };
+          },
+        },
+      );
+      Object.assign((executor as Any).workspace.permissions, {
+        accessProfileId: "full_access",
+        accessSandboxMode: "danger-full-access",
+        accessApprovalPolicy: "never",
+        unrestrictedFileAccess: true,
+      });
+      const step: Any = {
+        id: "outside",
+        description: `Create \`${installed}\` with the server settings.`,
+        outputs: [installed],
+        status: "pending",
+      };
+
+      await (executor as Any).executeStep(step);
+
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(executedTools(executor)).toHaveLength(9);
+    });
+
+    it("does not count the empty file a failed redirect leaves behind", async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-outside-"));
+      tempDirs.push(outside);
+      const target = path.join(outside, "app.cfg");
+      const executor = createCodeStepExecutor(
+        [
+          toolCall("run_command", { command: `render > ${target}` }, "w1"),
+          textResponse(`Wrote ${target}.`),
+          textResponse(`Wrote ${target}.`),
+        ],
+        {
+          run_command: () => {
+            fs.writeFileSync(target, "");
+            return { success: false, exitCode: 127, stderr: "render: command not found" };
+          },
+        },
+      );
+      Object.assign((executor as Any).workspace.permissions, {
+        accessProfileId: "full_access",
+        accessSandboxMode: "danger-full-access",
+        accessApprovalPolicy: "never",
+        unrestrictedFileAccess: true,
+      });
+      const step: Any = {
+        id: "empty",
+        description: `Create \`${target}\` with the server settings.`,
+        outputs: [target],
+        status: "pending",
+      };
+
+      await (executor as Any).executeStep(step);
+
+      expect(step.status).toBe("failed");
+    });
+
     it("does not block a test run while the guard is active", async () => {
       const executor = createCodeStepExecutor([
         toolCall("read_file", { path: "src/auth/login.ts" }, "r1"),

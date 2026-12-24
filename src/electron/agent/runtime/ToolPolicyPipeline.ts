@@ -353,7 +353,10 @@ export async function evaluateToolPolicyPipeline(
         // a file in a sibling temporary workspace) from the agent and user.
         const reason =
           "This operation needs additional authority, but approval requests are disabled. " +
-          permission.reason.summary;
+          permission.reason.summary +
+          (opts.inlineApprovalAvailable === true
+            ? ""
+            : " Nobody can approve it in this run, so do not retry it: use another tool for the same result.");
         trace.add("approval", "deny", reason);
         return { decision: "deny", reason, trace: trace.build("deny"), agentSecurity };
       }

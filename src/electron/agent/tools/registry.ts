@@ -369,6 +369,7 @@ import { applyMeshyToolResult } from "../../meshy/meshy-tool-results";
 import { getMeshyService } from "../../meshy/meshy-service";
 import { getNumbatService } from "../../security/numbat";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "../approval-policy";
+import { findUnreachableTools, isUnreachableTool } from "./unreachable-tools";
 import {
   getResponsibilityActionReviewContext,
   responsibilityWriteReviewTarget,
@@ -1090,6 +1091,7 @@ export class ToolRegistry {
         executionEnvironment,
         botWorksOn: this.currentBotWorksOn() ?? null,
         headless: isHeadlessMode(),
+        unreachableTools: Array.from(this.unreachableTools ?? []).sort(),
         deepWorkMode: this._deepWorkMode,
         builtinSettings,
         chronicleSettings: ChronicleSettingsManager.loadSettings(),
@@ -1766,6 +1768,40 @@ export class ToolRegistry {
     }
   }
 
+  /** Tools whose consent nobody can give in this task; see unreachable-tools.ts. */
+  private unreachableTools: ReadonlySet<string> = new Set();
+
+  /**
+   * Work out again which tools this task could never run. Only the offered list changes: a call
+   * that names one anyway still goes through the policy pipeline and gets its refusal.
+   */
+  async refreshUnreachableTools(): Promise<void> {
+    const daemon = this.daemon as Any;
+    let unreachable: ReadonlySet<string> = new Set();
+    try {
+      const task = await daemon?.getTaskById?.(this.taskId);
+      const nobodyCanConsent =
+        Boolean(task) &&
+        !canAnswerInlineApproval(task, { headless: isHeadlessMode() }) &&
+        (approvalPromptsDisabled() || this.workspace.permissions.accessApprovalPolicy === "never");
+      if (nobodyCanConsent && typeof daemon.evaluateToolPermission === "function") {
+        unreachable = await findUnreachableTools({
+          evaluate: (toolName, approvalType) =>
+            daemon.evaluateToolPermission(this.taskId, {
+              toolName,
+              approvalType,
+              allowPersistence: false,
+            }),
+          hasPossibleAllowRule: (toolName) => daemon.couldRuleAllowTool(this.taskId, toolName),
+        });
+      }
+    } catch {
+      // Unknown: keep offering the tools. Each call is still checked.
+      unreachable = new Set();
+    }
+    this.unreachableTools = unreachable;
+  }
+
   private isToolAllowedForListing(toolName: string, listing: ToolListingContext): boolean {
     if (listing.environmentSelected && !isToolSupportedInEnvironment(toolName)) return false;
     if (toolName.startsWith("android_phone_") && listing.thirdPartyGatewayTask) return false;
@@ -2158,6 +2194,7 @@ export class ToolRegistry {
     };
     const blockedTools: string[] = [];
     let filteredTools = allTools.filter((tool) => {
+      if (isUnreachableTool(tool.name, this.unreachableTools)) return false;
       const allowed = this.isToolAllowedForListing(tool.name, listing);
       if (!allowed && this.gatewayContext) blockedTools.push(tool.name);
       return allowed;

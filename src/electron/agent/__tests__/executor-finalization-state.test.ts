@@ -390,6 +390,72 @@ describe("TaskExecutor terminal finalization state", () => {
     );
   });
 
+  describe("a failed write step at completion", () => {
+    const evidence = (reported_path: string) => ({
+      tool_success: true,
+      canonical_tool: "run_command",
+      reported_path,
+      artifact_registered: false,
+      fs_exists: true,
+      mtime_after_step_start: true,
+      size_bytes: 12,
+    });
+    const stillBlocking = (opts: {
+      targetPaths?: string[];
+      recovery?: "completed" | "failed";
+      wrote?: { path: string; stepId: string };
+      reconciled?: boolean;
+    }) => {
+      const executor = createExecutorForFinalization({
+        workspace: { id: "workspace-finalization", path: "/tmp", permissions: { read: true } },
+        plan: {
+          description: "Plan",
+          steps: [
+            { id: "write", description: "Write it", status: "failed", kind: "primary" },
+            {
+              id: "recovery-1",
+              description: "Try an alternative toolchain",
+              status: opts.recovery ?? "completed",
+              kind: "recovery",
+            },
+          ],
+        },
+        recoveredFailureStepIds: new Set(["write"]),
+        stepContractReconciliationLedger: opts.reconciled ? { write: { reconciledBy: "x" } } : {},
+        resolveStepExecutionContract: (step: Any) =>
+          step.id === "write"
+            ? { mode: "mutation_required", targetPaths: opts.targetPaths ?? [] }
+            : { mode: "analysis_only", targetPaths: [] },
+      });
+      if (opts.wrote) {
+        executor.recordArtifactMutationLedgerEntry(opts.wrote.path, {
+          stepId: opts.wrote.stepId,
+          tool: "run_command",
+          evidence: evidence(opts.wrote.path),
+        });
+      }
+      return (TaskExecutor.prototype as Any).getFailedMutationRequiredStepIdsAtCompletion.call(
+        executor,
+      );
+    };
+
+    it("no longer blocks once a recovery step made the change", () => {
+      const wrote = { path: "/tmp/out/report.txt", stepId: "recovery-1" };
+      expect(stillBlocking({ wrote })).toEqual([]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out/report.txt"] })).toEqual([]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out"] })).toEqual([]);
+      expect(stillBlocking({ reconciled: true })).toEqual([]);
+    });
+
+    it("still blocks without proof of the change", () => {
+      const wrote = { path: "/tmp/out/notes.txt", stepId: "recovery-1" };
+      expect(stillBlocking({})).toEqual(["write"]);
+      expect(stillBlocking({ wrote, recovery: "failed" })).toEqual(["write"]);
+      expect(stillBlocking({ wrote, targetPaths: ["/tmp/out/report.txt"] })).toEqual(["write"]);
+      expect(stillBlocking({ wrote: { ...wrote, stepId: "earlier" } })).toEqual(["write"]);
+    });
+  });
+
   it("maps user input pause to needs_user_action terminal state", () => {
     const executor = createExecutorForFinalization();
     const terminalState = createTerminalState("needs_user_action", {

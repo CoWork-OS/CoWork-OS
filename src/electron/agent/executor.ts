@@ -17947,9 +17947,48 @@ ${transcript}
   private getFailedMutationRequiredStepIdsAtCompletion(): string[] {
     if (!this.plan?.steps?.length) return [];
     return this.plan.steps
-      .filter((step) => step.status === "failed" && this.isMutationRequiredStepForCompletion(step))
+      .filter(
+        (step) =>
+          step.status === "failed" &&
+          this.isMutationRequiredStepForCompletion(step) &&
+          !this.isFailedWriteStepMadeGood(step),
+      )
       .map((step) => String(step.id || "").trim())
       .filter((stepId) => stepId.length > 0);
+  }
+
+  /**
+   * A failed write step no longer blocks the task once the write is proven: its named files were
+   * matched to a recorded change, or it named none and a completed recovery step changed a file.
+   * A recovery step that only says it is done proves nothing.
+   */
+  private isFailedWriteStepMadeGood(step: PlanStep): boolean {
+    if (this.stepContractReconciliationLedger?.[step.id]) return true;
+    if (!this.getResolvedRecoveredFailureStepIds().includes(step.id)) return false;
+
+    const steps = this.plan?.steps || [];
+    const failedStepIndex = steps.findIndex((candidate) => candidate.id === step.id);
+    const stepContract = this.resolveStepExecutionContract(step);
+    if (stepContract.targetPaths.length > 0) {
+      return this.hasEquivalentArtifactEvidenceForStepTargets({
+        stepContract,
+        failedStepIndex,
+        stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
+      }).satisfied;
+    }
+    const recoveryStepIds = new Set(
+      steps
+        .slice(failedStepIndex + 1)
+        .filter(
+          (candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
+        )
+        .map((candidate) => candidate.id),
+    );
+    return Object.values(this.ensureArtifactMutationLedger()).some(
+      (entry) =>
+        recoveryStepIds.has(entry.stepId) &&
+        this.mutationEvidenceSatisfiesWriteContract(entry.evidence),
+    );
   }
 
   private resolveWaiverFailureClass(stepIds: string[]): Task["failureClass"] | undefined {

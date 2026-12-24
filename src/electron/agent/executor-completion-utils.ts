@@ -594,7 +594,34 @@ export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt:
     extensions.add(".mp4");
   }
 
-  return { extensions: [...extensions], paths: [...paths] };
+  return {
+    extensions: [...extensions],
+    paths: [...paths],
+    alternatives: findPathAlternatives(prompt, [...paths]),
+  };
+}
+
+/** Groups of requested files where one is enough: "a.txt or b.txt", "a.txt, b.txt or c.txt". */
+function findPathAlternatives(prompt: string, paths: string[]): string[][] {
+  const places = paths
+    .map((file) => ({ file, start: prompt.indexOf(file) }))
+    .sort((a, b) => a.start - b.start);
+  const groups: string[][] = [];
+  let list: string[] = [];
+  for (const [index, { file, start }] of places.entries()) {
+    list.push(file);
+    const next = places[index + 1];
+    const joint = next ? prompt.slice(start + file.length, next.start) : "";
+    const bare = joint.replace(/["'`“”‘’\s]/g, "").toLowerCase();
+    if (bare === ",") continue;
+    if (bare === "or" || bare === ",or") {
+      // "a, b or c" is one choice; keep collecting in case of "a or b or c".
+      groups.push(list);
+      continue;
+    }
+    list = [];
+  }
+  return [...new Set(groups)];
 }
 
 /**

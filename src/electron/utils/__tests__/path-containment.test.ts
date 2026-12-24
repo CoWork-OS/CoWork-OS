@@ -1,5 +1,5 @@
 import path from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   filesystemComparisonKey,
@@ -32,8 +32,8 @@ describe.each([
   ["posix", path.posix, "/work/space"],
   ["win32", path.win32, "C:\\work\\space"],
 ] as const)("isPathInside (%s)", (_name, pathApi, parent) => {
-  it("agrees with a segment-by-segment reference", () => {
-    fc.assert(
+  it("agrees with a segment-by-segment reference", async () => {
+    await fc.assert(
       fc.property(fc.array(segment, { maxLength: 5 }), (segments) => {
         const candidate = pathApi.join(parent, ...segments);
         expect(isPathInside(parent, candidate, pathApi)).toBe(

@@ -367,6 +367,7 @@ import {
   formatApprovalWindow,
 } from "./approval-timeouts";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-policy";
+import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
 import { isHeadlessMode } from "../utils/runtime-mode";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
@@ -9835,6 +9836,14 @@ export class AgentDaemon extends EventEmitter {
       opts.allowPersistence !== false,
     );
     return result.evaluation;
+  }
+
+  /** Whether a saved rule could allow some call to this tool, such as one browser domain. */
+  async couldRuleAllowTool(taskId: string, toolName: string): Promise<boolean> {
+    const task = this.getTaskWithTransientAgentConfig(this.taskRepo.findById(taskId));
+    const workspace = task ? this.getEffectiveWorkspaceForTask(taskId) : undefined;
+    const rules = await this.buildPermissionRules(taskId, task, workspace);
+    return rules.some((rule) => ruleCouldAllowTool(rule, toolName));
   }
 
   /** Honor effective Full access for routine app consent, while rechecking policy. */

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A request that says what the user will do, such as "when I run your test function, it should print the results", is no longer read as an order to run tests. Before, a finished task could be reported as partly done because no known test command had run.
 - `cowork tools auto-approve run_command on` now really lets `rm` run without asking, as it says it does. The setting was checked against the same list that decides whether a command needs consent at all, so `rm -rf build` kept asking; an unattended run with no one to answer then ended there. Taking another identity (`sudo`, `doas`), overwriting a device (`dd`, `mkfs`, `diskutil`) and `shutdown` or `reboot` are never cleared by the setting, not even hidden behind `bash -c` or a variable, and discarding Git changes, force-pushing and publishing still need consent. Only the CLI command covers `rm`: the desktop switch "Auto-approve safe commands" still leaves `rm` asking. If you turned the setting on with the CLI before this change, run the command again to include `rm`.
 - A command that only mentions `sudo`, `rm` or another sensitive command — in a quoted string, a commit message or a file it writes — no longer needs your consent. The guard now reads where a command runs, and still asks for `sudo apt-get install`, `rm -rf build` and anything it cannot read plainly, such as `bash -c` or a name from a variable.
 

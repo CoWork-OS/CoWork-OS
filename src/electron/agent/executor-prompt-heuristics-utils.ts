@@ -2,9 +2,10 @@ const TEST_RUN_VERB = String.raw`(?:run|re-?run|running|execute|executing|perfor
 const TEST_NOUN = String.raw`(?:tests?|test\s+suites?|specs?)`;
 // A verb inside a relative or purpose clause describes an artifact's behavior
 // ("a workflow that will run pytest", "a CI job to run the tests"), not a
-// request to run tests now.
+// request to run tests now. "When I run your test function, it should print ..."
+// says what the user will do.
 const DESCRIBED_RUN_CONTEXT =
-  /(?:\b(?:that|which)\s+(?:[\w-]+\s+){0,2}|\b(?:workflows?|jobs?|pipelines?|hooks?|actions?|scripts?|targets?|cron|ci)\b[^.;!?\n]{0,30}\bto\s+)$/;
+  /(?:\b(?:when|whenever|if|once|after)\s+(?:i|we|they|someone)\s+(?:\w+\s+)?|\b(?:that|which)\s+(?:[\w-]+\s+){0,2}|\b(?:workflows?|jobs?|pipelines?|hooks?|actions?|scripts?|targets?|cron|ci)\b[^.;!?\n]{0,30}\bto\s+)$/;
 const TEST_CONTEXT = /\b(?:tests?|specs?|suites?|pass(?:es|ing)?|green)\b/;
 
 function stripNegatedTestRequests(prompt: string): string {

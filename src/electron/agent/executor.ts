@@ -16684,6 +16684,24 @@ ${transcript}
     return inferRequiredArtifactExtensionsUtil(this.task.title, this.getContractPrompt());
   }
 
+  /**
+   * File types the request offers as a choice ("`requirements.txt` OR `pyproject.toml`"). Saving
+   * one of them answers the request, so a check must not ask for the others as well.
+   */
+  private getAlternativeArtifactExtensionGroups(): string[][] {
+    const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`;
+    const eitherOr =
+      /([\w./~-]+\.[a-z0-9]{1,6})`?["'\u201d\u2019]?\s*(?:,\s*)?\bor\b\s*["'`\u201c\u2018]?([\w./~-]+\.[a-z0-9]{1,6})/gi;
+    const groups: string[][] = [];
+    for (const match of prompt.matchAll(eitherOr)) {
+      const extensions = [
+        ...new Set([match[1], match[2]].map((file) => path.extname(String(file)).toLowerCase())),
+      ].filter((extension) => extension.length > 1);
+      if (extensions.length > 1) groups.push(extensions);
+    }
+    return groups;
+  }
+
   private getRequiredArtifactExtensionsForStep(
     stepContract: Pick<StepExecutionContract, "requiredExtensions">,
     step?: PlanStep,
@@ -41039,8 +41057,15 @@ Return ONLY a JSON object:
       const browserSessionVerificationPassed = browserChecklistResult
         ? browserChecklistResult.passed
         : browserSessionEvidenceSatisfied;
+      const alternativeArtifactExtensionGroups = this.getAlternativeArtifactExtensionGroups();
       const missingRequiredArtifactExtensions = requiredArtifactExtensions.filter(
-        (extension) => !artifactExtensionsAvailable.has(extension),
+        (extension) =>
+          !artifactExtensionsAvailable.has(extension) &&
+          !alternativeArtifactExtensionGroups.some(
+            (group) =>
+              group.includes(extension) &&
+              group.some((alternative) => artifactExtensionsAvailable.has(alternative)),
+          ),
       );
       const requiredArtifactExtensionsSatisfied = missingRequiredArtifactExtensions.length === 0;
       const verificationPathDecisions = stepContract.verificationPathDecisions || [];

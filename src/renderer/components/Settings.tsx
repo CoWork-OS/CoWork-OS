@@ -3538,8 +3538,8 @@ export function Settings({
     }
   };
 
-  const replaceRetiredGroqModel = (replacement: string) => {
-    setGroqModel(replacement);
+  const replaceRetiredGroqModels = () => {
+    setGroqModel((current) => currentGroqModel(current) ?? current);
     // Routing copies the main model when Groq is first selected, so move those too.
     const routing = getProviderRoutingConfig("groq");
     setProviderRoutingConfig("groq", {
@@ -3557,7 +3557,8 @@ export function Settings({
         groqBaseUrl || undefined,
       );
       setGroqModels(models || []);
-      setGroqModel(selectGroqModel(models || [], groqModel));
+      // The user may have picked another model while the list was loading.
+      setGroqModel((current) => selectGroqModel(models || [], current));
       onSettingsChanged?.();
     } catch (error) {
       console.error("Failed to load Groq models:", error);
@@ -7348,7 +7349,15 @@ export function Settings({
                   onChange={(e) => setGroqModel(e.target.value)}
                 />
               )}
-              <RetiredGroqModelNotice model={groqModel} onReplace={replaceRetiredGroqModel} />
+              <RetiredGroqModelNotice
+                models={[
+                  groqModel,
+                  settings.groq?.strongModelKey,
+                  settings.groq?.cheapModelKey,
+                  settings.groq?.automatedTaskModelKey,
+                ]}
+                onReplace={replaceRetiredGroqModels}
+              />
             </div>
           </>
         )}

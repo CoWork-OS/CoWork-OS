@@ -17,6 +17,14 @@ function retiredModelMessage(model: string): string | undefined {
   );
 }
 
+/** Other failures, such as a rate limit, can name the model too. */
+function isModelRefusal(model: string, status?: number, code?: string, message?: string): boolean {
+  return (
+    (code !== undefined && MODEL_GONE_CODES.has(code)) ||
+    (status === 404 && Boolean(message?.includes(model)))
+  );
+}
+
 /**
  * Groq's own error says only that the model does not exist. Name the replacement,
  * but only once Groq has refused the model: enterprise accounts can still use some.
@@ -25,10 +33,7 @@ function explainRetiredModel(error: LLMProviderError, model: string): LLMProvide
   const message = retiredModelMessage(model);
   if (!message) return error;
   const code = (error?.errorData as Any)?.error?.code;
-  const refused =
-    MODEL_GONE_CODES.has(code) ||
-    (error?.status === 404 && Boolean(error.providerMessage?.includes(model)));
-  if (!refused) return error;
+  if (!isModelRefusal(model, error?.status, code, error?.providerMessage)) return error;
   const explained: LLMProviderError = new Error(message, { cause: error });
   explained.status = error.status;
   explained.providerMessage = error.providerMessage;
@@ -80,8 +85,10 @@ export class GroqProvider implements LLMProvider {
   }
 
   async testConnection(): Promise<{ success: boolean; error?: string }> {
-    const result = await this.client.testConnection();
-    if (result.success || !result.error?.includes(this.defaultModel)) return result;
+    const { status, code, ...result } = await this.client.testConnection();
+    if (result.success || !isModelRefusal(this.defaultModel, status, code, result.error)) {
+      return result;
+    }
     return { ...result, error: retiredModelMessage(this.defaultModel) ?? result.error };
   }
 

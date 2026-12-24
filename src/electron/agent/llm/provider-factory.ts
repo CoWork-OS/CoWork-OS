@@ -61,6 +61,7 @@ import {
   currentGroqModel,
   getRetiredGroqModel,
   GROQ_DEFAULT_MODEL,
+  GROQ_ENTERPRISE_ONLY_LABEL,
 } from "../../../shared/groq-models";
 import { getDiscontinuedKimiModel, KIMI_DEFAULT_MODEL } from "../../../shared/kimi-models";
 import {
@@ -1378,7 +1379,8 @@ export class LLMProviderFactory {
    * Groq shut its Llama models down on 2026-08-16, except for enterprise accounts.
    * A model saved with an API key is a choice that may still work, so it stays and
    * Settings offers the replacement. Without a key it is only the old default that
-   * saving Settings stored for every provider. Cached lists stop offering the rest.
+   * saving Settings stored for every provider. Cached lists stop offering the rest,
+   * unless Groq listed them for this account after the shutdown.
    */
   static migrateGroqSettings(settings: LLMSettings): void {
     const groq = settings.groq;
@@ -1394,7 +1396,10 @@ export class LLMProviderFactory {
     }
     if (!Array.isArray(settings.cachedGroqModels)) return;
     settings.cachedGroqModels = settings.cachedGroqModels.filter(
-      (model) => model?.key === settings.groq?.model || !getRetiredGroqModel(model?.key),
+      (model) =>
+        model?.key === settings.groq?.model ||
+        !getRetiredGroqModel(model?.key) ||
+        String(model.displayName ?? "").endsWith(GROQ_ENTERPRISE_ONLY_LABEL),
     );
   }
 
@@ -4767,7 +4772,7 @@ export class LLMProviderFactory {
       const models = await provider.getAvailableModels();
       return models.map((model) =>
         getRetiredGroqModel(model.id)?.enterpriseOnly
-          ? { ...model, name: `${model.name} (enterprise accounts only)` }
+          ? { ...model, name: `${model.name} ${GROQ_ENTERPRISE_ONLY_LABEL}` }
           : model,
       );
     } catch (error: Any) {

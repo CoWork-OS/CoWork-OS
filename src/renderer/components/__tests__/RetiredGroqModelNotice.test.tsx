@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import { GROQ_DEFAULT_MODEL } from "../../../shared/groq-models";
 import { RetiredGroqModelNotice } from "../RetiredGroqModelNotice";
 
-function render(model: string): string {
+function render(...models: Array<string | undefined>): string {
   return renderToStaticMarkup(
-    React.createElement(RetiredGroqModelNotice, { model, onReplace: () => {} }),
+    React.createElement(RetiredGroqModelNotice, { models, onReplace: () => {} }),
   );
 }
 
@@ -19,14 +19,19 @@ describe("RetiredGroqModelNotice", () => {
     expect(render("moonshotai/kimi-k2-instruct-0905")).not.toContain("enterprise");
   });
 
-  it("hands the replacement to the form", () => {
+  it("stays while only a routing model is retired", () => {
+    const markup = render(GROQ_DEFAULT_MODEL, undefined, "llama-3.1-8b-instant");
+    expect(markup).toContain("Groq shut llama-3.1-8b-instant down");
+  });
+
+  it("asks the form to replace the models", () => {
     const onReplace = vi.fn();
-    const notice = RetiredGroqModelNotice({ model: "llama-3.1-8b-instant", onReplace });
+    const notice = RetiredGroqModelNotice({ models: ["llama-3.1-8b-instant"], onReplace });
     const [, button] = React.Children.toArray(notice?.props.children) as React.ReactElement<{
       onClick: () => void;
     }>[];
     button.props.onClick();
-    expect(onReplace).toHaveBeenCalledWith(GROQ_DEFAULT_MODEL);
+    expect(onReplace).toHaveBeenCalledTimes(1);
   });
 
   it("shows nothing for a current model", () => {

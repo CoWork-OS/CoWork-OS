@@ -125,6 +125,17 @@ describe("saved Groq models that were shut down", () => {
     ]);
   });
 
+  it("keeps offering retired models that Groq listed for this account", () => {
+    const settings = {
+      groq: { apiKey: "test-key", model: GROQ_DEFAULT_MODEL },
+      cachedGroqModels: [
+        { key: RETIRED, displayName: `${RETIRED} (enterprise accounts only)`, description: "" },
+      ],
+    } as LLMSettings;
+    LLMProviderFactory.migrateGroqSettings(settings);
+    expect(settings.cachedGroqModels?.map((model) => model.key)).toEqual([RETIRED]);
+  });
+
   it("replaces the old default that was saved without a key", () => {
     const settings = {
       providerType: "anthropic",
@@ -183,6 +194,11 @@ describe("saved Groq models that were shut down", () => {
       success: false,
       error: "Invalid API Key",
     });
+
+    vi.restoreAllMocks();
+    const rateLimit = `Rate limit reached for model \`${RETIRED}\``;
+    mockRefusal(429, "rate_limit_exceeded", rateLimit);
+    expect(await groq(RETIRED).testConnection()).toEqual({ success: false, error: rateLimit });
 
     vi.restoreAllMocks();
     mockRefusal(404, "model_not_found", "The model `made-up` does not exist.");

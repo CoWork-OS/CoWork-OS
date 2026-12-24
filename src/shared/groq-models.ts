@@ -57,6 +57,9 @@ const RETIRED_GROQ_MODELS: Record<string, RetiredGroqModel> = {
   },
 };
 
+/** Ends the name of a retired model that Groq still listed for this account. */
+export const GROQ_ENTERPRISE_ONLY_LABEL = "(enterprise accounts only)";
+
 /** The retirement record for a Groq model id, if Groq shut it down. */
 export function getRetiredGroqModel(model: string | undefined): RetiredGroqModel | undefined {
   const key = (model ?? "").trim().toLowerCase();

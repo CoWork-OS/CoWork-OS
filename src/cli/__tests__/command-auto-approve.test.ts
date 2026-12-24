@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuiltinToolsSettingsManager } from "../../electron/agent/tools/builtin-settings";
 import { PermissionEngine } from "../../electron/agent/runtime/PermissionEngine";
+import { withSafeCommandAutoApprove } from "../../shared/command-auto-approve";
 import { setCommandAutoApprove } from "../command-auto-approve";
 
 function memorySettings() {
@@ -64,6 +65,28 @@ describe("cowork tools auto-approve", () => {
     expect(decide("rm -rf build && make")).toBe("deny");
     // The security audit warns while any override is left.
     expect(current().toolAutoApprove).toEqual({});
+  });
+
+  it("grants rm from the CLI only, and the desktop switch withdraws it", () => {
+    const current = memorySettings();
+    const desktopSwitch = (enabled: boolean) =>
+      BuiltinToolsSettingsManager.saveSettings({
+        ...current(),
+        toolAutoApprove: withSafeCommandAutoApprove(current().toolAutoApprove, enabled),
+      });
+
+    desktopSwitch(true);
+    expect(BuiltinToolsSettingsManager.getToolAutoApprove("run_command")).toBe(true);
+    expect(BuiltinToolsSettingsManager.getRmAutoApprove()).toBe(false);
+
+    setCommandAutoApprove("run_command", "on");
+    expect(BuiltinToolsSettingsManager.getRmAutoApprove()).toBe(true);
+
+    desktopSwitch(false);
+    expect(current().toolAutoApprove).toEqual({});
+    // Switching it on again in the app does not bring the rm permission back.
+    desktopSwitch(true);
+    expect(BuiltinToolsSettingsManager.getRmAutoApprove()).toBe(false);
   });
 
   it.each(["git reset --hard HEAD~1", "git push --force", "npm publish", "sudo rm -rf build"])(

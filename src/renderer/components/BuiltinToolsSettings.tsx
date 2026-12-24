@@ -14,6 +14,10 @@ import {
   MousePointer2,
   History,
 } from "lucide-react";
+import {
+  RUN_COMMAND_RM_AUTO_APPROVE_KEY,
+  withSafeCommandAutoApprove,
+} from "../../shared/command-auto-approve";
 
 interface ToolCategoryConfig {
   enabled: boolean;
@@ -245,16 +249,9 @@ export function BuiltinToolsSettings() {
   const handleRunCommandAutoApprove = async (enabled: boolean) => {
     if (!settings) return;
 
-    const nextAutoApprove = { ...settings.toolAutoApprove };
-    if (enabled) {
-      nextAutoApprove.run_command = true;
-    } else {
-      delete nextAutoApprove.run_command;
-    }
-
     const newSettings = {
       ...settings,
-      toolAutoApprove: nextAutoApprove,
+      toolAutoApprove: withSafeCommandAutoApprove(settings.toolAutoApprove, enabled),
     };
 
     setSettings(newSettings);
@@ -559,6 +556,9 @@ export function BuiltinToolsSettings() {
                       <div className="builtin-tool-advanced-label">Auto-approve safe commands</div>
                       <div className="builtin-tool-advanced-hint">
                         Skips approval prompts for non-destructive commands.
+                        {runCommandAutoApprove &&
+                          settings.toolAutoApprove?.[RUN_COMMAND_RM_AUTO_APPROVE_KEY] &&
+                          " The cowork CLI also turned this on for rm. Switching it off stops both."}
                       </div>
                     </div>
                     <label className="builtin-tool-toggle">

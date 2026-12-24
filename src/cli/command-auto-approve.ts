@@ -12,7 +12,7 @@ export function setCommandAutoApprove(
     throw new Error(COMMAND_AUTO_APPROVE_USAGE);
   }
   const enabled = state === "on";
-  BuiltinToolsSettingsManager.setToolAutoApprove(tool, enabled);
+  BuiltinToolsSettingsManager.setCommandAutoApprove(enabled);
   return { tool, enabled };
 }
 

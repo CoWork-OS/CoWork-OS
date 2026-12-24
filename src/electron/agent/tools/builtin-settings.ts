@@ -14,6 +14,11 @@ import {
   normalizeNativeComputerUseMode,
   type ComputerUseAutomationSettings,
 } from "../../../shared/computer-use-contract";
+import {
+  RUN_COMMAND_AUTO_APPROVE_KEY,
+  RUN_COMMAND_RM_AUTO_APPROVE_KEY,
+  withSafeCommandAutoApprove,
+} from "../../../shared/command-auto-approve";
 
 const log = createLogger("BuiltinSettings");
 
@@ -518,6 +523,17 @@ export class BuiltinToolsSettingsManager {
   }
 
   /**
+   * Whether auto-approved shell commands include `rm`. Only the CLI command grants this; the
+   * desktop switch covers non-destructive commands.
+   */
+  static getRmAutoApprove(): boolean {
+    return (
+      this.getToolAutoApprove(RUN_COMMAND_AUTO_APPROVE_KEY) &&
+      this.getToolAutoApprove(RUN_COMMAND_RM_AUTO_APPROVE_KEY)
+    );
+  }
+
+  /**
    * Get run_command approval mode
    */
   static getRunCommandApprovalMode(): RunCommandApprovalMode {
@@ -603,13 +619,12 @@ export class BuiltinToolsSettingsManager {
   }
 
   /**
-   * Switch auto-approval of a tool on or off
+   * Switch auto-approval of shell commands, `rm` included, on or off
    */
-  static setToolAutoApprove(toolName: string, enabled: boolean): void {
+  static setCommandAutoApprove(enabled: boolean): void {
     const settings = this.loadSettings();
-    const toolAutoApprove = { ...settings.toolAutoApprove };
-    if (enabled) toolAutoApprove[toolName] = true;
-    else delete toolAutoApprove[toolName];
+    const toolAutoApprove = withSafeCommandAutoApprove(settings.toolAutoApprove, enabled);
+    if (enabled) toolAutoApprove[RUN_COMMAND_RM_AUTO_APPROVE_KEY] = true;
     this.saveSettings({ ...settings, toolAutoApprove });
   }
 

@@ -572,8 +572,8 @@ const SENSITIVE_COMMAND_NAMES = new Set([
  * The commands that stay barred even once someone turns on
  * `cowork tools auto-approve run_command`: taking another identity, overwriting a device, and
  * stopping the machine. `rm` is deliberately absent — clearing a directory before rebuilding it
- * is the ordinary work that setting exists to allow, and the access profile still decides whether
- * the path may be written at all.
+ * is the ordinary work that setting exists to allow. Under Full access no sandbox limits the path;
+ * the guardrails still block `rm` of `/`, a home folder or a system folder.
  */
 const AUTO_APPROVAL_BARRED_COMMAND_NAMES = new Set([
   "sudo",

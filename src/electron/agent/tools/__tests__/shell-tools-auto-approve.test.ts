@@ -43,6 +43,9 @@ function createWorkspace(): Workspace {
   } as Workspace;
 }
 
+/** Off, on from the desktop switch, or on from `cowork tools auto-approve run_command on`. */
+type Setting = "off" | "desktop" | "cli";
+
 /**
  * Runs `command` with the setting in the given state and reports what ShellTools asked the
  * daemon for. `authorizeToolAction` refuses, standing in for a headless run where no card can
@@ -50,10 +53,12 @@ function createWorkspace(): Workspace {
  */
 async function authorizationFor(
   command: string,
-  autoApprove: boolean,
+  setting: Setting,
 ): Promise<{ allowAutoApprove?: boolean } | null> {
   vi.spyOn(BuiltinToolsSettingsManager, "getToolAutoApprove").mockImplementation(
-    (tool: string) => tool === "run_command" && autoApprove,
+    (tool: string) =>
+      (tool === "run_command" && setting !== "off") ||
+      (tool === "run_command:rm" && setting === "cli"),
   );
   const authorizeToolAction = vi.fn().mockResolvedValue(false);
   const tools = new ShellTools(
@@ -73,8 +78,8 @@ async function authorizationFor(
 }
 
 /** True when ShellTools would let this command run with no one answering for it. */
-async function runsUnattended(command: string, autoApprove: boolean): Promise<boolean> {
-  return (await authorizationFor(command, autoApprove))?.allowAutoApprove === true;
+async function runsUnattended(command: string, setting: Setting): Promise<boolean> {
+  return (await authorizationFor(command, setting))?.allowAutoApprove === true;
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -86,13 +91,20 @@ describe("run_command auto-approve setting", () => {
     "rm -f .venv/bin/activate",
     "rm -rf node_modules && npm ci",
   ])("lets %s through once the person turns the setting on", async (command) => {
-    expect(await runsUnattended(command, true)).toBe(true);
+    expect(await runsUnattended(command, "cli")).toBe(true);
   });
+
+  it.each(["rm -rf build", "rm -rf ~/Documents", "bash -c 'rm -rf build'"])(
+    "still asks for %s when only the desktop switch is on",
+    async (command) => {
+      expect(await runsUnattended(command, "desktop")).toBe(false);
+    },
+  );
 
   it.each(["rm -rf build", "rm -rf /tmp/scandi-mteb"])(
     "still asks for %s while the setting is off",
     async (command) => {
-      expect(await runsUnattended(command, false)).toBe(false);
+      expect(await runsUnattended(command, "off")).toBe(false);
     },
   );
 
@@ -107,16 +119,16 @@ describe("run_command auto-approve setting", () => {
     "shutdown -h now",
     'bash -c "sudo rm -rf /var/lib/data"',
   ])("never clears %s, whatever the setting says", async (command) => {
-    expect(await runsUnattended(command, true)).toBe(false);
+    expect(await runsUnattended(command, "cli")).toBe(false);
   });
 
   it("leaves an ordinary command auto-approvable either way", async () => {
-    expect(await runsUnattended("ls -la", false)).toBe(true);
-    expect(await runsUnattended("ls -la", true)).toBe(true);
+    expect(await runsUnattended("ls -la", "off")).toBe(true);
+    expect(await runsUnattended("ls -la", "cli")).toBe(true);
   });
 
   it("bars a privilege escalation the sensitive-command list does not name", async () => {
     // `doas` is absent from SENSITIVE_COMMAND_NAMES, so the older check alone would clear it.
-    expect(await runsUnattended("doas apt-get install -y nginx", false)).toBe(false);
+    expect(await runsUnattended("doas apt-get install -y nginx", "off")).toBe(false);
   });
 });

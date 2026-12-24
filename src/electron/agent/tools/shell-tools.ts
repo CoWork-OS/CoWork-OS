@@ -2010,13 +2010,17 @@ export class ShellTools {
     // outside the widening below, or the older `safeForAutoApproval` check would clear a name
     // it happens not to list, such as `doas`.
     const barredFromAutoApproval = runsAutoApprovalBarredCommand(maskShellDataArguments(command));
-    // Turning the setting on is the person's own decision to let ordinary destructive commands
-    // such as `rm` run unattended, which is what `cowork tools auto-approve run_command on`
-    // tells them it does. It widens only this one lane: the permission engine still refuses
-    // discarding Git work, force-pushing and publishing, and the access profile still decides
-    // which paths may be written. Trusted *prefix* patterns keep the stricter check, because a
-    // bare prefix match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
-    const safeForSettingAutoApproval = autoApproveEnabled && !barredFromAutoApproval;
+    // `cowork tools auto-approve run_command on` is the person's own decision to let `rm` run
+    // unattended, and says so. The desktop switch "Auto-approve safe commands" promises only
+    // non-destructive commands, so it leaves `rm` asking. This widens only this one lane: the
+    // permission engine still refuses discarding Git work, force-pushing and publishing. Under
+    // Full access the command runs without a sandbox, so nothing here limits which paths `rm`
+    // reaches beyond the guardrails. Trusted *prefix* patterns keep the stricter check, because
+    // a bare prefix match on "git" would otherwise carry `git status; rm -rf ~/Documents`.
+    const safeForSettingAutoApproval =
+      autoApproveEnabled &&
+      !barredFromAutoApproval &&
+      (safeForAutoApproval || BuiltinToolsSettingsManager.getRmAutoApprove());
     const bundleEligible =
       !networkRequiresApproval && approvalMode === "single_bundle" && safeForAutoApproval;
     let approved = false;

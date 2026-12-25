@@ -376,7 +376,11 @@ import { getNumbatService } from "../../security/numbat";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "../approval-policy";
 import { findUnreachableTools, isUnreachableTool } from "./unreachable-tools";
 import type { PictureConsentCards } from "../picture-consent-cards";
-import { PictureConsentRefusedError } from "../sub-agent-picture-question";
+import {
+  PICTURE_CHANGED_MESSAGE,
+  PictureConsentRefusedError,
+  picturePathMessage,
+} from "../sub-agent-picture-question";
 import { isVisualAnalysisTool } from "../../../shared/visual-consent";
 import {
   getResponsibilityActionReviewContext,
@@ -1790,7 +1794,8 @@ export class ToolRegistry {
   /** The main task above this one, once read; its tree's cards are the ones to wait for. */
   private pictureCardRootTaskId: string | undefined;
   private pictureWaitMs = 0;
-  private pictureWaitStartedAt: number | undefined;
+  /** What heldUpMs said when the first of the calls below began to wait. */
+  private pictureHeldUpBefore: number | undefined;
   /** Calls of this session that wait now; they can overlap, and the time counts once. */
   private pictureWaits = 0;
 
@@ -1858,30 +1863,32 @@ export class ToolRegistry {
 
   /**
    * Whether this sub-agent's own call may put the question on its main task's card: a person can
-   * answer there, and has not just said no to this sub-agent or one beside it. For a call, its
-   * file must be one the sub-agent may read without a second question, which nobody could answer.
+   * answer there, and has not just said no to this sub-agent or one beside it.
    */
-  private canAskAboutPicture(
-    task: Task | undefined,
-    toolName: string,
-    call?: { input: unknown },
-  ): boolean {
-    if (call) {
-      const file = (call.input as { path?: unknown } | null | undefined)?.path;
-      if (
-        typeof file !== "string" ||
-        !file.trim() ||
-        evaluateWorkspaceFilesystemAccess(this.workspace, file, "read").decision !== "allow"
-      )
-        return false;
-    }
+  private canAskAboutPicture(task: Task | undefined, toolName: string): boolean {
     return Boolean(
+      approvalPromptsDisabled() &&
       this.pictureConsentCards() &&
       task?.parentTaskId &&
       this.pictureRootTaskId() &&
       !this.wasPictureDeclined(task) &&
       this.daemon.canPersonAnswerApproval?.(task, toolName, "data_export"),
     );
+  }
+
+  /**
+   * What is wrong with the file of a call, so that nobody is asked about it: it must be a file the
+   * sub-agent may read without a second question, which nobody could answer.
+   */
+  private async picturePathProblem(input: unknown): Promise<string | undefined> {
+    const file = (input as { path?: unknown } | null | undefined)?.path;
+    if (typeof file !== "string" || !file.trim()) return picturePathMessage(file, "no path given");
+    const access = evaluateWorkspaceFilesystemAccess(this.workspace, file, "read");
+    if (access.decision !== "allow") {
+      return picturePathMessage(file, "this task may not read it");
+    }
+    const stat = await fs.promises.stat(access.path).catch(() => undefined);
+    return stat?.isFile() ? undefined : picturePathMessage(file, "there is no such file");
   }
 
   private wasPictureDeclined(task: Task | undefined): boolean {
@@ -1900,7 +1907,6 @@ export class ToolRegistry {
     task: Task,
     toolName: string,
     signal: AbortSignal | undefined,
-    call: { input: unknown },
     ask: () => Promise<boolean>,
   ): Promise<boolean> {
     const cards = this.pictureConsentCards();
@@ -1914,7 +1920,7 @@ export class ToolRegistry {
         const endTurn = this.hasOwnPictureCard() ? undefined : cards.takeTurn(rootTaskId);
         if (endTurn) {
           try {
-            return this.canAskAboutPicture(task, toolName, call) && (await ask());
+            return this.canAskAboutPicture(task, toolName) && (await ask());
           } finally {
             endTurn();
           }
@@ -1928,17 +1934,46 @@ export class ToolRegistry {
     });
   }
 
-  /** Runs a wait for the person's answer, which counts against no time limit of the step. */
+  /**
+   * Runs a wait for the person's answer. It counts against no time limit of this task's step, nor
+   * of the tasks above it that wait for this one.
+   */
   private async outsideTimeLimits<T>(wait: () => Promise<T>): Promise<T> {
-    if (this.pictureWaits++ === 0) this.pictureWaitStartedAt = Date.now();
+    const over = this.pictureConsentCards()?.holdUp(
+      this.daemon.getTaskLineage?.(this.taskId) ?? [this.taskId],
+    );
+    try {
+      return await this.withoutPictureTime(wait);
+    } finally {
+      over?.();
+    }
+  }
+
+  /** Runs a wait for sub-agents. The time a picture question holds them up does not count. */
+  private async whileWaitingForAgents<T>(wait: () => Promise<T>): Promise<T> {
+    const over = this.pictureConsentCards()?.waitForAgent(this.taskId);
+    try {
+      return await this.withoutPictureTime(wait);
+    } finally {
+      over?.();
+    }
+  }
+
+  private async withoutPictureTime<T>(wait: () => Promise<T>): Promise<T> {
+    if (this.pictureWaits++ === 0) this.pictureHeldUpBefore = this.pictureHeldUpMs();
     try {
       return await wait();
     } finally {
       if (--this.pictureWaits === 0) {
         this.pictureWaitMs = this.pictureConsentWaitMs();
-        this.pictureWaitStartedAt = undefined;
+        this.pictureHeldUpBefore = undefined;
       }
     }
+  }
+
+  /** How long picture questions have held up a task: this one, unless another is named. */
+  private pictureHeldUpMs(taskId = this.taskId): number {
+    return this.pictureConsentCards()?.heldUpMs(taskId) ?? 0;
   }
 
   /** Look again when a picture card opened or closed since the offered tools were worked out. */
@@ -1958,8 +1993,8 @@ export class ToolRegistry {
 
   /** Time this session has spent waiting for picture cards, including a wait still going on. */
   pictureConsentWaitMs(): number {
-    const current = this.pictureWaitStartedAt;
-    return this.pictureWaitMs + (current === undefined ? 0 : Date.now() - current);
+    const before = this.pictureHeldUpBefore;
+    return this.pictureWaitMs + (before === undefined ? 0 : this.pictureHeldUpMs() - before);
   }
 
   /**
@@ -1975,6 +2010,8 @@ export class ToolRegistry {
     onWaiting: () => void,
   ): Promise<boolean> {
     const cards = this.pictureConsentCards();
+    // The call itself says what is wrong with its path; the tool stays usable for another file.
+    if (this.heldPictureTools.has(toolName) && (await this.picturePathProblem(input))) return true;
     while (cards && this.heldPictureTools.has(toolName)) {
       // The rules about this file: a refused one has nothing to wait for.
       const { decision } = await this.daemon.evaluateToolPermission(this.taskId, {
@@ -1991,7 +2028,7 @@ export class ToolRegistry {
           cards.waitForClose(this.workspace.id, this.taskId, signal),
         );
       } else if (this.canAskAboutPicture(task, toolName)) {
-        return !signal.aborted && this.canAskAboutPicture(task, toolName, { input });
+        return !signal.aborted;
       }
       if (signal.aborted) return false;
       await this.refreshUnreachableTools();
@@ -3540,11 +3577,14 @@ export class ToolRegistry {
         (await this.gpuMachineTools.hasConsent(context.request.input));
       // A sub-agent's look at a picture is asked on its main task's card. Only the place of the
       // question differs: every check here is still about the sub-agent's own call.
-      const asksOnMainTask =
+      const couldAskOnMainTask =
         !personCanAnswer &&
-        approvalPromptsDisabled() &&
         isVisualAnalysisTool(context.request.name) &&
-        this.canAskAboutPicture(taskForApproval, context.request.name, context.request);
+        this.canAskAboutPicture(taskForApproval, context.request.name);
+      const picturePathProblem = couldAskOnMainTask
+        ? await this.picturePathProblem(context.request.input)
+        : undefined;
+      const asksOnMainTask = couldAskOnMainTask && !picturePathProblem;
       const pipeline = await evaluateToolPolicyPipeline({
         workspace: this.workspace,
         toolName: context.request.name,
@@ -3620,15 +3660,19 @@ export class ToolRegistry {
           });
         }
         // An earlier call of the same turn may have brought the no: tell this one the same.
+        const noConsent = pipeline.trace.entries.at(-1)?.stage === "approval";
         const pictureDeclined =
-          pipeline.trace.entries.at(-1)?.stage === "approval" &&
+          noConsent &&
           isVisualAnalysisTool(context.request.name) &&
           !personCanAnswer &&
           this.wasPictureDeclined(taskForApproval);
         throw Object.assign(
           pictureDeclined
             ? new PictureConsentRefusedError()
-            : new Error(`Tool "${context.request.name}" blocked by policy${reason}`),
+            : new Error(
+                (noConsent && picturePathProblem) ||
+                  `Tool "${context.request.name}" blocked by policy${reason}`,
+              ),
           {
             policyTrace: pipeline.trace,
           },
@@ -3833,7 +3877,6 @@ export class ToolRegistry {
                         taskForApproval,
                         context.request.name,
                         options.signal,
-                        context.request,
                         askForCall,
                       )
                     : await askForCall();
@@ -3851,7 +3894,9 @@ export class ToolRegistry {
             }
             throw Object.assign(
               asksOnMainTask
-                ? new PictureConsentRefusedError()
+                ? this.wasPictureDeclined(taskForApproval)
+                  ? new PictureConsentRefusedError()
+                  : new Error(PICTURE_CHANGED_MESSAGE)
                 : new Error(`Tool "${context.request.name}" approval denied`),
               { policyTrace: pipeline.trace },
             );
@@ -14849,7 +14894,9 @@ ${skillDescriptions}`;
 
       // If wait=true, wait for completion
       if (wait) {
-        const result = await this.waitForAgentInternal(handle, 300);
+        const result = await this.whileWaitingForAgents(() =>
+          this.waitForAgentInternal(handle, 300),
+        );
         return {
           success: result.success,
           task_id: handle,
@@ -15003,9 +15050,13 @@ ${skillDescriptions}`;
 
     const timeoutMs = timeoutSeconds * 1000;
     const startTime = Date.now();
+    const heldUpBefore = this.pictureHeldUpMs(resolvedTaskId);
     const pollInterval = 1000; // Check every second
 
-    while (Date.now() - startTime < timeoutMs) {
+    while (
+      Date.now() - startTime <
+      timeoutMs + this.pictureHeldUpMs(resolvedTaskId) - heldUpBefore
+    ) {
       const task = await this.daemon.getTaskById(resolvedTaskId);
 
       if (!task) {
@@ -15069,7 +15120,9 @@ ${skillDescriptions}`;
     const pushedNode = await this.findPushedAgentNode(task_id);
     if (!pushedNode) {
       // No event will come for this agent (another tool started it): wait as before.
-      const result = await this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300);
+      const result = await this.whileWaitingForAgents(() =>
+        this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300),
+      );
       return {
         success: result.success,
         status: result.status,
@@ -15093,7 +15146,9 @@ ${skillDescriptions}`;
     );
     const result =
       waitSeconds > 0 && !nodeTerminal
-        ? await this.daemon.waitForDelegatedNode(this.taskId, task_id, waitSeconds)
+        ? await this.whileWaitingForAgents(() =>
+            this.daemon.waitForDelegatedNode(this.taskId, task_id, waitSeconds),
+          )
         : {
             success: pushedNode.status === "completed",
             status: nodeTerminal ? pushedNode.status : "running",
@@ -15152,7 +15207,8 @@ ${skillDescriptions}`;
   private async waitForOrchestrationNode(
     runId: string,
     created: OrchestrationGraphNode,
-    deadline: number,
+    /** Moves on while a picture question of one of the sub-agents is open. */
+    getDeadline: () => number,
   ): Promise<{
     task_id: string;
     title: string;
@@ -15169,8 +15225,10 @@ ${skillDescriptions}`;
       status === "blocked";
 
     let node = created;
-    while (!handleOf(node) && !isTerminal(node.status) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, deadline - Date.now())));
+    while (!handleOf(node) && !isTerminal(node.status) && Date.now() < getDeadline()) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(1_000, getDeadline() - Date.now())),
+      );
       const latest = await this.daemon.getOrchestrationGraphSnapshot(runId);
       node = latest?.nodes.find((candidate) => candidate.id === created.id) ?? node;
     }
@@ -15188,7 +15246,7 @@ ${skillDescriptions}`;
       };
     }
 
-    const remainingSeconds = Math.max(1, Math.round((deadline - Date.now()) / 1000));
+    const remainingSeconds = Math.max(1, Math.round((getDeadline() - Date.now()) / 1000));
     const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, remainingSeconds);
     if (ToolRegistry.returnedNodeText(result)) {
       this.takeOnOutputOfNode(result.node || node);
@@ -15332,6 +15390,8 @@ ${skillDescriptions}`;
     });
 
     const deadline = Date.now() + timeout_seconds * 1000;
+    const heldUpBefore = this.pictureHeldUpMs();
+    const getDeadline = () => deadline + this.pictureHeldUpMs() - heldUpBefore;
     const results: Array<{
       task_id: string;
       title: string;
@@ -15340,9 +15400,11 @@ ${skillDescriptions}`;
       error?: string;
     }> = [];
 
-    for (const node of snapshot.nodes) {
-      results.push(await this.waitForOrchestrationNode(snapshot.run.id, node, deadline));
-    }
+    await this.whileWaitingForAgents(async () => {
+      for (const node of snapshot.nodes) {
+        results.push(await this.waitForOrchestrationNode(snapshot.run.id, node, getDeadline));
+      }
+    });
 
     const { completed, failed, queued, success, message } = delegatedBatchResult(
       results,

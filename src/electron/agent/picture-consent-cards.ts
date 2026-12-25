@@ -21,6 +21,13 @@ export class PictureConsentCards {
   private readonly asking = new Set<string>();
   /** When a picture card of a main task's tree was last denied, dismissed or left to lapse. */
   private readonly declinedAt = new Map<string, number>();
+  /**
+   * How long a picture question has held up each task: the sub-agent that asks or waits, and every
+   * task above it.
+   */
+  private readonly heldUp = new Map<string, { calls: number; since: number; total: number }>();
+  /** Tasks whose own tool call waits for a sub-agent to finish, with the number of such calls. */
+  private readonly agentWaits = new Map<string, number>();
 
   /** Notes a card that is about to be shown. Call the result once its answer has been saved. */
   open(
@@ -81,7 +88,40 @@ export class PictureConsentCards {
     );
   }
 
+  /** Notes that a sub-agent's question holds up these tasks. Call the result when it is over. */
+  holdUp(taskIds: string[]): () => void {
+    for (const id of taskIds) {
+      const entry = this.heldUp.get(id) ?? { calls: 0, since: 0, total: 0 };
+      if (entry.calls++ === 0) entry.since = Date.now();
+      this.heldUp.set(id, entry);
+    }
+    return () => {
+      for (const id of taskIds) {
+        const entry = this.heldUp.get(id);
+        if (entry && --entry.calls === 0) entry.total += Date.now() - entry.since;
+      }
+    };
+  }
+
+  /** The time so far that a question of this task, or of one below it, was open or waited for. */
+  heldUpMs(taskId: string): number {
+    const entry = this.heldUp.get(taskId);
+    return entry ? entry.total + (entry.calls > 0 ? Date.now() - entry.since : 0) : 0;
+  }
+
+  /** Notes that a call of this task waits for a sub-agent. Call the result when it is over. */
+  waitForAgent(taskId: string): () => void {
+    this.agentWaits.set(taskId, (this.agentWaits.get(taskId) ?? 0) + 1);
+    return () => {
+      const left = (this.agentWaits.get(taskId) ?? 1) - 1;
+      if (left > 0) this.agentWaits.set(taskId, left);
+      else this.agentWaits.delete(taskId);
+    };
+  }
+
+  /** Whether the task waits for an answer: on a card, or for a sub-agent that a question holds up. */
   isWaiting(taskId: string): boolean {
+    if (this.agentWaits.has(taskId) && (this.heldUp.get(taskId)?.calls ?? 0) > 0) return true;
     return [...this.waits].some((wait) => wait.taskId === taskId);
   }
 

@@ -371,28 +371,23 @@ version shown, and nothing else a sub-agent wants is asked this way.
 - **Deny**, dismissing the card or letting it lapse: the sub-agent is told and continues without looking.
   It asks no more about pictures, and neither do the other sub-agents the main task has at that moment.
   A sub-agent started later may ask. The app forgets this when it restarts.
+- When the file or the rules changed while the card was open, an Allow no longer applies and nothing is
+  sent or saved. The sub-agent is told so and may ask again with the new version.
 
 Sub-agents of one main task ask one question at a time. While a picture card of the main task, or of
 another sub-agent of it, is open in the same workspace, a sub-agent that calls one of the tools waits for
 the answer, and then the saved rules are read again. Waiting never gives consent, and neither the wait
-nor the card counts against the sub-agent's time limits. Both end when the sub-agent or its main task is
-stopped, and the card then disappears. A card of an unrelated task, in another workspace, or about
-something else is not waited for. **Always allow** on an unrelated task's card is still saved for the
-workspace, so it also lets a waiting sub-agent go on.
+nor the card counts against the sub-agent's time limits, or against those of a task that waits for the
+sub-agent with `spawn_agent`, `orchestrate_agents` or `wait_for_agent`. Both end when the sub-agent or its
+main task is stopped, and the card then disappears. A card of an unrelated task, in another workspace, or
+about something else is not waited for. **Always allow** on an unrelated task's card is still saved for
+the workspace, so it also lets a waiting sub-agent go on.
 
 Without a person in the main task's chat, nothing is asked: in a headless, command-line, scheduled or
 Autonomous task, a live session, a channel chat, or a task that may not ask for input, a sub-agent
-without a saved answer is not offered the tools and a call is refused. The same holds for a file the
-sub-agent may not read. The rule is in `src/electron/agent/sub-agent-picture-question.ts`.
-
-While a picture card of its own main task (or of another sub-agent of that task) is open in the same
-workspace and its **Always allow** would cover the workspace, a sub-agent that could use the answer is
-offered the tools, and waits for the answer when it calls one. Then the saved rules are read again:
-after **Always allow** the call goes on, and after **Allow once**, **Deny**, or a card that lapsed or
-was cancelled the sub-agent continues without the tool. Waiting never gives consent, and it does not count against the sub-agent's time limits. It ends
-when the card closes or the sub-agent is stopped. A card of an unrelated task, in another workspace, or
-about something else is not waited for. **Always allow** on an unrelated task's card is still saved for
-the workspace, so it also lets a waiting sub-agent go on.
+without a saved answer is not offered the tools and a call is refused. Nothing is asked either about a
+file that is missing or that the sub-agent may not read: the call fails and names the path, and the
+sub-agent can call the tool again with another. The rule is in `src/electron/agent/sub-agent-picture-question.ts`.
 
 Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts`,
 `src/electron/agent/__tests__/visual-consent-workspace.test.ts`,

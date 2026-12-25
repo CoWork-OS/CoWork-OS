@@ -13098,7 +13098,8 @@ ${transcript}
           // for as long as the request stays answerable.
           isPaused: () =>
             this.hasPendingUserDecisionForTask() ||
-            // Or on another sub-agent's picture card, before this one's can be shown.
+            // Or on another sub-agent's picture card, before this one's can be shown, or it waits
+            // for a sub-agent whose picture question is open.
             this.daemon.pictureConsentCards?.isWaiting(this.task.id) === true,
           maxPauseMs: APPROVAL_WAIT_MAX_PAUSE_MS,
         },

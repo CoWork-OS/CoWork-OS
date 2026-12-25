@@ -9,6 +9,7 @@ import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { PictureConsentCards, startTimerWithoutWaits } from "../picture-consent-cards";
 import { PictureConsentRefusedError } from "../sub-agent-picture-question";
+import { OrchestrationGraphEngine } from "../orchestration/OrchestrationGraphEngine";
 import { ToolRegistry } from "../tools/registry";
 import { VisionTools } from "../tools/vision-tools";
 
@@ -655,7 +656,7 @@ describe("a sub-agent that needs a picture while no card is open", () => {
 
   it("refuses an answer when a deny rule arrived meanwhile", async () => {
     const child = await startChild();
-    const result = child.turn();
+    const result = child.turn().catch((error: Error) => error.message);
     const card = await nextCard(1);
     rules.push({
       workspaceId: "home",
@@ -664,19 +665,80 @@ describe("a sub-agent that needs a picture while no card is open", () => {
       scope: { kind: "tool", toolName: "analyze_image" },
     });
     card.answer("Allow once");
-    await expect(result).resolves.toHaveProperty("refused");
+    await expect(result).resolves.toMatch(/rules changed while .* open/);
     expect(provider).not.toHaveBeenCalled();
   });
 
-  it("refuses an answer for a file that changed while the card was open", async () => {
+  it.each(["Allow once", "Always allow"])(
+    "asks again after %s for a file that changed while the card was open",
+    async (label) => {
+      const child = await startChild();
+      const result = child.turn().catch((error: Error) => error);
+      const card = await nextCard(1);
+      daemon.approvalRepo.approvedRevisionCurrent.mockResolvedValueOnce(false);
+      card.answer(label);
+      const error = await result;
+      // The person agreed, so this is no refusal: the call may be made again.
+      expect(error).not.toBeInstanceOf(PictureConsentRefusedError);
+      expect(error.message).toMatch(/file or .* changed while .* make this call again/i);
+      expect(rules).toHaveLength(0);
+      expect(provider).not.toHaveBeenCalled();
+      expect(child.offers()).toContain("analyze_image");
+      const again = child.turn();
+      (await nextCard(2)).answer(label);
+      await expect(again).resolves.toMatchObject({ success: true });
+    },
+  );
+
+  it.each<[string, () => Any]>([
+    ["missing", () => "frame-9.png"],
+    ["not a file", () => "."],
+    ["outside its access", () => path.join(root, "other/test.png")],
+    ["not given", () => undefined],
+  ])(
+    "names a path that is %s without asking, and still looks at the next one",
+    async (_n, file) => {
+      const child = await startChild();
+      const error = await child.turn("analyze_image", image(file())).catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PictureConsentRefusedError);
+      expect(error.message).toMatch(/path/);
+      expect(cards).toHaveLength(0);
+      expect(child.offers()).toContain("analyze_image");
+      const next = child.turn();
+      (await nextCard(1)).answer("Allow once");
+      await expect(next).resolves.toMatchObject({ success: true });
+    },
+  );
+
+  it("is not offered the tool when approvals are queued and the policy never asks", async () => {
+    vi.stubEnv("COWORK_APPROVAL_PROMPTS", "on");
+    tasks.parent.agentConfig = { accessProfileId: "full_access" };
+    const child = await startChild("implementer");
+    expect(child.offers()).not.toContain("analyze_image");
+    await expect(child.turn()).resolves.toEqual({ unavailable: true });
+  });
+
+  it("runs again after its card is dismissed, but leaves a team lane's state alone", async () => {
     const child = await startChild();
     const result = child.turn();
-    const card = await nextCard(1);
-    daemon.approvalRepo.approvedRevisionCurrent.mockResolvedValue(false);
-    card.answer("Always allow");
-    await expect(result).resolves.toHaveProperty("refused");
-    expect(rules).toHaveLength(0);
-    expect(provider).not.toHaveBeenCalled();
+    (await nextCard(1)).dismiss();
+    await result;
+    expect(daemon.updateTask).toHaveBeenCalledWith(
+      "child",
+      expect.objectContaining({ status: "executing" }),
+    );
+    daemon.updateTask.mockClear();
+    tasks.lane = {
+      ...tasks.parent,
+      id: "lane",
+      parentTaskId: "parent",
+      agentConfig: { ...tasks.parent.agentConfig, teamWorkItemLane: true },
+    };
+    const lane = await openCard("lane");
+    lane.dismiss();
+    await lane.approval;
+    expect(daemon.updateTask).not.toHaveBeenCalled();
   });
 
   it("does not ask what a sub-agent may not do anyway", async () => {
@@ -704,7 +766,7 @@ describe("a sub-agent that needs a picture while no card is open", () => {
     const outside = await startChild();
     await expect(
       outside.turn("analyze_image", image(path.join(root, "other/test.png"))),
-    ).resolves.toHaveProperty("refused");
+    ).rejects.toThrow(/path/);
     tasks.parent.agentConfig = { ...tasks.parent.agentConfig, toolRestrictions: ["analyze_image"] };
     const restricted = await startChild("implementer");
     await expect(restricted.turn()).resolves.toEqual({ unavailable: true });
@@ -753,6 +815,167 @@ describe("a sub-agent that needs a picture while no card is open", () => {
     ] as Array<[string, Any]>)
       await expect(daemon.requestApproval("child", type, "?", details), type).resolves.toBe(false);
     expect(cards).toHaveLength(0);
+  });
+});
+
+describe("a main task that waits for the sub-agent", () => {
+  const MINUTE = 60_000;
+  let status: string;
+  let parent: Any;
+  beforeEach(() => {
+    status = "running";
+    const node = () => ({
+      id: "node",
+      runId: "run",
+      taskId: "child",
+      publicHandle: "child",
+      status,
+    });
+    const run = { id: "run", status: "completed", maxParallel: 1 };
+    Object.assign(daemon, {
+      orchestrationGraphEngine: Object.assign(Object.create(OrchestrationGraphEngine.prototype), {
+        repo: {
+          findNodeByHandle: async () => node(),
+          listSnapshotsByRootTaskId: async () => [],
+          findSnapshotByRunId: async () => ({ run, nodes: [node()] }),
+        },
+      }),
+      createOrchestrationGraphRun: async () => ({ run, nodes: [node()] }),
+      queueManager: { isQueued: () => false },
+      pendingRetries: new Map(),
+      getChildTasks: async () => [],
+      eventRepo: { findByTaskId: async () => [], findRecentByTaskId: async () => [] },
+    });
+    parent = new ToolRegistry(daemon.getEffectiveWorkspaceForTask("parent"), daemon, "parent");
+  });
+  const waits: Array<[string, () => Promise<Any>]> = [
+    [
+      "an agent without a delegated node",
+      () => {
+        daemon.findDelegatedNode = undefined;
+        return parent.executeTool("wait_for_agent", { task_id: "child", timeout_seconds: 10 });
+      },
+    ],
+    [
+      "wait_for_agent",
+      () => parent.executeTool("wait_for_agent", { task_id: "child", timeout_seconds: 10 }),
+    ],
+    [
+      "orchestrate_agents",
+      () =>
+        parent.executeTool("orchestrate_agents", {
+          tasks: [{ prompt: "Look at the frame", title: "Look" }],
+          timeout_seconds: 10,
+        }),
+    ],
+  ];
+  /** The first call loads modules, which fake timers do not wait for. */
+  const parentWaits = () =>
+    vi.waitFor(() => expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(true));
+  const finish = (to: string) => {
+    status = to;
+    tasks.child.status = to;
+  };
+
+  it.each(waits)("does not count the open question: %s", async (_name, wait) => {
+    const child = await startChild();
+    const look = child.turn();
+    const card = await nextCard(1);
+    vi.useFakeTimers();
+    let ended: Any;
+    const result = wait().then((value) => (ended = value));
+    await parentWaits();
+    await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    expect(ended).toBeUndefined();
+    // Its own limits stand still too: the step's timers, the tool's, the queue's, the watchdog.
+    expect(parent.pictureConsentWaitMs()).toBeGreaterThan(5.9 * MINUTE);
+    expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(true);
+    expect(daemon.getWatchdogTaskRuntime("parent").waitingForUser).toBe(true);
+    card.answer("Allow once");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(look).resolves.toMatchObject({ success: true });
+    expect(ended).toBeUndefined();
+    expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(false);
+    finish("completed");
+    await vi.advanceTimersByTimeAsync(1_500);
+    await result;
+    expect(JSON.stringify(ended)).not.toMatch(/"(timeout|running)"/);
+    expect(parent.pictureConsentWaitMs()).toBeLessThan(6.1 * MINUTE);
+  });
+
+  it.each(waits)("still ends in time when the sub-agent works on: %s", async (_name, wait) => {
+    const child = await startChild();
+    const look = child.turn();
+    const card = await nextCard(1);
+    vi.useFakeTimers();
+    let ended: Any;
+    void wait().then((value) => (ended = value));
+    await parentWaits();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    card.answer("Allow once");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await look;
+    expect(ended).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(ended).toBeDefined();
+    expect(JSON.stringify(ended)).toMatch(/"(timeout|running)"/);
+  });
+
+  it("does not count it for spawn_agent with wait, which waits five minutes", async () => {
+    const child = await startChild();
+    void child.turn();
+    const card = await nextCard(1);
+    vi.useFakeTimers();
+    let ended: Any;
+    const input = {
+      prompt: "Look at the frame",
+      title: "Look",
+      worker_role: "verifier",
+      wait: true,
+    };
+    const result = parent.executeTool("spawn_agent", input).then((value: Any) => (ended = value));
+    await parentWaits();
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    expect(ended).toBeUndefined();
+    expect(parent.pictureConsentWaitMs()).toBeGreaterThan(19 * MINUTE);
+    card.answer("Deny");
+    await vi.advanceTimersByTimeAsync(5_000);
+    finish("completed");
+    await vi.advanceTimersByTimeAsync(1_500);
+    await result;
+    expect(ended).toMatchObject({ success: true });
+  });
+
+  it("ends when the main task and with it the sub-agent is cancelled", async () => {
+    const child = await startChild();
+    const look = child.turn().catch(() => undefined);
+    await nextCard(1);
+    vi.useFakeTimers();
+    let ended: Any;
+    void parent.waitForAgentInternal("child", 300).then((value: Any) => (ended = value));
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    child.abort.abort();
+    finish("cancelled");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await look;
+    expect(ended).toMatchObject({ success: false, status: "cancelled" });
+    expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(false);
+  });
+
+  it("counts its time as usual while it does not wait, or waits for another agent", async () => {
+    tasks.other = { ...tasks.parent, id: "other", parentTaskId: "parent" };
+    const child = await startChild();
+    void child.turn();
+    await nextCard(1);
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(parent.pictureConsentWaitMs()).toBe(0);
+    expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(false);
+    daemon.findDelegatedNode = undefined;
+    let ended: Any;
+    void parent.waitForAgentInternal("other", 10).then((value: Any) => (ended = value));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(ended).toMatchObject({ status: "timeout" });
   });
 });
 

@@ -507,6 +507,8 @@ export class OrchestrationGraphEngine extends EventEmitter {
     rootTaskId: string,
     handle: string,
     timeoutSeconds: number,
+    /** Time so far that a person's answer held up the node's task; it does not count here. */
+    heldUpMs: (taskId: string) => number = () => 0,
   ): Promise<{
     success: boolean;
     status: string;
@@ -516,8 +518,14 @@ export class OrchestrationGraphEngine extends EventEmitter {
     node?: OrchestrationGraphNode;
   }> {
     const deadline = Date.now() + timeoutSeconds * 1000;
-    while (Date.now() < deadline) {
+    let taskId: string | undefined;
+    let heldUpBefore = 0;
+    while (Date.now() < deadline + (taskId ? heldUpMs(taskId) - heldUpBefore : 0)) {
       const node = await this.resolveHandle(rootTaskId, handle);
+      if (!taskId && node?.taskId) {
+        taskId = node.taskId;
+        heldUpBefore = heldUpMs(taskId);
+      }
       if (!node) {
         return {
           success: false,

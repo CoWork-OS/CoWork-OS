@@ -6222,13 +6222,18 @@ export class AgentDaemon extends EventEmitter {
 
   /** The main task above a sub-agent, or the task itself. Undefined when a task can't be read. */
   getRootTaskId(taskId: string): string | undefined {
+    return this.getTaskLineage(taskId)?.at(-1);
+  }
+
+  /** The task and those above it, up to its main task. Undefined when one can't be read. */
+  getTaskLineage(taskId: string): string[] | undefined {
     const seen = new Set<string>();
     try {
       for (let id = taskId; !seen.has(id);) {
         seen.add(id);
         const task = this.taskRepo.findById(id);
         if (!task) return undefined;
-        if (!task.parentTaskId) return id;
+        if (!task.parentTaskId) return [...seen];
         id = task.parentTaskId;
       }
     } catch {
@@ -7208,7 +7213,12 @@ export class AgentDaemon extends EventEmitter {
   }
 
   async waitForDelegatedNode(rootTaskId: string, handle: string, timeoutSeconds: number) {
-    return this.orchestrationGraphEngine.waitForHandle(rootTaskId, handle, timeoutSeconds);
+    return this.orchestrationGraphEngine.waitForHandle(
+      rootTaskId,
+      handle,
+      timeoutSeconds,
+      (taskId) => this.pictureConsentCards?.heldUpMs(taskId) ?? 0,
+    );
   }
 
   async cancelDelegatedNode(rootTaskId: string, handle: string): Promise<boolean> {
@@ -10949,8 +10959,9 @@ export class AgentDaemon extends EventEmitter {
         throw error;
       }
       runtime?.recordPermissionDenial?.(trackingKey);
-      // Its card was closed in the main task's chat; nobody opens the sub-agent to continue it.
-      if (task?.parentTaskId) resumeAfterDenial();
+      // A sub-agent's picture card is closed in the main task's chat: nobody opens the sub-agent
+      // to continue it. A team lane or main task has its own chat state and keeps it.
+      if (!canAnswerInlineApproval(task, { headless: isHeadlessMode() })) resumeAfterDenial();
       this.logEvent(taskId, "approval_denied", {
         assistantInput: true,
         approvalType: type,
@@ -23699,7 +23710,8 @@ export class AgentDaemon extends EventEmitter {
       executorRunning: active && cached.executor.isRunning === true,
       queued: this.queueManager.isQueued(taskId),
       retryPending: this.pendingRetries.has(taskId),
-      // Also a sub-agent that waits for the answer on another task's picture card.
+      // Also a sub-agent that waits for the answer on another task's picture card, and a task
+      // that waits for a sub-agent whose picture question is open.
       waitingForUser:
         this.hasPendingUserDecisionForTask(taskId) ||
         this.pictureConsentCards?.isWaiting(taskId) === true,

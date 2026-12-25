@@ -42,6 +42,15 @@ export function mainTaskCanAnswerPictureQuestion(
   return false;
 }
 
+/** An Allow that no longer held: nothing was sent, and the person did not say no. */
+export const PICTURE_CHANGED_MESSAGE =
+  "The file or the permission rules changed while the question about it was open, so the answer no longer applied and nothing was sent. " +
+  "You can make this call again.";
+
+/** Nobody was asked, because the sub-agent could not open the picture anyway. */
+export const picturePathMessage = (file: unknown, problem: string): string =>
+  `Invalid path ${JSON.stringify(file ?? "")}: ${problem}. Call the tool again with the path of a file you can read.`;
+
 /** The person did not let this sub-agent send the picture: it goes on without looking. */
 export class PictureConsentRefusedError extends Error {
   constructor() {

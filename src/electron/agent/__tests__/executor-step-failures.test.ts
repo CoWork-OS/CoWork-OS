@@ -26,7 +26,11 @@ import {
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
 import { PictureConsentCards } from "../picture-consent-cards";
-import { PictureConsentRefusedError } from "../sub-agent-picture-question";
+import {
+  PICTURE_CHANGED_MESSAGE,
+  PictureConsentRefusedError,
+  picturePathMessage,
+} from "../sub-agent-picture-question";
 import { ToolRegistry } from "../tools/registry";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
@@ -455,6 +459,9 @@ function openPictureCard(child: Any) {
     wasPictureDeclined: real.wasPictureDeclined,
     canAskAboutPicture: real.canAskAboutPicture,
     outsideTimeLimits: real.outsideTimeLimits,
+    withoutPictureTime: real.withoutPictureTime,
+    pictureHeldUpMs: real.pictureHeldUpMs,
+    picturePathProblem: async () => undefined,
     hasOwnPictureCard: real.hasOwnPictureCard,
     refreshUnreachableTools: real.refreshUnreachableTools,
     refreshForPictureCards: real.refreshForPictureCards,
@@ -583,6 +590,24 @@ describe("a sub-agent's step while a picture consent card is open", () => {
     expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
     expect(step.status, String(step.error)).toBe("completed");
     expect(JSON.stringify(child.conversationHistory).match(/could not check/g)).toHaveLength(3);
+  });
+
+  it.each([
+    ["changed while its card was open", PICTURE_CHANGED_MESSAGE],
+    ["has a wrong path", picturePathMessage("page.pdf", "there is no such file")],
+  ])("calls the required tool again for a picture that %s", async (_name, message) => {
+    const look = () =>
+      multiToolUseResponse([{ name: "read_pdf_visual", input: { path: "a.pdf" } }]);
+    const { child, step } = createLookingChild(
+      [look(), look(), textResponse("The pages look right.")],
+      ["read_pdf_visual"],
+    );
+    child.toolRegistry.waitForPictureConsent = async () => true;
+    child.toolRegistry.executeTool.mockRejectedValueOnce(new Error(message));
+    child.toolRegistry.executeTool.mockResolvedValueOnce({ success: true, text: "A page" });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+    expect(step.status, String(step.error)).toBe("completed");
   });
 
   it("still requires a planned tool that is available and was not used", async () => {

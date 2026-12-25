@@ -8,6 +8,7 @@ import {
 import { belongsToTaskRun } from "../../shared/run-recovery";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
+import { isVisualAnalysisTool } from "../../shared/visual-consent";
 import { taskModelOptionsFor } from "../../shared/task-model-options";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {
@@ -646,6 +647,7 @@ import {
   STEP_WAIT_EVENT_TYPES,
   type StepWorkBeforeWait,
 } from "./step-event-wait";
+import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
@@ -3728,6 +3730,8 @@ export class TaskExecutor {
       if (policyDecision.decision !== "allow") return null;
       if (this.toolFailureTracker.isDisabled(content.name, content.input)) return null;
       if (!params.availableToolNames.has(content.name)) return null;
+      // Its call may wait for a person first; prepareCall does that.
+      if (this.toolRegistry?.isPictureToolHeld?.(content.name)) return null;
 
       const duplicateCheck = this.toolCallDeduplicator.checkDuplicate(content.name, content.input);
       if (duplicateCheck.isDuplicate) {
@@ -11166,7 +11170,57 @@ ${transcript}
     operation: string;
     forceNoTools?: boolean;
   }): Promise<{ response: Any; availableTools: Any[] }> {
+    // A picture card may have opened or closed since this sub-agent's step began.
+    if (this.task.parentTaskId) await this.toolRegistry?.refreshForPictureCards?.();
     return this.getSessionRuntime().requestLLMResponseWithAdaptiveBudget(opts);
+  }
+
+  /**
+   * A sub-agent's picture tool whose consent question is open on another task's card: wait for
+   * the answer. Returns what to tell the model when no consent came, or undefined to go on with
+   * the usual checks. It is not counted as a tool failure, because without the card the tool
+   * would not have been offered at all.
+   */
+  private async waitForPictureConsent(
+    call: { id: string; name: string; input?: unknown },
+    availableToolNames: Set<string>,
+  ): Promise<LLMToolResult | undefined> {
+    if (!this.task.parentTaskId || !isVisualAnalysisTool(call.name)) return;
+    // The card can open, or be answered, while the model is still writing its call.
+    await this.toolRegistry.refreshForPictureCards?.();
+    if (
+      !availableToolNames.has(call.name) &&
+      this.buildAvailableToolNameSet(this.getAvailableTools()).has(call.name)
+    )
+      availableToolNames.add(call.name);
+    if (!availableToolNames.has(call.name)) return;
+    // Withheld: the card closed since this turn's tools were offered, maybe on an earlier call.
+    if (
+      !this.toolRegistry.isPictureToolHeld?.(call.name) &&
+      !this.toolRegistry.isPictureToolWithheld?.(call.name)
+    )
+      return;
+    let announced = false;
+    const allowed = await this.toolRegistry.waitForPictureConsent(
+      call.name,
+      call.input,
+      this.abortController.signal,
+      () => {
+        if (announced) return;
+        announced = true;
+        this.emitEvent("log", {
+          message: "Waiting for your answer about sending pictures to your model provider.",
+          tool: call.name,
+        });
+      },
+    );
+    if (allowed) return;
+    return {
+      type: "tool_result",
+      tool_use_id: call.id,
+      content: JSON.stringify({ error: NO_PICTURE_CONSENT_MESSAGE }),
+      is_error: true,
+    };
   }
 
   private async maybeApplyQualityPasses(opts: {
@@ -13776,6 +13830,8 @@ ${transcript}
     return Array.from(stepContract.requiredTools.values()).filter(
       (toolName) =>
         !requiredToolsSucceeded.has(toolName) &&
+        // Required while a picture card was open, but no consent came: as if never offered.
+        !this.toolRegistry?.isPictureToolWithheld?.(toolName) &&
         !(SUB_AGENT_CHECK_TOOLS.has(toolName) && this.hasEverySubAgentResult()),
     );
   }
@@ -36279,8 +36335,14 @@ Return ONLY a JSON object:
       this.stepSoftDeadlineReached = false;
       this.stepSoftDeadlineWrapUpUsed = false;
       const startStepTimer = (onElapsed: () => void, delayMs: number) =>
-        stepHasTimeLimit ? setTimeout(onElapsed, delayMs) : undefined;
-      const stepSoftTimeoutId = startStepTimer(() => {
+        stepHasTimeLimit
+          ? startTimerWithoutWaits(
+              onElapsed,
+              delayMs,
+              () => this.toolRegistry?.pictureConsentWaitMs?.() ?? 0,
+            )
+          : undefined;
+      const stopStepSoftTimer = startStepTimer(() => {
         stepSoftTimedOut = true;
         logger.info(
           `${this.logTag} Step "${step.description}" reached soft deadline after ${Math.round(softStepTimeoutMs / 1000)}s - finishing the current turn, then summarizing`,
@@ -36293,7 +36355,7 @@ Return ONLY a JSON object:
         // timeout below still aborts a turn that runs past the step limit.
         this.stepSoftDeadlineReached = true;
       }, softStepTimeoutMs);
-      const stepTimeoutId = startStepTimer(() => {
+      const stopStepTimer = startStepTimer(() => {
         logger.info(
           `${this.logTag} Step "${step.description}" timed out after ${stepTimeout / 1000}s - aborting`,
         );
@@ -36306,13 +36368,13 @@ Return ONLY a JSON object:
       try {
         const decomposed = await this.maybeDecomposeComplexStep(index, step);
         if (decomposed) {
-          clearTimeout(stepSoftTimeoutId);
-          clearTimeout(stepTimeoutId);
+          stopStepSoftTimer?.();
+          stopStepTimer?.();
           continue;
         }
         await this.executeStep(step);
-        clearTimeout(stepSoftTimeoutId);
-        clearTimeout(stepTimeoutId);
+        stopStepSoftTimer?.();
+        stopStepTimer?.();
         this.stepSoftDeadlineReached = false;
         // A user cancellation can arrive while a tool is unwinding. Do not
         // run post-step verification, recovery, or contract reconciliation
@@ -36359,8 +36421,8 @@ Return ONLY a JSON object:
           index = this.plan.steps.length;
         }
       } catch (error: Any) {
-        clearTimeout(stepSoftTimeoutId);
-        clearTimeout(stepTimeoutId);
+        stopStepSoftTimer?.();
+        stopStepTimer?.();
         this.stepSoftDeadlineReached = false;
 
         if (error instanceof AwaitingUserInputError) {
@@ -39307,6 +39369,21 @@ Return ONLY a JSON object:
                     }
                   }
 
+                  const pictureRefusal = await this.waitForPictureConsent(
+                    content,
+                    availableToolNames,
+                  );
+                  if (pictureRefusal) {
+                    // Told not to call it again, so another card must not make it required again.
+                    stepContract.requiredTools.delete(canonicalContentName);
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: pictureRefusal },
+                    };
+                  }
+
                   if (!availableToolNames.has(content.name)) {
                     logger.info(
                       `${this.logTag} Tool not available in this context: ${content.name}`,
@@ -42026,6 +42103,8 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
+      // The card may have closed since the last model request.
+      if (this.task.parentTaskId) await this.toolRegistry?.refreshForPictureCards?.();
       const missingRequiredTools = this.getMissingRequiredTools(
         stepContract,
         requiredToolsSucceeded,
@@ -46595,6 +46674,19 @@ Return ONLY a JSON object:
                           lastError,
                         }),
                       },
+                    };
+                  }
+
+                  const pictureRefusal = await this.waitForPictureConsent(
+                    content,
+                    availableToolNames,
+                  );
+                  if (pictureRefusal) {
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: pictureRefusal },
                     };
                   }
 

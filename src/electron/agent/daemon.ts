@@ -378,6 +378,7 @@ import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-pol
 import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
+import { PictureConsentCards } from "./picture-consent-cards";
 import { rulesForTaskConsent } from "./runtime/task-consent-rules";
 import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
@@ -1126,6 +1127,8 @@ export class AgentDaemon extends EventEmitter {
   private orchestrationGraphEngine: OrchestrationGraphEngine;
   private activeTasks: Map<string, CachedExecutor> = new Map();
   private pendingApprovals: Map<string, PendingApprovalEntry> = new Map();
+  /** Open picture cards that sub-agents of the same main task may wait for. */
+  readonly pictureConsentCards = new PictureConsentCards();
 
   /**
    * True while a person is being asked to decide something for this task: a queued
@@ -1300,7 +1303,8 @@ export class AgentDaemon extends EventEmitter {
       updateTaskStatus: (_taskId, status, expected) =>
         this.commitRunTransition(expected, { status }, "task_queued", { status }),
       onTaskTimeout: (taskId: string) => this.handleTaskTimeout(taskId),
-      isWaitingForUser: (taskId: string) => this.hasPendingUserDecisionForTask(taskId),
+      isWaitingForUser: (taskId: string) =>
+        this.hasPendingUserDecisionForTask(taskId) || this.pictureConsentCards.isWaiting(taskId),
     });
     this.verificationOutcomeV2Enabled =
       parseBooleanEnv("COWORK_VERIFICATION_OUTCOME_V2", false) ||
@@ -6186,6 +6190,23 @@ export class AgentDaemon extends EventEmitter {
       confidence: Number(derived.route.confidence.toFixed(2)),
       signals: derived.route.signals,
     });
+  }
+
+  /** The main task above a sub-agent, or the task itself. Undefined when a task can't be read. */
+  getRootTaskId(taskId: string): string | undefined {
+    const seen = new Set<string>();
+    try {
+      for (let id = taskId; !seen.has(id);) {
+        seen.add(id);
+        const task = this.taskRepo.findById(id);
+        if (!task) return undefined;
+        if (!task.parentTaskId) return id;
+        id = task.parentTaskId;
+      }
+    } catch {
+      // Unknown, like a missing task.
+    }
+    return undefined;
   }
 
   /**
@@ -11547,6 +11568,14 @@ export class AgentDaemon extends EventEmitter {
       enrichedDetails,
       allowAutoApprove,
     );
+    // Optional: tests drive requestApproval on a stand-in daemon.
+    const openPictureCard = () =>
+      (this as Partial<Pick<AgentDaemon, "pictureConsentCards">>).pictureConsentCards?.open(
+        permission.workspace?.id,
+        () => this.getRootTaskId(taskId),
+        type,
+        permissionDetails,
+      );
     const storedTask = this.taskRepo.findById(taskId);
     const task =
       typeof (this as Any).getTaskWithTransientAgentConfig === "function"
@@ -11987,6 +12016,7 @@ export class AgentDaemon extends EventEmitter {
           return false;
         }
       };
+      const closePictureCard = openPictureCard();
       try {
         const approved = await assistantRequester.call(
           this,
@@ -12040,6 +12070,8 @@ export class AgentDaemon extends EventEmitter {
         }
         return approved;
       } finally {
+        // An "Always allow" is saved by now, so a sub-agent that waited finds it.
+        closePictureCard?.();
         // Denial, dismissal, timeout and input failure retire only our pending
         // row. A winning durable decision cannot be overwritten by cleanup. A
         // reviewed write is the exception during daemon shutdown: its exact
@@ -12090,6 +12122,7 @@ export class AgentDaemon extends EventEmitter {
     this.logEvent(taskId, "approval_requested", { approval });
 
     // Wait for user response, then revalidate captured files at the resumption boundary.
+    const closePictureCard = openPictureCard();
     const approved = await new Promise<boolean>((resolve, reject) => {
       // Lapse once the answer window has passed without a decision.
       const timeoutHandle = setTimeout(() => {
@@ -12159,7 +12192,7 @@ export class AgentDaemon extends EventEmitter {
         opts.signal.addEventListener("abort", abortListener, { once: true });
         if (opts.signal.aborted) abortListener();
       }
-    });
+    }).finally(() => closePictureCard?.());
     if (
       approved &&
       (approval.details?.reviewFiles !== undefined ||
@@ -23618,7 +23651,10 @@ export class AgentDaemon extends EventEmitter {
       executorRunning: active && cached.executor.isRunning === true,
       queued: this.queueManager.isQueued(taskId),
       retryPending: this.pendingRetries.has(taskId),
-      waitingForUser: this.hasPendingUserDecisionForTask(taskId),
+      // Also a sub-agent that waits for the answer on another task's picture card.
+      waitingForUser:
+        this.hasPendingUserDecisionForTask(taskId) ||
+        this.pictureConsentCards?.isWaiting(taskId) === true,
       autoResumable: task ? this.shouldResumeTaskOnStartup(task) : false,
     };
   }

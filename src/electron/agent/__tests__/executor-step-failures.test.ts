@@ -25,6 +25,8 @@ import {
 } from "../executor-helpers";
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
+import { PictureConsentCards } from "../picture-consent-cards";
+import { ToolRegistry } from "../tools/registry";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
@@ -411,6 +413,167 @@ function createExecutorWithLLMHandler(handler: (messages: Any[]) => LLMResponse)
     daemon: { logEvent: ReturnType<typeof vi.fn> };
   };
 }
+
+const HONEST_PICTURE_ANSWER = "I could not look at the pages. The text of the report is complete.";
+
+/**
+ * Makes the executor a sub-agent in a workspace with an open picture card. The offered tools, the
+ * wait and the card are the registry's own code; the rules only know whether consent was saved.
+ */
+function openPictureCard(child: Any) {
+  const cards = new PictureConsentCards();
+  const open = () =>
+    cards.open("workspace-1", () => "parent", "data_export", {
+      tool: "read_pdf_visual",
+      permissionPrompt: { suggestedActions: [{ action: "allow_workspace", scopes: [{}] }] },
+    });
+  const close = open();
+  let saved = false;
+  const allTools = child.getAvailableTools();
+  child.task.parentTaskId = "parent";
+  const registry = child.toolRegistry;
+  const real = ToolRegistry.prototype as Any;
+  Object.assign(registry, {
+    taskId: child.task.id,
+    workspace: { id: "workspace-1", permissions: { accessApprovalPolicy: "never" } },
+    daemon: {
+      pictureConsentCards: cards,
+      getRootTaskId: () => "parent",
+      getTaskById: async () => child.task,
+      evaluateToolPermission: async () => ({ decision: saved ? "allow" : "ask" }),
+      couldRuleAllowTool: async () => false,
+    },
+    unreachableTools: new Set(),
+    heldPictureTools: new Set(),
+    withheldPictureTools: new Set(),
+    pictureCardsVersion: 0,
+    pictureWaitMs: 0,
+    pictureConsentCards: real.pictureConsentCards,
+    hasOwnPictureCard: real.hasOwnPictureCard,
+    refreshUnreachableTools: real.refreshUnreachableTools,
+    refreshForPictureCards: real.refreshForPictureCards,
+    isPictureToolHeld: real.isPictureToolHeld,
+    isPictureToolWithheld: real.isPictureToolWithheld,
+    pictureConsentWaitMs: real.pictureConsentWaitMs,
+    waitForPictureConsent: real.waitForPictureConsent,
+    getTools: () => allTools.filter((tool: Any) => !registry.unreachableTools.has(tool.name)),
+    executeTool: vi.fn(async (name: string) => {
+      if (name === "read_pdf_visual" && !saved)
+        throw new Error('Tool "read_pdf_visual" blocked by policy');
+      return { success: true, text: "A page" };
+    }),
+  });
+  child.getAvailableTools = registry.getTools;
+  return {
+    answer: (label: "Always allow" | "Deny") => {
+      saved = label === "Always allow";
+      close();
+    },
+    openAnother: open,
+    waiting: () => vi.waitFor(() => expect(cards.isWaiting(child.task.id)).toBe(true)),
+  };
+}
+
+const lookAtPages = () =>
+  multiToolUseResponse(
+    ["1", "2", "3"].map((pages) => ({
+      name: "read_pdf_visual",
+      input: { path: "report.pdf", pages },
+    })),
+  );
+
+describe("a sub-agent's step while a picture consent card is open", () => {
+  function createLookingChild(responses: LLMResponse[], requiredTools?: string[]) {
+    const child = createExecutorWithStubs(responses, {}) as Any;
+    const step: Any = {
+      id: "look",
+      description: "Check how the pages look",
+      kind: "primary",
+      status: "pending",
+      requiredTools,
+    };
+    child.plan = { description: "Plan", steps: [step] };
+    return { child, step, card: openPictureCard(child) };
+  }
+
+  it("runs every call after Always allow, outside the tool's own time limit", async () => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse("The pages look right.")],
+      ["read_pdf_visual"],
+    );
+    const run = child.executeStep(step);
+    await card.waiting();
+    // The tool may take one second; the person takes longer.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    card.answer("Always allow");
+    await run;
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it.each([
+    ["", undefined],
+    [", also when the plan requires the tool", ["read_pdf_visual"]],
+  ])("finishes with an honest answer when no consent came%s", async (_name, requiredTools) => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      requiredTools,
+    );
+    const run = child.executeStep(step);
+    await card.waiting();
+    card.answer("Deny");
+    await run;
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+    expect(JSON.stringify(child.conversationHistory).match(/could not check/g)).toHaveLength(3);
+  });
+
+  it.each([
+    ["calls the tool", [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)]],
+    ["answers without it", [textResponse(HONEST_PICTURE_ANSWER)]],
+  ])("finishes when the card closes while the model %s", async (_name, responses) => {
+    const { child, step, card } = createLookingChild(responses, ["read_pdf_visual"]);
+    const respond = child.callLLMWithRetry;
+    child.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+      card.answer("Deny");
+      return respond(...args);
+    });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("does not require the refused tool again when another card opens", async () => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    const respond = child.callLLMWithRetry;
+    let requests = 0;
+    child.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+      if (++requests === 2) card.openAnother();
+      return respond(...args);
+    });
+    const run = child.executeStep(step);
+    await card.waiting();
+    card.answer("Deny");
+    await run;
+    expect(requests).toBe(2);
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("still requires a planned tool that is available and was not used", async () => {
+    const { child, step, card } = createLookingChild(
+      [textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    card.answer("Always allow");
+    await child.executeStep(step).catch(() => undefined);
+    expect(step.status).toBe("failed");
+    expect(step.error).toContain("Missing successful calls for: read_pdf_visual");
+  });
+});
 
 describe("TaskExecutor executeStep failure handling", () => {
   let executor: ReturnType<typeof createExecutorWithStubs>;
@@ -9419,6 +9582,28 @@ describe("TaskExecutor step loop control", () => {
         expect(executor.toolRegistry.executeTool).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      ["Always allow", 3],
+      ["Deny", 0],
+    ] as const)("answers several picture calls held by a card: %s", async (label, runs) => {
+      const executor = createFollowUpExecutor([
+        lookAtPages(),
+        textResponse(runs ? "The pages look right." : HONEST_PICTURE_ANSWER),
+      ]);
+      const card = openPictureCard(executor);
+      await executor.toolRegistry.refreshUnreachableTools();
+      const turn = sendFollowUp(executor, "How do the pages of report.pdf look?");
+      await card.waiting();
+      card.answer(label);
+      await turn;
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(runs);
+      const errors = executor.daemon.logEvent.mock.calls.filter(
+        ([, type]: Any[]) => type === "tool_error",
+      );
+      expect(errors).toHaveLength(0);
+      expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+    });
 
     describe("with finish hooks", () => {
       const failedHook = {

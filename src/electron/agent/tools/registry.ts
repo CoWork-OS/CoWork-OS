@@ -14120,6 +14120,14 @@ ${skillDescriptions}`;
       "",
       DELEGATION_BRIEF_COMPLETION_HEADER,
       `- ${spec.completionContract}`,
+      // The person sees this opening as the agent's message; the rest opens from a link.
+      ...(params.extractionMode
+        ? []
+        : [
+            `- ${params.workerRole === "verifier" ? "Right after the VERDICT line, write" : "Open the final answer with"} one or two plain sentences, as you would message a colleague in a chat app: what came of it, or what went wrong, and anything they must know or decide.`,
+            "- Write that opening in the language of the parent prompt, without headings, lists, paths or IDs. Leave a blank line after it, then give the full report.",
+            "- If the request fixes an exact output format, follow that format instead of this opening.",
+          ]),
     ];
 
     return lines.join("\n");

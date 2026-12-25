@@ -17628,10 +17628,7 @@ ${transcript}
     // down as a placeholder, is not a finished deliverable.
     if (trackedWrites === 0) return false;
     if (contract.requiredArtifactExtensions.length === 0) return false;
-    const requestedPaths = extractExplicitOutputRequirementsUtil(
-      this.task.title || "",
-      this.getContractPrompt(),
-    ).paths;
+    const requestedPaths = this.getRequestedFilePaths();
     if (requestedPaths.length === 0) return false;
 
     const since = this.getRunStartedAtForOutputs();
@@ -17645,6 +17642,22 @@ ${transcript}
   }
 
   /**
+   * Files the request names, by the paths written in it. extractExplicitOutputRequirements knows
+   * only a handful of document types, so a deliverable such as `merged_users.parquet` is not among
+   * its paths; the on-disk check still has to be able to find it.
+   */
+  private getRequestedFilePaths(): string[] {
+    const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`;
+    const explicit = extractExplicitOutputRequirementsUtil(this.task.title || "", prompt).paths.map(
+      (file) => String(file),
+    );
+    const written = [...prompt.matchAll(/[\w.~-]*(?:\/[\w.~-]+)*[\w~-]\.[a-z0-9]{1,8}\b/gi)].map(
+      (match) => match[0],
+    );
+    return [...new Set([...explicit, ...written])];
+  }
+
+  /**
    * Requested files of these types that this run wrote and that are on disk now. A command such as
    * `openssl ... > ssl/verification.txt` leaves no tracked write, so without this the step check
    * calls a file missing that the run has just made.
@@ -17654,10 +17667,7 @@ ${transcript}
     trackedWrites: number,
   ): string[] {
     if (trackedWrites === 0 || requiredExtensions.length === 0) return [];
-    const requestedPaths = extractExplicitOutputRequirementsUtil(
-      this.task.title || "",
-      this.getContractPrompt(),
-    ).paths;
+    const requestedPaths = this.getRequestedFilePaths();
     if (requestedPaths.length === 0) return [];
 
     const since = this.getRunStartedAtForOutputs();

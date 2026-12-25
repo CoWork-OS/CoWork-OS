@@ -325,6 +325,7 @@ import {
 import { evaluateToolPolicyPipeline } from "../runtime/ToolPolicyPipeline";
 import { ToolSearchService } from "../runtime/ToolSearchService";
 import { resolvePictureCheckRole } from "../runtime/picture-check-role";
+import { VISUAL_ANALYSIS_TOOLS } from "../../../shared/visual-consent";
 import {
   getWorkerRoleSpec,
   resolveDelegationWorkerRole,
@@ -14182,10 +14183,15 @@ ${skillDescriptions}`;
       requestedRole: worker_role,
       prompt,
     });
-    // An agent picked by the caller (ACP or an external CLI) keeps the role it was given, and an
-    // extraction keeps the small tool set and JSON contract that only a researcher gets.
+    // An extraction keeps the small tool set and JSON contract that only a researcher gets,
+    // unless the caller says it takes looking, as with a scanned PDF.
+    const asksToLook =
+      capability_hint?.trim().toLowerCase() === "vision" ||
+      VISUAL_ANALYSIS_TOOLS.some((tool) => prompt.includes(tool));
+    const isTextExtraction = !asksToLook && isExtractionLikePrompt(prompt, resolvedRole);
+    // An agent picked by the caller (ACP or an external CLI) keeps the role it was given.
     const workerRole =
-      runtime === "acpx" || acp_agent_id?.trim() || isExtractionLikePrompt(prompt, resolvedRole)
+      runtime === "acpx" || acp_agent_id?.trim() || isTextExtraction
         ? resolvedRole
         : resolvePictureCheckRole({
             role: resolvedRole,

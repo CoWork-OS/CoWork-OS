@@ -354,9 +354,10 @@ asked for. A picture check is a `vision` capability hint, a prompt that says to 
 `read_pdf_visual`, or one that asks to look at a named picture file, at PDF pages, or at frames,
 screenshots or other pictures it only describes.
 The role stays `researcher` when the picture is only mentioned in work on code or text, when a described
-picture may be code or data (a call stack frame, an image component), for text extraction, when the work
-also needs the web, when the parent may not use the picture tools itself, and for an agent picked with
-`acp_agent_id` or `runtime`. Choose `implementer` when the work also needs commands.
+picture may be code or data (a call stack frame, an image component), for a text extraction with no
+`vision` hint and no picture tool in the prompt, when the work also needs the web, when the parent may
+not use the picture tools itself, and for an agent picked with `acp_agent_id` or `runtime`. Choose
+`implementer` when the work also needs commands.
 Test: `src/electron/agent/__tests__/picture-check-role.test.ts`.
 
 ### Structured delegation brief

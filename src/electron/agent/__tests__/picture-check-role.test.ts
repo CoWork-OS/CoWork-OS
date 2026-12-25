@@ -386,8 +386,15 @@ describe("spawn_agent for a picture check", () => {
       "extraction",
       {
         worker_role: "researcher",
-        capability_hint: "vision",
         prompt: "Extract the totals from invoice.pdf (see page 2)",
+      },
+      "researcher",
+    ],
+    [
+      "extraction",
+      {
+        worker_role: "researcher",
+        prompt: "Extract the totals from invoice.pdf. Do not use read_pdf_visual.",
       },
       "researcher",
     ],
@@ -404,6 +411,16 @@ describe("spawn_agent for a picture check", () => {
       expect(tasks.child.prompt).toContain("Final response must be strict JSON");
       expect(tasks.child.agentConfig.allowedTools).toBeDefined();
     }
+  });
+
+  it.each([
+    { prompt: "Extract the table from the scanned report.pdf with read_pdf_visual" },
+    { prompt: "Extract the figures from page 3 of scan.pdf", capability_hint: "vision" },
+  ])("lets an extraction that takes looking see the page: %j", async (input) => {
+    rules = alwaysAllow();
+    const { role, visual } = await spawn({ worker_role: "researcher", ...input });
+    expect(role).toBe("verifier");
+    expect(visual).toContain("read_pdf_visual");
   });
 
   it.each<[string, AgentConfig]>([

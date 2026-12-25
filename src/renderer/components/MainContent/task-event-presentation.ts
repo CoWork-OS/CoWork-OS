@@ -1,3 +1,4 @@
+import { runtimeNoticeDisplayText } from "../../../shared/runtime-notice-message";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { stripBuildInstructions } from "../calm/build-task";
 import type { Task, TaskEvent, ExecutionMode } from "../../../shared/types";
@@ -278,9 +279,9 @@ export function normalizeInitialPromptText(text: string): string {
 }
 
 export function getUserEventDisplayMessage(event: TaskEvent): string {
-  return typeof event.payload?.message === "string"
-    ? normalizeInitialPromptText(event.payload.message)
-    : "";
+  if (typeof event.payload?.message !== "string") return "";
+  const text = normalizeInitialPromptText(event.payload.message);
+  return event.payload.messageSource === "agent" ? runtimeNoticeDisplayText(text) : text;
 }
 
 export function getBotTranscriptSpeaker(event: TaskEvent): string {

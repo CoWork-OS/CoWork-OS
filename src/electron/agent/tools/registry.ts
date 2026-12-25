@@ -324,9 +324,12 @@ import {
 } from "../runtime/tool-middleware";
 import { evaluateToolPolicyPipeline } from "../runtime/ToolPolicyPipeline";
 import { ToolSearchService } from "../runtime/ToolSearchService";
+import { resolvePictureCheckRole } from "../runtime/picture-check-role";
+import { VISUAL_ANALYSIS_TOOLS } from "../../../shared/visual-consent";
 import {
   getWorkerRoleSpec,
   resolveDelegationWorkerRole,
+  resolveWorkerRoleKind,
   WEB_RESEARCH_TOOLS,
 } from "../runtime/worker-role-registry";
 import {
@@ -14217,6 +14220,14 @@ ${skillDescriptions}`;
       "",
       DELEGATION_BRIEF_COMPLETION_HEADER,
       `- ${spec.completionContract}`,
+      // The person sees this opening as the agent's message; the rest opens from a link.
+      ...(params.extractionMode
+        ? []
+        : [
+            `- ${params.workerRole === "verifier" ? "Right after the VERDICT line, write" : "Open the final answer with"} one or two plain sentences, as you would message a colleague in a chat app: what came of it, or what went wrong, and anything they must know or decide.`,
+            "- Write that opening in the language of the parent prompt, without headings, lists, paths or IDs. Leave a blank line after it, then give the full report.",
+            "- If the request fixes an exact output format, follow that format instead of this opening.",
+          ]),
     ];
 
     return lines.join("\n");
@@ -14241,6 +14252,8 @@ ${skillDescriptions}`;
     assignedAgentRoleId?: string;
     acpAgentId?: string;
     workerRole: WorkerRoleKind;
+    /** For the caller, when the agent does not run in the role it asked for. */
+    roleNote?: string;
     extractionMode: boolean;
     externalRuntime?: AgentConfig["externalRuntime"];
   }> {
@@ -14271,10 +14284,30 @@ ${skillDescriptions}`;
       personalityPref === "same"
         ? undefined
         : (resolvePersonalityPreference(personality) ?? "concise");
-    const workerRole = resolveDelegationWorkerRole({
+    const resolvedRole = resolveDelegationWorkerRole({
       requestedRole: worker_role,
       prompt,
     });
+    // An extraction keeps the small tool set and JSON contract that only a researcher gets,
+    // unless the caller says it takes looking, as with a scanned PDF.
+    const asksToLook =
+      capability_hint?.trim().toLowerCase() === "vision" ||
+      VISUAL_ANALYSIS_TOOLS.some((tool) => prompt.includes(tool));
+    const isTextExtraction = !asksToLook && isExtractionLikePrompt(prompt, resolvedRole);
+    // An agent picked by the caller (ACP or an external CLI) keeps the role it was given.
+    const workerRole =
+      runtime === "acpx" || acp_agent_id?.trim() || isTextExtraction
+        ? resolvedRole
+        : resolvePictureCheckRole({
+            role: resolvedRole,
+            prompt,
+            capabilityHint: capability_hint,
+            parentMayUse: (tool) => this.isToolAllowed(tool),
+          });
+    const roleNote =
+      workerRole !== resolvedRole && resolveWorkerRoleKind(worker_role)
+        ? `It runs as worker_role "${workerRole}", not "${resolvedRole}": a ${resolvedRole} cannot look at pictures.`
+        : undefined;
     const roleRestrictions = getWorkerRoleSpec(workerRole).toolRestrictions ?? [];
     const deniedGpuTool = GPU_CHANGE_TOOLS.find(
       (tool) => prompt.includes(tool) && roleRestrictions.includes(tool),
@@ -14401,6 +14434,7 @@ ${skillDescriptions}`;
       assignedAgentRoleId,
       acpAgentId,
       workerRole,
+      roleNote,
       extractionMode,
       externalRuntime,
     };
@@ -14689,6 +14723,8 @@ ${skillDescriptions}`;
         parentDepth: currentDepth,
       });
 
+      const roleNote = prepared.roleNote ? ` ${prepared.roleNote}` : "";
+
       // If wait=true, wait for completion
       if (wait) {
         const result = await this.waitForAgentInternal(handle, 300);
@@ -14696,7 +14732,7 @@ ${skillDescriptions}`;
           success: result.success,
           task_id: handle,
           title: prepared.taskTitle,
-          message: result.message,
+          message: result.message + roleNote,
           result: result.resultSummary,
           error: result.error,
         };
@@ -14706,9 +14742,11 @@ ${skillDescriptions}`;
         success: true,
         task_id: handle,
         title: prepared.taskTitle,
-        message: resultPushed
-          ? `Sub-agent spawned successfully. Task ID: ${handle}. ${this.agentResultArrivalNote()}`
-          : `Sub-agent spawned successfully. Task ID: ${handle}. Use wait_for_agent or get_agent_status to check progress.`,
+        message:
+          (resultPushed
+            ? `Sub-agent spawned successfully. Task ID: ${handle}. ${this.agentResultArrivalNote()}`
+            : `Sub-agent spawned successfully. Task ID: ${handle}. Use wait_for_agent or get_agent_status to check progress.`) +
+          roleNote,
       };
     } catch (error: Any) {
       console.error(`[ToolRegistry] Failed to spawn agent:`, error);
@@ -15144,6 +15182,7 @@ ${skillDescriptions}`;
         return {
           key: `batch-${index + 1}`,
           title: prepared.taskTitle,
+          roleNote: prepared.roleNote,
           node: {
             key: `batch-${index + 1}`,
             title: prepared.taskTitle,
@@ -15192,6 +15231,9 @@ ${skillDescriptions}`;
         ? ` ${queued} queued task(s) had not started before the timeout; they start as child-agent ` +
           `slots free up. Track them with get_orchestration_status run_id=${snapshot.run.id}.`
         : "";
+    const roleNotes = preparedNodes
+      .map((entry) => (entry.roleNote ? ` ${entry.title}: ${entry.roleNote}` : ""))
+      .join("");
 
     return {
       success,
@@ -15201,7 +15243,7 @@ ${skillDescriptions}`;
       run_id: snapshot.run.id,
       max_parallel: maxParallel,
       ...(queued > 0 ? { queued } : {}),
-      message: message + queuedNote,
+      message: message + queuedNote + roleNotes,
     };
   }
 
@@ -17185,7 +17227,7 @@ ${skillDescriptions}`;
                 "synthesizer",
               ],
               description:
-                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer.',
+                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer. To look at pictures or PDF pages choose verifier, or implementer when commands are also needed; a researcher cannot see pictures.',
             },
             runtime: {
               type: "string",
@@ -17266,7 +17308,7 @@ ${skillDescriptions}`;
                       "synthesizer",
                     ],
                     description:
-                      'Optional worker role override. "auto" infers the role from the task prompt.',
+                      'Optional worker role override. "auto" infers the role from the task prompt. A researcher cannot see pictures: use verifier to look at them, implementer when commands are also needed.',
                   },
                 },
                 required: ["prompt"],

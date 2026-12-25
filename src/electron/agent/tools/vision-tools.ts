@@ -24,6 +24,7 @@ import { createLogger } from "../../utils/logger";
 import { buildSensitiveSourceRefForPath } from "../security/export-permission-context";
 import { assertWorkspaceReadableFileAccessWithApproval } from "../../security/access-profile-paths";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
+import { visualAnalysisMayUseNetwork } from "../../security/visual-analysis-network";
 import { resolveSecretValue } from "../../security/secret-references/resolver";
 
 type VisionProvider = "azure" | "openai" | "anthropic" | "bedrock";
@@ -136,12 +137,15 @@ export class VisionTools {
    * SDK or direct fetch.
    */
   private assertNetworkAccess(url: string, toolName = "analyze_image"): void {
+    const { permissions } = this.workspace;
+    // A verifier has no network except this one endpoint; domain rules still apply to it.
+    const allowed = visualAnalysisMayUseNetwork(toolName, permissions);
     const decision = evaluateNetworkPolicy({
       url,
       toolName,
-      networkEnabled: this.workspace.permissions.network,
-      accessNetworkMode: this.workspace.permissions.accessNetworkMode,
-      profileDomainRules: this.workspace.permissions.accessDomainRules,
+      networkEnabled: allowed || permissions.network,
+      accessNetworkMode: allowed ? "enabled" : permissions.accessNetworkMode,
+      profileDomainRules: permissions.accessDomainRules,
     });
     if (decision.action !== "allow") {
       throw new Error(`Network access denied for ${decision.url}: ${decision.reason}`);

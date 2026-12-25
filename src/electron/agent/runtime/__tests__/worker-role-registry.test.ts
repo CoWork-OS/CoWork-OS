@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { GPU_CHANGE_TOOLS } from "../../../../shared/gpu-machines";
+import {
+  isToolDeniedByRestrictions,
+  parseToolRestrictions,
+} from "../../../../shared/tool-restrictions";
+import { TOOL_GROUPS } from "../../../../shared/types";
 import {
   buildWorkerRolePrompt,
+  getReadOnlyExecutionToolRestrictions,
   getWorkerRoleSpec,
   inferWorkerRoleKindFromPrompt,
   normalizeWorkerRoleTaskConfig,
@@ -47,7 +54,6 @@ describe("worker-role-registry", () => {
         "group:write",
         "group:destructive",
         "group:system",
-        "group:memory",
         "spawn_agent",
         "gmail_send_email",
         "browser_click",
@@ -71,6 +77,34 @@ describe("worker-role-registry", () => {
       expect(verifier.toolRestrictions).toContain(tool);
       expect(researcherSpec.toolRestrictions).toContain(tool);
     }
+  });
+
+  it("lets only the verifier look at pictures, and denies it the rest of group:memory", () => {
+    const visual = ["analyze_image", "read_pdf_visual"];
+    const denies = (restrictions: string[] | undefined, tool: string) =>
+      isToolDeniedByRestrictions(tool, parseToolRestrictions(restrictions));
+    for (const restrictions of [
+      getWorkerRoleSpec("verifier").toolRestrictions,
+      resolveWorkerRoleAgentConfig("verifier", {}).toolRestrictions,
+      getReadOnlyExecutionToolRestrictions("verifier"),
+    ]) {
+      expect(TOOL_GROUPS["group:memory"].filter((tool) => !denies(restrictions, tool))).toEqual(
+        visual,
+      );
+      for (const tool of [...GPU_CHANGE_TOOLS, "write_file", "run_command", "gmail_action"])
+        expect(denies(restrictions, tool), tool).toBe(true);
+    }
+    for (const restrictions of [
+      getReadOnlyExecutionToolRestrictions(),
+      getReadOnlyExecutionToolRestrictions("researcher"),
+      resolveWorkerRoleAgentConfig("implementer", { readOnlyExecution: true }).toolRestrictions,
+      resolveWorkerRoleAgentConfig("verifier", { toolRestrictions: ["group:memory"] })
+        .toolRestrictions,
+    ])
+      for (const tool of visual) expect(denies(restrictions, tool)).toBe(true);
+    for (const tool of visual) expect(TOOL_GROUPS["group:memory"]).toContain(tool);
+    expect(getWorkerRoleSpec("verifier").systemPrompt).toContain("analyze_image");
+    expect(stripTeamWorkItemLaneOverride({ visualAnalysisAllowed: true })).toEqual({});
   });
 
   it("builds a worker prompt with the role contract", () => {

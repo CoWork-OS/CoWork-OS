@@ -18,6 +18,7 @@ import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
+import { isVisualAnalysisTool } from "../../shared/visual-consent";
 import { namesGpuMachine } from "../gpu-machines/request";
 import { mentionsSession } from "./tools/session-read";
 
@@ -275,6 +276,7 @@ const BROWSER_INTENT_PATTERN =
   /\b(browser|website|web page|web app|page|dom|click|button|form|login|navigate|url|screenshot|visual|render|preview|open in browser)\b/i;
 const ARTIFACT_INTENT_PATTERN =
   /\b(docx|pdf|document|report|spreadsheet|excel|xlsx|presentation|slides?|powerpoint|diagram|flowchart|mermaid|chart|graph|erd|gantt|timeline|mindmap|image|visualization)\b/i;
+const PICTURE_FILE_PATTERN = /\.(?:png|jpe?g|webp|gif|bmp)\b/i;
 const PDF_VISUAL_INTENT_PATTERN =
   /\b(pdf|document|page|pages)\b[\s\S]{0,80}\b(layout|visual|format(?:ting)?|design|style|appearance|colors?|font|typography|structure|scan(?:ned)?|ocr|image[- ]based|image[- ]only|handwrit(?:ing|ten)|look(?:s|ing)?)\b|\b(layout|visual|format(?:ting)?|design|style|appearance|colors?|font|typography|structure|scan(?:ned)?|ocr|image[- ]based|image[- ]only|handwrit(?:ing|ten))\b[\s\S]{0,80}\b(pdf|document|page|pages)\b/i;
 /** Matches prompts that request AI image generation (draw, picture, create image, etc.) */
@@ -412,7 +414,8 @@ function hasToolAffinity(toolName: string, tools?: Iterable<string>): boolean {
   return false;
 }
 
-function hasExplicitToolNameReference(toolName: string, taskText: string): boolean {
+/** `taskText` is expected in lower case. */
+export function hasExplicitToolNameReference(toolName: string, taskText: string): boolean {
   const normalizedName = toolName.trim().toLowerCase();
   if (!normalizedName) return false;
   const escapedName = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -632,6 +635,15 @@ export function evaluateToolAvailability(
     return hasMeetingArtifactIntent(taskText)
       ? { decision: "allow", metadata }
       : { decision: "defer", reason: "meeting_intent_missing", metadata };
+  }
+
+  // Asked for by name, or handed a picture file to look at ("check shots/frame-012.png").
+  if (
+    isVisualAnalysisTool(normalizedToolName) &&
+    (hasExplicitToolNameReference(normalizedToolName, taskText) ||
+      (normalizedToolName === "analyze_image" && PICTURE_FILE_PATTERN.test(taskText)))
+  ) {
+    return { decision: "allow", metadata };
   }
 
   if (normalizedToolName === "read_pdf_visual") {

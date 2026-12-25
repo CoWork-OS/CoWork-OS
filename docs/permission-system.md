@@ -353,8 +353,17 @@ This consent answers only whether the file may go to the model provider
   workspace, the consent does not cover that file: it asks, and **Always allow** then covers only
   that file.
 
-Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts` and
-`src/electron/agent/__tests__/visual-consent-workspace.test.ts`.
+A `verifier` sub-agent may use both tools under the same consent, so a check of a rendered frame or a
+page layout can look at it. The rest of its read-only role stays: it has no other network access,
+no memory, shell, write, connector or GPU-changing tools, and it cannot open files outside its access.
+The network must also be open to the session that started it, and what that session is refused (these
+tools, a shared chat, Plan mode, a site rule) is refused to the verifier. Like other sub-agents it has
+no card of its own: without a saved answer it is not offered the tools and a call is refused.
+Researchers and other read-only helpers do not get them.
+
+Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts`,
+`src/electron/agent/__tests__/visual-consent-workspace.test.ts` and
+`src/electron/agent/__tests__/verifier-visual-tools.test.ts`.
 
 ## Denial Fallback
 

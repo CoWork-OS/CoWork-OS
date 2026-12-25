@@ -421,6 +421,7 @@ import {
   applyDefaultAccessProfile,
   applyAccessProfileToWorkspace,
   resolveEffectiveAccessProfile,
+  sessionCanReachVisionModel,
   type EffectiveAccessProfile,
 } from "../security/access-profile-resolver";
 import {
@@ -7631,6 +7632,33 @@ export class AgentDaemon extends EventEmitter {
     })();
 
     mergedAgentConfig = resolveWorkerRoleAgentConfig(workerRole, mergedAgentConfig);
+    // A verifier may look at pictures only where the session that started it could send one.
+    // Its own config cannot tell (the role puts it in plan mode with the network off), so the
+    // parent's answer is stored with it. A caller cannot set this.
+    delete mergedAgentConfig.visualAnalysisAllowed;
+    if (workerRole === "verifier" && parent) {
+      const parentWorkspace = this.workspaceRepo?.findById(parent.workspaceId);
+      // A turn can run with its own access, such as a scheduled message with a profile. The
+      // verifier carries the stored profile, so a turn with another one passes nothing on.
+      const parentThisTurn =
+        typeof (this as Any).getTaskWithTransientAgentConfig === "function"
+          ? (this.getTaskWithTransientAgentConfig(parent) ?? parent)
+          : parent;
+      if (
+        parentWorkspace &&
+        parentThisTurn.agentConfig?.accessProfileId === parent.agentConfig?.accessProfileId &&
+        sessionCanReachVisionModel(
+          {
+            task: parentThisTurn,
+            workspace: parentWorkspace,
+            settings: PermissionSettingsManager.loadSettings(),
+            adminPolicies: loadPolicies(),
+          },
+          mergedAgentConfig.accessProfileId,
+        )
+      )
+        mergedAgentConfig.visualAnalysisAllowed = true;
+    }
     // Bounded public-source workers can surface an inherited network ask in
     // their interactive parent's chat. The fixed tool allowlist still applies.
     if (
@@ -18698,7 +18726,7 @@ export class AgentDaemon extends EventEmitter {
     childAgentConfig.shellAccess = false;
     delete childAgentConfig.externalRuntime;
     const restrictions = new Set(childAgentConfig.toolRestrictions || []);
-    for (const entry of getReadOnlyExecutionToolRestrictions()) {
+    for (const entry of getReadOnlyExecutionToolRestrictions(workerRole)) {
       restrictions.add(entry);
     }
     childAgentConfig.toolRestrictions = Array.from(restrictions);

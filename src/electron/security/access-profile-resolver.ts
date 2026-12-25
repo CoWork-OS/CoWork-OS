@@ -27,7 +27,7 @@ import type {
 } from "../../shared/types";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import type { AdminPolicies } from "../admin/policies";
-import { isReadOnlyWorkerRole } from "../agent/runtime/worker-role-registry";
+import { isReadOnlyWorkerRole, resolveWorkerRoleKind } from "../agent/runtime/worker-role-registry";
 
 export interface EffectiveAccessProfile {
   id: AccessProfileId;
@@ -53,6 +53,8 @@ export interface EffectiveAccessProfile {
   profileScoped: boolean;
   /** True when a named profile has a finite filesystem boundary. */
   filesystemScoped: boolean;
+  /** A verifier whose picture tools may reach the model provider; all other network is off. */
+  visualAnalysisAllowed?: boolean;
   constraintReason?: string;
 }
 
@@ -257,6 +259,7 @@ export function resolveEffectiveAccessProfile(
   const ceilings = accessCeilingsOf(input.task?.agentConfig);
   let accessLimited = false;
   let accessLimitUnavailable = false;
+  let limitDisablesNetwork = false;
   for (const rawCeiling of ceilings) {
     accessLimited = true;
     const rawId = typeof rawCeiling === "string" ? rawCeiling.trim() : "";
@@ -287,6 +290,7 @@ export function resolveEffectiveAccessProfile(
         .join(" ");
       break;
     }
+    if (ceiling?.definition?.network === "disabled") limitDisablesNetwork = true;
     if (narrowed !== definition) {
       definition = narrowed;
       adminConstrained = true;
@@ -327,6 +331,7 @@ export function resolveEffectiveAccessProfile(
   // shell, network, or dynamically-discovered MCP tools. Preserve only the
   // caller's explicit filesystem/domain scope; widening that scope would make
   // the role boundary unsafe for custom profiles.
+  let visualAnalysisAllowed = false;
   if (
     // Team work item lanes reuse the researcher label but are not delegated
     // helpers; isReadOnlyWorkerRole exempts them so they keep their pre-existing
@@ -334,6 +339,19 @@ export function resolveEffectiveAccessProfile(
     isReadOnlyWorkerRole(input.task?.workerRole, input.task?.agentConfig) ||
     input.task?.agentConfig?.readOnlyExecution === true
   ) {
+    // The one exception to "no network": a verifier may send a picture or PDF page to the model
+    // provider, which already receives the text it reads. Without it a check of anything
+    // visual cannot be done. The network must be open to the session that started the verifier
+    // (stamped by the daemon) and in the verifier's own profile and access limits. This opens
+    // two read-only tools and answers no consent question; domain rules still apply.
+    visualAnalysisAllowed =
+      resolveWorkerRoleKind(input.task?.workerRole) === "verifier" &&
+      input.task?.agentConfig?.visualAnalysisAllowed === true &&
+      !profileUnavailable &&
+      !limitDisablesNetwork &&
+      // Without a named profile the definition is the role's own plan mode, which says
+      // nothing about the session.
+      (!explicitProfile || definition.network !== "disabled");
     const readOnlyProfile: AccessProfileDefinition = {
       ...profileForMode("plan"),
       // Worker roles cannot approve their way into browser, computer-use, or
@@ -401,8 +419,31 @@ export function resolveEffectiveAccessProfile(
     ...(accessLimitUnavailable ? { accessLimitUnavailable: true } : {}),
     profileScoped: hasAccessProfileScope(definition),
     filesystemScoped: hasAccessProfileFilesystemScope(definition),
+    ...(visualAnalysisAllowed ? { visualAnalysisAllowed: true } : {}),
     ...(constraintReason ? { constraintReason } : {}),
   };
+}
+
+/**
+ * Whether a session's own access lets a verifier it starts reach the vision model. A verifier
+ * without a named profile does not carry the session's site rules, so a session that has some
+ * passes nothing on to it.
+ */
+export function sessionCanReachVisionModel(
+  input: ResolveAccessProfileInput &
+    Required<Pick<ResolveAccessProfileInput, "task" | "workspace">>,
+  verifierProfileId: string | undefined,
+): boolean {
+  const config = input.task.agentConfig;
+  // Without a named profile, plan and analyze mode refuse every export (PermissionEngine).
+  if (
+    !config?.accessProfileId &&
+    (config?.executionMode === "plan" || config?.executionMode === "analyze")
+  )
+    return false;
+  const profile = resolveEffectiveAccessProfile(input);
+  if (!verifierProfileId && profile.definition.domainRules?.length) return false;
+  return profile.networkEnabled && !profile.profileUnavailable;
 }
 
 function resolveProfilePath(workspacePath: string, value: string): string {
@@ -473,6 +514,8 @@ export function applyAccessProfileToWorkspace(
   const nextPermissions: WorkspacePermissions = {
     ...current,
     ...profileMetadata,
+    // Always written, so a copied or stored view can never carry it over.
+    accessVisualAnalysis: profile.visualAnalysisAllowed === true ? true : undefined,
     read: fullAccess ? true : current.read,
     write: fullAccess ? true : current.write && !readOnly,
     delete: fullAccess ? true : current.delete && !readOnly,

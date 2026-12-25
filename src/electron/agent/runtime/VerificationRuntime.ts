@@ -333,7 +333,7 @@ export class VerificationRuntime {
       requirementEvidenceBlock,
       "A file_exists proof establishes only that the exact file existed when the server inspected and hashed it; it does not establish file contents or semantic correctness.",
       "Do not treat generic PASS prose or unlinked evidence as proof that an outcome requirement is satisfied.",
-      "1. Use read/search tools only; you cannot run commands, so rely on supplied command, test, or build output where the Task prompt required those actions.",
+      "1. Use read/search tools only, plus the picture and PDF page tools when you have them; you cannot run commands, so rely on supplied command, test, or build output where the Task prompt required those actions.",
       "2. Be adversarial: try to falsify the claim that the task is complete.",
       "3. Confirm claims against the actual files and supplied outputs, not the parent summary's prose.",
       "4. Check completeness, correctness, and whether anything was missed.",

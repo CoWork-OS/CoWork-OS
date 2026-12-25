@@ -25,6 +25,7 @@ import {
   DEFAULT_BLOCKED_COMMAND_PATTERNS,
 } from "../../shared/types";
 import { GuardrailSettings } from "../../shared/types";
+import { visualAnalysisMayUseNetwork } from "./visual-analysis-network";
 
 /**
  * Result of a policy check
@@ -564,7 +565,8 @@ export function isToolAllowedQuick(
   }
   if (
     SecurityPolicyManager.requiresNetworkPermission(toolName) &&
-    (!permissions.network || permissions.accessNetworkMode === "disabled")
+    (!permissions.network || permissions.accessNetworkMode === "disabled") &&
+    !visualAnalysisMayUseNetwork(toolName, permissions)
   ) {
     return false;
   }

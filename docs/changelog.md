@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 
 - A file a request lists only as input, such as "`climate_data.csv` - Input data", is no longer counted as a file the task must produce.
+- A verifier sub-agent can now look at pictures and PDF pages, so checking a rendered frame no longer ends with "could not see the picture". It needs the same consent as any other sub-agent: **Always allow** in the workspace, or the setting for every workspace. It stays read-only, and a verifier started from a session that may not look at pictures still can't. See [Looking at pictures and PDF pages](permission-system.md#looking-at-pictures-and-pdf-pages).
 
 - One slow handoff no longer costs a task every later command. When the pause journal closes itself after a missed deadline, the next call reopens it. The call that missed still fails and is never sent twice, and a command that had not been sent no longer blocks the commands after it.
 

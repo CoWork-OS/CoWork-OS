@@ -11486,7 +11486,14 @@ export class AgentDaemon extends EventEmitter {
         approvalType: type,
         permissionReason: permission.evaluation.reason,
       });
-      this.recordApprovalDenial(taskId, type, permission.evaluation.reason?.summary, true);
+      // Called through the prototype: tests drive requestApproval on a stand-in daemon.
+      AgentDaemon.prototype.recordApprovalDenial.call(
+        this,
+        taskId,
+        type,
+        permission.evaluation.reason?.summary,
+        true,
+      );
       return false;
     }
     // An app the user always allowed is controlled without asking, after every deny rule,
@@ -11624,7 +11631,14 @@ export class AgentDaemon extends EventEmitter {
         reason: permission.evaluation.reason.type,
         permissionReason: permission.evaluation.reason,
       });
-      this.recordApprovalDenial(taskId, type, permission.evaluation.reason.summary, false);
+      // Called through the prototype: tests drive requestApproval on a stand-in daemon.
+      AgentDaemon.prototype.recordApprovalDenial.call(
+        this,
+        taskId,
+        type,
+        permission.evaluation.reason.summary,
+        false,
+      );
       return false;
     }
 
@@ -16178,6 +16192,8 @@ export class AgentDaemon extends EventEmitter {
     approvalUnavailable: boolean,
   ): void {
     const trimmed = typeof summary === "string" ? summary.trim() : "";
+    // Callers in tests drive these methods on a stand-in daemon without the field.
+    if (!this.lastApprovalDenial) return;
     if (!trimmed) {
       this.lastApprovalDenial.delete(taskId);
       return;
@@ -16193,7 +16209,7 @@ export class AgentDaemon extends EventEmitter {
     taskId: string,
     type: string,
   ): { summary: string; approvalUnavailable: boolean } | null {
-    const record = this.lastApprovalDenial.get(taskId);
+    const record = this.lastApprovalDenial?.get(taskId);
     if (!record || record.type !== type) return null;
     this.lastApprovalDenial.delete(taskId);
     return { summary: record.summary, approvalUnavailable: record.approvalUnavailable };

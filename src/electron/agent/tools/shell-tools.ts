@@ -2202,7 +2202,10 @@ export class ShellTools {
     }
 
     if (!approved) {
-      const denial = this.daemon.consumeApprovalDenialReason(this.taskId, "run_command");
+      const denial =
+        typeof this.daemon.consumeApprovalDenialReason === "function"
+          ? this.daemon.consumeApprovalDenialReason(this.taskId, "run_command")
+          : null;
       throw new Error(
         "Command execution was not approved. The request may have been denied by policy, unavailable in this task configuration, expired, or declined by the user" +
           (denial ? `: ${denial.summary}` : "; inspect the authorization event for the reason.") +

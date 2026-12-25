@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuiltinToolsSettingsManager } from "../../electron/agent/tools/builtin-settings";
-import { PermissionEngine } from "../../electron/agent/runtime/PermissionEngine";
+import {
+  PermissionEngine,
+  type PermissionEngineRequest,
+} from "../../electron/agent/runtime/PermissionEngine";
 import { withSafeCommandAutoApprove } from "../../shared/command-auto-approve";
+import { buildAutoApproveRules } from "../../electron/agent/tools/auto-approve-rules";
+import { ruleCouldAllowTool } from "../../electron/agent/tools/unreachable-tools";
 import { setCommandAutoApprove } from "../command-auto-approve";
 
 function memorySettings() {
@@ -13,13 +18,23 @@ function memorySettings() {
   return () => settings;
 }
 
-/** What Full access decides, with the rule the daemon builds from the setting. */
+const savedRules = () =>
+  buildAutoApproveRules((key) => BuiltinToolsSettingsManager.getToolAutoApprove(key));
+
+/** What Full access decides, with the rules the daemon builds from the settings. */
 function decide(command: string): string {
-  const autoApprove = BuiltinToolsSettingsManager.getToolAutoApprove("run_command");
+  return evaluateInFullAccess({ toolName: "run_command", toolInput: { command }, command });
+}
+
+function decideExport(toolName: string, toolInput: Record<string, unknown>): string {
+  return evaluateInFullAccess({ toolName, toolInput, approvalType: "data_export" });
+}
+
+function evaluateInFullAccess(
+  call: Pick<PermissionEngineRequest, "toolName" | "toolInput" | "command" | "approvalType">,
+): string {
   return PermissionEngine.evaluate({
-    toolName: "run_command",
-    toolInput: { command },
-    command,
+    ...call,
     mode: "bypass_permissions",
     workspace: {
       path: "/workspace",
@@ -36,15 +51,7 @@ function decide(command: string): string {
         accessNetworkMode: "enabled",
       },
     },
-    rules: autoApprove
-      ? [
-          {
-            source: "legacy_builtin_settings",
-            effect: "allow",
-            scope: { kind: "tool", toolName: "run_command" },
-          },
-        ]
-      : [],
+    rules: savedRules(),
   }).decision;
 }
 
@@ -98,8 +105,43 @@ describe("cowork tools auto-approve", () => {
     },
   );
 
+  it("lets analyze_image run without asking, and off withdraws it", () => {
+    const current = memorySettings();
+    const image = { path: "code.png" };
+    expect(decideExport("analyze_image", image)).toBe("ask");
+
+    setCommandAutoApprove("analyze_image", "on");
+    expect(decideExport("analyze_image", image)).toBe("allow");
+    // An unattended run is offered the tool only when a rule could allow it.
+    expect(savedRules().some((rule) => ruleCouldAllowTool(rule, "analyze_image"))).toBe(true);
+
+    setCommandAutoApprove("analyze_image", "off");
+    expect(decideExport("analyze_image", image)).toBe("ask");
+    expect(current().toolAutoApprove).toEqual({});
+  });
+
+  it("covers no other export, and each tool keeps its own switch", () => {
+    memorySettings();
+    setCommandAutoApprove("analyze_image", "on");
+    expect(decideExport("read_pdf_visual", { path: "scan.pdf" })).toBe("ask");
+    expect(
+      decideExport("http_request", { url: "https://example.com", method: "POST", body: "x" }),
+    ).not.toBe("allow");
+    expect(decide("rm -rf build")).toBe("deny");
+
+    setCommandAutoApprove("run_command", "on");
+    setCommandAutoApprove("run_command", "off");
+    expect(decideExport("analyze_image", { path: "code.png" })).toBe("allow");
+
+    setCommandAutoApprove("analyze_image", "off");
+    setCommandAutoApprove("run_command", "on");
+    expect(decideExport("analyze_image", { path: "code.png" })).toBe("ask");
+  });
+
   it.each([
     ["browser_click", "on"],
+    ["read_pdf_visual", "on"],
+    ["analyze_image", "yes"],
     ["run_command", "yes"],
     [undefined, "on"],
     ["run_command", undefined],

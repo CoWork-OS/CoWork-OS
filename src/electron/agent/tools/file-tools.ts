@@ -24,6 +24,7 @@ import {
 } from "../../../shared/types";
 import { countLineChanges } from "../../../shared/line-change-stats";
 import { AgentDaemon } from "../daemon";
+import { IMAGE_FILE_EXTENSION_REGEX } from "../executor-helpers";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import {
   checkProjectAccess,
@@ -1587,7 +1588,9 @@ export class FileTools {
         if (looksBinary(head.subarray(0, bytesRead))) {
           throw new Error(
             `"${path.basename(fullPath)}" is a binary file (${stats.size} bytes), not text, so read_file cannot show it. ` +
-              "Use a tool made for this kind of file if you have one, or a command-line program that can decode it. " +
+              (IMAGE_FILE_EXTENSION_REGEX.test(fullPath)
+                ? "Use analyze_image if you have it, or a command-line program that can decode images. "
+                : "Use a tool made for this kind of file if you have one, or a command-line program that can decode it. ") +
               "If neither can open it, say so instead of guessing what it contains.",
           );
         }

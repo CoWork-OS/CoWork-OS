@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   PlanStep,
   SessionChecklistState,
+  Task,
   TaskEvent,
   TaskStatusStripState,
 } from "../../../shared/types";
@@ -11,10 +12,12 @@ import {
   collapsedLivePlanRow,
   countWorkingSubAgents,
   deriveLivePlan,
+  matchStripToLivePlan,
   subAgentsWorkingLabel,
   windowLivePlanRows,
   type LivePlanModel,
 } from "../live-plan";
+import { deriveSharedTaskEventUiState } from "../task-event-derived";
 
 function event(type: string, timestamp: number): TaskEvent {
   return {
@@ -165,7 +168,7 @@ describe("deriveLivePlan", () => {
         step("a", "completed", "Draft the explainer"),
         step("b", "in_progress", GENERATED_HANDOFF_STEP_DESCRIPTION),
       ],
-      events: [event("step_started", 10)],
+      events: [event("plan_created", 10)],
     });
     expect(plan?.items.map((item) => item.label)).toEqual([
       "Draft the explainer",
@@ -173,14 +176,228 @@ describe("deriveLivePlan", () => {
     ]);
   });
 
-  it("counts skipped steps as finished and maps failures", () => {
+  it("counts skipped steps as finished and never makes a failed step current", () => {
     const plan = derive({
       planSteps: [step("a", "skipped"), step("b", "failed"), step("c", "pending")],
-      events: [event("step_failed", 10)],
+      events: [event("plan_created", 10)],
     });
     expect(plan?.doneCount).toBe(1);
     expect(plan?.items.map((item) => item.status)).toEqual(["skipped", "failed", "pending"]);
-    expect(plan?.activeId).toBe("b");
+    expect(plan?.activeId).toBeUndefined();
+    const row = plan && collapsedLivePlanRow(plan);
+    expect(row?.kind === "item" && row.item.id).toBe("c");
+  });
+});
+
+/** Folds a task's events the way the app does and reads what the card says. */
+describe("current step from task events", () => {
+  type Entry = [type: string, payload?: Record<string, unknown>];
+  const planSteps = (...steps: Array<[id: string, status?: string, kind?: string]>) => ({
+    plan: {
+      steps: steps.map(([id, status = "pending", kind = "primary"]) => ({
+        id,
+        description: `Part ${id}`,
+        status,
+        kind,
+      })),
+    },
+  });
+  // The shape the executor's timeline emitter records.
+  const stepEvent = (
+    legacyType: "step_started" | "step_completed" | "step_failed" | "step_skipped",
+    status: string,
+    stepId: string,
+    step: Record<string, unknown> = { id: stepId },
+  ): Entry => [
+    legacyType === "step_started" ? "timeline_step_started" : "timeline_step_finished",
+    { legacyType, status, stepId, step },
+  ];
+  const start = (id: string) => stepEvent("step_started", "in_progress", id);
+  const done = (id: string) => stepEvent("step_completed", "completed", id);
+  const fail = (id: string) => stepEvent("step_failed", "failed", id);
+  const skip = (id: string) => stepEvent("step_skipped", "skipped", id);
+  // A provider can number its calls the way the planner numbers its steps.
+  const toolStart = (callId: string) =>
+    stepEvent("step_started", "in_progress", `tool_lane:step:${callId}`, { id: callId });
+  const toolFail = (callId: string) =>
+    stepEvent("step_failed", "failed", `tool_lane:step:${callId}`, { id: callId });
+
+  function project(entries: Entry[], status: Task["status"] = "executing") {
+    const rawEvents = entries.map(
+      ([type, payload = {}], index) =>
+        ({
+          id: `e${index}`,
+          taskId: "task-1",
+          type,
+          timestamp: 1_000 + index,
+          seq: index + 1,
+          payload,
+        }) as TaskEvent,
+    );
+    const ui = deriveSharedTaskEventUiState({
+      rawEvents,
+      task: { id: "task-1", status } as Task,
+      projectionMode: "live",
+    });
+    const plan = deriveLivePlan({
+      state: ui.taskStatusStrip.state,
+      planSteps: ui.planSteps,
+      checklistState: ui.checklistState,
+      events: ui.normalizedEvents,
+    });
+    return { plan, strip: matchStripToLivePlan(ui.taskStatusStrip, plan) };
+  }
+
+  function card(entries: Entry[]) {
+    const { plan, strip } = project(entries);
+    const row = plan && collapsedLivePlanRow(plan);
+    return [row?.kind === "item" ? row.item.id : null, strip.primaryLabel];
+  }
+
+  const sixSteps: Entry = [
+    "plan_created",
+    planSteps(["1"], ["2"], ["3"], ["4"], ["check", "pending", "verification"], ["5"], ["6"]),
+  ];
+  const twoFailed: Entry[] = [sixSteps, start("1"), fail("1"), start("2"), fail("2")];
+
+  it("moves past failed steps", () => {
+    expect(card(twoFailed.slice(0, 3))).toEqual(["2", "Step 2 / 6"]);
+    expect(card(twoFailed)).toEqual(["3", "Step 3 / 6"]);
+    expect(card([...twoFailed, start("3")])).toEqual(["3", "Step 3 / 6"]);
+    expect(card([...twoFailed, start("3"), done("3")])).toEqual(["4", "Step 4 / 6"]);
+    const working: Entry[] = [...twoFailed, start("3"), done("3"), start("4")];
+    expect(card(working)).toEqual(["4", "Step 4 / 6"]);
+    expect(project(working).plan?.items.map((item) => item.status)).toEqual([
+      "failed",
+      "failed",
+      "done",
+      "active",
+      "pending",
+      "pending",
+    ]);
+  });
+
+  it("stays past failed steps while a verification step the plan leaves out runs", () => {
+    const verifying: Entry[] = [
+      ...twoFailed,
+      start("3"),
+      done("3"),
+      start("4"),
+      fail("4"),
+      start("check"),
+      toolStart("1"),
+    ];
+    expect(card(verifying)).toEqual(["5", "Step 5 / 6"]);
+  });
+
+  it("moves past skipped steps", () => {
+    expect(card([sixSteps, skip("1"), start("2"), skip("2")])).toEqual(["3", "Step 3 / 6"]);
+  });
+
+  it("ignores the step events of tool calls", () => {
+    const working: Entry[] = [...twoFailed, start("3")];
+    expect(card([...working, toolStart("1")])).toEqual(["3", "Step 3 / 6"]);
+    expect(card([...working, toolFail("3")])).toEqual(["3", "Step 3 / 6"]);
+  });
+
+  it("goes back to a failed step that is tried again", () => {
+    const retried: Entry[] = [...twoFailed, start("2")];
+    expect(card(retried)).toEqual(["2", "Step 2 / 6"]);
+    expect(card([...retried, done("2")])).toEqual(["3", "Step 3 / 6"]);
+  });
+
+  it("follows the step started last when an earlier one never logged its end", () => {
+    expect(card([sixSteps, start("1"), start("2")])).toEqual(["2", "Step 2 / 6"]);
+  });
+
+  it("counts a revised plan", () => {
+    const revised: Entry[] = [
+      ...twoFailed,
+      [
+        "plan_revised",
+        {
+          revisionNumber: 1,
+          ...planSteps(["1", "failed"], ["2", "failed"], ["other"], ["3"]),
+        },
+      ],
+    ];
+    expect(card(revised)).toEqual(["other", "Step 3 / 4"]);
+    expect(card([...revised, start("other"), done("other"), start("3")])).toEqual([
+      "3",
+      "Step 4 / 4",
+    ]);
+  });
+
+  it("takes a revision made after a resume, which counts from one again", () => {
+    const resumed: Entry[] = [
+      sixSteps,
+      ["plan_revised", { revisionNumber: 2, ...planSteps(["1", "completed"], ["2"]) }],
+      ["task_resumed", { message: "Task resumed" }],
+      [
+        "plan_revised",
+        { revisionNumber: 1, ...planSteps(["1", "completed"], ["2", "failed"], ["new"]) },
+      ],
+      start("new"),
+    ];
+    expect(card(resumed)).toEqual(["new", "Step 3 / 3"]);
+  });
+
+  it("stays when a message arrives in the middle of a step", () => {
+    const messaged: Entry[] = [
+      ...twoFailed,
+      start("3"),
+      ["user_message", { message: "Agent A finished with status completed." }],
+    ];
+    expect(card(messaged)).toEqual(["3", "Step 3 / 6"]);
+  });
+
+  it("doesn't bring back the last turn's plan when a follow-up runs tools", () => {
+    const followUp: Entry[] = [
+      ...twoFailed,
+      ["task_completed", {}],
+      ["user_message", { message: "One more thing" }],
+      toolStart("1"),
+    ];
+    expect(project(followUp).plan).toBeNull();
+  });
+
+  it("counts a follow-up turn's own plan", () => {
+    const followUp: Entry[] = [
+      ...twoFailed,
+      ["task_completed", {}],
+      ["task_resumed", { newRunStarted: true }],
+      ["user_message", { message: "One more thing" }],
+      ["plan_created", planSteps(["1"], ["2"])],
+      start("1"),
+      done("1"),
+      start("2"),
+    ];
+    expect(card(followUp)).toEqual(["2", "Step 2 / 2"]);
+  });
+
+  it("rests on the last step once all have finished", () => {
+    const finished: Entry[] = [
+      ["plan_created", planSteps(["1"], ["2"], ["3"])],
+      start("1"),
+      fail("1"),
+      start("2"),
+      done("2"),
+      start("3"),
+      done("3"),
+    ];
+    expect(card(finished)).toEqual(["3", "Working"]);
+    const ended = project([...finished, ["task_completed", {}]], "completed");
+    expect(ended.plan).toBeNull();
+    expect(ended.strip.primaryLabel).not.toMatch(/^Step /);
+  });
+
+  it("counts the agent's checklist when the card lists that instead", () => {
+    const listed: Entry[] = [
+      sixSteps,
+      start("1"),
+      ["task_list_updated", { checklist: checklist(["A", "completed"], ["B", "in_progress"]) }],
+    ];
+    expect(card(listed)).toEqual(["item-1", "Step 2 / 2"]);
   });
 });
 

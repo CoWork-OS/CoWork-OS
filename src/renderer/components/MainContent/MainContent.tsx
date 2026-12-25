@@ -192,7 +192,7 @@ import {
 } from "../../utils/composer-draft-fencing";
 import { areIntegrationMentionOptionsEqual } from "../../utils/integration-mention-options";
 import { parseLegalWorkflowSlashPrompt } from "../../utils/legal-demand-intake";
-import { countWorkingSubAgents, deriveLivePlan } from "../../utils/live-plan";
+import { countWorkingSubAgents, deriveLivePlan, matchStripToLivePlan } from "../../utils/live-plan";
 import {
   MESSAGE_SHORTCUTS_UPDATED_EVENT,
   applySlashCommandSelection,
@@ -1162,15 +1162,6 @@ function MainContentComponent({
       return normalizeEventsForTimelineUi(rawEvents);
     });
   }, [rawEvents, rendererPerfLoggingEnabled, effectiveSharedTaskEventUi, task]);
-  const taskStatusStripModel = useMemo(
-    () => ({
-      ...statusTaskEventUi.taskStatusStrip,
-      newActivityCount,
-      hasUnreadActivity: newActivityCount > 0,
-      latestActivityId: events.at(-1)?.id,
-    }),
-    [events, newActivityCount, statusTaskEventUi.taskStatusStrip],
-  );
   const livePlan = useMemo(
     () =>
       deriveLivePlan({
@@ -1185,6 +1176,15 @@ function MainContentComponent({
       statusTaskEventUi.planSteps,
       statusTaskEventUi.taskStatusStrip.state,
     ],
+  );
+  const taskStatusStripModel = useMemo(
+    () => ({
+      ...matchStripToLivePlan(statusTaskEventUi.taskStatusStrip, livePlan),
+      newActivityCount,
+      hasUnreadActivity: newActivityCount > 0,
+      latestActivityId: events.at(-1)?.id,
+    }),
+    [events, livePlan, newActivityCount, statusTaskEventUi.taskStatusStrip],
   );
   const childEvents = useMemo(
     () =>

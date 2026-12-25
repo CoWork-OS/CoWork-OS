@@ -13584,7 +13584,7 @@ button.task-status-strip::after {
 }
 
 .task-status-drawer {
-  max-height: min(430px, 48vh);
+  max-height: min(300px, 34vh);
   overflow: auto;
   padding: 14px 20px 12px 16px;
   background: transparent;
@@ -13871,11 +13871,6 @@ button.task-status-strip::after {
   padding-right: 48px;
 }
 
-/* One line is enough for the current step while folded; full text stays on hover. */
-.live-plan.is-collapsed .live-plan-item .task-status-plan-step-description {
-  -webkit-line-clamp: 1;
-}
-
 .live-plan-inner::after {
   content: "";
   display: block;
@@ -13892,7 +13887,7 @@ button.task-status-strip::after {
 }
 
 .live-plan-list.is-expanded {
-  max-height: min(40vh, 320px);
+  max-height: min(34vh, 240px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -13902,6 +13897,7 @@ button.task-status-strip::after {
   width: 100%;
   display: flex;
   align-items: flex-start;
+  justify-content: flex-start;
   gap: 12px;
   padding: 3px 0;
   border: 0;
@@ -13929,13 +13925,18 @@ button.live-plan-item-body:hover,
   border-radius: 6px;
 }
 
-/* Planner steps can run long; two lines keep the list scannable (full text on hover). */
+/* Planner steps can run long; one line each keeps the card small (full text on hover, and more
+   of it in the full list). */
 .live-plan-item .task-status-plan-step-description {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
+}
+
+.live-plan-list.is-expanded .task-status-plan-step-description {
+  -webkit-line-clamp: 3;
 }
 
 .live-plan-glyph-slot {

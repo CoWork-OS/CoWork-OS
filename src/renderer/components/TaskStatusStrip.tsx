@@ -83,6 +83,13 @@ function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
   return <AlertCircle className="task-status-strip-icon" aria-hidden="true" />;
 }
 
+/** Whether a line says the same as a plan item, also when the line is cut short with "...". */
+function repeatsLabel(line: string, label: string): boolean {
+  const plain = (text: string) => text.replace(/[*`]/g, "").trim();
+  const start = plain(line).replace(/(?:\.{3}|…)$/, "");
+  return start === plain(line) ? start === plain(label) : plain(label).startsWith(start.trim());
+}
+
 // A failure is left out: its card is an alert, which screen readers announce themselves.
 function shouldAnnounce(model: TaskStatusStripViewModel): boolean {
   return (
@@ -235,6 +242,11 @@ export function TaskStatusStrip({
     outcomeMetrics.length ||
     hasOutputs,
   );
+  // The plan above marks the current step, so the line only adds what the plan doesn't say.
+  const currentPlanItem = livePlan?.items.find((item) => item.id === livePlan.activeId);
+  const phaseInPlan = Boolean(
+    currentPlanItem && model.phaseLabel && repeatsLabel(model.phaseLabel, currentPlanItem.label),
+  );
   const stripContent = (
     <>
       {leading}
@@ -267,7 +279,7 @@ export function TaskStatusStrip({
             {slot.label}
           </span>
         ))}
-      {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && (
+      {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && !phaseInPlan && (
         <span className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}>
           {model.phaseLabel}
         </span>
@@ -340,6 +352,7 @@ export function TaskStatusStrip({
           {!card &&
             !needsInput &&
             model.phaseLabel &&
+            !phaseInPlan &&
             model.phaseLabel !== activityGroups.at(-1)?.latestActivityLabel && (
               <p className="task-status-phase">{model.phaseLabel}</p>
             )}

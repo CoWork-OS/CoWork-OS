@@ -3051,6 +3051,74 @@ a,
   padding: 14px 16px;
 }
 
+/* A long question scrolls inside its card and leaves room for the conversation; the buttons stay
+   in view under it. */
+.input-request-card-question {
+  display: flex;
+  flex-direction: column;
+  max-height: min(40vh, 320px);
+  overflow: hidden;
+}
+
+/* As wide as the card, so the option rows can reach out and the scrollbar sits at the edge. */
+.input-request-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: -14px -16px 0;
+  padding: 14px 16px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.input-request-card-question > .input-request-actions {
+  position: relative;
+  flex: none;
+  margin-top: 6px;
+}
+
+/* Text fades out above the buttons while there is more to scroll to. */
+.input-request-card-question > .input-request-actions::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+  height: 32px;
+  margin: 0 -16px;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-text) 3%, var(--color-bg-primary)),
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+@supports (timeline-scope: --input-request-scroll) {
+  .input-request-card-question {
+    timeline-scope: --input-request-scroll;
+  }
+
+  .input-request-scroll {
+    scroll-timeline: --input-request-scroll block;
+  }
+
+  .input-request-card-question > .input-request-actions::before {
+    animation: input-request-fade linear;
+    animation-timeline: --input-request-scroll;
+  }
+}
+
+@keyframes input-request-fade {
+  from,
+  92% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 /* Exact-write review: the files scroll, the question and the choices under them stay in view.
    A window too short for both scrolls the whole card. */
 .input-request-card-review {
@@ -3253,6 +3321,16 @@ a,
   line-height: 17px;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* The highlighted option reads in full; the others keep to two lines. */
+.input-request-card-question
+  .input-request-option:not(.selected)
+  .input-request-option-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 /* "Something else": the last row's text is the field itself. */
@@ -4038,7 +4116,7 @@ a,
 }
 
 @media (max-width: 768px) {
-  .input-request-card-inline {
+  .input-request-card-inline:not(.input-request-card-question) {
     max-height: min(62vh, 500px);
   }
 }

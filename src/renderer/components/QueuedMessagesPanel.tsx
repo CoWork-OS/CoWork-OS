@@ -120,23 +120,27 @@ export function QueuedMessagesPanel({
         title="Queued messages"
         detail={items.length > 0 && "Changes reach the agent before this message starts."}
       >
-        {items.map((item) => (
-          <div className="queued-messages-row" key={`${item.kind}:${item.id}`}>
-            <span>{item.message}</span>
-            {item.waitsForTurn && <em className="queued-messages-when">After this run</em>}
-            <button
-              type="button"
-              className="notice-btn"
-              disabled={saving || Boolean(edit)}
-              onClick={() => {
-                setEdit({ item, text: item.message });
-                setSaveError(null);
-              }}
-            >
-              Edit
-            </button>
+        {items.length > 0 && (
+          <div className="queued-messages-list">
+            {items.map((item) => (
+              <div className="queued-messages-row" key={`${item.kind}:${item.id}`}>
+                <span>{item.message}</span>
+                {item.waitsForTurn && <em className="queued-messages-when">After this run</em>}
+                <button
+                  type="button"
+                  className="notice-btn"
+                  disabled={saving || Boolean(edit)}
+                  onClick={() => {
+                    setEdit({ item, text: item.message });
+                    setSaveError(null);
+                  }}
+                >
+                  Edit
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
         {edit && (
           <div className="queued-message-edit">
             <textarea

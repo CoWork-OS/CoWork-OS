@@ -145,7 +145,7 @@ export function deriveLivePlan(args: {
   return null;
 }
 
-export const LIVE_PLAN_MAX_ROWS = 6;
+export const LIVE_PLAN_MAX_ROWS = 5;
 
 export type LivePlanRow =
   | { kind: "item"; item: LivePlanItem; index: number }

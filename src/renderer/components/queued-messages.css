@@ -1,6 +1,16 @@
 .queued-messages-panel {
   font-size: 13px;
 }
+/* A long queue scrolls inside the card. */
+.queued-messages-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(26vh, 176px);
+  margin: 6px -12px 0 0;
+  padding-right: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .queued-messages-row {
   display: flex;
   align-items: start;
@@ -12,7 +22,7 @@
   padding: 4px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 100px;
+  max-height: 70px;
   overflow-y: auto;
 }
 .queued-messages-when {

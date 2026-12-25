@@ -63,7 +63,9 @@ export function QuestionOptionContent({
           )}
         </span>
         {option.description && (
-          <span className="input-request-option-description">{option.description}</span>
+          <span className="input-request-option-description" title={option.description}>
+            {option.description}
+          </span>
         )}
       </span>
     </>
@@ -111,6 +113,7 @@ export function StructuredQuestionCard({
   const [flow, setFlow] = useState<StructuredInputFlow>(EMPTY_STRUCTURED_INPUT_FLOW);
   const baseId = useId();
   const cardRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const typedFieldRef = useRef<HTMLTextAreaElement>(null);
   const pausedUntilRef = useRef(0);
@@ -175,6 +178,7 @@ export function StructuredQuestionCard({
   };
 
   useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     if (!keepFocusInCardRef.current) return;
     keepFocusInCardRef.current = false;
     const focused = document.activeElement as HTMLButtonElement | null;
@@ -225,74 +229,80 @@ export function StructuredQuestionCard({
 
   return (
     <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
-      <div className="input-request-card input-request-card-inline" ref={cardRef}>
-        <div className="input-request-title" id={titleId}>
-          {question.question}
-        </div>
-        <QuestionPreview preview={question.preview} />
-        <InlineApprovalDraftReview request={request} />
-        <div
-          className="input-request-options"
-          role="group"
-          aria-labelledby={titleId}
-          aria-describedby={severalQuestions ? progressId : undefined}
-          tabIndex={-1}
-          ref={rowsRef}
-        >
-          {options.map((option, row) => (
-            <button
-              key={`${question.id}-option-${row}`}
-              type="button"
-              className={`input-request-option${highlighted === row ? " selected" : ""}`}
-              aria-pressed={answeredRow === null ? undefined : answeredRow === row}
-              onFocus={() => setFlow((current) => highlightRow(current, question, row))}
-              onClick={onSingleClick((byPointer) => answerWith(row, byPointer))}
-            >
-              <QuestionOptionContent badge={rowLetter(row)} option={option} />
-            </button>
-          ))}
-          <label
-            key={`${question.id}-typed`}
-            className={`input-request-option input-request-option-typed${
-              highlighted === typedRow ? " selected" : ""
-            }`}
+      <div
+        className="input-request-card input-request-card-inline input-request-card-question"
+        ref={cardRef}
+      >
+        {/* Scrolls on its own, so the buttons stay in view below a long question. */}
+        <div className="input-request-scroll" ref={scrollRef}>
+          <div className="input-request-title" id={titleId}>
+            {question.question}
+          </div>
+          <QuestionPreview preview={question.preview} />
+          <InlineApprovalDraftReview request={request} />
+          <div
+            className="input-request-options"
+            role="group"
+            aria-labelledby={titleId}
+            aria-describedby={severalQuestions ? progressId : undefined}
+            tabIndex={-1}
+            ref={rowsRef}
           >
-            <span className="input-request-option-index" aria-hidden="true">
-              {rowLetter(typedRow)}
-            </span>
-            <textarea
-              ref={typedFieldRef}
-              className="input-request-typed-field"
-              placeholder="Something else"
-              aria-label="Your answer"
-              rows={1}
-              value={typedText}
-              onFocus={() => setFlow((current) => highlightRow(current, question, typedRow))}
-              onChange={(event) => {
-                const text = event.target.value;
-                setFlow((current) => typeAnswer(current, question, text));
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowUp" && !typedText) {
+            {options.map((option, row) => (
+              <button
+                key={`${question.id}-option-${row}`}
+                type="button"
+                className={`input-request-option${highlighted === row ? " selected" : ""}`}
+                aria-pressed={answeredRow === null ? undefined : answeredRow === row}
+                onFocus={() => setFlow((current) => highlightRow(current, question, row))}
+                onClick={onSingleClick((byPointer) => answerWith(row, byPointer))}
+              >
+                <QuestionOptionContent badge={rowLetter(row)} option={option} />
+              </button>
+            ))}
+            <label
+              key={`${question.id}-typed`}
+              className={`input-request-option input-request-option-typed${
+                highlighted === typedRow ? " selected" : ""
+              }`}
+            >
+              <span className="input-request-option-index" aria-hidden="true">
+                {rowLetter(typedRow)}
+              </span>
+              <textarea
+                ref={typedFieldRef}
+                className="input-request-typed-field"
+                placeholder="Something else"
+                aria-label="Your answer"
+                rows={1}
+                value={typedText}
+                onFocus={() => setFlow((current) => highlightRow(current, question, typedRow))}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setFlow((current) => typeAnswer(current, question, text));
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowUp" && !typedText) {
+                    event.preventDefault();
+                    rowElement(typedRow - 1)?.focus();
+                    return;
+                  }
+                  const action = replyFieldEnterAction(
+                    {
+                      key: event.key,
+                      shiftKey: event.shiftKey,
+                      isComposing: event.nativeEvent.isComposing,
+                    },
+                    isLastQuestion,
+                    hasTypedAnswer,
+                  );
+                  if (!action) return;
                   event.preventDefault();
-                  rowElement(typedRow - 1)?.focus();
-                  return;
-                }
-                const action = replyFieldEnterAction(
-                  {
-                    key: event.key,
-                    shiftKey: event.shiftKey,
-                    isComposing: event.nativeEvent.isComposing,
-                  },
-                  isLastQuestion,
-                  hasTypedAnswer,
-                );
-                if (!action) return;
-                event.preventDefault();
-                if (action !== "ignore" && !event.repeat) answerWith(typedRow);
-              }}
-            />
-          </label>
+                  if (action !== "ignore" && !event.repeat) answerWith(typedRow);
+                }}
+              />
+            </label>
+          </div>
         </div>
         <div className="input-request-actions">
           {severalQuestions && (

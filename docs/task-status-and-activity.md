@@ -24,6 +24,10 @@ Anything the app has to tell the person around a task is one kind of card, `Task
 and pill buttons with the main step filled. Question and approval cards share its shell. Notices
 stand above the composer, at its width, never inside it.
 
+Cards leave room for the conversation. A long question, a long queue and open details scroll inside
+their card. A question keeps its buttons in view, and only its highlighted option shows a long
+description in full.
+
 When a task is paused, blocked, cancelled, interrupted, partly done, needs attention or has failed,
 the card replaces the status strip, so the state is told once. **Details** on the card opens what
 the strip's overview shows, and is left out when there is nothing more to show. A running or completed task keeps the one-line strip.
@@ -50,7 +54,8 @@ carry model instructions as their descriptions, so the plan shows the short labe
 `src/shared/generated-plan-steps.ts` instead.
 
 Each row shows its state: a filled check for done, a slowly turning dashed ring for the current
-step, and an empty ring for what is next. Plans longer than six rows show a window around the
+step, and an empty ring for what is next. Each step takes one line; its full text is on
+hover. Plans longer than five rows show a window around the
 current step with "N done" and "N more" rows that expand the full list. A row jumps to its activity
 group in the timeline when it has one. The list stays while the task is working, paused, blocked, or
 waiting for approval or input. When the task ends, the last check lands, the list holds briefly, and

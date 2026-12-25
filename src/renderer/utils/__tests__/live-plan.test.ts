@@ -211,31 +211,24 @@ function describeRows(plan: LivePlanModel, expanded = false): string[] {
 
 describe("windowLivePlanRows", () => {
   it("shows short plans whole", () => {
-    expect(describeRows(planOf(6, 3))).toEqual(["0", "1", "2", "3", "4", "5"]);
+    expect(describeRows(planOf(5, 3))).toEqual(["0", "1", "2", "3", "4"]);
   });
 
   it("folds the tail of a long plan at the start", () => {
-    expect(describeRows(planOf(10, 0))).toEqual(["0", "1", "2", "3", "4", "more-after:5"]);
+    expect(describeRows(planOf(10, 0))).toEqual(["0", "1", "2", "3", "more-after:6"]);
   });
 
   it("keeps one finished step above the current one in the middle", () => {
-    expect(describeRows(planOf(10, 5))).toEqual([
-      "more-before:4",
-      "4",
-      "5",
-      "6",
-      "7",
-      "more-after:2",
-    ]);
+    expect(describeRows(planOf(10, 5))).toEqual(["more-before:4", "4", "5", "6", "more-after:3"]);
   });
 
   it("fills the window near the end instead of leaving rows empty", () => {
-    expect(describeRows(planOf(10, 9))).toEqual(["more-before:5", "5", "6", "7", "8", "9"]);
+    expect(describeRows(planOf(10, 9))).toEqual(["more-before:6", "6", "7", "8", "9"]);
   });
 
   it("never exceeds the row budget", () => {
     for (let active = 0; active < 14; active += 1) {
-      expect(windowLivePlanRows(planOf(14, active), false).length).toBeLessThanOrEqual(6);
+      expect(windowLivePlanRows(planOf(14, active), false).length).toBeLessThanOrEqual(5);
     }
   });
 

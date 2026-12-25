@@ -35,8 +35,8 @@ export function stepStartsSubAgents(
  * Whether the person asked this task to use sub-agents. `request` is their own words for this turn.
  *
  * A bot has no sub-agent tools: a request limits it to messaging its team, or makes it report that
- * it can't delegate. Only the English wording does that. Asked for an "alt ajan", a bot keeps its
- * tools and does the work itself.
+ * it can't delegate. Only the English verbs in `hasEnglishDelegationAction` do that. Asked to "start
+ * two sub-agents" or for an "alt ajan", a bot keeps its tools and does the work itself.
  */
 export function requestsSubAgents(
   task: Pick<Task, "parentTaskId" | "agentConfig">,

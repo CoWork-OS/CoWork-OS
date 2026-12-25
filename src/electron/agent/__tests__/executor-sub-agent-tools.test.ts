@@ -8,6 +8,7 @@ const PERMITTED = ["read_file", "list_directory", "write_file", ...SUB_AGENT_TOO
   name,
 }));
 const ONE_AGENT = "Please spawn one sub-agent to list the files in this folder.";
+const TWO_AGENTS = "Start two sub-agents: one renders, the other checks the frames.";
 const ONE_AGENT_TURKISH = "Bu klasördeki dosyaları listelemek için bir alt ajan başlat.";
 // As saved in the plans of tasks paused before the wording changed.
 const EARLIER_DISPATCH_STEP =
@@ -65,6 +66,7 @@ describe("sub-agent tools the person asked for", () => {
     // The wording filter knows only the singular "sub-agent", so these need the request itself.
     "Spawn three sub-agents to compare the options.",
     "Have separate agents investigate each option.",
+    TWO_AGENTS,
     ONE_AGENT_TURKISH,
     "Bu işi iki alt ajana böl.",
   ])("stay available in the dispatch step for: %s", (request) => {
@@ -193,10 +195,18 @@ describe("the dispatch step", () => {
 describe("requestsSubAgents", () => {
   it.each([
     ["a task asked in English", {}, ONE_AGENT, true],
+    ["a task asked in everyday English", {}, TWO_AGENTS, true],
     ["a task asked in Turkish", {}, ONE_AGENT_TURKISH, true],
     ["a sub-agent", { parentTaskId: "parent" }, ONE_AGENT_TURKISH, false],
     // A request makes a bot message its team or report that it can't delegate.
     ["a bot asked in English", { agentConfig: { botConversation: true } }, ONE_AGENT, true],
+    // Wording that did not limit a bot before must not start to.
+    [
+      "a bot asked in everyday English",
+      { agentConfig: { botConversation: true } },
+      TWO_AGENTS,
+      false,
+    ],
     [
       "a bot asked in Turkish",
       { agentConfig: { botConversation: true } },

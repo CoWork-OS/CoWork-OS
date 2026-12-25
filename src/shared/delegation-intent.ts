@@ -1,3 +1,4 @@
+import { asksForSubAgentsInEnglish } from "./english-delegation-intent";
 import { asksForSubAgentsInTurkish } from "./turkish-delegation-intent";
 
 /** The text without code, quotes and what follows a colon: none of it is an instruction. */
@@ -55,7 +56,10 @@ const ACTION = new RegExp(
   "iu",
 );
 
-/** English only: what bot conversations use. See `requestsSubAgents` for the reason. */
+/**
+ * English only, and only the verbs above: what bot conversations use. See `requestsSubAgents` for
+ * the reason. Everyday wording such as "start two sub-agents" is in english-delegation-intent.ts.
+ */
 export function hasEnglishDelegationAction(text: string): boolean {
   return ACTION.test(affirmativeDelegationText(text));
 }
@@ -63,6 +67,7 @@ export function hasEnglishDelegationAction(text: string): boolean {
 /** Whether the person asked for sub-agents, in English or in Turkish. */
 export function hasAffirmativeDelegationAction(text: string): boolean {
   if (hasEnglishDelegationAction(text)) return true;
+  if (asksForSubAgentsInEnglish(affirmativeDelegationText(text))) return true;
   // The Turkish rules read the text as typed: the English clean-up would cut a sentence at
   // "GPU no 1". An apostrophe inside a word is made curly, or the quote rule would take the one
   // in "GPU 2'yi" for an opening quote.

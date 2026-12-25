@@ -2772,7 +2772,131 @@ relationship_memory:
     };
 
     expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
+    // The words alone do not say there is a canvas; the task's own canvas does.
+    expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    (executor as Any).toolRegistry.getLatestCanvasSessionId = () => "canvas-1";
+    expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+  });
+
+  describe("checks of pictures and of the canvas", () => {
+    const check = (description: string, fields: Any = { outputs: [], requiredTools: [] }): Any => ({
+      id: "check",
+      kind: "verification",
+      description,
+      status: "pending",
+      ...fields,
+    });
+    const english =
+      "Verify: Challenge apparent visual quality by checking for floating marbles, intersecting geometry, detached shadows, implausible refraction, excessive blur and rendering artifacts.";
+    const pictureChecks = [
+      english,
+      "Verify: look at the two generated frames for any rendering artifact and answer with a written report.",
+      "Verify: the painted canvas texture on the wall has no rendering artifacts.",
+      "Doğrula: havada duran bilyeleri, kesişen geometriyi, kopuk gölgeleri ve rendering hatalarını iki karede kontrol et, bulguları metin olarak raporla.",
+      "Doğrula: canvas dokusunda ve görsel kalitede rendering kusuru var mı kontrol et.",
+    ];
+    const withTools = (exec: Any, names: string[]) => {
+      exec.getAvailableTools = vi.fn().mockReturnValue(
+        names.map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      );
+      return exec;
+    };
+
+    it.each(pictureChecks)("accepts a text report on frames: %s", async (description) => {
+      executor = withTools(
+        createExecutorWithStubs(
+          [toolUseResponse("analyze_image", { path: "frame-1.png" }), textResponse("OK")],
+          { analyze_image: { success: true, description: "Marbles rest on the floor." } },
+        ),
+        ["analyze_image", "read_file"],
+      );
+      const step = check(description);
+      (executor as Any).plan = { description: "Check the frames", steps: [step] };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it("does not ask for a canvas when a plain-text plan only has rendering words", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      expect((executor as Any).resolveVerificationModeForStep(check(english, {}))).toBe("none");
+    });
+
+    it("still looks for the file when the plan saves one", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify the rendering report was written.");
+      (executor as Any).plan = {
+        description: "Report",
+        steps: [
+          { id: "write", description: "Write it", outputs: ["report.md"], status: "completed" },
+          step,
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
+    });
+
+    it("does not count a canvas that a later step makes", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check(english);
+      (executor as Any).plan = {
+        description: "Pictures, then a page",
+        steps: [
+          step,
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "pending" },
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    });
+
+    it.each([
+      ["English, named", check("Verify the Live Canvas page shows the chart.")],
+      ["plain-text plan", check("Verify the canvas shows the chart.", {})],
+      [
+        "Turkish, required tool",
+        check("Doğrula: sayfadaki düğmeler çalışıyor.", {
+          outputs: [],
+          requiredTools: ["canvas_snapshot"],
+        }),
+      ],
+    ])("fails a canvas check without canvas evidence (%s)", async (_name, step) => {
+      executor = withTools(createExecutorWithStubs([textResponse("OK")], {}), [
+        "canvas_snapshot",
+        "read_file",
+      ]);
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails the check of a page that an earlier step had to put on the canvas but did not", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify timer behavior and results rendering.");
+      (executor as Any).plan = {
+        description: "Quiz",
+        steps: [
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "failed" },
+          step,
+        ],
+      };
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("counts canvas work done before a restart", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      (executor as Any).successfulToolUsageCounts = new Map([["canvas_push", 1]]);
+      const step = check("Verify timer behavior and results rendering.");
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
   });
 
   describe("full-tier game verification", () => {
@@ -2851,6 +2975,19 @@ relationship_memory:
     it("fails a web game's takes when the preview played nothing", async () => {
       executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
       const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails a web game's canvas check when nothing was played", async () => {
+      executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
+      const step = {
+        ...gameStep(),
+        description: "Verify the player moves on the canvas and responds to keys",
+        outputs: [],
+        requiredTools: [],
+      };
       await (executor as Any).executeStep(step);
       expect(step.status).toBe("failed");
       expect(step.error).toContain("no canvas session interaction evidence");

@@ -477,6 +477,11 @@ import {
   previewRanGameKeyAction,
   resolveTaskGameActivation,
 } from "./executor-game-guidance";
+import {
+  canvasHintIsAboutCanvas,
+  descriptionHintsCanvasCheck,
+  isCanvasToolName,
+} from "./step-canvas-verification";
 import { formatFlushBullets, parseFlushSectionBullets } from "./executor-memory-flush-utils";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { InputSanitizer, OutputFilter } from "./security";
@@ -15017,13 +15022,34 @@ ${transcript}
     );
   }
 
-  private stepIndicatesCanvasSessionVerification(description: string): boolean {
-    const desc = String(description || "").toLowerCase();
-    if (!desc.trim()) return false;
+  /** Whether the task has a canvas by the time this step runs, from what ran and what the plan states. */
+  private taskHasCanvasForStep(step: PlanStep): boolean {
+    if (this.canvasEvidenceObserved || this.toolRegistry?.getLatestCanvasSessionId?.()) return true;
+    if (this.hasUsedCanvasTool(isCanvasToolName)) return true;
+    const steps = this.plan?.steps ?? [];
+    const index = steps.findIndex((candidate) => candidate.id === step.id);
+    return steps
+      .slice(0, Math.max(index, 0))
+      .some((earlier) => this.stepDeclaresCanvasTool(earlier));
+  }
+
+  private stepDeclaresCanvasTool(step: PlanStep): boolean {
+    return Array.from(this.getDeclaredRequiredTools(step)).some(isCanvasToolName);
+  }
+
+  private hasUsedCanvasTool(matches: (toolName: string) => boolean): boolean {
+    if (!(this.successfulToolUsageCounts instanceof Map)) return false;
+    return Array.from(this.successfulToolUsageCounts).some(
+      ([toolName, count]) => count > 0 && matches(toolName),
+    );
+  }
+
+  /** The plan says this step and every other one leave no file, and the step names none. */
+  private planStatesNoFileToVerify(step: PlanStep): boolean {
     return (
-      /\b(canvas|canvas_create|canvas_push|in-app canvas|app canvas)\b/.test(desc) ||
-      /\b(timer behavior|scoring|results rendering|restart\/reset|gameplay)\b/.test(desc) ||
-      desc.includes("rendering")
+      step.outputs?.length === 0 &&
+      !(this.plan?.steps ?? []).some((candidate) => candidate.outputs?.length) &&
+      extractArtifactPathCandidates(String(step.description || "")).length === 0
     );
   }
 
@@ -15116,17 +15142,28 @@ ${transcript}
       return "image_file";
     }
 
-    if (
-      this.stepIndicatesCanvasSessionVerification(description) &&
-      !this.stepIndicatesBrowserSessionVerification(description)
-    ) {
-      // A native game is played in its engine, not in the in-app canvas.
-      if (gameStepSkipsCanvasSession(this.getGameActivation(), description)) return "none";
-      return "canvas_session";
-    }
-
     if (this.stepIndicatesBrowserSessionVerification(description)) {
       return "browser_session";
+    }
+
+    if (this.stepDeclaresCanvasTool(step)) return "canvas_session";
+
+    if (descriptionHintsCanvasCheck(description)) {
+      const game = this.getGameActivation();
+      // A native game is played in its engine, not in the in-app canvas.
+      if (gameStepSkipsCanvasSession(game, description)) return "none";
+      if (
+        canvasHintIsAboutCanvas({
+          step,
+          taskHasCanvas: this.taskHasCanvasForStep(step),
+          playsWebGame: game.tier === "full" && game.surface !== "native",
+        })
+      ) {
+        return "canvas_session";
+      }
+      // Judging pictures and answering in text: "rendering artifact" or "report on the
+      // generated frames" does not ask for a saved file.
+      if (this.planStatesNoFileToVerify(step)) return "none";
     }
 
     if (this.stepIndicatesInlineDiagramIntent(description)) {
@@ -37584,7 +37621,10 @@ Return ONLY a JSON object:
           ? this.task.createdAt
           : (step.startedAt ?? Date.now());
       let foundNewImage = false;
-      let foundCanvasEvidence = this.canvasEvidenceObserved;
+      // The usage counts also cover canvas work done before a restart.
+      let foundCanvasEvidence =
+        this.canvasEvidenceObserved ||
+        this.hasUsedCanvasTool((toolName) => CANVAS_MUTATION_TOOL_NAMES.has(toolName));
       let foundBrowserNavigationEvidence = false;
       let foundBrowserInspectionEvidence = false;
       let browserInspectionEvidenceText = "";

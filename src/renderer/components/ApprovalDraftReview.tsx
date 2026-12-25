@@ -4,6 +4,8 @@ import {
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
   resolveInlineApprovalDraftReviewResponse,
 } from "../../shared/approval-draft-presentation";
+import { describePdfPages, type VisualConsentSubject } from "../../shared/visual-consent";
+import { formatSize } from "./file-hub-format";
 import type {
   ApprovalDraftPresentation,
   ApprovalDraftPreview,
@@ -17,6 +19,60 @@ export function ApprovalDraftPreviewText({ preview }: { preview: ApprovalDraftPr
       <pre>{preview.text}</pre>
       {preview.truncated && <p>Preview truncated. Review the full file in the workspace.</p>}
     </>
+  );
+}
+
+/** The picture or PDF pages the request would send, instead of a text preview. */
+function VisualConsentReview({
+  draft,
+  subject,
+  previews,
+  loading,
+}: {
+  draft: ApprovalDraftPresentation;
+  subject: VisualConsentSubject;
+  previews: ApprovalDraftPreview[];
+  loading: boolean;
+}) {
+  const [undecodable, setUndecodable] = useState<string>();
+  const file = draft.state === "bound" ? draft.files[0] : undefined;
+  const picture = previews.find(
+    (preview) => preview.reference === file?.reference && preview.sha256 === file?.sha256,
+  )?.picture;
+  const shown = picture && undecodable !== picture.base64;
+  const isPdf = subject.kind === "pdf";
+  const caption = [
+    subject.name,
+    isPdf && describePdfPages(subject),
+    file?.size !== undefined && formatSize(file.size),
+  ].filter(Boolean);
+  return (
+    <section
+      className="session-approval-draft session-approval-visual"
+      aria-label={isPdf ? "PDF pages to send" : "Picture to send"}
+    >
+      {shown && (
+        <img
+          src={`data:${picture.mimeType};base64,${picture.base64}`}
+          alt={isPdf ? `Page ${subject.firstPage} of ${subject.name}` : subject.name}
+          onError={() => setUndecodable(picture.base64)}
+        />
+      )}
+      <p className="session-approval-visual-caption" title={file?.sha256}>
+        {caption.join(" · ")}
+      </p>
+      {!shown && (
+        <p>
+          {loading
+            ? "Loading the preview…"
+            : file?.status === "missing"
+              ? "This file did not exist when CoWork asked."
+              : isPdf
+                ? "These pages can't be shown here. Open the PDF yourself to check them before you answer."
+                : "This picture can't be shown here. Open it yourself to check it before you answer."}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -78,7 +134,15 @@ export function ApprovalDraftReview({
           )}
         </section>
       )}
-      {draft && (
+      {draft?.subject && (
+        <VisualConsentReview
+          draft={draft}
+          subject={draft.subject}
+          previews={previews}
+          loading={loading}
+        />
+      )}
+      {draft && !draft.subject && (
         <section className="session-approval-draft" aria-label="Draft revision for review">
           <h4>Draft for this request</h4>
           {draft.state === "unavailable" ? (

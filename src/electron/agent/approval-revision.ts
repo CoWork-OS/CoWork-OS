@@ -40,9 +40,15 @@ export function approvalRevisionMatches(
   }
 }
 
-/** Attach a trusted revision token to the exact approval content being presented. */
+/**
+ * Attach a trusted revision token to the exact approval content being presented. Fields without
+ * a value are left out of the details, as in the stored request: an event would carry them as
+ * null, and the copy a window sends back would no longer match the token.
+ */
 export function presentApprovalRevision<T extends ApprovalRequest>(
   request: T,
 ): T & { revisionHash: string } {
-  return { ...request, revisionHash: approvalRequestRevisionHash(request) };
+  const revisionHash = approvalRequestRevisionHash(request);
+  if (request.details === undefined) return { ...request, revisionHash };
+  return { ...request, details: JSON.parse(JSON.stringify(request.details)), revisionHash };
 }

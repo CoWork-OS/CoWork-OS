@@ -54,6 +54,81 @@ describe("file revision matching", () => {
   });
 });
 
+describe("a picture or PDF that would go to the model provider", () => {
+  const picture = { mimeType: "image/png" as const, base64: "aGk=" };
+  const render = (
+    draftValue: ApprovalDraftPresentation,
+    previews: Parameters<typeof ApprovalDraftReview>[0]["previews"] = [],
+  ) => renderToStaticMarkup(createElement(ApprovalDraftReview, { draft: draftValue, previews }));
+  const bound = (
+    subject: ApprovalDraftPresentation["subject"],
+    status: "present" | "missing" = "present",
+  ): ApprovalDraftPresentation => ({
+    state: "bound",
+    files: [
+      {
+        reference: "shots/a.png",
+        status,
+        ...(status === "present" && { sha256: sha, size: 2048 }),
+      },
+    ],
+    subject,
+  });
+  const preview = { reference: "shots/a.png", sha256: sha, text: "", truncated: false, picture };
+
+  it("shows the picture with its file name instead of a text preview", () => {
+    const html = render(bound({ kind: "picture", name: "a <b>.png" }), [preview]);
+    expect(html).toContain('<img src="data:image/png;base64,aGk=" alt="a &lt;b&gt;.png"/>');
+    expect(html).toContain("a &lt;b&gt;.png · 2.0 KB");
+    expect(html).not.toContain("Text preview unavailable");
+    expect(html).not.toContain("can&#x27;t be shown");
+  });
+  it("shows a PDF page with the pages that were asked for", () => {
+    const html = render(bound({ kind: "pdf", name: "bill.pdf", firstPage: 2, lastPage: 3 }), [
+      preview,
+    ]);
+    expect(html).toContain('alt="Page 2 of bill.pdf"');
+    expect(html).toContain("bill.pdf · Pages 2-3 · 2.0 KB");
+  });
+  it("shows no picture of another file version", () => {
+    const html = render(bound({ kind: "picture", name: "a.png" }), [
+      { ...preview, sha256: "b".repeat(64) },
+    ]);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("This picture can&#x27;t be shown here.");
+  });
+  it.each([
+    [bound({ kind: "picture", name: "a.png" }), "This picture can&#x27;t be shown here."],
+    [{ state: "unavailable", subject: { kind: "picture", name: "a.png" } }, "Open it yourself"],
+    [
+      {
+        state: "unavailable",
+        subject: { kind: "pdf", name: "bill.pdf", firstPage: 1, lastPage: 1 },
+      },
+      "bill.pdf · Page 1</p><p>These pages can&#x27;t be shown here.",
+    ],
+    [bound({ kind: "picture", name: "a.png" }, "missing"), "This file did not exist"],
+  ] as Array<[ApprovalDraftPresentation, string]>)(
+    "falls back to a plain sentence (case %#)",
+    (draftValue, sentence) => {
+      const html = render(draftValue);
+      expect(html).toContain(sentence);
+      expect(html).not.toMatch(/Text preview|could not be inspected|<img/);
+    },
+  );
+  it("drops a picture the main process could not have sent", () => {
+    const value = resolveInlineApprovalDraftReviewResponse(
+      {
+        draft: bound({ kind: "picture", name: "a.png" }),
+        previews: [{ ...preview, picture: { mimeType: "image/svg+xml", base64: "aGk=" } }],
+      },
+      false,
+    );
+    expect(value?.draft?.subject).toEqual({ kind: "picture", name: "a.png" });
+    expect(value?.previews[0]).not.toHaveProperty("picture");
+  });
+});
+
 describe("proposed write review", () => {
   const text = "First line\n<img src=x onerror=alert(1)> π\n";
   const responsibilityActionReview: ResponsibilityActionReviewPresentation = {

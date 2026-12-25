@@ -15,10 +15,10 @@ import {
   type ComputerUseAutomationSettings,
 } from "../../../shared/computer-use-contract";
 import {
-  ANALYZE_IMAGE_AUTO_APPROVE_KEY,
   RUN_COMMAND_AUTO_APPROVE_KEY,
   RUN_COMMAND_RM_AUTO_APPROVE_KEY,
   withSafeCommandAutoApprove,
+  withVisualAnalysisAutoApprove,
 } from "../../../shared/command-auto-approve";
 
 const log = createLogger("BuiltinSettings");
@@ -640,13 +640,11 @@ export class BuiltinToolsSettingsManager {
   }
 
   /**
-   * Switch standing consent for analyze_image on or off
+   * Switch standing consent for looking at pictures and PDF pages on or off
    */
-  static setImageAnalysisAutoApprove(enabled: boolean): void {
+  static setVisualAnalysisAutoApprove(enabled: boolean): void {
     const settings = this.loadSettings();
-    const toolAutoApprove = { ...settings.toolAutoApprove };
-    if (enabled) toolAutoApprove[ANALYZE_IMAGE_AUTO_APPROVE_KEY] = true;
-    else delete toolAutoApprove[ANALYZE_IMAGE_AUTO_APPROVE_KEY];
+    const toolAutoApprove = withVisualAnalysisAutoApprove(settings.toolAutoApprove, enabled);
     this.saveSettings({ ...settings, toolAutoApprove });
   }
 

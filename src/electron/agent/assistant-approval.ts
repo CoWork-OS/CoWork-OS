@@ -2,6 +2,7 @@ import type {
   ApprovalResponseAction,
   ApprovalType,
   InputRequest,
+  PermissionPromptActionOption,
   PermissionPromptDetails,
   RequestUserInputArgs,
 } from "../../shared/types";
@@ -144,11 +145,6 @@ function getPermissionPrompt(details: unknown): Partial<PermissionPromptDetails>
 }
 
 /**
- * "Always allow" saves a workspace rule for the prompt's scope, so the card offers it only
- * when the permission engine produced a scope and suggested `allow_workspace`. The engine
- * withholds persistence for requests that must be decided one at a time.
- */
-/**
  * The app a computer use card may "Always allow", when the main process marked the request
  * (`AgentDaemon.computerUseAlwaysAllowCandidate`). Tool details never carry this mark.
  */
@@ -162,10 +158,19 @@ export function getAlwaysAllowApp(details: unknown): { bundleId: string; name: s
 }
 
 export function canOfferAssistantAlwaysAllow(details: unknown): boolean {
-  if (getAlwaysAllowApp(details)) return true;
+  return Boolean(getAlwaysAllowApp(details) || alwaysAllowOption(details));
+}
+
+/**
+ * "Always allow" saves a workspace rule for the prompt's scope (or the rules the option
+ * names), so the card offers it only when the permission engine produced a scope and
+ * suggested `allow_workspace`. The engine withholds persistence for requests that must be
+ * decided one at a time.
+ */
+function alwaysAllowOption(details: unknown): PermissionPromptActionOption | undefined {
   const prompt = getPermissionPrompt(details);
-  if (!prompt?.scope || !Array.isArray(prompt.suggestedActions)) return false;
-  return prompt.suggestedActions.some((option) => option?.action === "allow_workspace");
+  if (!prompt?.scope || !Array.isArray(prompt.suggestedActions)) return undefined;
+  return prompt.suggestedActions.find((option) => option?.action === "allow_workspace");
 }
 
 /** "Continue this <noun> only once": the approval type in words, not its code. */
@@ -253,6 +258,9 @@ export function buildAssistantApprovalRequest(
     },
   ];
   const alwaysAllowApp = getAlwaysAllowApp(details);
+  // Set when "Always allow" covers more, or less, than the scope alone suggests; the card then
+  // says so before the person answers.
+  let coverageText = "";
   if (alwaysAllowApp && !requiresExactWriteReview) {
     options.push({
       label: ALWAYS_ALLOW_LABEL,
@@ -262,11 +270,17 @@ export function buildAssistantApprovalRequest(
   }
   // Task consent already covers the task, and an exact-write review approves one write only.
   else if (!taskConsent && !requiresExactWriteReview && canOfferAssistantAlwaysAllow(details)) {
+    const option = alwaysAllowOption(details);
+    const coverage = normalizeText(option?.coverage);
+    if (coverage) coverageText = ` ${ALWAYS_ALLOW_LABEL} covers ${coverage}`;
     options.push({
       label: ALWAYS_ALLOW_LABEL,
-      description: scopePreview
-        ? `Continue and stop asking in this workspace for ${scopePreview}.`
-        : `Continue and stop asking for this ${operation} in this workspace.`,
+      description:
+        coverage && option?.scopes?.length
+          ? `Continue and stop asking for ${coverage}`
+          : scopePreview
+            ? `Continue and stop asking in this workspace for ${scopePreview}.`
+            : `Continue and stop asking for this ${operation} in this workspace.`,
     });
   }
   options.push({
@@ -289,7 +303,7 @@ export function buildAssistantApprovalRequest(
               ? ` Consent covers ${taskConsent}.`
               : ` Consent covers ${taskConsent} until this task ends.`
             : ""
-        } Do you want CoWork to continue?`,
+        }${coverageText} Do you want CoWork to continue?`,
         ...(preview ? { preview } : {}),
         ...(actionCard ? { actionCard } : {}),
         options,

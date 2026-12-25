@@ -1,14 +1,12 @@
 import { isGpuToolName } from "../../shared/gpu-machines";
+import { isVisualAnalysisTool } from "../../shared/visual-consent";
 
 /** Visual analysis exports file pixels to the selected model provider. */
 export function isVisualAnalysisConsentRequest(
   toolName: string | undefined,
   approvalType: string | null | undefined,
 ): boolean {
-  return (
-    approvalType === "data_export" &&
-    (toolName === "analyze_image" || toolName === "read_pdf_visual")
-  );
+  return approvalType === "data_export" && isVisualAnalysisTool(toolName);
 }
 
 /** Using a GPU machine the user added: commands there, and copies to and from it. */

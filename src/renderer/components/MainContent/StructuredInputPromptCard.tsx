@@ -57,12 +57,15 @@ export interface ApprovalQuestionParts {
   title: string;
   detail: string;
   scope: string;
+  /** What "Always allow" covers, when that is not just the scope. */
+  coverage?: string;
 }
 
 /**
  * Lays an approval question out for the compact card: the first sentence is the title, the rest
- * is detail, and the rule scope gets its own line. Nothing is dropped except the closing
- * "Do you want CoWork to continue?", which the Deny and Allow buttons already ask.
+ * is detail, and the rule scope and what "Always allow" covers get their own lines. Nothing is
+ * dropped except the closing "Do you want CoWork to continue?", which the Deny and Allow buttons
+ * already ask.
  */
 export function splitApprovalQuestion(question: string): ApprovalQuestionParts {
   let text = question.replace(/\s*Do you want CoWork to continue\?\s*$/, "").trim();
@@ -75,10 +78,14 @@ export function splitApprovalQuestion(question: string): ApprovalQuestionParts {
         .replace(/\s+/g, " ")
         .trim();
   }
+  // The app adds this last, so text from the request before it cannot stand in for it.
+  const coverageAt = text.lastIndexOf(" Always allow covers ");
+  const coverage = coverageAt > 0 ? { coverage: text.slice(coverageAt + 1) } : {};
+  if (coverageAt > 0) text = text.slice(0, coverageAt).trim();
   const sentence = /^(.+?[.?!])\s+(.+)$/s.exec(text);
   return sentence
-    ? { title: sentence[1], detail: sentence[2].trim(), scope }
-    : { title: text || question, detail: "", scope };
+    ? { title: sentence[1], detail: sentence[2].trim(), scope, ...coverage }
+    : { title: text || question, detail: "", scope, ...coverage };
 }
 
 /** Renders quoted parts of a scope ("commands starting with "wc -l"") as inline code. */
@@ -576,6 +583,9 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                 </pre>
               ) : (
                 <div className="input-request-approval-title">{parts.title}</div>
+              )}
+              {parts.coverage && (
+                <p className="input-request-approval-coverage">{parts.coverage}</p>
               )}
               <div className="input-request-approval-meta">
                 {summary && <span className="input-request-approval-summary">{summary}</span>}

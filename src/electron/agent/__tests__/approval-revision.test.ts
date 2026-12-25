@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { approvalRequestRevisionHash, approvalRevisionMatches } from "../approval-revision";
+import {
+  approvalRequestRevisionHash,
+  approvalRevisionMatches,
+  presentApprovalRevision,
+} from "../approval-revision";
+import { sanitizeTimelinePayloadForStorage } from "../timeline-payload-sanitizer";
 const request = {
   taskId: "task",
   type: "run_command" as const,
@@ -47,5 +52,18 @@ describe("approval transport revision", () => {
         approvalRequestRevisionHash(request),
       ),
     ).toBe(false);
+  });
+  it("still matches after the request reaches a window through a task event", () => {
+    const presented = presentApprovalRevision({
+      id: "approval",
+      status: "pending",
+      ...request,
+      details: { tool: "analyze_image", permissionPrompt: { matchedRule: undefined } },
+    });
+    const { approval } = sanitizeTimelinePayloadForStorage({ approval: presented }) as {
+      approval: typeof presented;
+    };
+    expect(approval.details.permissionPrompt).toEqual({});
+    expect(approvalRevisionMatches(approval, presented.revisionHash)).toBe(true);
   });
 });

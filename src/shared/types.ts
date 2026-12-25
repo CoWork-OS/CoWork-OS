@@ -1378,6 +1378,10 @@ export interface PermissionPromptActionOption {
   label: string;
   destination?: PermissionPersistenceDestination;
   effect: PermissionEffect;
+  /** What this answer saves instead of one rule for the prompt's own scope. */
+  scopes?: PermissionRuleScope[];
+  /** What this answer covers, to follow "covers" on a card, when it is not just the scope. */
+  coverage?: string;
 }
 
 export type FileProvenanceSourceKind =

@@ -10,6 +10,9 @@ import {
   type ApprovalDraftPreview,
 } from "../../shared/approval-draft-presentation";
 import { approvalRequestRevisionHash } from "../agent/approval-revision";
+import { createLogger } from "../utils/logger";
+
+const log = createLogger("ApprovalDraftPreview");
 const schema = z.object({
   id: z.string().min(1).max(200),
   taskId: z.string().min(1).max(200),
@@ -18,6 +21,23 @@ const schema = z.object({
   details: z.unknown(),
   requestedAt: z.number().int().nonnegative(),
 });
+/** Reads the picture a visual analysis request would send; absent where no picture can be shown. */
+type ReadDraftPicture = (id: string, revision: string) => Promise<ApprovalDraftPreview | undefined>;
+
+/** Add the picture when there is one. Without it the card still names the file in words. */
+async function withDraftPicture(
+  previews: ApprovalDraftPreview[],
+  read: () => Promise<ApprovalDraftPreview | undefined> | undefined,
+): Promise<ApprovalDraftPreview[]> {
+  try {
+    const picture = await read();
+    return picture ? [picture] : previews;
+  } catch (error) {
+    log.warn("Could not prepare the picture for an approval card:", error);
+    return previews;
+  }
+}
+
 /** Local approval audience only. Recheck caller authority after the worker returns private bytes. */
 export async function readAuthorizedApprovalDraftPreview(
   data: unknown,
@@ -25,6 +45,7 @@ export async function readAuthorizedApprovalDraftPreview(
     findById(id: string): Promise<{ taskId: string } | undefined>;
     authorize(taskId: string): Promise<unknown>;
     draftPreviews(id: string, revision: string): Promise<ApprovalDraftPreview[]>;
+    draftPicture?: ReadDraftPicture;
   },
 ): Promise<ApprovalDraftPreview[]> {
   const request = schema.parse(data);
@@ -36,7 +57,10 @@ export async function readAuthorizedApprovalDraftPreview(
     ...request,
     type: request.type as ApprovalRequest["type"],
   });
-  const previews = await dependencies.draftPreviews(request.id, revision);
+  const previews = await withDraftPicture(
+    await dependencies.draftPreviews(request.id, revision),
+    () => dependencies.draftPicture?.(request.id, revision),
+  );
   await dependencies.authorize(approval.taskId);
   return previews;
 }
@@ -58,6 +82,7 @@ export async function readAuthorizedInlineApprovalDraftReview(
     findApproval(id: string): Promise<ApprovalRequest | undefined>;
     authorize(taskId: string): Promise<unknown>;
     draftPreviews(id: string, revision: string): Promise<ApprovalDraftPreview[]>;
+    draftPicture?: ReadDraftPicture;
     responsibilityActionAuthorityCurrent?(approval: ApprovalRequest): Promise<boolean>;
   },
 ): Promise<InlineApprovalDraftReview | undefined> {
@@ -108,7 +133,10 @@ export async function readAuthorizedInlineApprovalDraftReview(
   if (!draft) return actionReviewRequired ? requiredFailure() : undefined;
   const previews =
     draft.state === "bound"
-      ? await dependencies.draftPreviews(binding.approvalId, binding.revisionHash)
+      ? await withDraftPicture(
+          await dependencies.draftPreviews(binding.approvalId, binding.revisionHash),
+          () => dependencies.draftPicture?.(binding.approvalId, binding.revisionHash),
+        )
       : [];
   let responsibilityActionReview: InlineApprovalDraftReview["responsibilityActionReview"];
   if (actionReviewRequired) {

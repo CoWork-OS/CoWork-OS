@@ -44,7 +44,9 @@ tool or MCP server) and allows saving a rule for it, the card also offers
 rule for that scope, so the same request in this workspace no longer asks. The rule
 is saved only after the decision passes the same checks as **Allow once**, and
 never for task-scoped consent or an exact-write review. Remove it from the
-workspace-local rules in the permission settings.
+workspace-local rules in the permission settings. For a picture or PDF pages the saved rule is wider
+than the request: it covers [all of them in this workspace](permission-system.md#looking-at-pictures-and-pdf-pages),
+and the card says so.
 
 A command rule covers the saved command and the same command with more arguments:
 a rule for `git status` covers `git status --short`, but not `git statusx`, and not a

@@ -1,3 +1,11 @@
+import {
+  normalizeApprovalPicture,
+  normalizeVisualConsentSubject,
+  visualConsentSubject,
+  type ApprovalPicture,
+  type VisualConsentSubject,
+} from "./visual-consent";
+
 /** Bound the review text shown on a single approval card. */
 export const MAX_APPROVAL_PREVIEW_LENGTH = 20_000;
 
@@ -6,8 +14,10 @@ export type ApprovalDraftPreview = {
   sha256: string;
   text: string;
   truncated: boolean;
+  /** The picture, or the first requested PDF page, that a visual analysis request sends. */
+  picture?: ApprovalPicture;
 };
-export type ApprovalDraftPresentation =
+export type ApprovalDraftPresentation = (
   | { state: "unavailable" }
   | {
       state: "bound";
@@ -17,7 +27,11 @@ export type ApprovalDraftPresentation =
         sha256?: string;
         size?: number;
       }>;
-    };
+    }
+) & {
+  /** Set when the request is to look at a picture or PDF pages. */
+  subject?: VisualConsentSubject;
+};
 /** UI signal for exact, one-time responsibility write review. It grants no authority. */
 export const RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID =
   "responsibility_action_review_decision";
@@ -43,7 +57,9 @@ export function approvalDraftPresentation(details: unknown): ApprovalDraftPresen
   if (!binding || typeof binding !== "object") return;
   const value = binding as Record<string, unknown>;
   if (value.version !== 1) return;
-  if (value.state === "unavailable") return { state: "unavailable" };
+  const visual = visualConsentSubject(details);
+  const subject = visual ? { subject: visual } : {};
+  if (value.state === "unavailable") return { state: "unavailable", ...subject };
   if (
     value.state !== "bound" ||
     !Array.isArray(value.entries) ||
@@ -80,7 +96,7 @@ export function approvalDraftPresentation(details: unknown): ApprovalDraftPresen
       size: Number(entry.size),
     });
   }
-  return { state: "bound", files };
+  return { state: "bound", files, ...subject };
 }
 
 export type InlineApprovalDraftReview = {
@@ -207,14 +223,18 @@ export function resolveInlineApprovalDraftReviewResponse(
 function inlineDraftPresentation(value: unknown): ApprovalDraftPresentation | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const candidate = value as Record<string, unknown>;
-  if (candidate.state === "unavailable") return { state: "unavailable" };
+  const visual = normalizeVisualConsentSubject(candidate.subject);
+  const subject = visual ? { subject: visual } : {};
+  if (candidate.state === "unavailable") return { state: "unavailable", ...subject };
   if (candidate.state !== "bound" || !Array.isArray(candidate.files)) return;
-  return approvalDraftPresentation({
+  const draft = approvalDraftPresentation({
     draftRevision: { version: 1, state: "bound", entries: candidate.files },
   });
+  return draft && { ...draft, ...subject };
 }
 
-function inlineDraftPreviews(value: unknown[]): ApprovalDraftPreview[] {
+/** Keep only well-formed previews; the renderer shows nothing the main process did not type. */
+export function inlineDraftPreviews(value: unknown[]): ApprovalDraftPreview[] {
   return value.flatMap((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const preview = item as Record<string, unknown>;
@@ -227,12 +247,14 @@ function inlineDraftPreviews(value: unknown[]): ApprovalDraftPreview[] {
       typeof preview.truncated !== "boolean"
     )
       return [];
+    const picture = normalizeApprovalPicture(preview.picture);
     return [
       {
         reference: preview.reference,
         sha256: preview.sha256,
         text: preview.text,
         truncated: preview.truncated,
+        ...(picture ? { picture } : {}),
       },
     ];
   });

@@ -49,6 +49,11 @@ import {
   isGpuMachineConsentRequest,
 } from "../visual-consent-policy";
 import {
+  isStandingVisualConsent,
+  standingVisualConsentApplies,
+  withVisualConsentCoverage,
+} from "./visual-standing-consent";
+import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
   runsSensitiveShellCommand,
@@ -310,7 +315,8 @@ const SKILL_STORAGE_TARGET_KEYS = [
 
 export class PermissionEngine {
   static evaluate(request: PermissionEngineRequest): PermissionEvaluationResult {
-    return this.withSkillStorageApproval(request, this.evaluateRequest(request));
+    const result = this.withSkillStorageApproval(request, this.evaluateRequest(request));
+    return { ...result, suggestions: withVisualConsentCoverage(request, result.suggestions) };
   }
 
   private static evaluateRequest(request: PermissionEngineRequest): PermissionEvaluationResult {
@@ -363,7 +369,9 @@ export class PermissionEngine {
       });
     }
 
-    const matchedRule = this.findBestRule(request.rules, facts);
+    // A named profile decides on its own terms; without one, Plan mode refuses every export.
+    const planModeDecides = request.mode === "plan" && !useNamedBoundary;
+    const matchedRule = this.findBestRule(request, facts, planModeDecides);
     // A connector with the person's own rules: a saved "allow" (say, an earlier Always allow)
     // doesn't skip checking a call that can change something against those rules.
     const connectorRulesCheck = this.connectorRulesNeedCheck(request, profile);
@@ -1817,11 +1825,18 @@ export class PermissionEngine {
   }
 
   private static findBestRule(
-    rules: PermissionRule[],
+    request: PermissionEngineRequest,
     facts: PermissionFacts,
+    planModeDecides: boolean,
   ): PermissionRule | undefined {
-    const candidates = rules
-      .filter((rule) => this.ruleMatches(rule, facts))
+    let matching = request.rules.filter((rule) => this.ruleMatches(rule, facts));
+    if (
+      matching.some(isStandingVisualConsent) &&
+      (planModeDecides || !standingVisualConsentApplies(request))
+    ) {
+      matching = matching.filter((rule) => !isStandingVisualConsent(rule));
+    }
+    const candidates = matching
       .map((rule) => ({
         rule: {
           ...rule,

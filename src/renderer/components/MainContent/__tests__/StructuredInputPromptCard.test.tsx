@@ -234,6 +234,32 @@ describe("StructuredInputPromptCard compact approval", () => {
     });
   });
 
+  it("shows in full what Always allow covers, before any answer", () => {
+    const coverage =
+      "Always allow covers all pictures and PDF pages that tasks in Acme Inc. Plans look at. " +
+      "Files outside the workspace can still ask first.";
+    const question =
+      "Allow CoWork OS to send this picture to your model provider? " +
+      `Scope: analyze_image on path /work/a.png (sends data out). ${coverage} ` +
+      "Do you want CoWork to continue?";
+    expect(splitApprovalQuestion(question)).toEqual({
+      title: "Allow CoWork OS to send this picture to your model provider?",
+      detail: "",
+      scope: "analyze_image on path /work/a.png (sends data out)",
+      coverage,
+    });
+    const approval = request("approval_decision", ["Deny", "Allow once", "Always allow"]);
+    approval.questions[0].question = question;
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: approval,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+    expect(html).toContain(`<p class="input-request-approval-coverage">${coverage}</p>`);
+  });
+
   it("leads with the exact command and keeps Deny first", () => {
     const approval = request("approval_decision", ["Deny", "Allow once"]);
     approval.questions[0].question = shellQuestion;

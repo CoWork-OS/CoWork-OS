@@ -3193,6 +3193,17 @@ export const AgentTerminalTabRequestSchema = z.object({
   tabId: z.string().regex(/^bg-[0-9a-f]{8}$/, "Not an agent terminal tab id."),
 });
 
+/**
+ * Built-in tools settings from the renderer. The switches that let tools run without asking are
+ * checked one by one; the other fields are normalized when the settings are loaded.
+ */
+export const BuiltinToolsSettingsSaveSchema = z.looseObject({
+  toolAutoApprove: z
+    .record(z.string().min(1).max(200), z.boolean())
+    .refine((map) => Object.keys(map).length <= 500, "Too many entries")
+    .optional(),
+});
+
 export function validateInput<T>(schema: z.ZodSchema<T>, input: unknown, context?: string): T {
   const result = schema.safeParse(input);
   if (!result.success) {

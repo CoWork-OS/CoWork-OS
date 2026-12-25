@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import * as path from "node:path";
 import type { ApprovalRequest, Workspace, WorkspacePermissions } from "../../shared/types";
+import { visualConsentSubject } from "../../shared/visual-consent";
 import { authorizationToolInput } from "../security/authorization-identity";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifactEvidenceInspector";
@@ -8,7 +9,12 @@ import { WorkspaceArtifactEvidenceInspector } from "../sessions/WorkspaceArtifac
 export type ApprovalDraftReadContext = Pick<Workspace, "path" | "permissions">;
 const MAX_FILES = 4;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** `analyze_image` reads pictures up to this size, and scanned PDFs are often as large. */
+const MAX_VISUAL_FILE_BYTES = 20 * 1024 * 1024;
 const inspector = new WorkspaceArtifactEvidenceInspector({ maxBytes: MAX_FILE_BYTES });
+const visualInspector = new WorkspaceArtifactEvidenceInspector({
+  maxBytes: MAX_VISUAL_FILE_BYTES,
+});
 const previewInspector = new WorkspaceArtifactEvidenceInspector({
   maxBytes: MAX_FILE_BYTES,
   previewMaxChars: 2000,
@@ -76,12 +82,11 @@ function workspaceForTask(db: Database.Database, taskId: string): Workspace {
     throw new Error("Draft workspace is unavailable");
   return { id: row.id, path: row.path, permissions: JSON.parse(row.permissions) } as Workspace;
 }
-function inspect(
+function assertReadScope(
   workspace: Workspace,
   context: ApprovalDraftReadContext,
   reference: string,
-  preview = false,
-) {
+): void {
   if (
     path.resolve(workspace.path) !== path.resolve(context.path) ||
     workspace.permissions.read !== true ||
@@ -89,11 +94,21 @@ function inspect(
   )
     throw new Error("Draft read scope is unavailable");
   assertWorkspaceFilesystemAccess(workspace, reference, "read", "approval draft revision");
+}
+function inspect(
+  workspace: Workspace,
+  context: ApprovalDraftReadContext,
+  reference: string,
+  { preview = false, visual = false } = {},
+) {
+  assertReadScope(workspace, context, reference);
   const textFile =
     /\.(?:txt|md|markdown|json|csv|tsv|ya?ml|toml|xml|html?|css|[cm]?jsx?|[cm]?tsx?|py|sh|sql)$/i.test(
       reference,
     );
-  const result = (preview && textFile ? previewInspector : inspector).inspect(context, reference);
+  const result = (
+    visual ? visualInspector : preview && textFile ? previewInspector : inspector
+  ).inspect(context, reference);
   if (result.status === "unavailable") throw new Error("Draft revision cannot be inspected");
   return result;
 }
@@ -136,9 +151,10 @@ export function captureApprovalDrafts(
     if (JSON.stringify(permissions).length > 16000) throw new Error("Read policy exceeds limit");
     const safeContext = { path: context.path, permissions };
     const workspace = workspaceForTask(db, request.taskId);
+    const visual = Boolean(visualConsentSubject(details));
     const entries = references.map((reference) => ({
       reference,
-      ...inspect(workspace, safeContext, reference),
+      ...inspect(workspace, safeContext, reference, { visual }),
     }));
     // Constraints can only narrow trusted capture; caller hashes never become evidence.
     if (details.expectedDraftRevisions !== undefined) {
@@ -201,10 +217,13 @@ export function assertApprovalDraftsCurrent(
     typeof context.permissions !== "object"
   )
     throw new Error("Approval draft read policy is unavailable");
+  const visual = Boolean(visualConsentSubject(request.details));
   for (let index = 0; index < references.length; index++) {
     const entry = record(binding.entries[index]);
     if (entry.reference !== references[index]) throw new Error("Approval draft references changed");
-    const current = inspect(workspace, context as ApprovalDraftReadContext, references[index]);
+    const current = inspect(workspace, context as ApprovalDraftReadContext, references[index], {
+      visual,
+    });
     if (
       current.status !== entry.status ||
       current.path !== entry.path ||
@@ -222,12 +241,13 @@ export function readApprovalDraftPreviews(db: Database.Database, request: Approv
   if (binding.state !== "bound" || !Array.isArray(binding.entries)) return [];
   const workspace = workspaceForTask(db, request.taskId);
   const context = binding.context as ApprovalDraftReadContext;
+  const visual = Boolean(visualConsentSubject(request.details));
   const previews: Array<{ reference: string; sha256: string; text: string; truncated: boolean }> =
     [];
   for (const raw of binding.entries) {
     const entry = record(raw);
     if (entry.status !== "present" || typeof entry.reference !== "string") continue;
-    const current = inspect(workspace, context, entry.reference, true);
+    const current = inspect(workspace, context, entry.reference, { preview: true, visual });
     if (
       current.status !== "present" ||
       current.sha256 !== entry.sha256 ||
@@ -239,4 +259,45 @@ export function readApprovalDraftPreviews(db: Database.Database, request: Approv
       previews.push({ reference: entry.reference, sha256: current.sha256, ...current.preview });
   }
   return previews;
+}
+
+export type ApprovalVisualFile = {
+  reference: string;
+  sha256: string;
+  base64: string;
+  /** The first page the request would send, for a PDF. */
+  pdfPage?: number;
+};
+
+/**
+ * The picture or PDF a visual analysis request would send, for the card that asks about it: the
+ * bytes of the exact recorded file version, or undefined when the request has no such file.
+ */
+export function readApprovalVisualFile(
+  db: Database.Database,
+  request: ApprovalRequest,
+): ApprovalVisualFile | undefined {
+  const subject = visualConsentSubject(request.details);
+  if (!subject) return;
+  assertApprovalDraftsCurrent(db, request);
+  const binding = record(record(request.details).draftRevision);
+  const entry = record(Array.isArray(binding.entries) ? binding.entries[0] : undefined);
+  if (entry.status !== "present" || typeof entry.reference !== "string") return;
+  const context = binding.context as ApprovalDraftReadContext;
+  assertReadScope(workspaceForTask(db, request.taskId), context, entry.reference);
+  const current = visualInspector.snapshot(context, entry.reference);
+  if (
+    current.status !== "present" ||
+    !current.data ||
+    current.sha256 !== entry.sha256 ||
+    current.size !== entry.size ||
+    current.path !== entry.path
+  )
+    throw new Error("Approval draft revision changed");
+  return {
+    reference: entry.reference,
+    sha256: current.sha256,
+    base64: current.data.toString("base64"),
+    ...(subject.kind === "pdf" ? { pdfPage: subject.firstPage } : {}),
+  };
 }

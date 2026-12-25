@@ -377,6 +377,7 @@ import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-pol
 import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
+import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
 import {
@@ -9530,7 +9531,7 @@ export class AgentDaemon extends EventEmitter {
         // Unavailable or unknown drivers retain ordinary MCP policy.
       }
     }
-    const evaluation = PermissionEngine.evaluate({
+    let evaluation = PermissionEngine.evaluate({
       trustedLocalComputerUse,
       trustedTaskComputer: Boolean(
         task &&
@@ -9607,6 +9608,26 @@ export class AgentDaemon extends EventEmitter {
       allowPersistence,
       rules,
     });
+    // Recurring answers are looked up only for a request that would ask, so a standing consent
+    // for pictures would otherwise skip a "Deny recurring" saved for this one.
+    if (
+      evaluation.decision === "allow" &&
+      isStandingVisualConsent(evaluation.matchedRule) &&
+      type &&
+      workspace &&
+      (
+        await (this as Any).options?.recurringApprovalService?.findActive(
+          this.buildRecurringApprovalInput(type, details || {}, workspace, scope),
+        )
+      )?.summary.effect === "deny"
+    ) {
+      evaluation = {
+        ...evaluation,
+        decision: "deny",
+        reason: { type: "other", summary: "Denied by a saved recurring answer." },
+        matchedRule: undefined,
+      };
+    }
     const promptDetails: PermissionPromptDetails = {
       scope,
       reason: evaluation.reason,
@@ -9747,22 +9768,32 @@ export class AgentDaemon extends EventEmitter {
       return { effect, destination };
     }
     if (workspace) {
-      await this.workspacePermissionRuleRepo.create({
-        workspaceId: workspace.id,
-        effect,
-        scope: prompt.scope,
-        metadata: rule.metadata,
-      });
-      const manifestResult = appendWorkspacePermissionManifestRule(workspace.path, {
-        ...rule,
-        source: "workspace_manifest",
-      });
+      // The option the card offered may name its own rules (visual-standing-consent.ts). They
+      // come from the prompt this process stored; an answer carries the chosen action only.
+      const offered = prompt.suggestedActions?.find((option) => option.action === action)?.scopes;
+      const scopes = offered?.length ? offered : [prompt.scope];
+      for (const scope of scopes) {
+        await this.workspacePermissionRuleRepo.create({
+          workspaceId: workspace.id,
+          effect,
+          scope,
+          metadata: rule.metadata,
+        });
+      }
+      const manifestResults = scopes.map((scope) =>
+        appendWorkspacePermissionManifestRule(workspace.path, {
+          ...rule,
+          scope,
+          source: "workspace_manifest",
+        }),
+      );
+      const failed = manifestResults.find((result) => !result.success);
       return {
         effect,
         destination,
         dbPersisted: true,
-        manifestPersisted: manifestResult.success,
-        ...(manifestResult.success ? {} : { manifestError: manifestResult.error }),
+        manifestPersisted: !failed,
+        ...(failed ? { manifestError: failed.error } : {}),
       };
     }
     return { effect, destination };
@@ -12115,6 +12146,13 @@ export class AgentDaemon extends EventEmitter {
     const details = (approval.details || {}) as Record<string, Any>;
     const current = await this.evaluatePermissionRequest(approval.taskId, approval.type, details);
     if (current.evaluation.decision === "deny") return false;
+    // Standing consent given while this card waited (in Settings, or on another task's card)
+    // answers the same question, so it must not turn an Allow into a denial.
+    if (
+      current.evaluation.decision === "allow" &&
+      isStandingVisualConsent(current.evaluation.matchedRule)
+    )
+      return true;
     const currentTask =
       typeof (this as Any).getTaskWithTransientAgentConfig === "function"
         ? this.getTaskWithTransientAgentConfig(task)

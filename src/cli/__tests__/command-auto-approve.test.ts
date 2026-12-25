@@ -7,7 +7,7 @@ import {
 import { withSafeCommandAutoApprove } from "../../shared/command-auto-approve";
 import { buildAutoApproveRules } from "../../electron/agent/tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "../../electron/agent/tools/unreachable-tools";
-import { setCommandAutoApprove } from "../command-auto-approve";
+import { describeCommandAutoApprove, setCommandAutoApprove } from "../command-auto-approve";
 
 function memorySettings() {
   let settings = BuiltinToolsSettingsManager.getDefaultSettings();
@@ -105,25 +105,37 @@ describe("cowork tools auto-approve", () => {
     },
   );
 
-  it("lets analyze_image run without asking, and off withdraws it", () => {
+  it.each([
+    ["analyze_image", "code.png"],
+    ["read_pdf_visual", "scan.pdf"],
+  ])("lets %s run without asking, and off withdraws it", (toolName, file) => {
     const current = memorySettings();
-    const image = { path: "code.png" };
-    expect(decideExport("analyze_image", image)).toBe("ask");
+    expect(decideExport(toolName, { path: file })).toBe("ask");
 
     setCommandAutoApprove("analyze_image", "on");
-    expect(decideExport("analyze_image", image)).toBe("allow");
+    expect(decideExport(toolName, { path: file })).toBe("allow");
     // An unattended run is offered the tool only when a rule could allow it.
-    expect(savedRules().some((rule) => ruleCouldAllowTool(rule, "analyze_image"))).toBe(true);
+    expect(savedRules().some((rule) => ruleCouldAllowTool(rule, toolName))).toBe(true);
 
     setCommandAutoApprove("analyze_image", "off");
-    expect(decideExport("analyze_image", image)).toBe("ask");
+    expect(decideExport(toolName, { path: file })).toBe("ask");
     expect(current().toolAutoApprove).toEqual({});
   });
+
+  it.each(["run_command", "analyze_image"])(
+    "names the data folder it changed for %s and promises nothing about the desktop app",
+    (tool) => {
+      for (const enabled of [true, false]) {
+        const text = describeCommandAutoApprove(tool, enabled, "/home/me/.cowork");
+        expect(text).toContain("the data folder /home/me/.cowork.");
+        expect(text).not.toMatch(/desktop app|every run/);
+      }
+    },
+  );
 
   it("covers no other export, and each tool keeps its own switch", () => {
     memorySettings();
     setCommandAutoApprove("analyze_image", "on");
-    expect(decideExport("read_pdf_visual", { path: "scan.pdf" })).toBe("ask");
     expect(
       decideExport("http_request", { url: "https://example.com", method: "POST", body: "x" }),
     ).not.toBe("allow");

@@ -58,6 +58,36 @@ describe("local authorized approval draft previews", () => {
     expect(other.authorize).not.toHaveBeenCalled();
     expect(other.draftPreviews).not.toHaveBeenCalled();
   });
+  it("adds the picture only for an authorized caller, and does without it when it fails", async () => {
+    const picture = {
+      reference: "a.png",
+      sha256: "b".repeat(64),
+      text: "",
+      truncated: false,
+      picture: { mimeType: "image/png" as const, base64: "aGk=" },
+    };
+    const deps = { ...fixture(), draftPicture: vi.fn().mockResolvedValue(picture) };
+    expect(await readAuthorizedApprovalDraftPreview(request, deps)).toEqual([picture]);
+    expect(deps.draftPicture).toHaveBeenCalledWith(
+      request.id,
+      approvalRequestRevisionHash(request),
+    );
+
+    deps.draftPicture.mockRejectedValueOnce(new Error("revision changed"));
+    const [preview] = await readAuthorizedApprovalDraftPreview(request, deps);
+    expect(preview.text).toBe("private fixture");
+
+    deps.draftPicture.mockClear();
+    deps.authorize.mockRejectedValue(new Error("Not authorized"));
+    await expect(readAuthorizedApprovalDraftPreview(request, deps)).rejects.toThrow();
+    expect(deps.draftPicture).not.toHaveBeenCalled();
+  });
+  it("withholds the picture when caller authority is revoked while it is prepared", async () => {
+    const deps = { ...fixture(), draftPicture: vi.fn().mockResolvedValue(undefined) };
+    deps.authorize.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Revoked"));
+    await expect(readAuthorizedApprovalDraftPreview(request, deps)).rejects.toThrow("Revoked");
+    expect(deps.draftPicture).toHaveBeenCalledOnce();
+  });
   it("withholds content when caller authority is revoked while the worker reads", async () => {
     const deps = fixture();
     deps.authorize.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Revoked"));
@@ -111,6 +141,25 @@ describe("durable inline draft review authority", () => {
     expect(deps.authorize.mock.invocationCallOrder[1]).toBeGreaterThan(
       deps.draftPreviews.mock.invocationCallOrder[0],
     );
+  });
+  it("carries the picture and what it is to the inline card", async () => {
+    const deps = inlineFixture();
+    Object.assign(deps.approval.details, { tool: "analyze_image", params: { path: "draft.md" } });
+    deps.binding.revisionHash = approvalRequestRevisionHash(deps.approval);
+    const draftPicture = vi.fn().mockResolvedValue({
+      reference: "draft.md",
+      sha256: "a".repeat(64),
+      text: "",
+      truncated: false,
+      picture: { mimeType: "image/png", base64: "aGk=" },
+    });
+    const review = await readAuthorizedInlineApprovalDraftReview(inlineRequest, {
+      ...deps,
+      draftPicture,
+    });
+    expect(draftPicture).toHaveBeenCalledWith(deps.binding.approvalId, deps.binding.revisionHash);
+    expect(review?.draft.subject).toEqual({ kind: "picture", name: "draft.md" });
+    expect(review?.previews[0].picture).toEqual({ mimeType: "image/png", base64: "aGk=" });
   });
   it("leaves ordinary unlinked questions without a file read", async () => {
     const deps = inlineFixture();

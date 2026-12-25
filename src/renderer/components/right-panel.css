@@ -1894,6 +1894,36 @@ button.collab-agent-summary-row {
   font-family: monospace;
 }
 
+.session-approval-visual {
+  padding: 10px;
+}
+
+.session-approval-visual img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  margin: 0 auto 8px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: var(--color-bg-secondary);
+}
+
+.session-approval-visual p {
+  margin: 4px 0 0;
+}
+
+.session-approval-visual .session-approval-visual-caption {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.session-approval-coverage {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
 .responsibility-grant-note {
   margin: 0 0 10px;
   padding: 8px 10px;

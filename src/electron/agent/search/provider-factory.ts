@@ -641,6 +641,11 @@ export class SearchProviderFactory {
         "SearXNG isolation is enabled; provider overrides cannot route queries elsewhere.",
       );
     }
+    if (query.provider === "webrouter" && !this.isWebRouterSelected(settings)) {
+      throw new Error(
+        "WebRouter runs only as the primary or fallback chosen in Settings > Web Search.",
+      );
+    }
     const providerExecutionOrder = this.getProviderExecutionOrder(settings);
     // An explicit provider is a strict routing request. Automatic routing uses only
     // the selected primary and the explicitly selected fallback.
@@ -803,6 +808,24 @@ export class SearchProviderFactory {
       },
     ];
     return providers;
+  }
+
+  /**
+   * Providers the web_search tool may name. WebRouter is left out unless it is the saved
+   * primary or fallback, so turning it on alone never lets a search reach it.
+   */
+  static getToolProviderOptions(): SearchProviderInfo[] {
+    const selected = this.isWebRouterSelected(this.loadSettings());
+    return this.getAvailableProviders().filter(
+      (p) => p.configured && (p.type !== "webrouter" || selected),
+    );
+  }
+
+  private static isWebRouterSelected(settings: SearchSettings): boolean {
+    return (
+      settings.webrouter?.enabled === true &&
+      (settings.primaryProvider === "webrouter" || settings.fallbackProvider === "webrouter")
+    );
   }
 
   /**

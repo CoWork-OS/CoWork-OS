@@ -156,6 +156,7 @@ async function main() {
       "resources/fonts",
       "resources/plugin-packs",
       "resources/skills",
+      "resources/webrouter",
       "docs/cli.md",
     ]) {
       if (!(await copyIfPresent(relativePath, packageRoot))) {

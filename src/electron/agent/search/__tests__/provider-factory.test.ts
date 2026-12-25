@@ -927,6 +927,41 @@ describe("SearchProviderFactory", () => {
       );
     });
 
+    it("is left out of the web_search provider option unless it is the primary or fallback", () => {
+      const types = () => SearchProviderFactory.getToolProviderOptions().map((p) => p.type);
+      repo().load.mockReturnValue({
+        primaryProvider: "tavily",
+        fallbackProvider: null,
+        tavily: { apiKey: "tavily" },
+        webrouter: accepted,
+      });
+      expect(types()).toEqual(["tavily", "duckduckgo"]);
+
+      SearchProviderFactory.clearCache();
+      repo().load.mockReturnValue({
+        primaryProvider: "tavily",
+        fallbackProvider: "webrouter",
+        tavily: { apiKey: "tavily" },
+        webrouter: accepted,
+      });
+      expect(types()).toEqual(["tavily", "webrouter", "duckduckgo"]);
+    });
+
+    it("refuses a search that names it unless it is the primary or fallback", async () => {
+      repo().load.mockReturnValue({
+        primaryProvider: "tavily",
+        fallbackProvider: null,
+        tavily: { apiKey: "tavily" },
+        webrouter: accepted,
+      });
+      const create = vi.spyOn(SearchProviderFactory, "createProviderFromConfig");
+
+      await expect(
+        SearchProviderFactory.searchWithFallback({ query: "q", provider: "webrouter" }),
+      ).rejects.toThrow("WebRouter runs only as the primary or fallback chosen in Settings");
+      expect(create).not.toHaveBeenCalled();
+    });
+
     it("reports an out-of-date acceptance so Settings asks again", () => {
       repo().load.mockReturnValue({
         primaryProvider: "webrouter",

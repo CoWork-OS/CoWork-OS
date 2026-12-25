@@ -39,6 +39,7 @@ const REQUIRED_FILES = [
   "node_modules/better-sqlite3/package.json",
   "resources/plugin-packs",
   "resources/skills",
+  "resources/webrouter/constraints.txt",
   "runtime/LICENSE",
   "runtime/bin/node",
 ];

@@ -385,6 +385,10 @@ export function SearchSettings({ onStatusChange }: SearchSettingsProps) {
                     <span>Use WebRouter for web search with the services listed above</span>
                   </label>
                   <p className="settings-hint">
+                    This alone sends no searches to WebRouter. After saving, choose it as the
+                    Primary or Fallback Provider below and save again.
+                  </p>
+                  <p className="settings-hint">
                     Needs uv. Saving with this on downloads WebRouter {WEBROUTER_VERSION} and its
                     pinned dependencies from PyPI once (and Python 3.12 if uv has none). Searches
                     then run offline from that copy.{" "}

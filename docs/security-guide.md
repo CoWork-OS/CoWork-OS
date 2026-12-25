@@ -443,7 +443,7 @@ The app connects to these services based on your configuration:
 | SerpAPI              | `serpapi.com`                 | Web search (API key required)         |
 | Keenable             | `api.keenable.ai`             | Web search (opt-in; key optional)     |
 | WebRouter            | `sdk.nimbleway.com`, `api.tavily.com`, `api.you.com`, `mcp.exa.ai`, `search.parallel.ai`, `api.keenable.ai` | Web search (opt-in; keyless; tried in this order until one answers) |
-| WebRouter setup      | `pypi.org`, `files.pythonhosted.org` | Fetching `webrouter` and its pinned dependencies through uv, once when you turn it on |
+| WebRouter setup      | `pypi.org`, `files.pythonhosted.org` | Fetching `webrouter` and its pinned dependencies through uv, once when you turn it on; uv runs with `--no-config` and PyPI as its only index |
 | WebRouter setup      | `releases.astral.sh`, `github.com` (and GitHub's download host it redirects to) | Python 3.12 download by uv (python-build-standalone), only when uv has no Python 3.12 |
 
 ### Other Connections

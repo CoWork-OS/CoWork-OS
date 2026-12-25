@@ -294,6 +294,7 @@ vi.mock("../../search", () => ({
   SearchProviderFactory: {
     isAnyProviderConfigured: vi.fn().mockReturnValue(false),
     getAvailableProviders: vi.fn().mockReturnValue([]),
+    getToolProviderOptions: vi.fn().mockReturnValue([]),
   },
 }));
 

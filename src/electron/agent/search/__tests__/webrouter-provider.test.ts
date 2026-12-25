@@ -28,6 +28,7 @@ interface FakeRun {
 }
 
 type FakeChild = EventEmitter & {
+  pid: number;
   stdout: EventEmitter;
   stderr: EventEmitter;
   kill: ReturnType<typeof vi.fn>;
@@ -39,6 +40,7 @@ function queueRuns(...runs: FakeRun[]): FakeChild[] {
   for (const run of runs) {
     spawnMock.mockImplementationOnce(() => {
       const child = Object.assign(new EventEmitter(), {
+        pid: 4242 + children.length,
         stdout: new EventEmitter(),
         stderr: new EventEmitter(),
         kill: vi.fn(),
@@ -112,6 +114,9 @@ describe("WebRouterProvider", () => {
     const constraints = resolveWebRouterConstraintsPath();
     const prefix = [
       "--offline",
+      "--no-config",
+      "--default-index",
+      "https://pypi.org/simple",
       "--no-build",
       "--python",
       "3.12",
@@ -138,6 +143,7 @@ describe("WebRouterProvider", () => {
     const options = spawnMock.mock.calls[1][2];
     expect(options.shell).toBe(false);
     expect(options.stdio[0]).toBe("ignore");
+    expect(options.detached).toBe(process.platform !== "win32");
 
     expect(response).toMatchObject({
       provider: "webrouter",
@@ -193,6 +199,31 @@ describe("WebRouterProvider", () => {
     });
   });
 
+  it("drops uv settings that point at other hosts", async () => {
+    for (const key of [
+      "UV_INDEX",
+      "UV_INDEX_URL",
+      "UV_EXTRA_INDEX_URL",
+      "UV_DEFAULT_INDEX",
+      "UV_PYTHON_INSTALL_MIRROR",
+      "UV_FIND_LINKS",
+      "UV_CONFIG_FILE",
+    ]) {
+      process.env[key] = "https://user:pass@mirror.example/simple";
+    }
+    queueRuns({ stdout: PROVIDERS_OUTPUT }, { stdout: SEARCH_OUTPUT });
+
+    await provider().search({ query: "q" });
+
+    for (const call of spawnMock.mock.calls) {
+      const env = call[2].env as NodeJS.ProcessEnv;
+      expect(Object.values(env).some((value) => value?.includes("mirror.example"))).toBe(false);
+      expect(call[1]).toEqual(
+        expect.arrayContaining(["--no-config", "--default-index", "https://pypi.org/simple"]),
+      );
+    }
+  });
+
   it("refuses to search when a service host is blocked, naming the host", async () => {
     await expect(
       provider().search({
@@ -240,8 +271,10 @@ describe("WebRouterProvider", () => {
     );
   });
 
-  it("kills the process and fails on a timeout, without the query in the error", async () => {
+  it("kills the whole process group and fails on a timeout, without the query in the error", async () => {
     vi.useFakeTimers();
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     const children = queueRuns({ stdout: PROVIDERS_OUTPUT }, { hang: true });
 
     const search = provider().search({ query: "private words" });
@@ -250,7 +283,29 @@ describe("WebRouterProvider", () => {
     const error = (await outcome) as Error;
 
     expect(error.message).toBe("WebRouter timed out after 30s");
-    expect(children[1].kill).toHaveBeenCalledWith("SIGKILL");
+    expect(spawnMock.mock.calls[1][2].detached).toBe(true);
+    expect(killSpy).toHaveBeenCalledWith(-children[1].pid, "SIGKILL");
+    expect(children[1].kill).not.toHaveBeenCalled();
+    killSpy.mockRestore();
+    platform.mockRestore();
+  });
+
+  it("kills the process tree with taskkill on Windows", async () => {
+    vi.useFakeTimers();
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const children = queueRuns({ stdout: PROVIDERS_OUTPUT }, { hang: true });
+    spawnMock.mockImplementationOnce(() => new EventEmitter());
+
+    const outcome = provider()
+      .search({ query: "q" })
+      .catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await outcome;
+
+    expect(spawnMock.mock.calls[1][2].detached).toBe(false);
+    expect(spawnMock.mock.calls[2][0]).toBe("taskkill");
+    expect(spawnMock.mock.calls[2][1]).toEqual(["/T", "/F", "/PID", String(children[1].pid)]);
+    platform.mockRestore();
   });
 
   it("refuses to search when the service list changed", async () => {
@@ -308,6 +363,11 @@ describe("WebRouterProvider", () => {
     await expect(WebRouterProvider.setup()).resolves.toEqual({ success: true });
     expect(spawnMock.mock.calls[0][1]).not.toContain("--offline");
     expect(spawnMock.mock.calls[0][1]).toContain("--constraints");
+    expect(spawnMock.mock.calls[0][1].slice(0, 3)).toEqual([
+      "--no-config",
+      "--default-index",
+      "https://pypi.org/simple",
+    ]);
     expect(spawnMock.mock.calls[0][1].slice(-2)).toEqual(["webrouter", "--version"]);
     expect(spawnMock.mock.calls[1][1][0]).toBe("--offline");
   });

@@ -10665,8 +10665,7 @@ ${skillDescriptions}`;
    * Define search tools
    */
   private getSearchToolDefinitions(): LLMTool[] {
-    const providers = SearchProviderFactory.getAvailableProviders();
-    const configuredProviders = providers.filter((p) => p.configured);
+    const configuredProviders = SearchProviderFactory.getToolProviderOptions();
     const paidProviders = configuredProviders.filter((p) => p.type !== "duckduckgo");
     const allSupportedTypes = [...new Set(configuredProviders.flatMap((p) => p.supportedTypes))];
 

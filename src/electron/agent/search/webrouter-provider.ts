@@ -37,9 +37,14 @@ const RECENCY: Record<NonNullable<SearchQuery["dateRange"]>, string> = {
   year: "year",
 };
 
+/** The only package index uv may use; checked against the network policy with the other hosts. */
+const WEBROUTER_INDEX_URL = "https://pypi.org/simple";
+
 /**
  * Variables the child keeps: how to find uvx and its cache, locale, temp dirs, proxies and
  * certificates. API keys and everything else are dropped, so WebRouter only uses keyless services.
+ * uv settings that point at other hosts (UV_INDEX*, UV_PYTHON_INSTALL_MIRROR) are dropped too,
+ * and every run passes --no-config, so uv only reaches the hosts the network policy checked.
  */
 const SAFE_ENVIRONMENT_KEYS = new Set([
   "PATH",
@@ -68,12 +73,7 @@ const SAFE_ENVIRONMENT_KEYS = new Set([
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "UV_CACHE_DIR",
-  "UV_INDEX",
-  "UV_INDEX_URL",
-  "UV_DEFAULT_INDEX",
-  "UV_EXTRA_INDEX_URL",
   "UV_PYTHON_INSTALL_DIR",
-  "UV_PYTHON_INSTALL_MIRROR",
   "UV_NATIVE_TLS",
   "UV_SYSTEM_CERTS",
 ]);
@@ -124,6 +124,9 @@ export function resolveWebRouterConstraintsPath(): string {
 function uvxArgs(offline: boolean, command: string[]): string[] {
   return [
     ...(offline ? ["--offline"] : []),
+    "--no-config",
+    "--default-index",
+    WEBROUTER_INDEX_URL,
     "--no-build",
     "--python",
     WEBROUTER_PYTHON,
@@ -143,8 +146,32 @@ interface RunResult {
 }
 
 /**
+ * Stop uvx and the WebRouter process it started: the process group on macOS and Linux
+ * (uvx is spawned detached, so it leads its own group), the process tree on Windows.
+ */
+function killProcessTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  try {
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      return;
+    }
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // The process may have exited already.
+    }
+  }
+}
+
+/**
  * Start uvx with fixed arguments, no shell, a short environment allowlist and stdin closed,
- * and kill it when the timeout passes. Errors never carry stderr or the query.
+ * and kill its whole process tree when the timeout passes. Errors never carry stderr or the query.
  */
 function runUvx(args: string[], timeoutMs: number): Promise<RunResult> {
   return new Promise((resolve, reject) => {
@@ -163,6 +190,7 @@ function runUvx(args: string[], timeoutMs: number): Promise<RunResult> {
         cwd: os.tmpdir(),
         shell: false,
         windowsHide: true,
+        detached: process.platform !== "win32",
       }),
     );
 
@@ -176,11 +204,7 @@ function runUvx(args: string[], timeoutMs: number): Promise<RunResult> {
     });
 
     const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // The process may have exited already.
-      }
+      killProcessTree(child);
       finish(() => reject(new Error(`WebRouter timed out after ${Math.round(timeoutMs / 1000)}s`)));
     }, timeoutMs);
 

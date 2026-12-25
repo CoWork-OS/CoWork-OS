@@ -2772,7 +2772,131 @@ relationship_memory:
     };
 
     expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
+    // The words alone do not say there is a canvas; the task's own canvas does.
+    expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    (executor as Any).toolRegistry.getLatestCanvasSessionId = () => "canvas-1";
+    expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+  });
+
+  describe("checks of pictures and of the canvas", () => {
+    const check = (description: string, fields: Any = { outputs: [], requiredTools: [] }): Any => ({
+      id: "check",
+      kind: "verification",
+      description,
+      status: "pending",
+      ...fields,
+    });
+    const english =
+      "Verify: Challenge apparent visual quality by checking for floating marbles, intersecting geometry, detached shadows, implausible refraction, excessive blur and rendering artifacts.";
+    const pictureChecks = [
+      english,
+      "Verify: look at the two generated frames for any rendering artifact and answer with a written report.",
+      "Verify: the painted canvas texture on the wall has no rendering artifacts.",
+      "Doğrula: havada duran bilyeleri, kesişen geometriyi, kopuk gölgeleri ve rendering hatalarını iki karede kontrol et, bulguları metin olarak raporla.",
+      "Doğrula: canvas dokusunda ve görsel kalitede rendering kusuru var mı kontrol et.",
+    ];
+    const withTools = (exec: Any, names: string[]) => {
+      exec.getAvailableTools = vi.fn().mockReturnValue(
+        names.map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      );
+      return exec;
+    };
+
+    it.each(pictureChecks)("accepts a text report on frames: %s", async (description) => {
+      executor = withTools(
+        createExecutorWithStubs(
+          [toolUseResponse("analyze_image", { path: "frame-1.png" }), textResponse("OK")],
+          { analyze_image: { success: true, description: "Marbles rest on the floor." } },
+        ),
+        ["analyze_image", "read_file"],
+      );
+      const step = check(description);
+      (executor as Any).plan = { description: "Check the frames", steps: [step] };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it("does not ask for a canvas when a plain-text plan only has rendering words", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      expect((executor as Any).resolveVerificationModeForStep(check(english, {}))).toBe("none");
+    });
+
+    it("still looks for the file when the plan saves one", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify the rendering report was written.");
+      (executor as Any).plan = {
+        description: "Report",
+        steps: [
+          { id: "write", description: "Write it", outputs: ["report.md"], status: "completed" },
+          step,
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
+    });
+
+    it("does not count a canvas that a later step makes", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check(english);
+      (executor as Any).plan = {
+        description: "Pictures, then a page",
+        steps: [
+          step,
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "pending" },
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    });
+
+    it.each([
+      ["English, named", check("Verify the Live Canvas page shows the chart.")],
+      ["plain-text plan", check("Verify the canvas shows the chart.", {})],
+      [
+        "Turkish, required tool",
+        check("Doğrula: sayfadaki düğmeler çalışıyor.", {
+          outputs: [],
+          requiredTools: ["canvas_snapshot"],
+        }),
+      ],
+    ])("fails a canvas check without canvas evidence (%s)", async (_name, step) => {
+      executor = withTools(createExecutorWithStubs([textResponse("OK")], {}), [
+        "canvas_snapshot",
+        "read_file",
+      ]);
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails the check of a page that an earlier step had to put on the canvas but did not", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify timer behavior and results rendering.");
+      (executor as Any).plan = {
+        description: "Quiz",
+        steps: [
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "failed" },
+          step,
+        ],
+      };
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("counts canvas work done before a restart", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      (executor as Any).successfulToolUsageCounts = new Map([["canvas_push", 1]]);
+      const step = check("Verify timer behavior and results rendering.");
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
   });
 
   describe("full-tier game verification", () => {
@@ -2851,6 +2975,19 @@ relationship_memory:
     it("fails a web game's takes when the preview played nothing", async () => {
       executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
       const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails a web game's canvas check when nothing was played", async () => {
+      executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
+      const step = {
+        ...gameStep(),
+        description: "Verify the player moves on the canvas and responds to keys",
+        outputs: [],
+        requiredTools: [],
+      };
       await (executor as Any).executeStep(step);
       expect(step.status).toBe("failed");
       expect(step.error).toContain("no canvas session interaction evidence");
@@ -9762,6 +9899,154 @@ describe("TaskExecutor step loop control", () => {
         expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
       },
     );
+
+    describe("after a wrong skill name", () => {
+      /** Answers as the Skill tool does, with the outcome fields the coordinator adds. */
+      const skillTool =
+        (closeMatches: string[]) =>
+        ({ skill }: Any) => {
+          const answer =
+            skill === "cloud-gpu"
+              ? { success: true, skill, message: "Skill 'cloud-gpu' loaded." }
+              : {
+                  success: false,
+                  error: `Skill '${skill}' not found`,
+                  ...(closeMatches.length > 0
+                    ? { did_you_mean: closeMatches, retryable: true }
+                    : {}),
+                  available_skills: ["summarize"],
+                };
+          return projectToolResult(
+            answer,
+            normalizeToolOutcome(answer, undefined, { toolName: "Skill", effect: "unknown" }),
+          );
+        };
+      const createSkillExecutor = (responses: LLMResponse[], closeMatches = ["cloud-gpu"]) => {
+        const executor = createFollowUpExecutor(responses, { Skill: skillTool(closeMatches) });
+        const tools = [
+          { name: "Skill", description: "", input_schema: { type: "object", properties: {} } },
+          { name: "read_file", description: "", input_schema: { type: "object", properties: {} } },
+        ];
+        executor.getAvailableTools = vi.fn(() => tools);
+        executor.toolRegistry.getTools = () => tools;
+        executor.toolFailureTracker = new ToolFailureTracker();
+        executor.toolCallDeduplicator = new ToolCallDeduplicator();
+        return executor;
+      };
+      const calledSkills = (executor: Any) =>
+        executor.toolRegistry.executeTool.mock.calls
+          .filter(([name]: [string]) => name === "Skill")
+          .map(([, input]: [string, Any]) => input.skill);
+      const skillStep = (fields: Any = {}): Any => ({
+        id: "load-skill",
+        description: "Load the skill for GPU machines and summarize what it covers.",
+        status: "pending",
+        ...fields,
+      });
+      const answer = "The skill covers renting a GPU machine, running a job on it and stopping it.";
+
+      it.each(["step", "follow-up"])("lets a %s retry with the suggested name", async (phase) => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        if (phase === "follow-up") await sendFollowUp(executor, step.description);
+        else await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines", "cloud-gpu"]);
+        expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(3);
+        expect(executor.getLatestAssistantConversationText()).toContain("renting a GPU machine");
+        if (phase === "follow-up") {
+          expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+        } else {
+          expect(step.status, String(step.error || "")).toBe("completed");
+          expect(step.error).toBeUndefined();
+        }
+      });
+
+      it("counts the second call for a step that requires Skill", async () => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep({ kind: "primary", outputs: [], requiredTools: ["Skill"] });
+        expect(Array.from(executor.resolveStepExecutionContract(step).requiredTools)).toEqual([
+          "Skill",
+        ]);
+
+        await executor.executeStep(step);
+
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+        expect(executor.daemon.logEvent).toHaveBeenCalledWith(
+          "task-1",
+          "log",
+          expect.objectContaining({ metric: "required_tool_satisfied", tool: "Skill" }),
+        );
+      });
+
+      it.each([
+        ["wrong name first", ["gpu-machines", "cloud-gpu"]],
+        ["right name first", ["cloud-gpu", "gpu-machines"]],
+      ])("completes when both names come in one turn, %s", async (_label, names) => {
+        const executor = createSkillExecutor([
+          multiToolUseResponse(names.map((skill) => ({ name: "Skill", input: { skill } }))),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor).sort()).toEqual(["cloud-gpu", "gpu-machines"]);
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+      });
+
+      it.each(["step", "follow-up"])(
+        "stops a %s that keeps guessing different names",
+        async (phase) => {
+          const executor = createSkillExecutor(
+            Array.from({ length: 30 }, (_, index) =>
+              toolCall("Skill", { skill: `gpu-guess-${index}` }, `guess-${index}`),
+            ),
+          );
+          const step = skillStep();
+
+          if (phase === "follow-up") await sendFollowUp(executor, step.description);
+          else await executor.executeStep(step);
+
+          // The tracker switches a tool off after eight calls with wrong input.
+          expect(calledSkills(executor)).toHaveLength(8);
+          expect(executor.toolFailureTracker.isDisabled("Skill")).toBe(true);
+          if (phase === "step") {
+            expect(step.status).toBe("failed");
+            expect(step.error).toContain("not found");
+          }
+        },
+      );
+
+      it("still ends the step at once when no skill is close to the name", async () => {
+        const executor = createSkillExecutor(
+          [
+            toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+            toolCall("Skill", { skill: "cloud-gpu" }, "unused"),
+            textResponse(answer),
+          ],
+          [],
+        );
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines"]);
+        expect(step.status).toBe("failed");
+        expect(step.error).toContain("Skill 'gpu-machines' not found");
+      });
+    });
 
     function createParkedExecutor(answer: string) {
       const executor = createFollowUpExecutor([textResponse(answer)]);

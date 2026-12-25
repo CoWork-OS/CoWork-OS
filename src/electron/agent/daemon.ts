@@ -377,6 +377,7 @@ import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-pol
 import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
+import { rulesForTaskConsent } from "./runtime/task-consent-rules";
 import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
@@ -9487,7 +9488,10 @@ export class AgentDaemon extends EventEmitter {
     trackingKey: string;
     runtime: TaskExecutor["runtime"] | null;
     workspace: Workspace | undefined;
+    /** Binds an approval to this exact request, under every permission rule. */
     authorizationKey?: string;
+    /** The same for a consent that lasts: only the rules that could concern it count. */
+    taskConsentKey?: string;
   }> {
     const task = this.getTaskWithTransientAgentConfig(this.taskRepo.findById(taskId));
     const storedWorkspace = task ? this.workspaceRepo.findById(task.workspaceId) : undefined;
@@ -9646,6 +9650,23 @@ export class AgentDaemon extends EventEmitter {
       })(),
     };
     runtime?.setLatestPermissionPromptContext(promptDetails);
+    const authorizationIdentity = {
+      version: 1,
+      policyVersion: process.env.COWORK_ACCESS_POLICY_VERSION || "boundary",
+      taskId,
+      type,
+      toolName,
+      input: permissionToolInput,
+      workspace: workspace && {
+        id: workspace.id,
+        path: workspace.path,
+        permissions: workspace.permissions,
+      },
+      restrictions: task?.agentConfig?.toolRestrictions,
+      allowedTools: task?.agentConfig?.allowedTools,
+      rules,
+      runtimePolicy: loadPolicies().runtime,
+    };
     return {
       evaluation,
       promptDetails,
@@ -9653,22 +9674,15 @@ export class AgentDaemon extends EventEmitter {
       trackingKey: this.buildPermissionTrackingKey(scope),
       runtime,
       workspace,
-      authorizationKey: authorizationFingerprint({
-        version: 1,
-        policyVersion: process.env.COWORK_ACCESS_POLICY_VERSION || "boundary",
-        taskId,
-        type,
-        toolName,
-        input: permissionToolInput,
-        workspace: workspace && {
-          id: workspace.id,
-          path: workspace.path,
-          permissions: workspace.permissions,
-        },
-        restrictions: task?.agentConfig?.toolRestrictions,
-        allowedTools: task?.agentConfig?.allowedTools,
-        rules,
-        runtimePolicy: loadPolicies().runtime,
+      authorizationKey: authorizationFingerprint(authorizationIdentity),
+      taskConsentKey: authorizationFingerprint({
+        ...authorizationIdentity,
+        rules: rulesForTaskConsent(
+          rules,
+          toolName,
+          type,
+          type ? this.inferToolNameFromApprovalType(type) : "",
+        ),
       }),
     };
   }
@@ -9957,7 +9971,11 @@ export class AgentDaemon extends EventEmitter {
     return authorizationFingerprint({ authority: permission.authorizationKey, profile });
   }
 
-  /** Snapshot authority for an explicit, in-memory task consent scope. */
+  /**
+   * Snapshot authority for an explicit, in-memory task consent scope. An allow rule saved for
+   * another tool doesn't change it (rulesForTaskConsent); `everyRule` makes any rule count, for
+   * a consent that starts one exact action instead of lasting for the task.
+   */
   async getTaskConsentAuthority(
     taskId: string,
     details: Any,
@@ -9966,6 +9984,7 @@ export class AgentDaemon extends EventEmitter {
       | "network_access"
       | "computer_use"
       | "data_export" = "external_service",
+    options: { everyRule?: boolean } = {},
   ): Promise<string | null> {
     const task = this.taskRepo.findById(taskId);
     if (!task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) return null;
@@ -9984,7 +10003,7 @@ export class AgentDaemon extends EventEmitter {
     )
       return null;
     return authorizationFingerprint({
-      authority: permission.authorizationKey,
+      authority: options.everyRule ? permission.authorizationKey : permission.taskConsentKey,
       profile,
     });
   }

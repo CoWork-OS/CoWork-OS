@@ -30,6 +30,7 @@ import {
   resolveTaskTraceWorkspaceFilter,
   TASK_TRACE_ALL_WORKSPACES,
 } from "../utils/task-trace-debugger";
+import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import { createRendererLogger } from "../utils/logger";
 import { formatCount } from "../utils/plural";
 
@@ -57,7 +58,7 @@ const ACTOR_FILTERS: Array<{ value: TaskTraceRowActor | "all"; label: string }> 
   { value: "result", label: "Result" },
   { value: "system", label: "System" },
 ];
-const markdownPlugins = [remarkGfm, remarkBreaks];
+const markdownPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
 const logger = createRendererLogger("TaskTraceDebugger");
 const inlineMarkdownComponents: Components = {
   p: ({ children }) => <span>{children}</span>,

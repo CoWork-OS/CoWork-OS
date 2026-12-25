@@ -93,6 +93,7 @@ import { useIsCalmTheme } from "../hooks/useIsCalmTheme";
 import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
 import { bindMenuKeyboard, useMenuKeyboard } from "./calm/useMenuKeyboard";
 import type { SidebarDestinationId, SidebarPanelTab } from "./sidebar/sidebar-destinations";
+import { getProjectTints } from "./sidebar/sidebar-tints";
 import "./sidebar/sidebar-panel.css";
 import { BOT_PROFILE_DELETED_EVENT, BOT_PROFILE_UPDATED_EVENT } from "./BotProfileDialog";
 import type { BotConversationRosterProjection } from "../../shared/bot-lifecycle";
@@ -831,7 +832,7 @@ const EMPTY_SIDEBAR_WORKSPACE_SETTINGS: SidebarWorkspaceSettings = {
   labels: {},
 };
 
-function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
+export function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
   if (typeof window === "undefined" || !window.localStorage) {
     return EMPTY_SIDEBAR_WORKSPACE_SETTINGS;
   }
@@ -1162,6 +1163,10 @@ function SidebarComponent({
 
   const workspaceById = useMemo(
     () => new Map(knownSidebarWorkspaces.map((candidate) => [candidate.id, candidate])),
+    [knownSidebarWorkspaces],
+  );
+  const projectTints = useMemo(
+    () => getProjectTints(knownSidebarWorkspaces.filter((item) => !isSidebarRecentWorkspace(item))),
     [knownSidebarWorkspaces],
   );
   // Share the folder names the sidebar already resolved. Home needs no extra IPC.
@@ -3323,7 +3328,10 @@ function SidebarComponent({
               <span className="sidebar-workspace-chevron" aria-hidden="true">
                 {row.expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </span>
-              <span className="sidebar-workspace-icon" aria-hidden="true">
+              <span
+                className={`sidebar-workspace-icon sidebar-tint-${projectTints.get(row.workspaceId) ?? 0}`}
+                aria-hidden="true"
+              >
                 {row.expanded ? <FolderOpen size={16} /> : <Folder size={16} />}
               </span>
               <span className="sidebar-workspace-label">{row.label}</span>

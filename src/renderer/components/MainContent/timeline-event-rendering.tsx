@@ -1,7 +1,9 @@
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import React from "react";
+import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
+import { NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
 import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
@@ -1339,12 +1341,14 @@ export function renderEventDetails(
     }
     return (
       <div className="event-details event-details-failure">
-        {message || "Timeline error"}
-        <ErrorDiagnosisStrip
-          facts={{ message, ...errorFactsOf(event.payload) }}
-          taskId={event.taskId}
-          canRetry={canRetryAfterError}
-        />
+        <TaskNotice tone="danger">
+          <ErrorDiagnosisStrip
+            facts={{ message, ...errorFactsOf(event.payload) }}
+            taskId={event.taskId}
+            canRetry={canRetryAfterError}
+            reason={failureReasonForDisplay(message)}
+          />
+        </TaskNotice>
       </div>
     );
   }
@@ -1371,17 +1375,20 @@ export function renderEventDetails(
         : [];
       return (
         <div className="event-details completion-output-card">
-          <div className="completion-output-header">{outcome.label}</div>
-          <div className="completion-output-subtitle">
-            {describeOutcomeFollowUp(snapshot, outcome)}
-          </div>
-          {pendingChecklist.length > 0 && (
-            <ul style={{ marginTop: 8, paddingLeft: 18 }}>
-              {pendingChecklist.map((item, idx) => (
-                <li key={`${idx}-${item}`}>{item}</li>
-              ))}
-            </ul>
-          )}
+          <TaskNotice tone={outcome.kind === "failed" ? "danger" : "warning"}>
+            <NoticeMessage
+              title={outcome.label}
+              detail={describeOutcomeFollowUp(snapshot, outcome)}
+            >
+              {pendingChecklist.length > 0 && (
+                <ul className="notice-list">
+                  {pendingChecklist.map((item, idx) => (
+                    <li key={`${idx}-${item}`}>{item}</li>
+                  ))}
+                </ul>
+              )}
+            </NoticeMessage>
+          </TaskNotice>
         </div>
       );
     }
@@ -2091,19 +2098,24 @@ export function renderEventDetails(
     case "error":
       return (
         <div className="event-details event-details-failure">
-          {formatProviderErrorForDisplay(
-            String(event.payload.error || event.payload.message || ""),
-            { task: taskForEvent },
-          )}
-          <ErrorDiagnosisStrip
-            facts={{
-              message: String(event.payload.error || event.payload.message || ""),
-              ...errorFactsOf(event.payload),
-              providerType: event.payload?.providerType ?? taskForEvent?.agentConfig?.providerType,
-            }}
-            taskId={event.taskId}
-            canRetry={canRetryAfterError}
-          />
+          <TaskNotice tone="danger">
+            <ErrorDiagnosisStrip
+              facts={{
+                message: String(event.payload.error || event.payload.message || ""),
+                ...errorFactsOf(event.payload),
+                providerType:
+                  event.payload?.providerType ?? taskForEvent?.agentConfig?.providerType,
+              }}
+              taskId={event.taskId}
+              canRetry={canRetryAfterError}
+              reason={failureReasonForDisplay(
+                formatProviderErrorForDisplay(
+                  String(event.payload.error || event.payload.message || ""),
+                  { task: taskForEvent },
+                ),
+              )}
+            />
+          </TaskNotice>
         </div>
       );
     default:

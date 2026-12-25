@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedTaskInput } from "../../shared/queued-task-input";
+import { Clock } from "lucide-react";
+import { NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
 import "./queued-messages.css";
 
 /** Render with key={taskId}: a reply from another session must never replace this draft. */
@@ -108,74 +110,85 @@ export function QueuedMessagesPanel({
   };
   if (!items.length && !edit && !readError && !saveError) return null;
   return (
-    <section className="queued-messages-panel" aria-label="Queued messages">
-      <strong>Queued messages</strong>
-      {items.length > 0 && (
-        <span className="queued-messages-hint">
-          Changes reach the agent before this message starts.
-        </span>
-      )}
-      {items.map((item) => (
-        <div className="queued-messages-row" key={`${item.kind}:${item.id}`}>
-          <span>{item.message}</span>
-          {item.waitsForTurn && <em className="queued-messages-when">After this run</em>}
-          <button
-            type="button"
-            disabled={saving || Boolean(edit)}
-            onClick={() => {
-              setEdit({ item, text: item.message });
-              setSaveError(null);
-            }}
-          >
-            Edit
-          </button>
-        </div>
-      ))}
-      {edit && (
-        <div className="queued-message-edit">
-          <textarea
-            aria-label="Edit queued message"
-            value={edit.text}
-            disabled={saving}
-            onChange={(event) => setEdit({ ...edit, text: event.target.value })}
-          />
-          {editConflict && !saving && (
-            <div role="status">{editConflict} Copy your draft before closing this editor.</div>
-          )}
-          <div>
-            <button
-              type="button"
-              disabled={saving || Boolean(editConflict) || !edit.text.trim()}
-              onClick={() => void save()}
-            >
-              {saving ? "Saving…" : "Save queued message"}
-            </button>
-            <button
-              type="button"
+    <TaskNotice
+      tone="neutral"
+      icon={<Clock />}
+      className="queued-messages-panel"
+      label="Queued messages"
+    >
+      <NoticeMessage
+        title="Queued messages"
+        detail={items.length > 0 && "Changes reach the agent before this message starts."}
+      >
+        {items.length > 0 && (
+          <div className="queued-messages-list">
+            {items.map((item) => (
+              <div className="queued-messages-row" key={`${item.kind}:${item.id}`}>
+                <span>{item.message}</span>
+                {item.waitsForTurn && <em className="queued-messages-when">After this run</em>}
+                <button
+                  type="button"
+                  className="notice-btn"
+                  disabled={saving || Boolean(edit)}
+                  onClick={() => {
+                    setEdit({ item, text: item.message });
+                    setSaveError(null);
+                  }}
+                >
+                  Edit
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {edit && (
+          <div className="queued-message-edit">
+            <textarea
+              aria-label="Edit queued message"
+              value={edit.text}
               disabled={saving}
-              onClick={() => {
-                setEdit(null);
-                setSaveError(null);
-              }}
-            >
-              Cancel edit
+              onChange={(event) => setEdit({ ...edit, text: event.target.value })}
+            />
+            {editConflict && !saving && (
+              <div role="status">{editConflict} Copy your draft before closing this editor.</div>
+            )}
+            <div className="notice-actions">
+              <button
+                type="button"
+                className="notice-btn primary"
+                disabled={saving || Boolean(editConflict) || !edit.text.trim()}
+                onClick={() => void save()}
+              >
+                {saving ? "Saving…" : "Save queued message"}
+              </button>
+              <button
+                type="button"
+                className="notice-btn"
+                disabled={saving}
+                onClick={() => {
+                  setEdit(null);
+                  setSaveError(null);
+                }}
+              >
+                Cancel edit
+              </button>
+            </div>
+          </div>
+        )}
+        {readError && (
+          <div role="alert">
+            {readError}{" "}
+            <button type="button" className="notice-btn" onClick={() => void refresh()}>
+              Refresh queue
             </button>
           </div>
-        </div>
-      )}
-      {readError && (
-        <div role="alert">
-          {readError}{" "}
-          <button type="button" onClick={() => void refresh()}>
-            Refresh queue
-          </button>
-        </div>
-      )}
-      {saveError && (
-        <div role="alert">
-          {saveError} {edit && "Your draft is preserved here."}
-        </div>
-      )}
-    </section>
+        )}
+        {saveError && (
+          <div role="alert">
+            {saveError} {edit && "Your draft is preserved here."}
+          </div>
+        )}
+      </NoticeMessage>
+    </TaskNotice>
   );
 }

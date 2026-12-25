@@ -8,8 +8,8 @@ import {
   Package,
   RotateCcw,
   Search,
-  Shield,
-  Terminal,
+  ShieldCheck,
+  SquareTerminal,
 } from "lucide-react";
 
 import type { TaskEvent } from "../../../../shared/types";
@@ -45,7 +45,7 @@ describe("timeline indicators", () => {
     const indicator = resolveTimelineIndicator(
       makeEvent("timeline_group_started", { stage: "BUILD" }),
     );
-    expect(indicator.icon).toBe(Terminal);
+    expect(indicator.icon).toBe(SquareTerminal);
     expect(indicator.tone).toBe("active");
   });
 
@@ -127,7 +127,7 @@ describe("timeline indicators", () => {
 
   it("maps verification failures to Shield warning icon", () => {
     const indicator = resolveTimelineIndicator(makeEvent("verification_failed", { attempt: 1 }));
-    expect(indicator.icon).toBe(Shield);
+    expect(indicator.icon).toBe(ShieldCheck);
     expect(indicator.tone).toBe("warning");
   });
 

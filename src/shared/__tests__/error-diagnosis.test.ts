@@ -1,5 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { diagnoseError, statusPageFor } from "../error-diagnosis";
+import { diagnoseError, failureReasonForDisplay, statusPageFor } from "../error-diagnosis";
+
+describe("failures of the agent's own completion checks", () => {
+  const unmet = "Task failed: mutation-required contract unmet - Fix the network timeout.";
+
+  it("does not read the step's own words as the cause", () => {
+    expect(diagnoseError({ message: unmet }).category).toBe("unfinished");
+    expect(
+      diagnoseError({ message: unmet, failureClass: "contract_unmet_write_required" }).category,
+    ).toBe("unfinished");
+    expect(
+      diagnoseError({
+        message: "Task failed: high-risk verification gate did not pass - Check the API key.",
+        failureClass: "required_verification",
+      }).category,
+    ).toBe("unverified");
+  });
+
+  it("still names a provider failure when the class is only a consequence", () => {
+    expect(
+      diagnoseError({ message: "429 Too Many Requests", failureClass: "required_contract" })
+        .category,
+    ).toBe("rate_limited");
+  });
+
+  it("shows the unfinished steps instead of the internal wording", () => {
+    expect(failureReasonForDisplay(unmet)).toBe("Not finished: Fix the network timeout.");
+    expect(failureReasonForDisplay("Task failed: 2 step(s) failed - Write a.md; Write b.md")).toBe(
+      "Not finished: Write a.md; Write b.md",
+    );
+    expect(
+      failureReasonForDisplay("Task missing execution evidence: no plan step completed."),
+    ).toBe("");
+  });
+
+  it("keeps a provider's own words", () => {
+    const message = "ChatGPT usage limit reached. Resets at 15:00.";
+    expect(failureReasonForDisplay(message)).toBe(message);
+  });
+});
 
 describe("diagnoseError", () => {
   it("uses the provider's reason first", () => {

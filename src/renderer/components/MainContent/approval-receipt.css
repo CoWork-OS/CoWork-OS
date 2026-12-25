@@ -7,7 +7,7 @@
   min-width: 0;
   /* The chat column can set a monospace face for system rows; the receipt is UI text. */
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--color-text-secondary);
 }
@@ -17,7 +17,7 @@
   align-items: center;
   /* A global button rule centres flex content. */
   justify-content: flex-start;
-  gap: 6px;
+  gap: 8px;
   max-width: 100%;
   min-width: 0;
   padding: 2px 0;
@@ -45,20 +45,12 @@ button.approval-receipt-line:focus-visible {
   width: 16px;
   height: 16px;
   flex: none;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--color-success) 16%, transparent);
-  color: var(--color-success);
-}
-
-.approval-receipt[data-outcome="denied"] .approval-receipt-glyph {
-  background: color-mix(in srgb, var(--color-text-muted) 18%, transparent);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
 
 .approval-receipt-label {
   flex: none;
-  font-weight: 600;
-  color: var(--color-text-primary);
+  font-weight: 500;
 }
 
 .approval-receipt-separator {
@@ -103,7 +95,7 @@ button.approval-receipt-line:hover .approval-receipt-chevron {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-left: 22px;
+  margin-left: 24px;
   padding-left: 10px;
   border-left: 1px solid var(--color-border-subtle);
 }

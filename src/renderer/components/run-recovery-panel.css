@@ -1,30 +1,31 @@
-.task-status-banner.run-recovery {
-  flex-direction: column;
-  align-items: stretch;
-  font-size: 13px;
+.run-recovery {
   max-height: min(36vh, 360px);
   overflow: auto;
-  overflow-wrap: anywhere;
 }
-.run-recovery-heading,
+.run-recovery ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 13px;
+}
 .run-recovery li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-}
-.run-recovery ul {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.run-recovery li {
   padding: 8px 0;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border-subtle);
 }
-.run-recovery .task-status-banner-actions {
-  flex-shrink: 1;
+.run-recovery-change {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-recovery li .notice-actions {
+  align-items: center;
 }
 .run-recovery [role="alert"] {
   color: var(--color-error, currentColor);

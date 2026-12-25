@@ -1,15 +1,15 @@
 .queued-messages-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 8px 0;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  font-size: 12px;
+  font-size: 13px;
 }
-.queued-messages-hint {
-  opacity: 0.7;
+/* A long queue scrolls inside the card. */
+.queued-messages-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(26vh, 176px);
+  margin: 6px -12px 0 0;
+  padding-right: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .queued-messages-row {
   display: flex;
@@ -18,42 +18,32 @@
 }
 .queued-messages-row > span {
   flex: 1;
+  min-width: 0;
+  padding: 4px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 100px;
+  max-height: 70px;
   overflow-y: auto;
 }
 .queued-messages-when {
   flex: none;
+  padding: 4px 0;
   font-style: normal;
-  opacity: 0.7;
+  color: var(--color-text-muted);
   white-space: nowrap;
-}
-.queued-messages-panel button {
-  padding: 4px 8px;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
-  cursor: pointer;
-}
-.queued-messages-panel button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .queued-message-edit textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 80px;
   color: inherit;
-  background: transparent;
+  background: var(--color-bg-primary);
   border: 1px solid var(--color-border);
-  border-radius: 5px;
-  padding: 8px;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
   resize: vertical;
 }
-.queued-message-edit > div {
-  display: flex;
-  gap: 8px;
+.queued-message-edit > .notice-actions {
   margin-top: 8px;
 }

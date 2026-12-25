@@ -45,4 +45,11 @@ describe("buildPauseBannerPreview", () => {
     expect(preview.summary).toBe("Decision needed: - Keep current CRM - Move this quarter");
     expect(preview.showDetails).toBe(true);
   });
+
+  it("skips a heading that stands alone, and keeps it when there is nothing else", () => {
+    const preview = buildPauseBannerPreview("## Decision\n\nWhich venue should I book?");
+    expect(preview.summary).toBe("Which venue should I book?");
+    expect(preview.showDetails).toBe(true);
+    expect(buildPauseBannerPreview("## Decision").summary).toBe("## Decision");
+  });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef, type ReactNode } from "react";
 import type { TimelineIndicatorSpec } from "./timeline-indicators";
+import { ACTIVITY_ICON_SIZE, ACTIVITY_ICON_STROKE } from "./activity-icons";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
 
 interface StepFeedProps {
@@ -90,7 +91,7 @@ export function StepFeed({
           aria-hidden="true"
           title={indicator.label}
         >
-          <IndicatorIcon size={12} strokeWidth={2} />
+          <IndicatorIcon size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} />
         </span>
         {showConnectorBelow && (
           <span className="event-connector event-connector-below" aria-hidden="true" />

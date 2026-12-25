@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef } from "react";
-import type { LucideIcon } from "lucide-react";
-import {
-  ChevronDown,
-  CircleCheck,
-  Globe2,
-  ListChecks,
-  PencilLine,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  SquareTerminal,
-} from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useTaskDuration } from "../../hooks/useTaskDuration";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { VirtualizedActivityList } from "./VirtualizedActivityList";
 
-import type { ActionBlockIconKind } from "./ActionBlockSummary";
+import {
+  ACTIVITY_ICON_SIZE,
+  ACTIVITY_ICON_STROKE,
+  ACTIVITY_ICONS,
+  activityIconKindForLabel,
+  type ActivityIconKind,
+} from "./activity-icons";
 
 function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -57,7 +52,7 @@ function resolveSecondaryHeaderLabel(label: string | undefined, primaryLabel: st
 interface ActionBlockProps {
   blockId: string;
   summary: string;
-  iconKind: ActionBlockIconKind;
+  iconKind: ActivityIconKind;
   stepCount: number;
   toolCallCount: number;
   durationMs: number;
@@ -78,30 +73,6 @@ interface ActionBlockProps {
   minimal?: boolean;
   children: React.ReactNode;
 }
-
-const ACTION_BLOCK_ICONS: Record<ActionBlockIconKind, LucideIcon> = {
-  explore: Search,
-  search: Search,
-  command: SquareTerminal,
-  write: PencilLine,
-  web: Globe2,
-  verify: ShieldCheck,
-  approval: CircleCheck,
-  generate: Sparkles,
-  work: ListChecks,
-};
-
-const ACTION_BLOCK_ICON_LABELS: Record<ActionBlockIconKind, string> = {
-  explore: "Exploration activity",
-  search: "Search activity",
-  command: "Command activity",
-  write: "File change activity",
-  web: "Web activity",
-  verify: "Verification activity",
-  approval: "Approved activity",
-  generate: "Generation activity",
-  work: "Agent activity",
-};
 
 /**
  * Collapsible block for actions (tool calls, steps) between assistant messages.
@@ -128,7 +99,6 @@ export function ActionBlock({
   compactLabel,
   children,
 }: ActionBlockProps) {
-  const ActivityIcon = ACTION_BLOCK_ICONS[iconKind];
   const headerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -160,6 +130,13 @@ export function ActionBlock({
   // latest activity resolves to the same text (a running block whose newest event has no
   // better label than "Working"), rendering both just repeats the state twice.
   const secondaryLabel = resolveSecondaryHeaderLabel(lastStepLabel || summary, primaryLabel);
+
+  // A wait shows as one whatever ran before it. Otherwise the wording only fills in for a block
+  // whose tools don't tell what it did.
+  const labelKind = activityIconKindForLabel(minimal ? minimalLabel : secondaryLabel);
+  const shownKind =
+    iconKind === "work" || (isActive && labelKind === "wait") ? labelKind : iconKind;
+  const { icon: ActivityIcon, label: activityIconLabel } = ACTIVITY_ICONS[shownKind];
 
   const handleToggle = useCallback(() => {
     if (visibleExpanded) {
@@ -212,11 +189,12 @@ export function ActionBlock({
           aria-controls={`action-block-content-${blockId}`}
           id={`action-block-toggle-${blockId}`}
         >
-          <span
-            className={`action-block-kind-icon kind-${iconKind}`}
-            title={ACTION_BLOCK_ICON_LABELS[iconKind]}
-          >
-            <ActivityIcon size={16} strokeWidth={1.8} aria-hidden="true" />
+          <span className={`action-block-kind-icon kind-${shownKind}`} title={activityIconLabel}>
+            <ActivityIcon
+              size={ACTIVITY_ICON_SIZE}
+              strokeWidth={ACTIVITY_ICON_STROKE}
+              aria-hidden="true"
+            />
           </span>
           {minimal ? (
             <span

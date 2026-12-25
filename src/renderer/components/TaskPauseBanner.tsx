@@ -1,4 +1,5 @@
 import { ModalDialog } from "./ModalDialog";
+import { NoticeActions, NoticeMessage } from "./TaskNotice/TaskNotice";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
@@ -147,6 +148,7 @@ export function TaskPauseBannerDetailsContent({
   );
 }
 
+/** What a paused task needs. Goes inside a notice card. */
 export function TaskPauseBanner({
   message,
   messageInConversation,
@@ -199,24 +201,28 @@ export function TaskPauseBanner({
 
   return (
     <>
-      <div className="task-status-banner task-status-banner-paused">
-        <div className="task-status-banner-content">
-          <strong>{copy.title}</strong>
-          {displayMessage && !messageInConversation && (
-            <span className="task-status-banner-detail task-status-banner-summary">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={inlineMarkdownComponents}>
-                {fixUnclosedBold(preview.summary)}
-              </ReactMarkdown>
-            </span>
-          )}
-          <span className="task-status-banner-detail">{copy.instruction}</span>
-        </div>
+      <NoticeMessage
+        className="task-status-banner-paused"
+        title={copy.title}
+        detail={
+          <>
+            {displayMessage && !messageInConversation && (
+              <div>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={inlineMarkdownComponents}>
+                  {fixUnclosedBold(preview.summary)}
+                </ReactMarkdown>
+              </div>
+            )}
+            <div>{copy.instruction}</div>
+          </>
+        }
+      >
         {(waitingForShellPermission || canResume || preview.showDetails || onStopTask) && (
-          <div className="task-status-banner-actions">
+          <NoticeActions>
             {canResume && (
               <button
                 type="button"
-                className="task-status-banner-primary-btn"
+                className="notice-btn primary"
                 onClick={() => void runBannerAction("resume", onResumeTask)}
                 disabled={pendingAction !== null}
               >
@@ -226,7 +232,7 @@ export function TaskPauseBanner({
             {waitingForShellPermission && onOpenAccessProfilePicker && (
               <button
                 type="button"
-                className="task-status-banner-primary-btn"
+                className="notice-btn primary"
                 onClick={() =>
                   void runBannerAction("switch_access_profile", onOpenAccessProfilePicker)
                 }
@@ -240,7 +246,7 @@ export function TaskPauseBanner({
             {waitingForShellPermission && onContinueWithoutCommands && (
               <button
                 type="button"
-                className="task-status-banner-secondary-btn"
+                className="notice-btn"
                 onClick={() =>
                   void runBannerAction("continue_without_commands", onContinueWithoutCommands)
                 }
@@ -254,17 +260,17 @@ export function TaskPauseBanner({
             {preview.showDetails && (
               <button
                 type="button"
-                className="task-status-banner-secondary-btn"
+                className="notice-btn"
                 onClick={() => setShowDetails(true)}
                 disabled={pendingAction !== null}
               >
-                View details
+                Show full message
               </button>
             )}
             {onStopTask && (
               <button
                 type="button"
-                className="task-status-banner-stop-btn"
+                className="notice-btn"
                 onClick={onStopTask}
                 title="Stop task"
                 disabled={pendingAction !== null}
@@ -272,9 +278,9 @@ export function TaskPauseBanner({
                 Stop task
               </button>
             )}
-          </div>
+          </NoticeActions>
         )}
-      </div>
+      </NoticeMessage>
 
       {/* Portaled: inside the composer's stacking context the timeline's bottom fade
           painted over the overlay and the dialog text. */}
@@ -291,12 +297,12 @@ export function TaskPauseBanner({
               aria-labelledby={detailsTitleId}
             >
               <div className="modal-header">
-                <h2 id={detailsTitleId}>Pause details</h2>
+                <h2 id={detailsTitleId}>Full message</h2>
                 <button
                   type="button"
                   className="modal-close"
                   onClick={() => setShowDetails(false)}
-                  aria-label="Close details"
+                  aria-label="Close message"
                 >
                   ×
                 </button>

@@ -14,12 +14,13 @@ import {
   Play,
   RotateCcw,
   Search,
-  Shield,
-  Terminal,
+  ShieldCheck,
+  SquareTerminal,
   Wrench,
 } from "lucide-react";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { isSkillToolName } from "../../utils/timeline-tool-labels";
+import { ACTIVITY_ICONS, activityIconKindForTool } from "./activity-icons";
 
 export type TimelineIndicatorTone = "neutral" | "active" | "success" | "warning" | "error";
 
@@ -115,9 +116,17 @@ export function resolveTimelineIndicator(
       case "DISCOVER":
         return { icon: Search, tone: "active", label: subStageLabel ?? "Discover stage started" };
       case "BUILD":
-        return { icon: Terminal, tone: "active", label: subStageLabel ?? "Build stage started" };
+        return {
+          icon: SquareTerminal,
+          tone: "active",
+          label: subStageLabel ?? "Build stage started",
+        };
       case "VERIFY":
-        return { icon: Shield, tone: "active", label: subStageLabel ?? "Verify stage started" };
+        return {
+          icon: ShieldCheck,
+          tone: "active",
+          label: subStageLabel ?? "Verify stage started",
+        };
       case "FIX":
         return { icon: Wrench, tone: "active", label: subStageLabel ?? "Fix stage started" };
       case "DELIVER":
@@ -159,22 +168,30 @@ export function resolveTimelineIndicator(
   }
 
   if (effectiveType === "verification_started") {
-    return { icon: Shield, tone: "active", label: "Verification started" };
+    return { icon: ShieldCheck, tone: "active", label: "Verification started" };
   }
 
   if (effectiveType === "verification_passed") {
-    return { icon: Shield, tone: "success", label: "Verification passed" };
+    return { icon: ShieldCheck, tone: "success", label: "Verification passed" };
   }
 
   if (
     effectiveType === "verification_failed" ||
     effectiveType === "verification_pending_user_action"
   ) {
-    return { icon: Shield, tone: "warning", label: "Verification requires attention" };
+    return { icon: ShieldCheck, tone: "warning", label: "Verification requires attention" };
   }
 
   if (effectiveType === "approval_requested") {
-    return { icon: Shield, tone: "warning", label: "Approval requested" };
+    return { icon: ShieldCheck, tone: "warning", label: "Approval requested" };
+  }
+
+  if (effectiveType === "approval_granted") {
+    return { icon: ACTIVITY_ICONS.approval.icon, tone: "neutral", label: "Approved" };
+  }
+
+  if (effectiveType === "input_request_created") {
+    return { icon: ACTIVITY_ICONS.wait.icon, tone: "neutral", label: "Waiting for input" };
   }
 
   if (effectiveType === "retry_started") {
@@ -296,6 +313,13 @@ export function resolveTimelineIndicator(
     effectiveType === "agent_interrupt_confirmed"
   ) {
     return { icon: Bot, tone: "warning", label: "Agent interruption" };
+  }
+
+  if (effectiveType === "tool_call" || effectiveType === "tool_result") {
+    const tool = asObject(event.payload).tool;
+    const { icon, label } =
+      ACTIVITY_ICONS[activityIconKindForTool(typeof tool === "string" ? tool.trim() : "")];
+    return { icon, tone: "neutral", label };
   }
 
   return { icon: Circle, tone: "neutral", label: "Event" };

@@ -6,17 +6,7 @@ import {
   friendlyToolRunningLabel,
   isBrowserToolName,
 } from "../../utils/timeline-tool-labels";
-
-export type ActionBlockIconKind =
-  | "explore"
-  | "search"
-  | "command"
-  | "write"
-  | "web"
-  | "verify"
-  | "approval"
-  | "generate"
-  | "work";
+import { activityIconKindForTool, type ActivityIconKind } from "./activity-icons";
 
 export interface ActionBlockSummary {
   /** Short summary for collapsed header, e.g. "Explored 7 files, 6 searches" */
@@ -27,7 +17,7 @@ export interface ActionBlockSummary {
    */
   activityPhrase: string;
   /** Semantic icon category for the collapsed header. */
-  iconKind: ActionBlockIconKind;
+  iconKind: ActivityIconKind;
   /** Total number of actions in the block */
   actionCount: number;
   /** Number of steps in the block */
@@ -469,22 +459,26 @@ export function buildActionBlockSummary(
   }
 
   // Follows the order of activityPhrase so the icon matches the phrase's first kind.
-  const iconKind: ActionBlockIconKind =
+  const iconKind: ActivityIconKind =
     showApprovalNarration && approvedRequests > 0
       ? "approval"
       : writes > 0
         ? "write"
-        : searches > 0 || readFiles > 0
+        : searches > 0
           ? "search"
-          : commands > 0
-            ? "command"
-            : webLookups > 0
-              ? "web"
-              : verificationSteps > 0
-                ? "verify"
-                : generativeSteps > 0
-                  ? "generate"
-                  : "work";
+          : readFiles > 0
+            ? "read"
+            : commands > 0
+              ? "command"
+              : webLookups > 0
+                ? "web"
+                : latestUnclassifiedTool
+                  ? activityIconKindForTool(latestUnclassifiedTool)
+                  : verificationSteps > 0
+                    ? "verify"
+                    : generativeSteps > 0
+                      ? "generate"
+                      : "work";
 
   const unclassifiedTools = Array.from(summaryToolCounts.entries())
     .filter(

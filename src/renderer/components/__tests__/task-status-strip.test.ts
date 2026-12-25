@@ -43,7 +43,8 @@ describe("TaskStatusStrip", () => {
         outcomeMetrics: [],
       }),
     );
-    expect(markup).toContain('aria-expanded="false"');
+    // The card shows the whole message, so there are no details to open.
+    expect(markup).not.toContain("aria-expanded");
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("ChatGPT usage limit reached");
     const recovered = renderToStaticMarkup(
@@ -54,6 +55,52 @@ describe("TaskStatusStrip", () => {
       }),
     );
     expect(recovered).not.toContain("Old failure");
+  });
+
+  it("tells a failure once, as a card in plain words, with one way into the details", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TaskStatusStrip, {
+        model: model({
+          state: "failed",
+          tone: "danger",
+          primaryLabel: "Failed",
+          phaseLabel: "Check the target before retrying.",
+          failureLabel: "Task failed: mutation-required contract unmet - Generate the image.",
+        }),
+        activityGroups: [],
+        outcomeMetrics: [],
+        actions: createElement("button", { type: "button" }, "Changes"),
+      }),
+    );
+    expect(markup).toContain("task-notice-card");
+    expect(markup.match(/role="alert"/g)).toHaveLength(1);
+    expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
+    expect(markup).toContain("Not finished: Generate the image.");
+    expect(markup).not.toContain("contract unmet");
+    expect(markup).toContain("Changes");
+    expect(markup).not.toContain('class="task-status-strip"');
+  });
+
+  it("becomes a card for a notice about any other state, keeping its controls", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TaskStatusStrip, {
+        model: model({
+          state: "paused",
+          tone: "warning",
+          primaryLabel: "Paused",
+          verificationLabel: "Verification passed",
+        }),
+        activityGroups: [],
+        outcomeMetrics: [],
+        actions: createElement("button", { type: "button" }, "Changes"),
+        notice: { tone: "warning", message: "Decision needed to continue." },
+      }),
+    );
+    expect(markup).toContain("task-notice-card");
+    expect(markup).toContain("Decision needed to continue.");
+    expect(markup).toContain("Changes");
+    expect(markup).not.toContain("Paused");
+    expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
   });
 
   it("says only that it needs the person while a question or approval is open", () => {
@@ -81,7 +128,7 @@ describe("TaskStatusStrip", () => {
   it("renders an accessible compact control without a prose-derived metric", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {
-        model: model(),
+        model: model({ verificationLabel: "Verification in progress" }),
         activityGroups: [],
         outcomeMetrics: [],
       }),
@@ -93,6 +140,23 @@ describe("TaskStatusStrip", () => {
     expect(markup).toContain("18 sources");
     expect(markup).toContain("Reviewing findings");
     expect(markup).not.toContain("500 files");
+  });
+
+  it("offers no details when there is nothing more to show", () => {
+    const render = (props: object) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model(),
+          activityGroups: [],
+          outcomeMetrics: [],
+          ...props,
+        }),
+      );
+    expect(render({})).toContain("Step 2 / 5");
+    expect(render({})).not.toContain("<button");
+    expect(render({ notice: { tone: "warning", message: "Partly done" } })).not.toContain(
+      "<button",
+    );
   });
 
   it("omits itself when the projection is not meaningful", () => {

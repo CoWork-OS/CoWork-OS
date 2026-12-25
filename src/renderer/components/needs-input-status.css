@@ -32,8 +32,8 @@
 .input-request-stage {
   width: 100%;
   max-width: 800px;
-  margin: 0 auto 14px;
-  padding: 0 10px;
+  margin: 0 auto 10px;
+  padding: 0;
   font-family: var(--font-ui);
 }
 
@@ -46,64 +46,63 @@
 }
 
 .input-request-stage > .needs-input-status {
-  margin: 0 0 10px 6px;
+  margin: 0 0 8px 16px;
 }
 
 .input-request-stage .input-request-composer-shell {
   margin-bottom: 0;
 }
 
-/* The card reads as a short column. An approval keeps the full width for its command, and an
-   exact-write review for the file it shows. */
-.input-request-stage
-  .input-request-card:not(.input-request-card-approval, .input-request-card-review) {
-  max-width: 480px;
-}
-
-/* The status sits above the card then, so it is no longer a tab behind the composer. */
-.composer-status-strip.composer-status-strip-asking,
-html.visual-calm .calm-task .composer-status-strip.composer-status-strip-asking {
-  --composer-status-tuck: 0px;
+/* The question's own card follows, so the status above it is a plain line, unless the plan or
+   the open details need a card of their own. */
+.composer-status-strip.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer)) {
   margin-bottom: 6px;
   padding: 0 10px;
 }
 
-.composer-status-strip-asking .task-status-strip-shell,
-html.visual-calm .calm-task .composer-status-strip-asking .task-status-strip-shell {
+.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer)) .task-status-strip-shell {
   border-color: transparent;
   background: transparent;
 }
 
-.composer-status-strip-asking .task-status-strip,
-html.visual-calm .calm-task .composer-status-strip-asking .task-status-strip {
-  /* A global button rule centres flex content. */
-  justify-content: flex-start;
+.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer)) .task-status-strip {
+  min-height: 32px;
   padding: 4px 6px 4px 5px;
 }
 
 /* The details stay one click away; the arrow shows when the row is pointed at or open. */
-.composer-status-strip-asking .task-status-strip-chevron {
-  margin-left: 0;
+.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer))
+  .task-status-strip-chevron {
+  top: 9px;
+  right: 6px;
   opacity: 0;
   transition:
     opacity 120ms ease,
     transform 160ms var(--ease-out);
 }
 
-.composer-status-strip-asking .task-status-strip:hover .task-status-strip-chevron,
-.composer-status-strip-asking .task-status-strip:focus-visible .task-status-strip-chevron,
-.composer-status-strip-asking .task-status-strip[aria-expanded="true"] .task-status-strip-chevron {
+.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer))
+  .task-status-strip:hover
+  ~ .task-status-strip-chevron,
+.composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer))
+  .task-status-strip:focus-visible
+  ~ .task-status-strip-chevron,
+.composer-status-strip-asking
+  .task-status-strip[aria-expanded="true"]
+  ~ .task-status-strip-chevron {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .composer-status-strip-asking .task-status-strip-chevron {
+  .composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer))
+    .task-status-strip-chevron {
     opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-status-strip-asking .task-status-strip-chevron {
+  .composer-status-strip-asking:not(:has(.live-plan, .task-status-drawer))
+    .task-status-strip-chevron {
     transition: none;
   }
 }

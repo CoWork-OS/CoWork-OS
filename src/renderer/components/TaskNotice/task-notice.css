@@ -1,0 +1,281 @@
+/* Notices around a task: the shared card (TaskNotice), its message and its buttons. */
+.notice-message {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--font-ui);
+}
+
+.notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.notice-title {
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.notice-detail,
+.notice-reason {
+  max-width: 68ch;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  text-wrap: pretty;
+}
+
+/* A provider can return a page of text. The whole message is under Details. */
+.notice-reason {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.notice-btn {
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text);
+  font: 500 12.5px/18px var(--font-ui);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.notice-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+/* The text color as a fill keeps full contrast in every theme; some accents are too light. */
+.notice-btn.primary {
+  border-color: transparent;
+  background: var(--color-text);
+  color: var(--color-bg-primary);
+}
+
+.notice-btn.primary:hover:not(:disabled) {
+  background: var(--color-text);
+  opacity: 0.86;
+}
+
+.notice-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The card itself. Every notice around a task uses it: at the composer's width, clear of the
+   composer and of the next card. */
+.task-notice,
+.task-status-strip-shell {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg, 14px);
+  background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-primary));
+}
+
+.task-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto 10px;
+}
+
+.task-notices:empty {
+  display: none;
+}
+
+.density-focused .task-notices {
+  max-width: 780px;
+}
+
+.bot-conversation .task-notices {
+  max-width: 760px;
+}
+
+.task-notice-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 14px 14px 14px 16px;
+}
+
+/* Centred on the title's 20px line. */
+.task-notice-icon {
+  display: flex;
+  margin-top: 1px;
+  color: var(--color-text-muted);
+}
+
+.task-notice-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tone-danger > .task-notice-icon {
+  color: var(--color-error);
+}
+
+.tone-warning > .task-notice-icon {
+  color: var(--color-warning);
+}
+
+.tone-success > .task-notice-icon {
+  color: var(--color-success);
+}
+
+.tone-info > .task-notice-icon {
+  color: var(--color-info);
+}
+
+.task-notice-side {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 6px;
+  /* Lines the 28px controls up with the title. */
+  margin-top: -4px;
+}
+
+.task-notice-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 6px 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 500 12.5px/18px var(--font-ui);
+  cursor: pointer;
+}
+
+.task-notice-toggle:is(:hover, :focus-visible) {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.task-notice-dismiss {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.task-notice-dismiss:is(:hover, :focus-visible) {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.task-notice-toggle svg {
+  transition: transform 160ms var(--ease-out);
+}
+
+.task-notice-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+/* Details open under the message, in line with its text. */
+.task-notice-card .task-status-drawer {
+  padding: 0 16px 14px 46px;
+  border-bottom: 0;
+}
+
+.task-notice-raw {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+@container (max-width: 460px) {
+  .task-notice-main {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .task-notice-side {
+    grid-column: 2;
+    flex-wrap: wrap;
+    margin: 8px 0 0 -10px;
+  }
+}
+
+@media (pointer: coarse) {
+  .notice-btn,
+  .task-notice-toggle {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice-btn,
+  .task-notice-toggle svg {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .task-notice,
+  .task-status-strip-shell {
+    border-color: CanvasText;
+  }
+}
+
+.notice-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+/* Session recovery: a Markdown headline and the last file, inside a notice. */
+.session-progress-card-headline.markdown-content :where(p, ul, ol, blockquote, pre) {
+  margin: 0;
+}
+
+.session-progress-card-artifact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.session-progress-card-error {
+  color: var(--color-error);
+  font-size: 13px;
+}
+
+.right-panel .session-progress-notice {
+  margin: 10px 10px 2px;
+}

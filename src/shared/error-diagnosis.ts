@@ -16,6 +16,8 @@ export type ErrorCategory =
   | "permission_denied"
   | "budget_exhausted"
   | "refusal"
+  | "unfinished"
+  | "unverified"
   | "unknown";
 
 export type ErrorNextStep =
@@ -130,6 +132,16 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     detail: "Rephrase the request, or try another model.",
     steps: ["switch_model"],
   },
+  unfinished: {
+    title: "The task didn't finish",
+    detail: "CoWork couldn't confirm the work was done. Check the result before trying again.",
+    steps: ["retry", "diagnostics"],
+  },
+  unverified: {
+    title: "The result couldn't be verified",
+    detail: "A required check didn't pass. Review the result before relying on it.",
+    steps: ["retry", "diagnostics"],
+  },
   unknown: {
     title: "Something went wrong",
     detail: "Try again. If it keeps failing, the diagnostics report shows what happened.",
@@ -148,6 +160,22 @@ const REASON_CATEGORY: Record<string, ErrorCategory> = {
   timeout: "timeout",
   refusal: "refusal",
 };
+
+/** How the agent words its own unmet completion checks: "Task failed: <code words> - <steps>". */
+const UNMET_CHECK_TEXT =
+  /^task (?:failed: (?:mutation-required contract unmet|high-risk verification gate did not pass|\d+ step\(s\) failed)|incomplete: \d+ step\(s\) did not finish|missing [a-z ]+(?=:))/i;
+
+/**
+ * What a failure message can tell the person, beyond the diagnosis. A provider's or tool's own
+ * words are kept. The agent's internal wording is reduced to the steps that it names, if any.
+ */
+export function failureReasonForDisplay(message: string): string {
+  const text = message.trim();
+  const internal = UNMET_CHECK_TEXT.exec(text);
+  if (!internal) return text;
+  const steps = /^\s+-\s+([\s\S]+)$/.exec(text.slice(internal[0].length))?.[1]?.trim();
+  return steps ? `Not finished: ${steps}` : "";
+}
 
 function fromText(message: string, failureClass: string): ErrorCategory {
   const text = message.toLowerCase();
@@ -200,7 +228,15 @@ export function diagnoseError(facts: ErrorFacts): ErrorDiagnosis {
     category = "model_not_found";
   else if (REASON_CATEGORY[reason]) category = REASON_CATEGORY[reason];
   else if (failureClass === "budget_exhausted") category = "budget_exhausted";
+  // These messages quote the task's own steps, so words such as "network" in them mean nothing.
+  else if (UNMET_CHECK_TEXT.test(message.trim()))
+    category = failureClass === "required_verification" ? "unverified" : "unfinished";
   else category = fromText(message, failureClass);
+  if (category === "unknown") {
+    if (failureClass === "contract_unmet_write_required" || failureClass === "required_contract")
+      category = "unfinished";
+    else if (failureClass === "required_verification") category = "unverified";
+  }
 
   const text = TEXT[category];
   const statusUrl = statusPageFor(facts.providerType);

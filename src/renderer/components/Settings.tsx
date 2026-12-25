@@ -35,6 +35,7 @@ import {
   Mic,
   Layers,
   Search,
+  SquareTerminal,
   MessageCircle,
   Send,
   Hash,
@@ -229,6 +230,10 @@ const GpuMachineSettings = lazySettingsPanel(
   () => import("./GpuMachineSettings"),
   "GpuMachineSettings",
 );
+const ClaudeCodeSettings = lazySettingsPanel(
+  () => import("./ClaudeCodeSettings"),
+  "ClaudeCodeSettings",
+);
 const UsageInsightsPanel = lazySettingsPanel(
   () => import("./UsageInsightsPanel"),
   "UsageInsightsPanel",
@@ -315,6 +320,7 @@ export type SettingsTab =
   | "policies"
   | "voice"
   | "aimodels"
+  | "claudecode"
   | "jev"
   | "llm"
   | "image"
@@ -811,7 +817,7 @@ type SidebarItem = {
 type SidebarSearchTarget = {
   tab?: SettingsTab;
   secondaryChannel?: SecondaryChannel;
-  aiModelsSubTab?: "llm" | "image" | "video" | "search";
+  aiModelsSubTab?: "llm" | "claude" | "image" | "video" | "search";
   automationsSubTab?: "routines" | "queue" | "subconscious" | "scheduled" | "hooks" | "triggers";
   skillsSubTab?: "custom" | "store";
   integrationsSubTab?: "git" | "connectors" | "gpu" | "identity";
@@ -1154,6 +1160,10 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "base url",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "llm" },
+    },
+    {
+      terms: ["claude code", "claude subscription", "plan limits", "local claude"],
+      target: { tab: "aimodels", aiModelsSubTab: "claude" },
     },
     {
       terms: [
@@ -1646,7 +1656,10 @@ export function Settings({
       ? "system"
       : initialTab === "skillhub"
         ? "skills"
-        : initialTab === "llm" || initialTab === "image" || initialTab === "search"
+        : initialTab === "llm" ||
+            initialTab === "claudecode" ||
+            initialTab === "image" ||
+            initialTab === "search"
           ? "aimodels"
           : [
                 "automations",
@@ -1686,8 +1699,16 @@ export function Settings({
       : "custom",
   );
   const [activeAIModelsSubTab, setActiveAIModelsSubTab] = useState<
-    "llm" | "image" | "video" | "search"
-  >(initialTab === "search" ? "search" : initialTab === "image" ? "image" : "llm");
+    "llm" | "claude" | "image" | "video" | "search"
+  >(
+    initialTab === "search"
+      ? "search"
+      : initialTab === "image"
+        ? "image"
+        : initialTab === "claudecode"
+          ? "claude"
+          : "llm",
+  );
   const requestedAutomationSubTab = [
     "routines",
     "queue",
@@ -9754,6 +9775,13 @@ export function Settings({
                       <span>AI Model</span>
                     </button>
                     <button
+                      className={`more-channels-tab ${activeAIModelsSubTab === "claude" ? "active" : ""}`}
+                      onClick={() => setActiveAIModelsSubTab("claude")}
+                    >
+                      <SquareTerminal {...S} />
+                      <span>Claude Code</span>
+                    </button>
+                    <button
                       className={`more-channels-tab ${activeAIModelsSubTab === "image" ? "active" : ""}`}
                       onClick={() => setActiveAIModelsSubTab("image")}
                     >
@@ -9777,6 +9805,7 @@ export function Settings({
                   </div>
                   <div className="more-channels-content">
                     {activeAIModelsSubTab === "llm" && renderLLMPanel()}
+                    {activeAIModelsSubTab === "claude" && <ClaudeCodeSettings />}
                     {activeAIModelsSubTab === "image" &&
                       (window.coworkBrowserHost &&
                       !hasHostMethods("getImageSettings", "saveImageSettings") ? (

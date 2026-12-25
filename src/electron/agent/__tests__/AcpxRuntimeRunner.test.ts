@@ -171,35 +171,22 @@ describe("AcpxRuntimeRunner helpers", () => {
     ]);
   });
 
-  it("builds Claude acpx command args for prompt execution", () => {
+  it("has no route to Claude Code: no arguments, no runner, no cancel", () => {
+    const runtimeConfig = {
+      kind: "acpx",
+      agent: "claude",
+      sessionMode: "persistent",
+      outputMode: "json",
+      permissionMode: "deny-all",
+    } as const;
+    for (const command of ["prompt", "cancel"]) {
+      expect(() =>
+        buildAcpxCommandArgs({ cwd: "/repo", runtimeConfig, commandArgs: [command] }),
+      ).toThrow("does not run through acpx");
+    }
     expect(
-      buildAcpxCommandArgs({
-        cwd: "/repo",
-        runtimeConfig: {
-          kind: "acpx",
-          agent: "claude",
-          sessionMode: "persistent",
-          outputMode: "json",
-          permissionMode: "deny-all",
-        },
-        commandArgs: ["prompt", "--session", "cowork-task-1", "--file", "-"],
-      }),
-    ).toEqual([
-      "--format",
-      "json",
-      "--json-strict",
-      "--cwd",
-      "/repo",
-      "--deny-all",
-      "--non-interactive-permissions",
-      "fail",
-      "claude",
-      "prompt",
-      "--session",
-      "cowork-task-1",
-      "--file",
-      "-",
-    ]);
+      () => new AcpxRuntimeRunner({ taskId: "t", cwd: "/repo", runtimeConfig, emitEvent: vi.fn() }),
+    ).toThrow("does not run through acpx");
   });
 
   it("returns a display label for supported runtime agents", () => {
@@ -296,21 +283,21 @@ describe("AcpxRuntimeRunner helpers", () => {
     ]);
   });
 
-  it("uses Claude-specific labels in progress updates when requested", () => {
+  it("uses the agent's own label in progress updates when requested", () => {
     expect(
       mapAcpxSessionUpdate(
         {
           sessionUpdate: "usage_update",
           used: 42,
         },
-        "claude",
+        "gemini",
       ),
     ).toEqual([
       {
         type: "progress_update",
         payload: {
           phase: "acpx_runtime",
-          message: "Claude Code via ACP running (42 tokens used)",
+          message: "Gemini CLI via ACP running (42 tokens used)",
           state: "active",
           heartbeat: true,
         },
@@ -318,13 +305,13 @@ describe("AcpxRuntimeRunner helpers", () => {
     ]);
   });
 
-  it("maps Claude thought chunks to a friendly thinking label", () => {
+  it("maps thought chunks to a friendly thinking label", () => {
     expect(
       mapAcpxSessionUpdate(
         {
           sessionUpdate: "agent_thought_chunk",
         },
-        "claude",
+        "gemini",
       ),
     ).toEqual([
       {
@@ -513,7 +500,7 @@ describe("AcpxRuntimeRunner", () => {
       cwd: "/repo",
       runtimeConfig: {
         kind: "acpx",
-        agent: "claude",
+        agent: "gemini",
         sessionMode: "persistent",
         outputMode: "json",
         permissionMode: "approve-reads",
@@ -542,7 +529,7 @@ describe("AcpxRuntimeRunner", () => {
         "--approve-reads",
         "--non-interactive-permissions",
         "fail",
-        "claude",
+        "gemini",
         "sessions",
         "new",
         "--name",
@@ -564,7 +551,7 @@ describe("AcpxRuntimeRunner", () => {
         "--approve-reads",
         "--non-interactive-permissions",
         "fail",
-        "claude",
+        "gemini",
         "sessions",
         "new",
         "--name",
@@ -590,7 +577,7 @@ describe("AcpxRuntimeRunner", () => {
       cwd: "/repo",
       runtimeConfig: {
         kind: "acpx",
-        agent: "claude",
+        agent: "gemini",
         sessionMode: "persistent",
         outputMode: "json",
         permissionMode: "approve-reads",
@@ -618,13 +605,13 @@ describe("AcpxRuntimeRunner", () => {
     expect(childProcessMocks.spawn).toHaveBeenNthCalledWith(
       3,
       "acpx",
-      ["claude", "cancel", "--session", "cowork-task-1"],
+      ["gemini", "cancel", "--session", "cowork-task-1"],
       expect.any(Object),
     );
     expect(childProcessMocks.spawn).toHaveBeenNthCalledWith(
       4,
       "npx",
-      ["-y", `acpx@${ACPX_PINNED_VERSION}`, "claude", "cancel", "--session", "cowork-task-1"],
+      ["-y", `acpx@${ACPX_PINNED_VERSION}`, "gemini", "cancel", "--session", "cowork-task-1"],
       expect.any(Object),
     );
   });

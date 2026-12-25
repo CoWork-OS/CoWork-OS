@@ -81,6 +81,10 @@ folder are not changed.
 The rule and the tests behind it are in the
 [security model](security/security-model.md#subscription-tokens).
 
+To use a Claude subscription, CoWork can run a session in the Claude Code you installed, with its own
+sign-in. CoWork never handles the subscription's credentials. For everything else use an API key. See
+[Running a session in your own Claude Code](claude-code-runtime.md).
+
 ### APIs, gateways, and cloud credentials
 
 Direct API routes are billed by the configured provider. Compatible endpoints and gateways
@@ -310,6 +314,9 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 Retired models and deliberate exceptions live in `src/electron/agent/llm/pricing-overrides.ts`. `pricing-coverage.test.ts` fails when a model CoWork offers has no price.
 
 ## External agents and consent
+
+Claude Code does not go through acpx. A delegated Claude Code run may only read in the workspace. See
+[Running a session in your own Claude Code](claude-code-runtime.md).
 
 Selecting an external runtime and agent on a task routes that task's initial prompt and follow-ups to the selected agent. The task keeps the same target and working directory. CoWork stops if the agent is unavailable or the workspace no longer permits execution. Chat mode and bounded access profiles cannot run an external CLI.
 

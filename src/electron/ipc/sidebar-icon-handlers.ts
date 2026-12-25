@@ -5,6 +5,7 @@ import {
   SIDEBAR_ICONS_PICK_CHANNEL,
   type SidebarIconPicks,
 } from "../../shared/sidebar-icons";
+import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import type { Task, Workspace } from "../../shared/types";
 import {
   pickSidebarIcons,
@@ -57,7 +58,8 @@ export async function handleSidebarIconPick(
   }
   for (const id of new Set(request.taskIds)) {
     const task = await deps.findTask(id);
-    if (task) await add({ id, name: task.title }, task);
+    // A Claude Code session uses none of CoWork's providers, so its title goes to none of them.
+    if (task && !isClaudeCodeRuntime(task.agentConfig)) await add({ id, name: task.title }, task);
   }
   return pickSidebarIcons([...groups.values()]);
 }

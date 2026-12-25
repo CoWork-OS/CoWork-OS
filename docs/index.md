@@ -114,6 +114,9 @@ hero:
       text: Access Profiles
       link: /access-profiles
     - theme: alt
+      text: Claude Code Runtime
+      link: /claude-code-runtime
+    - theme: alt
       text: Runtime Visibility
       link: /operator-runtime-visibility
     - theme: alt

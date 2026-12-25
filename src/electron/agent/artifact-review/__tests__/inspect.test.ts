@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import pptxgen from "pptxgenjs";
 import { Document, Packer, Paragraph, TextRun } from "docx";
@@ -6,6 +6,21 @@ import { PDFDocument, rgb } from "pdf-lib";
 import { hasArtifactDefect } from "../../../../shared/artifact-review";
 import { inspectArtifact, artifactReviewKind } from "../inspect";
 import { readExportFigures } from "../figures";
+
+// Real extraction, but the first PDF took over 15 s on a very busy Mac (under
+// 1 s otherwise). Past the app's 5.5 s limit that reads as an empty result.
+vi.setConfig({ testTimeout: 90_000 });
+vi.mock("../../../utils/bounded-pdf-parser", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/bounded-pdf-parser")>();
+  return {
+    ...actual,
+    extractPdfPageTextBounded: ((bytes, options, limits) =>
+      actual.extractPdfPageTextBounded(bytes, options, {
+        ...limits,
+        deadlineMs: 60_000,
+      })) satisfies typeof actual.extractPdfPageTextBounded,
+  };
+});
 
 const table = 'item,quantity,unit_cost,total\r\n"Blue, large",2,12.50,19.00\r\nTOTAL,,,19.00';
 const inspect = (kind: Parameters<typeof inspectArtifact>[0], text: string) =>
@@ -416,7 +431,7 @@ describe("saved artifact inspection", () => {
     page.drawText("A line crossing the boundary", { x: 255, y: 220, size: 24 });
     const result = await inspectArtifact("pdf", Buffer.from(await doc.save()));
     expect(result.findings).toContainEqual({ code: "pdfBounds", at: "Page 1" });
-  }, 18000);
+  });
 
   it("recognizes incomplete packages, bad headers and inspector limits", async () => {
     const bytes = await new JSZip()

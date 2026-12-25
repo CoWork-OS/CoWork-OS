@@ -69,4 +69,15 @@ describe("sidebar icon picks", () => {
       handleSidebarIconPick(deps(provider("")), { workspaceIds: [], taskIds: Array(25).fill("a") }),
     ).rejects.toThrow();
   });
+
+  it("sends the title of a Claude Code session to no provider", async () => {
+    const cloud = provider("1 video");
+    const agentConfig = { externalRuntime: { agent: "claude" } } as Task["agentConfig"];
+    const picks = await handleSidebarIconPick(
+      { ...deps(cloud), findTask: async (id) => ({ id, title: "Secret", agentConfig }) as Task },
+      { workspaceIds: [], taskIds: ["t1"] },
+    );
+    expect(picks).toEqual({});
+    expect(cloud.createMessage).not.toHaveBeenCalled();
+  });
 });

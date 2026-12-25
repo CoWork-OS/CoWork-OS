@@ -19,6 +19,7 @@ import {
   hasBrowserHostFolderPicker,
 } from "./host/browser-host-folders";
 import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/BrowserFolderPicker";
+import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import {
   memo,
@@ -7016,7 +7017,10 @@ export function App() {
       options?.integrationMentions && options.integrationMentions.length > 0
         ? options.integrationMentions
         : undefined;
-    const trimmedSessionModelOverride = options?.submissionId ? "" : sessionModelOverride.trim();
+    // The person's own Claude Code picks its model itself and needs no CoWork provider.
+    const runsClaudeCode = isClaudeCodeRuntime(explicitAgentConfig);
+    const trimmedSessionModelOverride =
+      options?.submissionId || runsClaudeCode ? "" : sessionModelOverride.trim();
     const hasSelectedModelInCurrentProvider = availableModels.some(
       (m) => m.key === trimmedSessionModelOverride,
     );
@@ -7076,7 +7080,11 @@ export function App() {
         : undefined;
 
     try {
-      if (window.electronAPI?.getLLMSettings && !explicitAgentConfig?.botConversation) {
+      if (
+        window.electronAPI?.getLLMSettings &&
+        !explicitAgentConfig?.botConversation &&
+        !runsClaudeCode
+      ) {
         const llmSettings = await window.electronAPI.getLLMSettings();
         if (!valid()) return false;
         const readiness = getFirstRunReadiness(llmSettings, { workspace: effectiveWorkspace });

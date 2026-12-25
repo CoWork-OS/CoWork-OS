@@ -245,6 +245,8 @@ import {
 import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
+import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
 import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
@@ -2945,6 +2947,8 @@ export class AgentDaemon extends EventEmitter {
       };
     }
     if (
+      // The prompt goes to the person's own Claude Code only, not to a CoWork decision model.
+      isClaudeCodeRuntime(config) ||
       config.collaborativeMode ||
       config.multitaskMode ||
       config.verificationAgent ||
@@ -3094,6 +3098,7 @@ export class AgentDaemon extends EventEmitter {
     const config = task.agentConfig;
     if (!config) return { task, changed: false, status: "skipped", reason: "no_agent_config" };
     if (
+      isClaudeCodeRuntime(config) ||
       config.modelKey ||
       config.llmProfile ||
       config.llmProfileForced ||
@@ -5408,6 +5413,8 @@ export class AgentDaemon extends EventEmitter {
      * the source task's Task.promptProvenance.
      */
     keepPromptProvenance?: boolean;
+    /** True only when the person sent `initialMessage` from this app's own window. */
+    sentFromMainWindow?: boolean;
   }): Promise<Task> {
     const sourceTask = this.taskRepo.findById(params.taskId);
     if (!sourceTask) {
@@ -5504,6 +5511,9 @@ export class AgentDaemon extends EventEmitter {
     });
     this.logTaskIntentRouted(forkedTask.id, derived);
     if (initialMessage) {
+      if (params.sentFromMainWindow === true) {
+        claudeCodeTurnPermits.permitMessage(forkedTask.id, initialMessage);
+      }
       // The user typed this first message in the desktop app (side chat or send in background).
       void this.sendMessage(
         forkedTask.id,
@@ -10992,9 +11002,11 @@ export class AgentDaemon extends EventEmitter {
       .map((answer) => (typeof answer?.otherText === "string" ? answer.otherText.trim() : ""))
       .find(Boolean);
     if (!reply || typeof (this as Any).sendMessage !== "function") return;
+    const message = buildApprovalReplyMessage(reply);
+    if (response.origin === "desktop") claudeCodeTurnPermits.permitMessage(taskId, message);
     void this.sendMessage(
       taskId,
-      buildApprovalReplyMessage(reply),
+      message,
       undefined,
       undefined,
       // The person answering this task's approval card typed the reply.
@@ -11573,6 +11585,13 @@ export class AgentDaemon extends EventEmitter {
        * operations, where a remembered "allow" for one message must not cover the next).
        */
       noStandingApproval?: boolean;
+      /**
+       * Show the card even in Full access, which otherwise never asks. For work that runs
+       * outside CoWork's own tools (the Claude Code runtime), where the profile's "no
+       * questions" was chosen for CoWork's tools only. It can add a question, never skip one,
+       * and a task that can't show a card is still refused.
+       */
+      askInFullAccess?: boolean;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -11598,6 +11617,9 @@ export class AgentDaemon extends EventEmitter {
         : { value: details };
     // Only this method marks a request as one the card may offer "Always allow <app>" for.
     delete enrichedDetails.alwaysAllowApp;
+    // Likewise, only a caller's option lets a Full access task show and honor this card.
+    delete enrichedDetails.askInFullAccess;
+    if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
       this.taskRepo,
       taskId,
@@ -11656,7 +11678,8 @@ export class AgentDaemon extends EventEmitter {
       };
     }
     const interactiveExportConsent =
-      isExplicitExportConsentRequest(enrichedDetails.tool, type) &&
+      (opts?.askInFullAccess === true ||
+        isExplicitExportConsentRequest(enrichedDetails.tool, type)) &&
       AgentDaemon.prototype.canPersonAnswerApproval.call(this, task, enrichedDetails.tool, type);
     if (
       accessProfile.definition.approval === "never" &&
@@ -11727,6 +11750,8 @@ export class AgentDaemon extends EventEmitter {
       | undefined;
     const durableApprovalGrant =
       !isResponsibilityActionReview &&
+      // Claude Code's cards are for one exact action. A stored yes is known only by its path.
+      !opts?.askInFullAccess &&
       permission.evaluation.decision === "ask" &&
       consumeDurableApprovalGrant
         ? await consumeDurableApprovalGrant.call(
@@ -12299,7 +12324,8 @@ export class AgentDaemon extends EventEmitter {
         ? this.getTaskWithTransientAgentConfig(task)
         : task;
     const interactiveExportConsent =
-      isExplicitExportConsentRequest(details.tool, approval.type) &&
+      (details.askInFullAccess === true ||
+        isExplicitExportConsentRequest(details.tool, approval.type)) &&
       AgentDaemon.prototype.canPersonAnswerApproval.call(
         this,
         currentTask,
@@ -21255,10 +21281,12 @@ export class AgentDaemon extends EventEmitter {
     // Renderer follow-ups need the durable admission boundary, not the end of
     // the provider turn. Native executors expose that boundary after the task
     // status and user_message event have been persisted. ACP keeps its legacy
-    // full-turn response because it does not expose the same guarantee.
+    // full-turn response because it does not expose the same guarantee. The Claude Code runtime
+    // reports acceptance the way a native executor does.
     const returnOnAccepted =
       effectiveOptions?.returnOnAccepted === true &&
-      effectiveTask.agentConfig?.externalRuntime?.kind !== "acpx";
+      (effectiveTask.agentConfig?.externalRuntime?.kind !== "acpx" ||
+        isClaudeCodeRuntime(effectiveTask.agentConfig));
     let executionAcceptedAt: number | undefined;
     let resolveExecutionAccepted: ((acceptedAt: number) => void) | undefined;
     let rejectExecutionAccepted: ((error: unknown) => void) | undefined;

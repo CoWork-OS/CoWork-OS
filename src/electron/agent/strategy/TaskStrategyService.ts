@@ -42,10 +42,11 @@ const IMAGE_TOOL_CALL_ONCE =
   "call a connected MCP image tool (e.g. mcp_*_generate_image — it runs locally without extra approval; if it reports the image is still generating, call the matching *_get_image_result) — or generate_image if no MCP image tool is connected — once";
 
 export class TaskStrategyService {
-  static hasExplicitDelegationRequest(text: string): boolean {
-    return hasAffirmativeDelegationAction(
-      userTypedWords(text).replace(STRATEGY_CONTEXT_BLOCK_REGEX, " "),
-    );
+  static hasExplicitDelegationRequest(
+    text: string,
+    asks: (typedText: string) => boolean = hasAffirmativeDelegationAction,
+  ): boolean {
+    return asks(userTypedWords(text).replace(STRATEGY_CONTEXT_BLOCK_REGEX, " "));
   }
   private static hasTextToImageGenerationIntent(lower: string): boolean {
     return (

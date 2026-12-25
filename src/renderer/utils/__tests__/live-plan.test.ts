@@ -365,6 +365,16 @@ describe.each([
     expect(card(messaged)).toEqual(["3", "Step 3 / 6"]);
   });
 
+  it("stays when a message arrives after an error the step went on from", () => {
+    const messaged: Entry[] = [
+      ...twoFailed,
+      start("3"),
+      ["timeline_error", { legacyType: "error", status: "failed", message: "No image made" }],
+      ["user_message", { message: "Agent A finished with status completed." }],
+    ];
+    expect(card(messaged)).toEqual(["3", "Step 3 / 6"]);
+  });
+
   it("doesn't bring back the last turn's plan when a follow-up runs tools", () => {
     const followUp: Entry[] = [
       ...twoFailed,
@@ -413,6 +423,7 @@ describe.each([
       ["task_list_updated", { checklist: checklist(["A", "completed"], ["B", "in_progress"]) }],
       ["timeline_error", { legacyType: "error", status: "failed", message: "Stopped" }],
       ["user_message", { message: "Try it another way" }],
+      ["task_resumed", { newRunStarted: true }],
       ["plan_created", planSteps(["1"], ["2"], ["3"])],
       start("1"),
     ];

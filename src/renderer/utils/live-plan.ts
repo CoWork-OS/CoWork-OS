@@ -57,7 +57,7 @@ const PLAN_STEP_END_EVENT_TYPES = new Set<string>([
   "step_skipped",
 ]);
 
-const RUN_END_EVENT_TYPES = new Set<string>(["task_completed", "task_cancelled", "error"]);
+const RUN_END_EVENT_TYPES = new Set<string>(["task_completed", "task_cancelled"]);
 
 function checklistItemStatus(
   status: SessionChecklistState["items"][number]["status"],
@@ -109,6 +109,11 @@ function sourceFreshness(
       }
     } else if (RUN_END_EVENT_TYPES.has(type)) {
       runningStepIds.clear();
+    } else if (type === "task_resumed" && event.payload?.newRunStarted === true) {
+      // A follow-up to a run that ended, however it ended. An error alone doesn't tell: a failed
+      // tool call logs one too, and the step goes on.
+      runningStepIds.clear();
+      latestUserAt = Math.max(latestUserAt, at);
     } else if (type === "step_started" || PLAN_STEP_END_EVENT_TYPES.has(type)) {
       const stepId = eventPlanStepId(event);
       if (!planStepIds.has(stepId)) continue;

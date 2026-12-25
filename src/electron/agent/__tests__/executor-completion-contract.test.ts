@@ -183,6 +183,13 @@ function createExecuteHarness(options: HarnessOptions) {
   };
 }
 
+/** The one re-prompt for an evidence-grounded answer, apart from any other model call. */
+function synthesisCalls(executor: Any): Any[] {
+  return (executor as Any).createMessageWithTimeout.mock.calls.filter(
+    (call: Any[]) => call[2] === "Final answer verification synthesis",
+  );
+}
+
 describe("TaskExecutor completion contract integration", () => {
   it("recognizes explicit read-back match and mismatch outcomes as decision signals", () => {
     expect(responseHasDecisionSignal("The read-back matched all requested totals.")).toBe(true);
@@ -2429,7 +2436,8 @@ End with a final section titled "Verification Evidence".`,
 
     await (executor as Any).execute();
 
-    expect((executor as Any).createMessageWithTimeout).toHaveBeenCalledTimes(1);
+    // The run also reviews the answer it is about to deliver; only the synthesis is counted here.
+    expect(synthesisCalls(executor)).toHaveLength(1);
     expect((executor as Any).createMessageWithTimeout).toHaveBeenCalledWith(
       expect.objectContaining({ maxTokens: 4000 }),
       35_000,
@@ -2463,7 +2471,7 @@ End with a final section titled "Verification Evidence".`,
 
     await (executor as Any).execute();
 
-    expect((executor as Any).createMessageWithTimeout).toHaveBeenCalledTimes(1);
+    expect(synthesisCalls(executor)).toHaveLength(1);
     expect(executor.daemon.completeTask).not.toHaveBeenCalled();
     expect(executor.daemon.failTask).toHaveBeenCalledWith(
       "task-1",

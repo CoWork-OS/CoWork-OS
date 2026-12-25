@@ -17657,6 +17657,29 @@ ${transcript}
     return [...new Set([...explicit, ...written])];
   }
 
+  /**
+   * Requested files of these types that this run wrote and that are on disk now. A command such as
+   * `openssl ... > ssl/verification.txt` leaves no tracked write, so without this the step check
+   * calls a file missing that the run has just made.
+   */
+  private getRequestedArtifactExtensionsOnDisk(
+    requiredExtensions: string[],
+    trackedWrites: number,
+  ): string[] {
+    if (trackedWrites === 0 || requiredExtensions.length === 0) return [];
+    const requestedPaths = this.getRequestedFilePaths();
+    if (requestedPaths.length === 0) return [];
+
+    const since = this.getRunStartedAtForOutputs();
+    return requiredExtensions.filter((extension) =>
+      requestedPaths.some(
+        (candidate) =>
+          candidate.toLowerCase().endsWith(extension) &&
+          this.isFileWrittenDuringRun(candidate, since),
+      ),
+    );
+  }
+
   private isFileWrittenDuringRun(candidatePath: string, since: number): boolean {
     try {
       const absolute = path.resolve(this.workspace.path, candidatePath);
@@ -41084,6 +41107,12 @@ Return ONLY a JSON object:
       const browserSessionVerificationPassed = browserChecklistResult
         ? browserChecklistResult.passed
         : browserSessionEvidenceSatisfied;
+      for (const extension of this.getRequestedArtifactExtensionsOnDisk(
+        requiredArtifactExtensions,
+        createdFilesAfterStep + (stepSucceededWithFileMutation ? 1 : 0),
+      )) {
+        artifactExtensionsAvailable.add(extension);
+      }
       const alternativeArtifactExtensionGroups = this.getAlternativeArtifactExtensionGroups();
       const missingRequiredArtifactExtensions = requiredArtifactExtensions.filter(
         (extension) =>

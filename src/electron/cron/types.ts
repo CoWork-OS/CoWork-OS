@@ -352,6 +352,7 @@ export interface CronServiceBaseDeps {
       toolCalls: number;
       webSearchCalls: number;
       duplicatesBlocked: number;
+      rateLimitBlocked?: number;
     } | null;
   } | null>;
   getTaskResultText?: (

@@ -849,6 +849,54 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(step.error).toBeUndefined();
   });
 
+  it.each([
+    {
+      kind: "rate_limit",
+      reason: "rate_limit_exceeded",
+      usage: { duplicatesBlocked: 0, rateLimitBlocked: 1 },
+      hint: "per-minute call limit",
+    },
+    {
+      kind: "exact",
+      reason: "duplicate_call",
+      usage: { duplicatesBlocked: 1, rateLimitBlocked: 0 },
+      hint: "duplicate call loop",
+    },
+  ])("reports and counts a blocked call as $reason", async (expected) => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("web_fetch", { url: "https://example.com/entry/21" }),
+        textResponse("Summarized the entries already fetched."),
+      ],
+      {},
+    );
+    const runtime = executor as Any;
+    runtime.duplicatesBlockedCount = 0;
+    runtime.rateLimitBlockedCount = 0;
+    runtime.toolCallDeduplicator.checkDuplicate = vi.fn().mockReturnValue({
+      isDuplicate: true,
+      kind: expected.kind,
+      reason: "Blocked for the test.",
+    });
+    const step: Any = { id: "fetch", description: "Look up the entries", status: "pending" };
+
+    await runtime.executeStep(step);
+
+    const blocks = runtime.daemon.logEvent.mock.calls.filter(
+      (call: Any[]) => call[1] === "tool_blocked",
+    );
+    expect(blocks.map((call: Any[]) => call[2])).toEqual([
+      expect.objectContaining({ tool: "web_fetch", reason: expected.reason }),
+    ]);
+    expect(runtime.getBudgetUsage()).toMatchObject(expected.usage);
+
+    const history = JSON.stringify(runtime.conversationHistory);
+    expect(history).toContain(expected.hint);
+    // Once stale, the refusal is dropped from context whichever kind it was.
+    expect(history).not.toContain('"suggestion"');
+    expect(history).toContain("pruned");
+  });
+
   it("suggests write_file as the fallback when create_document is unavailable for html output", () => {
     executor = createExecutorWithStubs([], {});
 

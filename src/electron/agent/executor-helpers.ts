@@ -15,6 +15,7 @@
 import { createHash } from "crypto";
 import * as path from "path";
 import { classifyProviderError } from "./llm/provider-error-classifier";
+import { httpPermissionContext } from "./security/http-permission-context";
 import {
   canonicalizeToolName,
   isArtifactGenerationToolName,
@@ -537,6 +538,20 @@ const LOCAL_READ_ONLY_TOOLS = new Set([
   "text_metrics",
 ]);
 
+// Limit for calls that only read from a remote service, against 20 for everything else.
+const READ_ONLY_CALLS_PER_MINUTE = 120;
+
+/**
+ * Whether a call only fetches a URL. Unlike the permission check, custom headers such as
+ * an API key don't matter here: this decides how often a call may run, not whether it may.
+ */
+function isUrlRead(toolName: string, input: Any): boolean {
+  if (toolName === "web_fetch") return true;
+  if (toolName !== "http_request") return false;
+  const { method, hasBody } = httpPermissionContext(input);
+  return (method === "GET" || method === "HEAD") && !hasBody;
+}
+
 // Input fields naming the file a mutation or artifact tool writes, in priority order.
 const SEMANTIC_TARGET_INPUT_KEYS = [
   "filename",
@@ -639,7 +654,7 @@ export class ToolCallDeduplicator {
   private semanticPatterns: Map<string, Array<{ input: Any; time: number }>> = new Map();
   // Track semantic signature totals for the full task run (not reset per step)
   private semanticTotalCounts: Map<string, number> = new Map();
-  // Rate limiting: track calls per tool per minute
+  // Rate limiting: calls per minute, by tool; higher-limit reads are counted apart from writes
   private rateLimitCounters: Map<string, { count: number; windowStart: number }> = new Map();
 
   private readonly maxDuplicates: number;
@@ -797,12 +812,24 @@ export class ToolCallDeduplicator {
   }
 
   /**
-   * Check rate limit for a tool
+   * The per-minute limit for a call and the counter it is measured against. Reads with the
+   * higher limit have their own counter, so many of them don't use up the limit for writes.
    */
-  private resolveRateLimitForCall(toolName: string, input: Any): number {
+  private resolveRateLimitForCall(
+    toolName: string,
+    input: Any,
+  ): { limit: number; counterKey: string } {
+    const higherReadLimit = {
+      limit: Math.max(this.rateLimit, READ_ONLY_CALLS_PER_MINUTE),
+      counterKey: `${toolName}:read`,
+    };
     // Reads and searches change nothing; exact repeats are caught by duplicate detection.
     if (ToolCallDeduplicator.isIdempotentTool(toolName) || LOCAL_READ_ONLY_TOOLS.has(toolName)) {
-      return Number.POSITIVE_INFINITY;
+      return { limit: Number.POSITIVE_INFINITY, counterKey: toolName };
+    }
+    // Reading many different URLs is ordinary research; repeats are caught separately.
+    if (isUrlRead(toolName, input)) {
+      return higherReadLimit;
     }
     // Some cloud listing APIs legitimately require many small paginated calls.
     // Keep strict limits for mutating actions, but allow higher throughput for read-only actions.
@@ -818,30 +845,30 @@ export class ToolCallDeduplicator {
           action === "get_current_user" ||
           action === "list_folder_items";
         if (readOnlyAction) {
-          return Math.max(this.rateLimit, 120);
+          return higherReadLimit;
         }
       }
     }
 
-    return this.rateLimit;
+    return { limit: this.rateLimit, counterKey: toolName };
   }
 
   private checkRateLimit(toolName: string, input: Any): { exceeded: boolean; reason?: string } {
     const now = Date.now();
-    const counter = this.rateLimitCounters.get(toolName);
-    const effectiveRateLimit = this.resolveRateLimitForCall(toolName, input);
+    const { limit, counterKey } = this.resolveRateLimitForCall(toolName, input);
+    const counter = this.rateLimitCounters.get(counterKey);
 
     if (!counter || now - counter.windowStart > 60000) {
       // New window or first call
       return { exceeded: false };
     }
 
-    if (counter.count >= effectiveRateLimit) {
+    if (counter.count >= limit) {
       return {
         exceeded: true,
         reason:
           `Rate limit exceeded: "${toolName}" called ${counter.count} times in the last minute. ` +
-          `Max allowed: ${effectiveRateLimit}/min.`,
+          `Max allowed: ${limit}/min.`,
       };
     }
 
@@ -1026,9 +1053,10 @@ export class ToolCallDeduplicator {
     this.semanticTotalCounts.set(signature, (this.semanticTotalCounts.get(signature) || 0) + 1);
 
     // Update rate limit counter
-    const counter = this.rateLimitCounters.get(canonicalToolName);
+    const { counterKey } = this.resolveRateLimitForCall(canonicalToolName, input);
+    const counter = this.rateLimitCounters.get(counterKey);
     if (!counter || now - counter.windowStart > 60000) {
-      this.rateLimitCounters.set(canonicalToolName, { count: 1, windowStart: now });
+      this.rateLimitCounters.set(counterKey, { count: 1, windowStart: now });
     } else {
       counter.count++;
     }

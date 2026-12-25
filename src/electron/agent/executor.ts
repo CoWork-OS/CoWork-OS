@@ -554,6 +554,7 @@ import {
   getCurrentDateTimeContext,
   isAskingQuestion,
   ToolCallDeduplicator,
+  type DuplicateCheckResult,
   ToolFailureTracker,
   FileOperationTracker,
   collectMutationTargetPaths as collectMutationTargetPathsUtil,
@@ -844,6 +845,7 @@ import {
   buildCancellationToolResult as buildCancellationToolResultUtil,
   buildDisabledToolResult as buildDisabledToolResultUtil,
   buildDuplicateToolResult as buildDuplicateToolResultUtil,
+  getBlockedCallReason as getBlockedCallReasonUtil,
   buildInvalidInputToolResult as buildInvalidInputToolResultUtil,
   buildNormalizedToolResult as buildNormalizedToolResultUtil,
   buildRedundantFileOperationToolResult as buildRedundantFileOperationToolResultUtil,
@@ -7488,6 +7490,7 @@ ${transcript}
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
   private duplicatesBlockedCount = 0;
+  private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
   private readonly webSearchMaxUsesPerTask: number;
   private readonly webSearchMaxUsesPerStep: number;
@@ -11359,6 +11362,22 @@ ${transcript}
     return Math.max(2000, (this.maxGlobalTurns ?? 80) * 20);
   }
 
+  /** Logs and counts a call the deduplicator refused, and returns the reason to report. */
+  private recordBlockedCall(
+    toolName: string,
+    duplicateCheck: DuplicateCheckResult,
+  ): ReturnType<typeof getBlockedCallReasonUtil> {
+    const reason = getBlockedCallReasonUtil(duplicateCheck);
+    if (reason === "rate_limit_exceeded") {
+      logger.info(`${this.logTag} Blocking rate-limited tool call: ${toolName}`);
+      this.rateLimitBlockedCount += 1;
+    } else {
+      logger.info(`${this.logTag} Blocking duplicate tool call: ${toolName}`);
+      this.duplicatesBlockedCount += 1;
+    }
+    return reason;
+  }
+
   private getBudgetUsage(): NonNullable<Task["budgetUsage"]> {
     return {
       turns: this.globalTurnCount,
@@ -11366,6 +11385,7 @@ ${transcript}
       toolCalls: this.totalToolCallCount,
       webSearchCalls: this.webSearchToolCallCount,
       duplicatesBlocked: this.duplicatesBlockedCount,
+      rateLimitBlocked: this.rateLimitBlockedCount,
     };
   }
 
@@ -24868,6 +24888,7 @@ You are continuing a previous conversation. The context from the previous conver
   private buildToolRecoveryInstruction(opts: {
     disabled: boolean;
     duplicate: boolean;
+    rateLimited?: boolean;
     unavailable: boolean;
     hardFailure: boolean;
     errors: string[];
@@ -24889,6 +24910,7 @@ You are continuing a previous conversation. The context from the previous conver
     const blockers: string[] = [];
     if (opts.disabled) blockers.push("disabled tool");
     if (opts.duplicate) blockers.push("duplicate call loop");
+    if (opts.rateLimited) blockers.push("per-minute call limit");
     if (opts.unavailable) blockers.push("tool unavailable in this context");
     if (opts.hardFailure) blockers.push("hard failure");
     const blockerSummary = blockers.length > 0 ? blockers.join(", ") : "tool failure loop";
@@ -24898,6 +24920,9 @@ You are continuing a previous conversation. The context from the previous conver
       "RECOVERY MODE:",
       `The previous tool attempt hit a ${blockerSummary}.`,
       errorPreview ? `Latest errors: ${errorPreview}` : "",
+      opts.rateLimited
+        ? "Do NOT call the rate-limited tool again until about a minute has passed."
+        : "",
       "Do NOT repeat the same tool call with identical inputs.",
       "Choose a different strategy now:",
       "1) Switch tools or adjust inputs materially.",
@@ -25869,8 +25894,12 @@ You are continuing a previous conversation. The context from the previous conver
         const tr = toolResults[j];
         if (tr?.type !== "tool_result" || !tr.is_error) continue;
         const content = typeof tr.content === "string" ? tr.content : "";
-        // Match duplicate and redundant-file-operation errors
-        if (content.includes('"duplicate":true') || content.includes('"blocked":true')) {
+        // Match duplicate, rate-limited and redundant-file-operation errors
+        if (
+          content.includes('"duplicate":true') ||
+          content.includes('"rate_limited":true') ||
+          content.includes('"blocked":true')
+        ) {
           // Replace verbose content with minimal placeholder
           tr.content = '{"error":"pruned"}';
           pruned++;
@@ -38207,6 +38236,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const toolUseCount = (response.content || []).filter(
@@ -38836,11 +38866,10 @@ Return ONLY a JSON object:
                         reason: duplicateCheck.reason || "duplicate_call",
                       });
                     } else {
-                      logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
-                      this.duplicatesBlockedCount += 1;
+                      const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                       this.emitEvent("tool_blocked", {
                         tool: content.name,
-                        reason: "duplicate_call",
+                        reason: blockedReason,
                         message: duplicateCheck.reason,
                       });
                       const duplicateResult = buildDuplicateToolResultUtil({
@@ -38860,6 +38889,9 @@ Return ONLY a JSON object:
                       });
                       if (duplicateResult.hasDuplicateAttempt) {
                         hasDuplicateToolAttempt = true;
+                      }
+                      if (duplicateResult.hasRateLimitedAttempt) {
+                        hasRateLimitedToolAttempt = true;
                       }
                       if (isExecutionToolCall) {
                         this.executionToolLastError =
@@ -40460,6 +40492,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -40486,6 +40519,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { stepId: step.id },
@@ -45467,6 +45501,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const batchCreatedPaths = new Set<string>();
@@ -45916,10 +45951,10 @@ Return ONLY a JSON object:
                     content.input,
                   );
                   if (duplicateCheck.isDuplicate) {
-                    logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
+                    const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                     this.emitEvent("tool_blocked", {
                       tool: content.name,
-                      reason: "duplicate_call",
+                      reason: blockedReason,
                       message: duplicateCheck.reason,
                     });
                     const duplicateResult = buildDuplicateToolResultUtil({
@@ -45939,6 +45974,9 @@ Return ONLY a JSON object:
                     });
                     if (duplicateResult.hasDuplicateAttempt) {
                       hasDuplicateToolAttempt = true;
+                    }
+                    if (duplicateResult.hasRateLimitedAttempt) {
+                      hasRateLimitedToolAttempt = true;
                     }
                     if (isExecutionToolCall) {
                       lastExecutionToolError =
@@ -46791,6 +46829,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -46812,6 +46851,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { followup: true },

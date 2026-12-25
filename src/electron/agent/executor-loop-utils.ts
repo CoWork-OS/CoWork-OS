@@ -293,6 +293,7 @@ export function computeToolFailureDecision(opts: {
   toolResults: LLMToolResult[];
   hasDisabledToolAttempt: boolean;
   hasDuplicateToolAttempt: boolean;
+  hasRateLimitedToolAttempt?: boolean;
   hasUnavailableToolAttempt: boolean;
   hasHardToolFailureAttempt: boolean;
   toolRecoveryHintInjected: boolean;
@@ -338,6 +339,7 @@ export function computeToolFailureDecision(opts: {
     opts.hasHardToolFailureAttempt &&
     !opts.hasDisabledToolAttempt &&
     !opts.hasDuplicateToolAttempt &&
+    !opts.hasRateLimitedToolAttempt &&
     !opts.hasUnavailableToolAttempt;
   const shouldInjectRecoveryHint =
     allToolsFailed &&
@@ -347,6 +349,7 @@ export function computeToolFailureDecision(opts: {
     (hasRecoverableUnavailableAlternative ||
       opts.hasDisabledToolAttempt ||
       opts.hasDuplicateToolAttempt ||
+      opts.hasRateLimitedToolAttempt ||
       opts.hasUnavailableToolAttempt ||
       (opts.hasHardToolFailureAttempt && !onlyHardFailures));
 
@@ -363,6 +366,7 @@ export function injectToolRecoveryHint(opts: {
   toolResults: LLMToolResult[];
   hasDisabledToolAttempt: boolean;
   hasDuplicateToolAttempt: boolean;
+  hasRateLimitedToolAttempt?: boolean;
   hasUnavailableToolAttempt: boolean;
   hasHardToolFailureAttempt: boolean;
   eventPayload?: Record<string, unknown>;
@@ -370,6 +374,7 @@ export function injectToolRecoveryHint(opts: {
   buildRecoveryInstruction: (opts: {
     disabled: boolean;
     duplicate: boolean;
+    rateLimited: boolean;
     unavailable: boolean;
     hardFailure: boolean;
     errors: string[];
@@ -380,6 +385,7 @@ export function injectToolRecoveryHint(opts: {
   const recoveryInstruction = opts.buildRecoveryInstruction({
     disabled: opts.hasDisabledToolAttempt,
     duplicate: opts.hasDuplicateToolAttempt,
+    rateLimited: opts.hasRateLimitedToolAttempt === true,
     unavailable: opts.hasUnavailableToolAttempt,
     hardFailure: opts.hasHardToolFailureAttempt,
     errors: errorSummaries,
@@ -388,6 +394,7 @@ export function injectToolRecoveryHint(opts: {
   opts.emitToolRecoveryPrompted({
     disabled: opts.hasDisabledToolAttempt,
     duplicate: opts.hasDuplicateToolAttempt,
+    rateLimited: opts.hasRateLimitedToolAttempt === true,
     unavailable: opts.hasUnavailableToolAttempt,
     hardFailure: opts.hasHardToolFailureAttempt,
     ...opts.eventPayload,

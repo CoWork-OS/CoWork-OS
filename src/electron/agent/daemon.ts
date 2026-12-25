@@ -6192,9 +6192,6 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
-  /**
-   * Get a task by its ID
-   */
   /** The main task above a sub-agent, or the task itself. Undefined when a task can't be read. */
   getRootTaskId(taskId: string): string | undefined {
     const seen = new Set<string>();
@@ -6212,6 +6209,9 @@ export class AgentDaemon extends EventEmitter {
     return undefined;
   }
 
+  /**
+   * Get a task by its ID
+   */
   async getTaskById(taskId: string): Promise<Task | undefined> {
     return this.taskRepo.findById(taskId);
   }

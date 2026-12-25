@@ -580,6 +580,7 @@ import { ExecutorEventEmitter } from "./executor-event-emitter";
 import { createTimelineEmitter } from "./timeline-emitter";
 import { FinishHookGate } from "./executor-finish-hooks";
 import { LifecycleMutex } from "./executor-lifecycle-mutex";
+import { keepsSubAgentTools, SUB_AGENT_TOOLS, withSubAgentTools } from "./executor-sub-agent-tools";
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
 import { processAssistantResponseText as processAssistantResponseTextUtil } from "./executor-assistant-output-utils";
@@ -20404,11 +20405,13 @@ ${transcript}
     const requiredTools = stepContract ? Array.from(stepContract.requiredTools.values()) : [];
     const userText = this.getUserAuthoredToolIntentText();
     const policyContext = this.getToolPolicyContext();
+    const keepSubAgentTools = this.keepsSubAgentTools();
     let deferredCount = 0;
     const filtered = tools.filter((tool) => {
       if (tool.name === "send_agent_message" && policyContext.botMessagingAuthorized) {
         return true;
       }
+      if (keepSubAgentTools && SUB_AGENT_TOOLS.has(tool.name)) return true;
       const availability = evaluateToolAvailability(
         tool.name,
         {
@@ -22107,13 +22110,7 @@ ${transcript}
       !this.task.parentTaskId &&
       TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest())
     ) {
-      for (const name of [
-        "spawn_agent",
-        "orchestrate_agents",
-        "wait_for_agent",
-        "get_agent_status",
-      ])
-        relevantTools.add(name);
+      for (const name of SUB_AGENT_TOOLS) relevantTools.add(name);
     }
     if (relevantTools.has("*")) {
       // Action-heavy intents: keep all built-in tools, cap MCP tools if total is excessive.
@@ -22631,6 +22628,14 @@ ${transcript}
     );
   }
 
+  /** The person asked for sub-agents, so step and wording filters must not hide those tools. */
+  private keepsSubAgentTools(): boolean {
+    const step = this.currentStepId
+      ? this.plan?.steps?.find((candidate) => candidate.id === this.currentStepId)
+      : undefined;
+    return keepsSubAgentTools(this.task, this.currentDelegationRequest(), step?.description);
+  }
+
   private currentDelegationRequest(): string {
     // An empty string is intentional for an automated follow-up. It must not
     // revive a prior request or turn a teammate's report into an instruction.
@@ -22767,9 +22772,14 @@ ${transcript}
       if (!sendTool || alreadyIncluded) return candidateTools;
       return [...candidateTools, sendTool];
     };
+    // Both read from `tools`, so neither can bring back a tool an earlier filter took away.
+    const retainRequestedTools = (candidateTools: Any[]): Any[] => {
+      const retained = retainVerifiedBotMessagingTool(candidateTools);
+      return this.keepsSubAgentTools() ? withSubAgentTools(retained, tools) : retained;
+    };
 
     if (this.isSimpleImageGenerationTask()) {
-      return retainVerifiedBotMessagingTool(
+      return retainRequestedTools(
         tools.filter(
           (tool) =>
             this.isSimpleImageGenerationAllowedTool(String(tool.name || "")) ||
@@ -22786,7 +22796,7 @@ ${transcript}
         currentStep,
         !!currentStep && this.isVerificationStep(currentStep),
       );
-      return retainVerifiedBotMessagingTool(
+      return retainRequestedTools(
         tools.filter((tool) => {
           const name = canonicalizeToolNameUtil(String(tool.name || ""));
           if (excludeDesktopGuiTools && this.isDesktopGuiControlTool(tool)) return false;
@@ -22838,9 +22848,7 @@ ${transcript}
       const scopedDiscoveryTools = tools.filter((tool) =>
         discoveryTools.has(canonicalizeToolNameUtil(String(tool.name || ""))),
       );
-      return retainVerifiedBotMessagingTool(
-        scopedDiscoveryTools.length > 0 ? scopedDiscoveryTools : tools,
-      );
+      return retainRequestedTools(scopedDiscoveryTools.length > 0 ? scopedDiscoveryTools : tools);
     }
 
     if (
@@ -22865,7 +22873,7 @@ ${transcript}
         "revise_plan",
         "request_user_input",
       ]);
-      return retainVerifiedBotMessagingTool(
+      return retainRequestedTools(
         tools.filter((tool) =>
           documentAnalysisTools.has(canonicalizeToolNameUtil(String(tool.name || ""))),
         ),
@@ -22927,7 +22935,7 @@ ${transcript}
         : 0;
     const stepCap = stepKind === "mutation_required" ? 56 : stepKind === "verification" ? 32 : 40;
     return this.capToolCount(
-      retainVerifiedBotMessagingTool(desktopGuiScoped),
+      retainRequestedTools(desktopGuiScoped),
       stepCap + deepWorkBlockedBoost,
       stepCap + deepWorkBlockedBoost,
     );

@@ -29,6 +29,16 @@ guides as historical records. Add regression fixtures when introducing another
 format for release claims; this check cannot assess every natural-language claim
 or verify whether registry publication has completed.
 
+## Test count
+
+The README, the feature tour and the security guide state the number of automated tests, rounded
+down to a thousand. Don't edit it when you add tests: every Monday `.github/workflows/test-count.yml`
+collects the Vitest suite and commits a new number when the total has crossed a thousand in either
+direction. `npm run docs:test-count` does the same by hand, and `npm run docs:test-count -- --check`
+only reports a number that is too high or out of date. To state the count in another document, write
+it there as `<number>+ automated tests` and add the file to `TEST_COUNT_FILES` in
+`scripts/update-test-count.mjs`.
+
 ## Implementation status claims
 
 A roadmap phase, feature table row or doc section may say “Implemented” only

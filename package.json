@@ -158,6 +158,7 @@
     "qa:docs-links": "node scripts/qa/validate-doc-links.mjs",
     "docs:surfaces:generate": "node scripts/generate-release-surface-reference.mjs",
     "docs:surfaces:check": "node scripts/generate-release-surface-reference.mjs --check",
+    "docs:test-count": "node scripts/update-test-count.mjs",
     "test:release-surfaces": "node --test scripts/qa/release-surface-reference.test.mjs",
     "qa:positioning-copy": "node scripts/qa/validate-positioning-copy.mjs",
     "qa:artifact-review": "npm run build:electron && npm run build:react && node scripts/qa/artifact-review-smoke.mjs",

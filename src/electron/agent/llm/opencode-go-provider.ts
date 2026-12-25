@@ -1,4 +1,7 @@
-import { getAnthropicModelCapabilities } from "../../../shared/anthropic-model-capabilities";
+import {
+  getAnthropicModelCapabilities,
+  isClaude56Model,
+} from "../../../shared/anthropic-model-capabilities";
 import { randomUUID } from "node:crypto";
 import { GeminiProvider } from "./gemini-provider";
 import { AnthropicCompatibleProvider } from "./anthropic-compatible-provider";
@@ -40,7 +43,7 @@ export class OpenCodeProvider implements LLMProvider {
   private zenNeonProvider?: GeminiProvider;
   private goQwen4Provider?: AnthropicCompatibleProvider;
   private zenOpenAIProvider?: OpenAIProvider;
-  private zenFable52Provider?: AnthropicCompatibleProvider;
+  private zenClaudeProvider?: AnthropicCompatibleProvider;
   private product: OpenCodeProduct;
   private diagnosticFetch?: ProviderDiagnosticFetch;
   /**
@@ -101,7 +104,7 @@ export class OpenCodeProvider implements LLMProvider {
         { ...responsesConfig, openaiBaseUrl: "https://opencode.ai/inference/openai/v1" },
         { defaultHeaders: extraHeaders },
       );
-      this.zenFable52Provider = new AnthropicCompatibleProvider({
+      this.zenClaudeProvider = new AnthropicCompatibleProvider({
         ...options,
         extraHeaders,
         defaultModel: FABLE_5_2_MODEL.id,
@@ -120,7 +123,8 @@ export class OpenCodeProvider implements LLMProvider {
     if (this.zenNeonProvider && model === GEMINI_NEON_MODEL.id) return this.zenNeonProvider;
     if (this.goQwen4Provider && model === QWEN4_MAX_MODEL.id) return this.goQwen4Provider;
     if (this.zenOpenAIProvider && isGpt6FixedEffortModel(model)) return this.zenOpenAIProvider;
-    if (this.zenFable52Provider && model === FABLE_5_2_MODEL.id) return this.zenFable52Provider;
+    if (this.zenClaudeProvider && (model === FABLE_5_2_MODEL.id || isClaude56Model(model)))
+      return this.zenClaudeProvider;
     switch (getOpenCodeModelTransport(model, this.product)) {
       case "responses":
         return this.responsesProvider;

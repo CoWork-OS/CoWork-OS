@@ -97,8 +97,10 @@ const FAMILY_CAPABILITIES: Record<string, CapabilityRow> = {
   "fable-5": { ...ALWAYS_THINKING, rejectsForcedToolChoice: false },
   "mythos-5": { ...ALWAYS_THINKING, rejectsForcedToolChoice: false },
   "mythos-preview": { ...ALWAYS_THINKING, rejectsForcedToolChoice: false },
+  "opus-5-6": { ...ALWAYS_THINKING, defaultEffort: "medium" },
   "opus-5-5": { ...ALWAYS_THINKING, defaultEffort: "medium" },
   "opus-5": { ...ALWAYS_THINKING, rejectsForcedToolChoice: false },
+  "sonnet-5-6": { ...ALWAYS_THINKING, defaultEffort: "medium" },
   "sonnet-5-5": ALWAYS_THINKING,
   "sonnet-5": { ...ALWAYS_THINKING, rejectsForcedToolChoice: false },
   "opus-4-8": OPUS_4_7_LINE,
@@ -136,6 +138,11 @@ export function getAnthropicModelCapabilities(
 
 export function isFable52Model(modelId: string): boolean {
   return getAnthropicModelCapabilities(modelId)?.family === "fable-5-2";
+}
+
+export function isClaude56Model(modelId: string): boolean {
+  const family = getAnthropicModelCapabilities(modelId)?.family;
+  return family === "opus-5-6" || family === "sonnet-5-6";
 }
 
 /**

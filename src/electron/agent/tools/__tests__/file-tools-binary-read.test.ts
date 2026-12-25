@@ -32,7 +32,9 @@ describe("read_file on binary files", () => {
 
   it("refuses an image instead of returning its bytes", async () => {
     save("code.png", Buffer.concat([PNG_START, Buffer.alloc(50_000, 0xab)]));
-    await expect(tools.readFile("code.png")).rejects.toThrow(/"code\.png" is a binary file/);
+    await expect(tools.readFile("code.png")).rejects.toThrow(
+      /"code\.png" is a binary file.*Use analyze_image if you have it/,
+    );
   });
 
   it("refuses a later window too, and goes by content, not by the extension", async () => {

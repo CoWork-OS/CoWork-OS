@@ -367,6 +367,7 @@ import {
   formatApprovalWindow,
 } from "./approval-timeouts";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-policy";
+import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
 import { isHeadlessMode } from "../utils/runtime-mode";
@@ -9372,20 +9373,9 @@ export class AgentDaemon extends EventEmitter {
           }),
         )
       : [];
-    const builtinRules: PermissionRule[] = BuiltinToolsSettingsManager.getToolAutoApprove(
-      "run_command",
-    )
-      ? [
-          {
-            source: "legacy_builtin_settings",
-            effect: "allow",
-            scope: {
-              kind: "tool",
-              toolName: "run_command",
-            },
-          },
-        ]
-      : [];
+    const builtinRules = buildAutoApproveRules((toolName) =>
+      BuiltinToolsSettingsManager.getToolAutoApprove(toolName),
+    );
     const autonomyRules: PermissionRule[] =
       task?.agentConfig?.autonomousMode === true
         ? (task.agentConfig.autoApproveTypes || []).map((approvalType): PermissionRule => ({

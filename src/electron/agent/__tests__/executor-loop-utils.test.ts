@@ -398,6 +398,24 @@ describe("executor-loop-utils guardrails", () => {
     expect(decision.shouldInjectRecoveryHint).toBe(true);
   });
 
+  it("treats a rate limit like a duplicate: no hard stop and one recovery hint", () => {
+    const decision = computeToolFailureDecision({
+      toolResults: [{ type: "tool_result", tool_use_id: "x", content: "{}", is_error: true }],
+      hasDisabledToolAttempt: false,
+      hasDuplicateToolAttempt: false,
+      hasRateLimitedToolAttempt: true,
+      hasUnavailableToolAttempt: false,
+      hasHardToolFailureAttempt: false,
+      toolRecoveryHintInjected: false,
+      iterationCount: 1,
+      maxIterations: 10,
+      allowRecoveryHint: true,
+    });
+
+    expect(decision.shouldStopFromFailures).toBe(false);
+    expect(decision.shouldInjectRecoveryHint).toBe(true);
+  });
+
   it("retries empty follow-up end_turn responses instead of silently finalizing", () => {
     expect(
       shouldRetryEmptyFollowUpEndTurn({

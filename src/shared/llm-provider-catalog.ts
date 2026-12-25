@@ -146,6 +146,29 @@ export const FABLE_5_2_MODEL = {
   description: "Demanding reasoning and long-running agent workflows",
 } as const;
 
+/** `key` is the CoWork catalog key; the other ids are what each provider documents. */
+export const CLAUDE_OPUS_5_6_MODEL = {
+  key: "opus-5-6",
+  id: "claude-opus-5-6",
+  bedrockId: "global.anthropic.claude-opus-5-6",
+  gatewayId: "anthropic/claude-opus-5.6",
+  shortName: "Opus 5.6",
+  name: "Claude Opus 5.6",
+  description: "Long-running coding and knowledge work",
+} as const;
+
+export const CLAUDE_SONNET_5_6_MODEL = {
+  key: "sonnet-5-6",
+  id: "claude-sonnet-5-6",
+  bedrockId: "global.anthropic.claude-sonnet-5-6",
+  gatewayId: "anthropic/claude-sonnet-5.6",
+  shortName: "Sonnet 5.6",
+  name: "Claude Sonnet 5.6",
+  description: "Balanced speed and intelligence for everyday work",
+} as const;
+
+export const CLAUDE_5_6_MODELS = [CLAUDE_OPUS_5_6_MODEL, CLAUDE_SONNET_5_6_MODEL] as const;
+
 export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   {
     id: "opencode",
@@ -167,6 +190,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "grok-4.6",
       "grok-4.5",
       FABLE_5_2_MODEL.id,
+      ...CLAUDE_5_6_MODELS.map(({ id }) => id),
       GEMINI_NEON_MODEL.id,
       "claude-sonnet-4-6",
       "claude-opus-4-6",
@@ -268,6 +292,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       GEMINI_NEON_MODEL.gatewayId,
       QWEN4_MAX_MODEL.vercelId,
       GPT_6_3_ASTRA_MODEL.gatewayId,
+      ...CLAUDE_5_6_MODELS.map(({ gatewayId }) => gatewayId),
     ],
     apiKeyLabel: "API Key",
     apiKeyPlaceholder: "vgw_...",
@@ -325,6 +350,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       QWEN4_MAX_MODEL.openRouterId,
       `${QWEN4_MAX_MODEL.openRouterId}:thinking`,
       "anthropic/claude-sonnet-4-5",
+      ...CLAUDE_5_6_MODELS.map(({ gatewayId }) => gatewayId),
     ],
     apiKeyLabel: "NanoGPT API Key",
     apiKeyPlaceholder: "nanogpt-...",

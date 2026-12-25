@@ -25,6 +25,11 @@ describe("getAnthropicModelCapabilities", () => {
     ["claude-haiku-4-5-20251001", "haiku-4-5"],
     ["claude-opus-5-5", "opus-5-5"],
     ["claude-fable-5-1", "fable-5-1"],
+    ["opus-5-6", "opus-5-6"],
+    ["claude-opus-5-6", "opus-5-6"],
+    ["global.anthropic.claude-opus-5-6", "opus-5-6"],
+    ["anthropic/claude-sonnet-5.6", "sonnet-5-6"],
+    ["in.anthropic.claude-sonnet-5-6", "sonnet-5-6"],
   ])("resolves %s to the %s family", (modelId, family) => {
     expect(caps(modelId).family).toBe(family);
   });
@@ -61,6 +66,22 @@ describe("getAnthropicModelCapabilities", () => {
       efforts: ["low", "medium", "high"],
     });
   });
+
+  it.each(["claude-opus-5-6", "claude-sonnet-5-6"])(
+    "keeps thinking on for %s, with medium as the default effort",
+    (model) => {
+      expect(caps(model)).toMatchObject({
+        thinkingMode: "adaptive",
+        adaptiveDefaultOn: true,
+        defaultEffort: "medium",
+        rejectsForcedToolChoice: true,
+        rejectsSampling: true,
+        maxOutputTokens: 128_000,
+      });
+      expect(getAnthropicReasoningEffortOptions(model)).not.toContain("none");
+      expect(getAnthropicDefaultReasoningEffort(model)).toBe("medium");
+    },
+  );
 
   it("treats unknown later generations like the current always-thinking models", () => {
     expect(caps("claude-opus-6")).toMatchObject({

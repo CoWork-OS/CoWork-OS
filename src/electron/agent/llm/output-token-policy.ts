@@ -123,6 +123,7 @@ const DEFAULT_ANTHROPIC_ESCALATED_MAX_TOKENS = 64_000;
 const MAX_ENV_OUTPUT_TOKEN_OVERRIDE = 128_000;
 
 const ANTHROPIC_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
+  { pattern: /claude-(?:opus|sonnet)-5[-.]6/i, limit: 128_000 },
   { pattern: /claude-opus-4-6/i, limit: 128_000 },
   { pattern: /claude-opus-4-5/i, limit: 128_000 },
   { pattern: /claude-opus-4/i, limit: 128_000 },
@@ -138,6 +139,7 @@ const ANTHROPIC_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
 ];
 
 const BEDROCK_CLAUDE_OUTPUT_LIMITS: Array<{ pattern: RegExp; limit: number }> = [
+  { pattern: /claude-(?:opus|sonnet)-5-6/i, limit: 128_000 },
   { pattern: /claude-3-5-sonnet/i, limit: 8_192 },
   { pattern: /claude-3-5-haiku/i, limit: 8_192 },
   { pattern: /claude-3-opus/i, limit: 4_096 },

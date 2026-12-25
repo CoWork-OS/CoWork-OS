@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The left sidebar can be resized: drag its right edge, or focus the edge and use the arrow keys. The width is kept after a restart. Double-click the edge to go back to the automatic width. See [Getting Started](docs/getting-started.md#sidebar-left).
 - Claude Opus 5.6 and Claude Sonnet 5.6 can be selected on the Claude API, Azure Anthropic, Amazon Bedrock, OpenRouter, OpenCode Zen, Vercel AI Gateway and NanoGPT. Existing model choices and defaults do not change. See [Models and Access](docs/providers.md#claude-opus-56-and-sonnet-56).
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](docs/cli.md#task-results-and-exit-codes).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](docs/cli.md).
@@ -16,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In the Calm visual style, the top bar no longer has a vertical line between the sidebar and the session title. It stopped just above the rounded corner of the main view.
 - Every notice around a task now has the same look and stands clear of the message box: errors, warnings, questions, approvals, queued messages, and paused, blocked, cancelled, interrupted and partly done tasks. Each state is told once, with the rest under **Details**. The bar that shows the current step is a card of the same width instead of a tab tucked behind the message box. The cards stay small: a long question or queue scrolls inside its card, and the running plan takes one line per step.
 - The view of a running task is tidier. Sections are evenly spaced, also in long tasks, where the space between rows used to disappear. An approved command is listed once instead of three times, and the request for your decision goes away once you answer. Internal names such as "Tool batch (1)" are gone, finished rows no longer say they are running, and all rows use the same arrow.
 - The message box no longer shows a line of keyboard shortcuts while the agent works. The shortcuts still work, and are listed in [Keyboard Shortcuts](docs/keyboard-shortcuts.md#sending-while-the-agent-works).

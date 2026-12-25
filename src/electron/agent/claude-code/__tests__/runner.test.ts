@@ -1,0 +1,361 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../../../../shared/types";
+import { buildClaudeArgs, ClaudeCodeRunner, findUnsafeStart } from "../runner";
+
+const SESSION = "11111111-2222-4333-8444-555555555555";
+const FAKE = path.join(__dirname, "fake-claude.mjs");
+const say = (text: string) => ({
+  print: { type: "assistant", message: { content: [{ type: "text", text }] } },
+});
+const done = (more = {}) => ({
+  print: { type: "result", subtype: "success", is_error: false, result: "All done", ...more },
+});
+
+describe("the arguments Claude Code is started with", () => {
+  it("keeps every safety flag", () => {
+    const args = buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", resume: SESSION });
+    const settings = args.indexOf("--settings") + 1;
+    expect(args.filter((_arg, index) => index !== settings)).toMatchInlineSnapshot(`
+      [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "manual",
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "/tmp/mcp.json",
+        "--permission-prompt-tool",
+        "mcp__cowork__approve",
+        "--disable-slash-commands",
+        "--no-chrome",
+        "--tools",
+        "AskUserQuestion,Bash,Edit,Glob,Grep,NotebookEdit,Read,WebFetch,WebSearch,Write",
+        "--settings",
+        "--resume",
+        "11111111-2222-4333-8444-555555555555",
+      ]
+    `);
+    const parsed = JSON.parse(args[settings]);
+    expect(parsed).toMatchObject({
+      disableAllHooks: true,
+      sandbox: { autoAllowBashIfSandboxed: false },
+      permissions: {
+        ask: [
+          "Bash",
+          "Edit",
+          "Glob",
+          "Grep",
+          "NotebookEdit",
+          "Read",
+          "WebFetch",
+          "WebSearch",
+          "Write",
+        ],
+        disableBypassPermissionsMode: "disable",
+      },
+    });
+    expect(parsed.permissions.allow).toBeUndefined();
+    expect(parsed.permissions.deny).toContain("Read(~/.ssh/**)");
+    expect(args).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("recognizes a start without the checks in place", () => {
+    const good = {
+      session_id: SESSION,
+      claude_code_version: "2.1.358",
+      permissionMode: "default",
+      mcp_servers: [{ name: "cowork", status: "connected" }],
+      tools: ["Read"],
+    };
+    expect(findUnsafeStart(good)).toBeNull();
+    for (const change of [
+      { mcp_servers: [] },
+      { mcp_servers: [{ name: "cowork", status: "failed" }] },
+      { mcp_servers: [...good.mcp_servers, { name: "other", status: "connected" }] },
+      { permissionMode: "bypassPermissions" },
+      { permissionMode: "acceptEdits" },
+      { permissionMode: undefined },
+      { tools: ["Read", "Agent"] },
+      { tools: undefined },
+      { claude_code_version: "2.0.0" },
+      { session_id: "x" },
+    ]) {
+      expect(findUnsafeStart({ ...good, ...change })).toEqual(expect.any(String));
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("running Claude Code", () => {
+  let base: string;
+  let root: string;
+  let log: string;
+  let env: NodeJS.ProcessEnv;
+  let events: Array<{ type: string; payload: Record<string, unknown> }>;
+  let ask: ReturnType<typeof vi.fn>;
+  let saved: string | undefined;
+  let observe: ReturnType<typeof vi.fn>;
+  let assertAuthority: ReturnType<typeof vi.fn>;
+
+  const starts = () =>
+    fs
+      .readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  const steps = (...list: unknown[]) => {
+    env.FAKE_STEPS = JSON.stringify(list);
+  };
+  const create = (more: Partial<ConstructorParameters<typeof ClaudeCodeRunner>[0]> = {}) => {
+    const runner = new ClaudeCodeRunner({
+      taskId: "t1",
+      getWorkspace: () =>
+        ({
+          id: "ws",
+          path: root,
+          permissions: {
+            read: true,
+            write: true,
+            shell: true,
+            network: true,
+            unrestrictedFileAccess: true,
+            accessSandboxMode: "danger-full-access",
+          },
+        }) as Workspace,
+      assertAuthority: assertAuthority as unknown as () => void,
+      delegated: false,
+      emitEvent: (type, payload) => events.push({ type, payload }),
+      ask: ask as never,
+      askQuestions: async () => null,
+      loadSessionId: () => saved,
+      saveSessionId: (id) => {
+        saved = id;
+      },
+      originalPrompt: () => "First message",
+      limits: {
+        observe,
+        refresh: vi.fn(async () => ({ state: "unchecked", windows: [] })),
+      } as never,
+      env,
+      ...more,
+    });
+    runner.admitTurn();
+    return runner;
+  };
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cc-runner-")));
+    root = path.join(base, "workspace");
+    const bin = path.join(base, "bin");
+    fs.mkdirSync(root);
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, "claude"),
+      `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    log = path.join(base, "log.jsonl");
+    env = { PATH: `${bin}:/usr/bin:/bin`, FAKE_LOG: log, COWORK_SECRET: "x", CLAUDECODE: "1" };
+    events = [];
+    ask = vi.fn().mockResolvedValue(true);
+    observe = vi.fn(() => null);
+    assertAuthority = vi.fn();
+    saved = undefined;
+  });
+  afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  it("sends the prompt on stdin, reports the reply and cleans up", async () => {
+    steps({ init: {} }, say("Working"), done());
+    const prompt = `Fix it; $(touch ${base}/pwned) \`id\``;
+    const image = { type: "image", data: "AAAA", mimeType: "image/png" } as const;
+    const result = await create().prompt(prompt, [image]);
+    expect(result).toMatchObject({
+      assistantText: "All done",
+      stopReason: "end_turn",
+      sessionId: SESSION,
+    });
+    const [start] = starts();
+    expect(start.stdin.message.content).toEqual([
+      { type: "text", text: prompt },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+    ]);
+    expect(start.args.join(" ")).not.toContain("Fix it");
+    expect(start.cwd).toBe(root);
+    expect(start.configMode).toBe(0o600);
+    expect(start.timeout).toBeGreaterThan(60 * 60 * 1000);
+    expect(start.env).not.toEqual(expect.arrayContaining(["COWORK_SECRET"]));
+    expect(start.env).not.toEqual(expect.arrayContaining(["CLAUDECODE"]));
+    expect(fs.existsSync(path.dirname(start.configPath))).toBe(false);
+    expect(fs.existsSync(path.join(base, "pwned"))).toBe(false);
+    expect(saved).toBe(SESSION);
+    expect(events).toContainEqual({ type: "assistant_message", payload: { message: "Working" } });
+  });
+
+  it("runs one prompt for one admission", async () => {
+    steps({ init: {} }, done());
+    const runner = create();
+    await runner.prompt("One");
+    await expect(runner.prompt("Two")).rejects.toThrow("you send yourself");
+    expect(starts()).toHaveLength(1);
+  });
+
+  it("asks for a write and lists the file only when it was allowed and worked", async () => {
+    const write = (name: string, id: string) => ({
+      approve: {
+        tool_name: "Write",
+        tool_use_id: id,
+        input: { file_path: path.join(root, name), content: "x" },
+      },
+    });
+    steps({ init: {} }, write("yes.txt", "a"), write("no.txt", "b"), done());
+    ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const result = await create().prompt("Write");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0][0]).toMatchObject({ type: "workspace_write" });
+    expect(result.changedPaths).toEqual([path.join(root, "yes.txt")]);
+    expect(events.filter((event) => event.type === "tool_result")).toMatchObject([
+      { payload: { tool: "write_file", success: true } },
+      { payload: { tool: "write_file", success: false } },
+    ]);
+  });
+
+  it("denies when the task loses its access while the card is open", async () => {
+    steps(
+      { init: {} },
+      { approve: { tool_name: "Bash", tool_use_id: "a", input: { command: "ls" } } },
+      done(),
+    );
+    ask.mockImplementation(async () => {
+      assertAuthority.mockImplementation(() => {
+        throw new Error("no longer allowed");
+      });
+      return true;
+    });
+    await create().prompt("Run");
+    expect(events.find((event) => event.type === "tool_result")?.payload.success).toBe(false);
+  });
+
+  it.each([
+    ["without the approval connection", [{ init: { mcp_servers: [] } }, { hang: true }]],
+    ["in another permission mode", [{ init: { permissionMode: "acceptEdits" } }, { hang: true }]],
+    ["with an extra tool", [{ init: { tools: ["Agent"] } }, { hang: true }]],
+    ["without reporting its checks", [say("Hi"), { hang: true }]],
+  ])("ends a start %s", async (_name, list) => {
+    steps(...list);
+    await expect(create().prompt("Go")).rejects.toMatchObject({ reason: "unsafe_start" });
+    const [{ pid }] = starts();
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(events).toEqual([]);
+  });
+
+  it("stops the program and withdraws the open card on cancel", async () => {
+    steps(
+      { init: {} },
+      { approve: { tool_name: "Bash", tool_use_id: "a", input: { command: "ls" } } },
+      done(),
+    );
+    let signal!: AbortSignal;
+    let runner!: ClaudeCodeRunner;
+    ask.mockImplementation((_question, given: AbortSignal) => {
+      signal = given;
+      setTimeout(() => void runner.cancel(), 10);
+      return new Promise((resolve) =>
+        given.addEventListener("abort", () => resolve(false), { once: true }),
+      );
+    });
+    runner = create();
+    expect(await runner.prompt("Run")).toMatchObject({ stopReason: "cancelled" });
+    expect(signal.aborted).toBe(true);
+    const [{ pid }] = starts();
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("ends a program that never answers, or goes quiet", async () => {
+    steps({ hang: true });
+    await expect(create({ timeouts: { startupMs: 700 } }).prompt("Go")).rejects.toMatchObject({
+      reason: "startup",
+    });
+    steps({ init: {} }, { hang: true });
+    await expect(create({ timeouts: { idleMs: 700 } }).prompt("Go")).rejects.toMatchObject({
+      reason: "timeout",
+    });
+  });
+
+  it("says what to do when signed out, limited, failing or crashed", async () => {
+    const failed = (error: string, text: string) => ({
+      print: { type: "assistant", error, message: { content: [{ type: "text", text }] } },
+    });
+    const errorResult = done({ is_error: true, terminal_reason: "api_error" });
+    steps({ init: {} }, failed("authentication_failed", "Not logged in"), errorResult);
+    await expect(create().prompt("Go")).rejects.toMatchObject({
+      reason: "signed_out",
+      message: expect.stringContaining("claude auth login"),
+    });
+
+    observe.mockReturnValue({ status: "rejected", usingExtraUsage: false, resetsAt: 1 });
+    steps(
+      { init: {} },
+      { print: { type: "rate_limit_event", rate_limit_info: {} } },
+      failed("rate_limit", "Limit"),
+      errorResult,
+    );
+    await expect(create().prompt("Go")).rejects.toMatchObject({
+      reason: "limit_reached",
+      message: expect.stringContaining("did not switch to another provider"),
+    });
+
+    steps({ init: {} }, failed("server_error", "Overloaded"), errorResult);
+    await expect(create().prompt("Go")).rejects.toMatchObject({ reason: "api", retryable: false });
+    steps({ init: {} }, { exit: 3 });
+    await expect(create().prompt("Go")).rejects.toMatchObject({ reason: "crashed" });
+  });
+
+  it("does not start a version it was not checked with, or a missing program", async () => {
+    steps({ init: {} }, done());
+    env.FAKE_VERSION = "2.0.0";
+    await expect(create().prompt("Go")).rejects.toMatchObject({ reason: "version" });
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
+  it("continues the saved conversation, or says so when it is gone", async () => {
+    saved = SESSION;
+    steps({ init: {} }, done());
+    env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done({ result: "Continued" })]);
+    expect((await create().prompt("More")).assistantText).toBe("Continued");
+    expect(starts()[0].args.slice(-2)).toEqual(["--resume", SESSION]);
+
+    env.FAKE_RESUME_STEPS = JSON.stringify([
+      { stderr: `No conversation found with session ID: ${SESSION}\n` },
+      { exit: 1 },
+    ]);
+    expect((await create().prompt("More")).assistantText).toBe("All done");
+    const last = starts().at(-1);
+    expect(last.args).not.toContain("--resume");
+    expect(last.stdin.message.content[0].text).toContain("First message");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({ message: expect.stringContaining("a new one") }),
+      }),
+    );
+  });
+
+  it("survives lines that are split, empty or not JSON", async () => {
+    steps(
+      { raw: 'warning\n\n{"type":"ui_invalidate"}\n' },
+      { init: {} },
+      { raw: '{"type":"res' },
+      {
+        raw: 'ult","subtype":"success","result":"Joined"}',
+      },
+    );
+    expect((await create().prompt("Go")).assistantText).toBe("Joined");
+  });
+});

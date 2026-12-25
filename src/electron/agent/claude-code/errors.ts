@@ -37,7 +37,7 @@ export const claudeCodeErrors = {
   disabled: () =>
     new ClaudeCodeError(
       "disabled",
-      "Claude Code is turned off. Turn it on in Settings > Claude Code, or start a new task with another model.",
+      "Claude Code is turned off. Turn it on in Settings > AI & Models > Claude Code, or start a new task with another model.",
     ),
   notPersonStarted: () =>
     new ClaudeCodeError(
@@ -52,7 +52,7 @@ export const claudeCodeErrors = {
   notInstalled: () =>
     new ClaudeCodeError(
       "not_installed",
-      "Claude Code isn't installed, or CoWork can't find it. Install it from Anthropic, then choose Check again in Settings > Claude Code.",
+      "Claude Code isn't installed, or CoWork can't find it. Install it from Anthropic, then choose Check again in Settings > AI & Models > Claude Code.",
     ),
   version: (version: string | undefined) =>
     new ClaudeCodeError(

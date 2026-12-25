@@ -1,0 +1,260 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../../../../shared/types";
+import { GuardrailManager } from "../../../guardrails/guardrail-manager";
+import {
+  CLAUDE_CODE_TOOLS,
+  decidePermission,
+  neutralizeMentions,
+  type PermissionDeps,
+  type PermissionQuestion,
+} from "../permission";
+
+describe("Claude Code permission requests", () => {
+  let base: string;
+  let root: string;
+  let workspace: Workspace;
+  let ask: ReturnType<typeof vi.fn>;
+  let askQuestions: ReturnType<typeof vi.fn>;
+  let controller: AbortController;
+  const deps = (more: Partial<PermissionDeps> = {}): PermissionDeps => ({
+    workspace,
+    delegated: false,
+    signal: controller.signal,
+    ask: ask as unknown as PermissionDeps["ask"],
+    askQuestions: askQuestions as unknown as PermissionDeps["askQuestions"],
+    ...more,
+  });
+  const asked = () => ask.mock.calls.map(([question]) => question as PermissionQuestion);
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cc-permission-")));
+    root = path.join(base, "workspace");
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(root, "notes.txt"), "inside");
+    fs.writeFileSync(path.join(base, "outside.txt"), "outside");
+    workspace = {
+      id: "ws",
+      name: "ws",
+      path: root,
+      createdAt: 0,
+      permissions: {
+        read: true,
+        write: true,
+        delete: true,
+        network: true,
+        shell: true,
+        unrestrictedFileAccess: true,
+        accessProfileId: "full-access",
+        accessSandboxMode: "danger-full-access",
+        accessNetworkMode: "enabled",
+      },
+    } as Workspace;
+    ask = vi.fn().mockResolvedValue(true);
+    askQuestions = vi.fn();
+    controller = new AbortController();
+    vi.spyOn(GuardrailManager, "isCommandBlocked").mockImplementation((command) => ({
+      blocked: command.includes("BLOCKED"),
+    }));
+    vi.spyOn(GuardrailManager, "isDomainAllowed").mockImplementation(
+      (url) => !url.includes("blocked.example"),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it("reads inside the workspace without a card and returns the input unchanged", async () => {
+    const input = { file_path: path.join(root, "notes.txt"), limit: 5 };
+    expect(await decidePermission("Read", input, deps())).toEqual({
+      behavior: "allow",
+      updatedInput: input,
+    });
+    expect((await decidePermission("Grep", { pattern: "x" }, deps())).behavior).toBe("allow");
+    expect((await decidePermission("Glob", { pattern: "**/*.ts" }, deps())).behavior).toBe("allow");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Read", () => ({ file_path: path.join(base, "outside.txt") })],
+    ["Grep", () => ({ pattern: "x", path: base })],
+    ["Glob", () => ({ pattern: `${base}/*` })],
+    ["Glob", () => ({ pattern: "../*" })],
+  ])("asks before %s goes outside the workspace", async (tool, input) => {
+    ask.mockResolvedValue(false);
+    expect((await decidePermission(tool, input(), deps())).behavior).toBe("deny");
+    expect(asked()).toMatchObject([{ type: "external_file_access" }]);
+  });
+
+  it("asks when a link inside the workspace points outside", async () => {
+    fs.symlinkSync(path.join(base, "outside.txt"), path.join(root, "link.txt"));
+    await decidePermission("Read", { file_path: path.join(root, "link.txt") }, deps());
+    expect(asked()).toMatchObject([
+      { type: "external_file_access", details: { path: path.join(base, "outside.txt") } },
+    ]);
+  });
+
+  it("maps every action to its own kind of card and shows what it does", async () => {
+    const file = path.join(root, "a.txt");
+    const outside = path.join(base, "b.txt");
+    const cases: Array<[string, Record<string, unknown>, string, string]> = [
+      ["Write", { file_path: file, content: "HELLO" }, "workspace_write", "HELLO"],
+      [
+        "Edit",
+        { file_path: file, old_string: "OLD", new_string: "NEW" },
+        "workspace_write",
+        "- OLD\n+ NEW",
+      ],
+      [
+        "NotebookEdit",
+        { notebook_path: file, cell_id: "c1", new_source: "SRC" },
+        "workspace_write",
+        "SRC",
+      ],
+      ["Write", { file_path: outside, content: "X" }, "external_file_access", outside],
+      ["Bash", { command: "npm test" }, "run_command", "npm test"],
+      ["WebFetch", { url: "https://example.org/a" }, "network_access", "https://example.org/a"],
+      ["WebSearch", { query: "cats" }, "network_access", "cats"],
+    ];
+    for (const [tool, input, type, shown] of cases) {
+      ask.mockClear();
+      expect((await decidePermission(tool, input, deps())).behavior).toBe("allow");
+      const [question] = asked();
+      expect(question.type).toBe(type);
+      expect((question.details.approvalPreview as { text: string }).text).toContain(shown);
+    }
+  });
+
+  it.each([
+    [
+      "a write into .git",
+      "Write",
+      () => ({ file_path: path.join(root, ".git/config"), content: "" }),
+    ],
+    ["a write into an OS folder", "Write", () => ({ file_path: "/usr/bin/x", content: "" })],
+    ["an SSH key", "Read", () => ({ file_path: path.join(os.homedir(), ".ssh/id_rsa") })],
+    ["a blocked command", "Bash", () => ({ command: "BLOCKED now" })],
+    ["a background command", "Bash", () => ({ command: "sleep 1", run_in_background: true })],
+    ["a command too long to review", "Bash", () => ({ command: "x".repeat(30_000) })],
+    ["a blocked address", "WebFetch", () => ({ url: "https://blocked.example" })],
+    ["an unknown tool", "Agent", () => ({ prompt: "x" })],
+    ["another server's tool", "mcp__other__send", () => ({})],
+    ["a request without a path", "Write", () => ({ content: "x" })],
+  ])("refuses %s without asking", async (_name, tool, input) => {
+    expect((await decidePermission(tool, input(), deps())).behavior).toBe("deny");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("treats a denial, an error and a stopped task as no", async () => {
+    const run = () => decidePermission("Bash", { command: "ls" }, deps());
+    ask.mockResolvedValueOnce(false);
+    expect((await run()).behavior).toBe("deny");
+    ask.mockRejectedValueOnce(new Error("gone"));
+    expect((await run()).behavior).toBe("deny");
+    ask.mockImplementationOnce(async () => {
+      controller.abort();
+      return true;
+    });
+    expect((await run()).behavior).toBe("deny");
+    expect((await run()).behavior).toBe("deny");
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses an approved write whose path was swapped for a link meanwhile", async () => {
+    const target = path.join(root, "swap.txt");
+    ask.mockImplementationOnce(async () => {
+      fs.symlinkSync(path.join(base, "outside.txt"), target);
+      return true;
+    });
+    const decision = await decidePermission("Write", { file_path: target, content: "x" }, deps());
+    expect(decision).toMatchObject({
+      behavior: "deny",
+      message: expect.stringContaining("changed"),
+    });
+  });
+
+  it("limits a delegated run to reading the workspace", async () => {
+    const child = deps({ delegated: true });
+    const read = { file_path: path.join(root, "notes.txt") };
+    expect((await decidePermission("Read", read, child)).behavior).toBe("allow");
+    for (const [tool, input] of [
+      ["Read", { file_path: path.join(base, "outside.txt") }],
+      ["Write", { file_path: path.join(root, "a"), content: "" }],
+      ["Bash", { command: "ls" }],
+      ["WebSearch", { query: "x" }],
+      ["AskUserQuestion", { questions: [] }],
+    ] as const) {
+      expect((await decidePermission(tool, input, child)).behavior).toBe("deny");
+    }
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  describe("questions", () => {
+    const question = (more = {}) => ({
+      question: "Which color?",
+      header: "Color",
+      options: [{ label: "Red" }, { label: "Blue", description: "calm" }],
+      ...more,
+    });
+
+    it("shows a simple question and returns the answer under its text", async () => {
+      askQuestions.mockResolvedValue({ claude_question_1: { optionLabel: "Blue" } });
+      const input = { questions: [question()] };
+      expect(await decidePermission("AskUserQuestion", input, deps())).toEqual({
+        behavior: "allow",
+        updatedInput: { ...input, answers: { "Which color?": "Blue" } },
+      });
+    });
+
+    it.each([
+      ["several answers", [question({ multiSelect: true })]],
+      ["one option", [question({ options: [{ label: "Red" }] })]],
+      ["four questions", [question(), question(), question(), question()]],
+    ])("sends a question with %s back to the reply", async (_name, questions) => {
+      const decision = await decidePermission("AskUserQuestion", { questions }, deps());
+      expect(decision).toMatchObject({ message: expect.stringContaining("in your reply") });
+      expect(askQuestions).not.toHaveBeenCalled();
+    });
+
+    it("denies when the person dismisses it", async () => {
+      askQuestions.mockResolvedValue(null);
+      const decision = await decidePermission(
+        "AskUserQuestion",
+        { questions: [question()] },
+        deps(),
+      );
+      expect(decision.behavior).toBe("deny");
+    });
+  });
+
+  it("starts the program with exactly these tools", () => {
+    expect([...CLAUDE_CODE_TOOLS]).toEqual([
+      "AskUserQuestion",
+      "Bash",
+      "Edit",
+      "Glob",
+      "Grep",
+      "NotebookEdit",
+      "Read",
+      "WebFetch",
+      "WebSearch",
+      "Write",
+    ]);
+  });
+
+  it("leaves workspace mentions alone and defuses mentions of anything else", () => {
+    fs.symlinkSync(path.join(base, "outside.txt"), path.join(root, "link.txt"));
+    const clean = (prompt: string) => neutralizeMentions(prompt, workspace);
+    for (const kept of ["see @notes.txt.", "ask @someone", "mail me@example.org"]) {
+      expect(clean(kept)).toBe(kept);
+    }
+    expect(clean("read @~/.ssh/id_rsa")).toBe("read @ ~/.ssh/id_rsa");
+    expect(clean("@/etc/hosts")).toBe("@ /etc/hosts");
+    expect(clean("@../outside.txt")).toBe("@ ../outside.txt");
+    expect(clean('@"link.txt"')).toBe('@ "link.txt"');
+  });
+});

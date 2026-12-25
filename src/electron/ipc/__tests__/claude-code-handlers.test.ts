@@ -1,0 +1,143 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CLAUDE_CODE_DISCLOSURE_VERSION,
+  CLAUDE_CODE_IPC_CHANNELS as CHANNELS,
+  type ClaudeCodeStatus,
+} from "../../../shared/claude-code-runtime";
+
+const { registered, store, limits } = vi.hoisted(() => ({
+  registered: new Map<string, (event: unknown, raw?: unknown) => Promise<Any>>(),
+  store: { enabled: false },
+  limits: {
+    get: vi.fn(() => ({ state: "unchecked", windows: [] })),
+    refresh: vi.fn(async () => undefined),
+    reset: vi.fn(),
+    setListener: vi.fn(),
+  },
+}));
+
+vi.mock("electron", () => ({
+  ipcMain: { handle: vi.fn((channel, handler) => registered.set(channel, handler)) },
+}));
+vi.mock("../../agent/claude-code/usage-limits", () => ({ claudeCodeUsageLimits: limits }));
+vi.mock("../../agent/claude-code/settings", () => ({
+  ClaudeCodeSettingsManager: {
+    isEnabled: () => store.enabled,
+    enable: vi.fn(() => {
+      store.enabled = true;
+    }),
+    disable: vi.fn(() => {
+      store.enabled = false;
+    }),
+  },
+}));
+
+import { ClaudeCodeSettingsManager } from "../../agent/claude-code/settings";
+import { setupClaudeCodeHandlers } from "../claude-code-handlers";
+
+const mainFrame = {};
+const webContents = { mainFrame, send: vi.fn() };
+const fromMainWindow = { sender: webContents, senderFrame: mainFrame };
+const READY: ClaudeCodeStatus = {
+  installed: true,
+  version: "2.1.358",
+  supported: true,
+  signedIn: true,
+  method: "claude_account",
+  checkedAt: 1,
+};
+const checkStatus = vi.fn(async () => READY);
+const call = (channel: string, raw?: unknown, event: unknown = fromMainWindow) =>
+  registered.get(channel)!(event, raw);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.enabled = false;
+  checkStatus.mockResolvedValue(READY);
+  setupClaudeCodeHandlers({
+    getMainWindow: () => ({ isDestroyed: () => false, webContents }) as Any,
+    checkStatus,
+  });
+});
+
+describe("Claude Code IPC", () => {
+  it("answers only the main frame of the main window", async () => {
+    for (const event of [
+      { sender: {}, senderFrame: mainFrame },
+      { sender: webContents, senderFrame: {} },
+    ]) {
+      for (const channel of [
+        CHANNELS.GET_STATE,
+        CHANNELS.CHECK_STATUS,
+        CHANNELS.SET_ENABLED,
+        CHANNELS.GET_LIMITS,
+      ]) {
+        await expect(call(channel, { enabled: false }, event)).rejects.toThrow("main window");
+      }
+    }
+    expect(checkStatus).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing for the composer while the runtime is off", async () => {
+    expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: false, status: null });
+    expect(checkStatus).not.toHaveBeenCalled();
+    store.enabled = true;
+    expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: true, status: READY });
+    await call(CHANNELS.GET_STATE);
+    expect(checkStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns on only with the accepted notice and refuses unknown fields", async () => {
+    for (const bad of [
+      undefined,
+      { enabled: true },
+      { enabled: true, acceptedDisclosureVersion: "1" },
+      { enabled: true, acceptedDisclosureVersion: 1, token: "x" },
+    ]) {
+      await expect(call(CHANNELS.SET_ENABLED, bad)).rejects.toThrow();
+    }
+    expect(ClaudeCodeSettingsManager.enable).not.toHaveBeenCalled();
+    const accepted = { enabled: true, acceptedDisclosureVersion: CLAUDE_CODE_DISCLOSURE_VERSION };
+    expect(await call(CHANNELS.SET_ENABLED, accepted)).toMatchObject({ enabled: true });
+    expect(await call(CHANNELS.SET_ENABLED, { enabled: false })).toMatchObject({ enabled: false });
+    expect(limits.reset).toHaveBeenCalled();
+  });
+
+  it("reads limits only when turned on and signed in", async () => {
+    await call(CHANNELS.GET_LIMITS, { refresh: true });
+    expect(limits.refresh).not.toHaveBeenCalled();
+    store.enabled = true;
+    checkStatus.mockResolvedValue({ ...READY, signedIn: false, method: "none" });
+    await call(CHANNELS.GET_LIMITS, { refresh: true });
+    expect(limits.refresh).not.toHaveBeenCalled();
+    checkStatus.mockResolvedValue(READY);
+    await call(CHANNELS.CHECK_STATUS);
+    await call(CHANNELS.GET_LIMITS, { refresh: false });
+    await call(CHANNELS.GET_LIMITS, { refresh: true });
+    expect(limits.refresh.mock.calls).toEqual([["automatic"], ["person"]]);
+  });
+
+  it("forgets one sign-in's figures when another is found", async () => {
+    await call(CHANNELS.CHECK_STATUS);
+    limits.reset.mockClear();
+    await call(CHANNELS.CHECK_STATUS);
+    expect(limits.reset).not.toHaveBeenCalled();
+    checkStatus.mockResolvedValue({ ...READY, method: "api_key" });
+    await call(CHANNELS.CHECK_STATUS);
+    expect(limits.reset).toHaveBeenCalledOnce();
+  });
+
+  it("returns exactly the documented fields", async () => {
+    store.enabled = true;
+    const state = await call(CHANNELS.CHECK_STATUS);
+    expect(Object.keys(state).sort()).toEqual(["enabled", "limits", "status"]);
+    expect(Object.keys(state.status).sort()).toEqual([
+      "checkedAt",
+      "installed",
+      "method",
+      "signedIn",
+      "supported",
+      "version",
+    ]);
+  });
+});

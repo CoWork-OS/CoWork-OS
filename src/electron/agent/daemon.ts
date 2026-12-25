@@ -11541,6 +11541,9 @@ export class AgentDaemon extends EventEmitter {
         : { value: details };
     // Only this method marks a request as one the card may offer "Always allow <app>" for.
     delete enrichedDetails.alwaysAllowApp;
+    // Likewise, only a caller's option lets a Full access task show and honor this card.
+    delete enrichedDetails.askInFullAccess;
+    if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
       this.taskRepo,
       taskId,
@@ -12220,7 +12223,8 @@ export class AgentDaemon extends EventEmitter {
         ? this.getTaskWithTransientAgentConfig(task)
         : task;
     const interactiveExportConsent =
-      isExplicitExportConsentRequest(details.tool, approval.type) &&
+      (details.askInFullAccess === true ||
+        isExplicitExportConsentRequest(details.tool, approval.type)) &&
       canAnswerInlineApproval(currentTask, { headless: isHeadlessMode() });
     if (
       current.workspace?.permissions.accessApprovalPolicy === "never" &&

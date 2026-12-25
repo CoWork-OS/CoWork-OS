@@ -169,38 +169,6 @@
   line-height: 1.4;
 }
 
-/* In place of the model menu while Claude Code runs the session. */
-.claude-code-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 320px;
-  min-width: 0;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.claude-code-chip:disabled {
-  cursor: default;
-}
-
-.claude-code-chip svg {
-  flex-shrink: 0;
-}
-
-.claude-code-chip-options {
-  overflow: hidden;
-  color: var(--color-text-muted);
-  text-overflow: ellipsis;
-}
-
 .claude-code-popover-wrap {
   position: relative;
   display: flex;
@@ -229,16 +197,12 @@
   right: 0;
 }
 
-.claude-code-popover.left {
-  left: 0;
-}
-
 .claude-code-popover h4,
 .claude-code-popover p {
   margin: 0;
 }
 
-.claude-code-popover-note,
+.model-quick-panel .claude-code-switch-note,
 .claude-code-options p {
   color: var(--color-text-secondary);
   font-size: 12px;
@@ -263,6 +227,7 @@
   gap: 12px;
 }
 
+.claude-code-switch-note,
 .claude-code-options p {
   margin: 0;
 }

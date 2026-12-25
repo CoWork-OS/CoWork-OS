@@ -130,7 +130,7 @@ export function ModelSourcePicker({
                   {getLLMProviderIcon(provider.type)}
                 </span>
                 <span>{provider.name}</span>
-                {provider.type === selectedProvider && (
+                {provider.type === selectedProvider && selectedModel && (
                   <span className="msp-source-dot" aria-label="in use" />
                 )}
               </button>

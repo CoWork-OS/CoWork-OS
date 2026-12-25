@@ -38,6 +38,43 @@ describe("AgentDaemon.setClaudeCodeOptions", () => {
     expect(updateTaskAgentConfig).toHaveBeenCalledWith(expected);
   });
 
+  it("leaves Claude Code when another model is picked, but not in the middle of a turn", () => {
+    const { daemon, rows } = createDaemonLike({
+      id: "task-1",
+      agentConfig: { accessProfileId: "full", externalRuntime },
+    } as Any);
+    const executor = { isRunning: true };
+    daemon.activeTasks.get("task-1").executor = executor;
+    const pick = () =>
+      daemon.setTaskModelSelection("task-1", { providerType: "openai", modelKey: "gpt-test" });
+    expect(pick).toThrow("still working");
+    expect(rows.get("task-1")?.agentConfig?.externalRuntime).toEqual(externalRuntime);
+
+    executor.isRunning = false;
+    expect(pick().agentConfig).toEqual({
+      accessProfileId: "full",
+      providerType: "openai",
+      modelKey: "gpt-test",
+      modelPinned: true,
+    });
+    expect(daemon.activeTasks.has("task-1")).toBe(false);
+    expect(daemon.logEvent.mock.calls.at(-1)[2]).toMatchObject({ leftExternalRuntime: true });
+  });
+
+  it("keeps any other external runtime when a model is picked", () => {
+    const codex = { ...CLAUDE_CODE_RUNTIME_CONFIG, agent: "codex" };
+    const { daemon } = createDaemonLike({
+      id: "task-1",
+      agentConfig: { externalRuntime: codex },
+    } as Any);
+    const updated = daemon.setTaskModelSelection("task-1", {
+      providerType: "openai",
+      modelKey: "gpt-test",
+    });
+    expect(updated.agentConfig.externalRuntime).toEqual(codex);
+    expect(daemon.activeTasks.has("task-1")).toBe(true);
+  });
+
   it("refuses a session that runs in anything else", () => {
     const codex = { ...CLAUDE_CODE_RUNTIME_CONFIG, agent: "codex" };
     for (const agentConfig of [{}, { externalRuntime: codex }]) {

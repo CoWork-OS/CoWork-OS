@@ -17373,15 +17373,20 @@ export class AgentDaemon extends EventEmitter {
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
+    // Picking a model in a Claude Code session is the only way it leaves that runtime.
+    const leavesClaudeCode = isClaudeCodeRuntime(task.agentConfig);
+    if (leavesClaudeCode) this.dropIdleExecutor(taskId);
     // Model options describe the model the task is leaving.
     const {
       llmProfileForced: _forced,
       modelOptions: _modelOptions,
+      externalRuntime,
       ...agentConfig
     } = task.agentConfig || {};
     this.taskRepo.update(taskId, {
       agentConfig: {
         ...agentConfig,
+        ...(externalRuntime && !leavesClaudeCode ? { externalRuntime } : {}),
         providerType: selection.providerType,
         modelKey: selection.modelKey,
         modelPinned: true,
@@ -17397,8 +17402,20 @@ export class AgentDaemon extends EventEmitter {
       message: `Model for this conversation set to ${selection.providerType}/${selection.modelKey}.`,
       providerType: selection.providerType,
       modelKey: selection.modelKey,
+      // Tells the next executor that no saved state holds this conversation, only its events.
+      ...(leavesClaudeCode ? { leftExternalRuntime: true } : {}),
     });
     return updatedTask;
+  }
+
+  /** The next message then builds a new executor from the task's saved settings and events. */
+  private dropIdleExecutor(taskId: string): void {
+    const cached = this.activeTasks.get(taskId);
+    if (!cached) return;
+    if (cached.executor.isRunning) {
+      throw new Error("Claude Code is still working. Stop it or wait, then pick another model.");
+    }
+    this.activeTasks.delete(taskId);
   }
 
   /** The model and effort of a Claude Code session, from its next message on. */

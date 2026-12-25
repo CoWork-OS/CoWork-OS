@@ -1,13 +1,11 @@
-import { useCallback, useId, useRef, useState } from "react";
-import { Check, ChevronDown, SquareTerminal } from "lucide-react";
+import { useId } from "react";
+import { Check, SquareTerminal } from "lucide-react";
 import {
   CLAUDE_CODE_EFFORT_LABELS,
   CLAUDE_CODE_MODEL_LABELS,
   type ClaudeCodeOptions,
 } from "../../shared/claude-code-runtime";
 import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS } from "../../shared/types";
-import { describeClaudeCodeOptions } from "../claude-code/options";
-import { useDismissable } from "./calm/useDismissable";
 import "./claude-code.css";
 
 export interface ClaudeCodeChoice {
@@ -17,6 +15,8 @@ export interface ClaudeCodeChoice {
   onChoose: (chosen: boolean) => void;
   options: ClaudeCodeOptions;
   onOptionsChange: (options: ClaudeCodeOptions) => void;
+  /** Set for a session that already runs in Claude Code; error is the last failed save. */
+  session?: { error: string };
 }
 
 /** The row under the models: this session runs in the person's own Claude Code instead. */
@@ -101,75 +101,6 @@ export function ClaudeCodeOptionsPicker({
         onChange={(effort) => onChange({ ...options, effort })}
       />
       <p>Default follows your own Claude Code settings. Your plan decides which models work.</p>
-    </div>
-  );
-}
-
-/**
- * In place of the model menu: what runs this session, and with which model and reasoning. Its
- * plan limits are in the ring below.
- */
-export function ClaudeCodeRuntimeChip({
-  options,
-  align,
-  onChange,
-}: {
-  options: ClaudeCodeOptions;
-  align: "left" | "right";
-  /** Saves the choice for the next message; rejects when it could not be saved. */
-  onChange: (options: ClaudeCodeOptions) => Promise<void>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
-  /** What was just picked, until it is saved, so a second quick pick builds on the first. */
-  const [draft, setDraft] = useState<ClaudeCodeOptions | null>(null);
-  const shown = draft ?? options;
-  const save = (next: ClaudeCodeOptions) => {
-    setError("");
-    setDraft(next);
-    const settle = () => setDraft((current) => (current === next ? null : current));
-    onChange(next).then(settle, () => {
-      settle();
-      setError("Could not save the choice. Try again.");
-    });
-  };
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismissable(ref, open, close);
-  const chosen = describeClaudeCodeOptions(shown);
-  return (
-    <div className="claude-code-popover-wrap" ref={ref}>
-      <button
-        type="button"
-        className="claude-code-chip"
-        title="This session runs in your own Claude Code. Choose its model and reasoning."
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => {
-          setError("");
-          setOpen(!open);
-        }}
-      >
-        <SquareTerminal size={14} aria-hidden="true" />
-        <span>Claude Code</span>
-        {chosen && <span className="claude-code-chip-options">{chosen}</span>}
-        <ChevronDown size={12} aria-hidden="true" />
-      </button>
-      {open && (
-        <div
-          className={`claude-code-popover ${align}`}
-          role="dialog"
-          aria-label="Claude Code model and reasoning"
-        >
-          <ClaudeCodeOptionsPicker options={shown} onChange={save} />
-          <p className="claude-code-popover-note">A change applies from your next message.</p>
-          {error && (
-            <p className="claude-code-warning" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }

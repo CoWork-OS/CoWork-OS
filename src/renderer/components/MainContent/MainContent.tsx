@@ -397,7 +397,7 @@ import { fitComposerMenuHeight, fitComposerMenuWidth } from "./composer-menu-fit
 import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
-import { ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
@@ -5173,12 +5173,21 @@ function MainContentComponent({
       <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
     </TaskNotice>
   ) : null;
-  const claudeCodeChip =
+  const claudeCodeDropdown =
     runsClaudeCode && task ? (
-      <ClaudeCodeRuntimeChip
-        options={task.agentConfig?.externalRuntime ?? {}}
+      <ClaudeCodeSessionDropdown
+        key={task.id}
+        models={availableModels}
+        selectedModel={selectedModel}
+        selectedProvider={selectedProvider}
+        selectedReasoningEffort={selectedReasoningEffort}
+        providers={availableProviders}
+        onModelChange={onModelChange}
+        onOpenSettings={onOpenSettings}
+        variant={uiDensity === "focused" ? "label" : "button"}
         align={uiDensity === "focused" ? "right" : "left"}
-        onChange={async ({ model, effort }) => {
+        options={task.agentConfig?.externalRuntime ?? {}}
+        onOptionsChange={async ({ model, effort }) => {
           const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
             taskId: task.id,
             model,
@@ -11042,7 +11051,7 @@ function MainContentComponent({
             </div>
             <div className="input-actions">
               {contextUsage && <ContextMeter usage={contextUsage} />}
-              {uiDensity === "focused" && runsClaudeCode && claudeCodeChip}
+              {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
                   models={availableModels}
@@ -11136,7 +11145,7 @@ function MainContentComponent({
             {uiDensity !== "focused" && (
               <>
                 {runsClaudeCode ? (
-                  claudeCodeChip
+                  claudeCodeDropdown
                 ) : (
                   <ModelDropdown
                     models={availableModels}

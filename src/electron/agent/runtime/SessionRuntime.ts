@@ -4229,6 +4229,11 @@ export class SessionRuntime {
     conversationParts.push(`Task details: ${task.prompt}`);
     conversationParts.push("");
     conversationParts.push("Previous conversation summary:");
+    // A conversation held in another runtime was never saved here in full: these events are
+    // all the new model gets, so its answers are not cut down to a gist.
+    const answerLimit = events.some((event) => event.payload?.leftExternalRuntime === true)
+      ? 20_000
+      : 500;
 
     for (const event of events) {
       switch (this.deps.getReplayEventType(event)) {
@@ -4249,8 +4254,8 @@ export class SessionRuntime {
         case "assistant_message":
           if (event.payload?.message) {
             const msg =
-              event.payload.message.length > 500
-                ? event.payload.message.slice(0, 500) + "..."
+              event.payload.message.length > answerLimit
+                ? event.payload.message.slice(0, answerLimit) + "..."
                 : event.payload.message;
             conversationParts.push(`Assistant: ${msg}`);
           }

@@ -30,7 +30,7 @@ Anthropic's sales team answers questions about a specific setup; the legal page 
 4. In a new session, open the model menu and pick **Claude Code**. Choose the **Full access** profile yourself; CoWork never switches it for you.
 5. In the same menu, choose the model (Fable 5.2, Opus 5.6, Sonnet 5.6 or Haiku 5.5) and how much it reasons. **Default** follows your own Claude Code settings. With a cloud provider set in the environment, CoWork passes only the family name and your provider setup decides the version. You can change both during a session under the message box; the change applies from your next message.
 
-No other model provider is needed. A session stays in Claude Code for its whole life, and CoWork never moves it to another model. To stop, choose **Turn off** in the same place: new turns are refused at once, also in existing sessions.
+No other model provider is needed. CoWork never moves a session out of Claude Code by itself. You can: open the model menu under the message box, choose **Use another provider** and pick a model. Your next message then sends the conversation to that provider and runs in CoWork's own agent, with the access profile the session already has, so check whether you still want **Full access**. Claude Code's own tool results stay behind, and the session can't return to Claude Code. While Claude Code is working, the switch is refused. To stop, choose **Turn off** in the same place: new turns are refused at once, also in existing sessions.
 
 ## What CoWork reads, and what it does not
 

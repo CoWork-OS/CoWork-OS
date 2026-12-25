@@ -399,7 +399,7 @@ export function ModelDropdown({
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
         title={
           claudeCodeChosen
-            ? "This session will run in your own Claude Code"
+            ? "This session runs in your own Claude Code"
             : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
         }
         aria-label={
@@ -478,19 +478,32 @@ export function ModelDropdown({
               <p className="model-quick-model-copy">
                 <strong>Claude Code</strong>
                 <span className="model-quick-model-detail">
-                  Runs this session with its own sign-in
+                  {claudeCode.session
+                    ? "Changes apply from your next message"
+                    : "Runs this session with its own sign-in"}
                 </span>
               </p>
               <ClaudeCodeOptionsPicker
                 options={claudeCode.options}
                 onChange={claudeCode.onOptionsChange}
               />
+              {claudeCode.session?.error && (
+                <p className="claude-code-warning" role="alert">
+                  {claudeCode.session.error}
+                </p>
+              )}
+              {claudeCode.session && (
+                <p className="claude-code-switch-note">
+                  Another provider gets this conversation with your next message and works in
+                  CoWork, with the access set here. This session can&apos;t return to Claude Code.
+                </p>
+              )}
               <button
                 type="button"
                 className="model-quick-custom"
-                onClick={() => claudeCode.onChoose(false)}
+                onClick={() => setPickerView("advanced")}
               >
-                <strong>Use a CoWork model instead</strong>
+                <strong>Use another provider</strong>
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
             </div>
@@ -518,11 +531,16 @@ export function ModelDropdown({
             <ModelSourcePicker
               providers={configuredProviders}
               selectedProvider={selectedProvider}
-              selectedModel={selectedModel}
+              // Nothing in this list is in use while Claude Code is.
+              selectedModel={claudeCodeChosen ? "" : selectedModel}
               selectedReasoningEffort={effectiveReasoningEffort}
-              reasoningOptions={reasoningEffortOptions.filter((option) =>
-                selectedReasoningEfforts.includes(option.value),
-              )}
+              reasoningOptions={
+                claudeCodeChosen
+                  ? []
+                  : reasoningEffortOptions.filter((option) =>
+                      selectedReasoningEfforts.includes(option.value),
+                    )
+              }
               modelsByProvider={providerModelCache}
               providerLoads={providerLoads}
               onLoadProvider={(providerType) => void loadProviderModels(providerType)}

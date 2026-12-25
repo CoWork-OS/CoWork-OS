@@ -805,6 +805,21 @@ describe("SessionRuntime", () => {
     expect(restored.runtime.state.tooling.turnSuccessfulToolUsageCounts.get("write_file")).toBe(1);
   });
 
+  it("keeps whole answers of a conversation that another runtime held", () => {
+    const answer = `${"word ".repeat(400)}THE-END`;
+    const restoredText = (left: boolean) => {
+      const harness = createHarness();
+      harness.runtime.restoreFromEvents([
+        { type: "user_message", payload: { message: "Explain it" } } as Any,
+        { type: "assistant_message", payload: { message: answer } } as Any,
+        { type: "log", payload: { message: "Model set.", leftExternalRuntime: left } } as Any,
+      ]);
+      return JSON.stringify(harness.runtime.state.transcript.conversationHistory);
+    };
+    expect(restoredText(true)).toContain("THE-END");
+    expect(restoredText(false)).not.toContain("THE-END");
+  });
+
   it("restores an unconsumed receipt that was not yet added to a runtime snapshot", () => {
     const harness = createHarness();
     harness.runtime.restoreFromEvents([

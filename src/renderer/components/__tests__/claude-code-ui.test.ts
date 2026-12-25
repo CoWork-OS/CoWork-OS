@@ -14,11 +14,8 @@ import {
 } from "../../claude-code/composer";
 import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/limits-text";
 import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
-import {
-  ClaudeCodeOption,
-  ClaudeCodeOptionsPicker,
-  ClaudeCodeRuntimeChip,
-} from "../ClaudeCodeComposer";
+import { ClaudeCodeOption, ClaudeCodeOptionsPicker } from "../ClaudeCodeComposer";
+import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
 import {
   ClaudeCodeAccountHelp,
@@ -214,15 +211,18 @@ describe("Claude Code in the composer", () => {
   it("shows a running session's own choice and leaves the limits to the ring", () => {
     const chip = (options: ClaudeCodeOptions) =>
       renderToStaticMarkup(
-        createElement(ClaudeCodeRuntimeChip, {
+        createElement(ClaudeCodeSessionDropdown, {
           options,
-          align: "right",
-          onChange: async () => {},
+          onOptionsChange: async () => {},
+          models: [],
+          selectedModel: "gpt-test",
+          selectedProvider: "openai",
+          onModelChange: () => {},
         }),
       );
     expect(chip({ model: "opus", effort: "xhigh" })).toContain("Opus 5.6 · Extra high");
     expect(chip({})).toContain("Claude Code");
-    expect(chip({})).not.toMatch(/%|Default/);
+    expect(chip({})).not.toMatch(/%|Default|gpt-test/);
   });
 
   it("offers every model and reasoning level, with the default first", () => {

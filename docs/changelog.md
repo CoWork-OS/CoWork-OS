@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A step no longer fails because a tool the plan named was not used, once the step has made the change it was for. A task whose work was finished and correct could be reported as failed because the plan listed a command beside the edit that did the work.
+- A step no longer fails because a look-up the plan named beside the real work was not used, once the step has made the change it was for: reading a file, listing a folder, or a command the step did try. A task whose work was finished and correct could be reported as failed because the plan listed a command beside the edit that did the work. A step still has to do everything else it was given, so one that was meant to send mail, drive an app or run the tests is still reported as failed when it did not.
 - A coding step that mentions a word like "calculator" or "notes", as in "using the calculator example" or "fix `calculator.py`", is no longer taken for work in the Mac app of that name, which blocked shell commands for the step. A run with no tools to control the desktop, such as one in a container, now always keeps its shell commands.
 - After a PDF's text was extracted, a command that only looks up or names a PDF or OCR tool, such as `which pdftotext` or `tesseract --version`, is no longer refused. Only running such a tool on a file is.
 - A step that only reads an image no longer has to use `read_file`, which cannot open one. Such a step could not be completed however the task went. `read_file` now also points to `analyze_image` when it refuses an image.

@@ -12,15 +12,28 @@ function executor() {
 }
 
 describe("required tools the plan only guessed at", () => {
-  it("waives a command once the step has made its change", () => {
+  it("waives a command the step tried once the step has made its change", () => {
     const missing = executor().getMissingRequiredTools(
       contractWith(["run_command", "edit_file"]),
       new Set(["edit_file"]),
       false,
       true,
+      new Set(["run_command"]),
     );
 
     expect(missing).toEqual([]);
+  });
+
+  it("still demands a command the step never tried", () => {
+    const missing = executor().getMissingRequiredTools(
+      contractWith(["run_command", "edit_file"]),
+      new Set(["edit_file"]),
+      false,
+      true,
+      new Set<string>(),
+    );
+
+    expect(missing).toEqual(["run_command"]);
   });
 
   it("waives a look at a file the step never had to take", () => {
@@ -32,6 +45,29 @@ describe("required tools the plan only guessed at", () => {
     );
 
     expect(missing).toEqual([]);
+  });
+
+  it("still demands a tool that reaches outside the workspace", () => {
+    const missing = executor().getMissingRequiredTools(
+      contractWith(["gmail_action", "write_file"]),
+      new Set(["write_file"]),
+      false,
+      true,
+    );
+
+    expect(missing).toEqual(["gmail_action"]);
+  });
+
+  it("still demands a tool that drives an app", () => {
+    const missing = executor().getMissingRequiredTools(
+      contractWith(["application_operation", "edit_file"]),
+      new Set(["edit_file"]),
+      false,
+      true,
+      new Set(["edit_file"]),
+    );
+
+    expect(missing).toEqual(["application_operation"]);
   });
 
   it("still demands the tool that makes the change", () => {
@@ -51,6 +87,7 @@ describe("required tools the plan only guessed at", () => {
       new Set<string>(),
       false,
       false,
+      new Set(["run_command"]),
     );
 
     expect(missing).toEqual(["run_command"]);

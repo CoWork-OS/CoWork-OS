@@ -18,16 +18,20 @@ export function delegatedTaskResult(task: Task) {
   };
 }
 
-/** A missing node, failed check or still-queued item prevents success for the whole request. */
+/**
+ * A missing node, failed check or still-queued item prevents success for the whole request. An
+ * item that still runs because the wait for it was stopped has not failed.
+ */
 export function delegatedBatchResult(results: readonly { status: string }[], expected: number) {
   const completed = results.filter((result) => result.status === "completed").length;
   const queued = results.filter((result) => result.status === "queued").length;
+  const running = results.filter((result) => result.status === "running").length;
   const success = expected > 0 && results.length === expected && completed === expected;
   return {
     success,
     completed,
     queued,
-    failed: results.length - completed - queued,
+    failed: results.length - completed - queued - running,
     message: `${success ? "Orchestration complete" : "Orchestration incomplete"}. ${completed}/${expected} succeeded.`,
   };
 }

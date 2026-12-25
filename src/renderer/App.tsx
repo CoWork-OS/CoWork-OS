@@ -314,6 +314,7 @@ import {
 } from "./utils/task-event-derived";
 import { deferredInputForSelectedTask } from "./utils/deferred-task-input";
 import { reconcilePendingInputRequests } from "./utils/pending-input-requests";
+import { showsInputRequest } from "./utils/input-request-visibility";
 import {
   getFollowUpHold,
   hasArtifactFollowUpSettled,
@@ -7567,18 +7568,11 @@ export function App() {
     if (!selectedTaskId) return null;
     const candidates = pendingInputRequests.filter(
       (request) =>
-        request.status === "pending" &&
-        (request.taskId === selectedTaskId ||
-          childTasks.some(
-            (child) =>
-              child.id === request.taskId &&
-              child.parentTaskId === selectedTaskId &&
-              child.agentConfig?.teamWorkItemLane === true,
-          )),
+        request.status === "pending" && showsInputRequest(request, selectedTaskId, tasks),
     );
     if (candidates.length === 0) return null;
     return [...candidates].sort((a, b) => b.requestedAt - a.requestedAt)[0];
-  }, [pendingInputRequests, selectedTaskId, remoteTaskView, childTasks]);
+  }, [pendingInputRequests, selectedTaskId, remoteTaskView, tasks]);
 
   const clearRemoteTaskView = useCallback(() => {
     remoteTaskOpenRequestSeqRef.current += 1;

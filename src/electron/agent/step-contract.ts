@@ -132,12 +132,18 @@ export function hasArtifactExtensionMention(text: string): boolean {
 function namesOutputFormat(normalized: string, word: string): boolean {
   const mentions = [...normalized.matchAll(new RegExp(String.raw`\b(?:${word})\b`, "g"))];
   if (mentions.length === 0) return false;
+  const printingCue =
+    /\b(?:print|prints|printed|printing|output|outputs|outputted|emit|emits|emitted|echo|echoes|log|logs|logged|return|returns|produce|produces|produced|stdout|standard output|console)\b[^.!?\n]{0,40}$/;
+  const fileWord =
+    /\b(?:file|save|saves|saved|write|writes|written|create|creates|created|store|stores|stored|export|exports|exported)\b[^.!?\n]{0,40}$/;
   const readingCue =
     /\b(?:read|reads|reading|load|loads|loading|parse|parses|parsing|import|imports|importing|open|opens|opening|from|input|inputs|source|sources|existing|original|legacy|provided|given|attached)\b[^.!?\n]{0,40}$/;
   const creationCue =
     /\b(?:write|writes|writing|save|saves|saving|create|creates|creating|export|exports|exporting|produce|produces|producing|generate|generates|generating|output|outputs|emit|emits|emitting|render|renders|rendering)\b[^.!?\n]{0,40}$/;
   return mentions.some((mention) => {
     const before = normalized.slice(0, mention.index);
+    // "produces valid JSON", "print the table as CSV": the run shows the data, it does not save it.
+    if (printingCue.test(before) && !fileWord.test(before)) return false;
     return creationCue.test(before) || !readingCue.test(before);
   });
 }
@@ -146,6 +152,9 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
   // An extension shorthand names alternative files, not two required output
   // formats. Concrete paths selected by the caller contribute their extension.
   const normalized = String(text || "")
+    // A sample command shows how the reader will run the work: the file after its redirect,
+    // as in `node extract.js /app/a.out > out.json`, is the reader's, not a deliverable.
+    .replace(/`[^`\n]*>>?[^`\n]*`/g, " ")
     .replace(ALTERNATE_EXTENSION_PATH_REGEX, " ")
     .toLowerCase();
   if (!normalized.trim()) return [];
@@ -182,7 +191,7 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
       /\b(?:exported|imported|valid|invalid|malformed|parsed|serialized|corrupt|stored)\s+(?:[\w-]+\s+)?json\b/g,
       " ",
     );
-  if (/\bjson\b/.test(jsonOutputText)) extensions.add(".json");
+  if (namesOutputFormat(jsonOutputText, String.raw`json`)) extensions.add(".json");
   if (/\bxlsx\b|\bexcel\b|\bspreadsheet\b/.test(normalized)) extensions.add(".xlsx");
   if (/\bpptx\b|\bslides?\b|\bpowerpoint\b/.test(normalized)) extensions.add(".pptx");
   if (/\bpdf\b/.test(normalized)) extensions.add(".pdf");

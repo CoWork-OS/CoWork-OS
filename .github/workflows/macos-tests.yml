@@ -1,0 +1,212 @@
+name: macOS Tests
+
+# The macOS half of CI. GitHub is often short of Macs and cancels a job that waits about 15
+# minutes for one, which fails the run although nothing in it ran. These jobs are separate from
+# ci.yml so that a shortage does not turn CI red too. rerun-unassigned-jobs.yml re-runs them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On main, one run at a time holds the Macs and only the newest commit waits behind it. A commit
+# replaced while it waits ends "cancelled" and goes without macOS tests. A new push to a pull
+# request cancels that pull request's older run. Manual runs get a group of their own.
+concurrency:
+  group: macos-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    # Decides whether the macOS jobs run, on a cheap Linux runner. Pushes to main and
+    # manual runs always run it. Pull requests run it only when they touch what the
+    # macOS-only suites exercise (sandbox-exec profiles, the kernel listener policy, QA
+    # dev servers, background shell processes, macOS app workers), the native macOS helpers,
+    # the connector pause journal, whose lock waits depend on timers macOS can delay, or the
+    # test setup.
+    # #878 and #1153 changed such code with the job skipped and broke tests on main.
+    name: Tests (macOS) scope
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+
+    steps:
+      # Pull requests list their files through the API, so no checkout is needed.
+      - name: Detect macOS-sensitive changes
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            macos:
+              - 'src/electron/agent/sandbox/**'
+              - 'src/electron/agent/qa/**'
+              - 'src/electron/agent/tools/shell-tools.ts'
+              - 'src/electron/agent/tools/background-processes.ts'
+              - 'src/electron/agent/tools/__tests__/shell-tools-background*.test.ts'
+              - 'src/electron/security/**'
+              - 'src/electron/admin/policies.ts'
+              - 'src/shared/shell-network.ts'
+              - 'src/electron/applications/**'
+              - 'src/electron/mcp/connector-pause*.ts'
+              - 'src/electron/mcp/__tests__/connector-pause*.test.ts'
+              - 'src/electron/mcp/__tests__/affected-records.test.ts'
+              - 'src/electron/utils/document-generators/latex-compiler.ts'
+              - 'tests/security/**'
+              - 'native/**'
+              - 'scripts/build_location_helper_macos.mjs'
+              - 'scripts/build-native-session-probe.mjs'
+              - 'vitest.config.mts'
+              - '.github/workflows/macos-tests.yml'
+
+      - name: Decide whether to run
+        id: decide
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ steps.changes.outputs.macos }}" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS-sensitive changes in this pull request; the macOS jobs are skipped."
+          fi
+
+  test:
+    # The release workflow runs the suite on macOS too (sandbox-exec, Keychain and slower
+    # runners); run it on every push to main (and on manual runs) so macOS-only failures
+    # surface right after merge, not mid-release. Few macOS runners are available at once,
+    # so pull requests run it only when the scope job says they need it. One runner took
+    # ~14 minutes. The four shards and test-node use five runners, which is as many as
+    # we have seen run together, so more shards would only wait for each other.
+    name: Tests (macOS ${{ matrix.shard }}/4)
+    needs: [scope]
+    if: needs.scope.outputs.run == 'true'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The Electron zip comes from a GitHub release, and a 504 there failed run
+      # 42584233276 before any test ran. Pushes to main save the zip per version; other
+      # runs restore it, and install.js checks it against the checksums.json bundled
+      # in the electron package without touching the network.
+      - name: Resolve Electron version
+        id: electron
+        run: echo "version=$(node -p "require('electron/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron download
+        id: electron-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+
+      - name: Install Electron binary
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron-cache
+        run: node node_modules/electron/install.js
+
+      - name: Save Electron download
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
+      - name: Install Chromium for browser integration tests
+        run: npx playwright install chromium
+
+      # node-gyp otherwise downloads the Node headers, and that download has been cut off
+      # mid-run. setup-node already installed the same headers next to the binary.
+      - name: Use the installed Node headers
+        run: echo "npm_config_nodedir=$(dirname "$(dirname "$(command -v node)")")" >> "$GITHUB_ENV"
+
+      - name: Rebuild node-pty for tests
+        run: npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
+
+      - name: Restore Numbat runtime
+        id: numbat-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/numbat
+          key: numbat-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/numbat/**', 'scripts/build_numbat_runtime.mjs') }}
+
+      - name: Build Numbat runtime
+        if: steps.numbat-cache.outputs.cache-hit != 'true'
+        run: npm run numbat:build
+
+      - name: Verify restored Numbat runtime
+        if: steps.numbat-cache.outputs.cache-hit == 'true'
+        run: node scripts/build_numbat_runtime.mjs --verify-only
+
+      - name: Save Numbat runtime
+        if: github.event_name != 'pull_request' && matrix.shard == 1 && steps.numbat-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/numbat
+          key: ${{ steps.numbat-cache.outputs.cache-primary-key }}
+
+      - name: Setup Python for Android worker guard tests
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Android worker test image dependency
+        run: python -m pip install pillow==12.3.0
+
+      - name: Run tests
+        run: npx vitest run --shard=${{ matrix.shard }}/4
+
+      - name: Check renderer performance budgets
+        if: matrix.shard == 1
+        env:
+          COWORK_CHECK_RENDERER_PERF_BUDGETS: "1"
+        run: npx vitest run src/renderer/utils/__tests__/renderer-perf-fixture.test.ts --maxWorkers=1
+
+  test-node:
+    # The rest of `npm test` on macOS, and the native helpers, which only compile there.
+    name: Native Helpers & Node Tests (macOS)
+    needs: [scope]
+    if: needs.scope.outputs.run == 'true'
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build location helper
+        run: npm run build:location-helper-macos
+
+      - name: Build native session probe
+        run: node scripts/build-native-session-probe.mjs electron
+
+      - name: Check skills
+        run: npm run skills:check
+
+      - name: Run node:test suites
+        run: npm run test:node

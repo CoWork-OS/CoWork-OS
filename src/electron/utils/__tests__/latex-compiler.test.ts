@@ -2,13 +2,36 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { createSandbox } from "../../agent/sandbox/sandbox-factory";
 import type { CompileLatexParams, LatexEngine } from "../document-generators/latex-compiler";
 import type { ISandbox } from "../../agent/sandbox/sandbox-factory";
 import { compileLatex, findLatexEngine } from "../document-generators/latex-compiler";
+import type { AdminPolicies } from "../../admin/policies";
+import type { WorkspacePermissions } from "../../../shared/types";
+
+const { policies, permissiveRuntime } = vi.hoisted(() => {
+  const permissiveRuntime = {
+    requireSandboxForShell: false,
+    allowUnsandboxedShell: true,
+    network: {
+      allowShellNetwork: true,
+      defaultAction: "allow",
+      allowedDomains: [],
+      blockedDomains: [],
+    },
+  };
+  return {
+    permissiveRuntime,
+    policies: { runtime: permissiveRuntime } as unknown as AdminPolicies,
+  };
+});
+vi.mock("../../admin/policies", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadPolicies: () => policies,
+}));
 
 describe("latex compiler", () => {
   const workspaces: string[] = [];
@@ -136,8 +159,85 @@ describe("latex compiler", () => {
       sandboxFactory: sandboxFor(execute, "none"),
     });
     expect(result.success).toBe(false);
-    expect(result.error).toContain("refusing unsandboxed");
+    expect(result.error).toContain("no OS sandbox");
+    expect(result.error).toContain("run_command");
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  describe("in Full access without a sandbox", () => {
+    const fullAccess: WorkspacePermissions = {
+      read: true,
+      write: true,
+      delete: false,
+      shell: true,
+      network: true,
+      unrestrictedFileAccess: true,
+      accessSandboxMode: "danger-full-access",
+      accessApprovalPolicy: "never",
+      accessNetworkMode: "enabled",
+    };
+
+    async function compileWith(permissions: WorkspacePermissions, execute: ISandbox["execute"]) {
+      const workspace = await makeWorkspace();
+      await fs.writeFile(path.join(workspace, "paper.tex"), "hello");
+      return compileLatex({
+        workspacePath: workspace,
+        sourcePath: "paper.tex",
+        engine: "pdflatex",
+        workspacePermissions: permissions,
+        sandboxFactory: sandboxFor(execute, "none"),
+      });
+    }
+
+    beforeEach(() => {
+      policies.runtime = structuredClone(permissiveRuntime) as unknown as AdminPolicies["runtime"];
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "compiles, keeps the engine flags and passes a minimal environment",
+      async () => {
+        const execute = vi.fn(async (command: string, args: string[] = [], options) => {
+          expect(options?.envPassthrough).toEqual(["PATH", "LANG"]);
+          expect(options?.detached).toBe(true);
+          if (command === "which") return ok("/usr/bin/pdflatex\n");
+          expect(args).toContain("-no-shell-escape");
+          expect(args).toContain("openout_any=p");
+          const outputDir = args[args.indexOf("-output-directory") + 1];
+          await fs.writeFile(path.join(outputDir, "paper.pdf"), "%PDF-1.4\n");
+          return ok();
+        });
+        const result = await compileWith(fullAccess, execute as ISandbox["execute"]);
+        expect(result.error).toBeUndefined();
+        expect(result.success).toBe(true);
+      },
+    );
+
+    it.each<[string, Partial<WorkspacePermissions>]>([
+      ["asks for approval", { accessApprovalPolicy: "on-request" }],
+      ["is workspace-write", { accessSandboxMode: "workspace-write" }],
+      ["has shell off", { shell: false }],
+      ["has networking off", { network: false }],
+      ["asks before networking", { accessNetworkMode: "on-request" }],
+      ["selects the remote sandbox", { sandboxType: "space" }],
+      ["has path rules", { accessFilesystemRules: [{ path: "/etc", access: "none" }] }],
+      ["is limited to paths", { accessFilesystemScoped: true }],
+    ])("still refuses when the profile %s", async (_name, change) => {
+      const execute = vi.fn();
+      const result = await compileWith({ ...fullAccess, ...change }, execute);
+      expect(result.success).toBe(false);
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Partial<AdminPolicies["runtime"]>]>([
+      ["requires a sandbox", { requireSandboxForShell: true }],
+      ["turns unsandboxed commands off", { allowUnsandboxedShell: false }],
+    ])("still refuses when the administrator %s", async (_name, change) => {
+      Object.assign(policies.runtime, change);
+      const execute = vi.fn();
+      const result = await compileWith(fullAccess, execute);
+      expect(result.success).toBe(false);
+      expect(execute).not.toHaveBeenCalled();
+    });
   });
 
   it.each(["tectonic", "latexmk", "xelatex", "lualatex", "pdflatex"] as const)(

@@ -508,9 +508,10 @@ function maskDataArguments(
   tokens: ShellToken[],
   segments: ShellSegment[],
   includeLiteralOutput = false,
+  extraSpans: ReadonlyArray<[number, number]> = [],
 ): string {
   if (mayRedefineCommands(tokens, segments)) return text;
-  const spans: Array<[number, number]> = [];
+  const spans: Array<[number, number]> = [...extraSpans];
   for (const segment of segments) {
     const index = commandWordIndex(segment.words);
     // Only the real tools: `./grep` could be anything.
@@ -545,6 +546,150 @@ function maskDataArguments(
   return masked;
 }
 
+/** One simple command, with the separators around it and the targets of its redirections. */
+interface SimpleCommand {
+  words: ShellToken[];
+  redirects: Array<{ operator: string; target?: string }>;
+  before?: string;
+  after?: string;
+}
+
+function simpleCommands(tokens: ShellToken[]): SimpleCommand[] {
+  const commands: SimpleCommand[] = [];
+  let current: SimpleCommand = { words: [], redirects: [] };
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    const next = tokens[index + 1];
+    if (token.kind === "separator") {
+      current.after = token.text;
+      commands.push(current);
+      current = { words: [], redirects: [], before: token.text };
+    } else if (token.kind === "redirect") {
+      const target = next?.kind === "word" ? next.text : undefined;
+      current.redirects.push({ operator: token.text, target });
+      if (target !== undefined) index += 1;
+    } else if (
+      // The `2` of `2>/dev/null` is not an argument, and neither is a line continuation.
+      !(/^\d+$/.test(token.text) && next?.kind === "redirect" && next.start === token.end) &&
+      !/^(?:\\\r?\n)+$/.test(token.text)
+    ) {
+      current.words.push(token);
+    }
+  }
+  commands.push(current);
+  return commands;
+}
+
+/** Whether every redirection only reads a file, drops output or joins stdout and stderr. */
+function redirectsWriteNothing({ redirects }: SimpleCommand): boolean {
+  return redirects.every(({ operator, target }) => {
+    if (target === undefined) return false;
+    if (operator === "<") return true;
+    if (operator === ">&" && /^[12]$/.test(target)) return true;
+    return /^(?:>|>>|&>|&>>|>&)$/.test(operator) && target === "/dev/null";
+  });
+}
+
+/** Drop the `if`, `then`, `do`, `{` … in front of the command itself. */
+function withoutReservedWords(words: ShellToken[]): ShellToken[] {
+  const first = words.findIndex((word) => !SHELL_RESERVED_WORDS.has(word.text));
+  return first < 0 ? [] : words.slice(first);
+}
+
+// Every `dd` operand except `of=`. The value is plain text, quoted text or a variable; a glob,
+// brace, escape or substitution outside quotes could expand to an operand not seen here.
+const DD_READ_OPERAND =
+  /^(?:if|bs|ibs|obs|cbs|count|skip|iseek|seek|oseek|iflag|oflag|conv|status)=(?:[\w./,:+%@~-]|\$\w+|\$\{\w+\}|"(?:[^"\\]|\\.)*"|'[^']*')*$/;
+// `"$@"` and `"${list[@]}"` expand to several words even inside quotes.
+const MULTI_WORD_EXPANSION = /\$\{?@|\[@\]/;
+
+/**
+ * The `dd` word of each `dd` that writes no file: no `of=`, no output redirected to a file, and
+ * nothing in its arguments that could turn into either. Such a `dd` only prints what it reads,
+ * as `cat` does.
+ */
+function readOnlyDdSpans(command: string): Array<[number, number]> {
+  if (!/\bdd\b/.test(command)) return [];
+  // `skip=$((offset + 6))` is always one number. Same length, so offsets still fit.
+  const text = command.replace(/\$\(\([\w\s+*/%$-]*\)\)/g, (match) => "0".repeat(match.length));
+  const tokens = tokenizeShell(text);
+  if (!tokens) return [];
+  const namesOutput = unquote(text).includes("of=");
+  const spans: Array<[number, number]> = [];
+  for (const simple of simpleCommands(tokens)) {
+    const words = withoutReservedWords(simple.words);
+    const index = commandWordIndex(words);
+    if (index < 0 || !/^(?:(?:\/usr)?\/bin\/)?dd$/.test(words[index].text)) continue;
+    // `xargs dd` takes further operands from its input.
+    if (words.slice(0, index).some((word) => commandName(word) === "xargs")) continue;
+    // A substitution that opens here could add operands.
+    if (simple.after === "(" || simple.after === "`") continue;
+    const operandsOnlyRead = words.slice(index + 1).every(({ text: operand }) => {
+      const unquoted = operand.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "");
+      return (
+        DD_READ_OPERAND.test(operand) &&
+        !MULTI_WORD_EXPANSION.test(operand) &&
+        // An unquoted variable splits into words, so it could carry an `of=` set earlier.
+        !(namesOutput && unquoted.includes("$"))
+      );
+    });
+    if (operandsOnlyRead && redirectsWriteNothing(simple)) {
+      spans.push([words[index].start, words[index].end]);
+    }
+  }
+  return spans;
+}
+
+// Commands that only look up, compare or print a name given to them.
+const NAME_CHECK_COMMANDS = new Set(["which", "type", "echo", "printf", "test", "[", "[["]);
+
+function onlyChecksNames(simple: SimpleCommand): boolean {
+  const words = withoutReservedWords(simple.words);
+  const name = words[0]?.text ?? "";
+  if (words.some((word) => /\$\(|`/.test(word.text))) return false;
+  // `command dd` runs dd; `command -v dd` only looks it up.
+  if (name === "command") return /^-[vV]$/.test(words[1]?.text ?? "");
+  // `printf -v name` sets a variable that could run later.
+  return NAME_CHECK_COMMANDS.has(name) && !(name === "printf" && /^["']?-/.test(words[1]?.text));
+}
+
+/**
+ * The words of `for tool in ls dd od; do command -v "$tool"; done`, where the list is only names
+ * to look up. They count as data only when every use of the variable looks it up or prints it,
+ * and nothing in the command could run that output: no substitution or subshell, no output file,
+ * and no pipe into anything but a text filter.
+ */
+function checkedNameListSpans(command: string, tokens: ShellToken[]): Array<[number, number]> {
+  if (!/\bfor\s/.test(command) || command.includes("<<")) return [];
+  const commands = simpleCommands(tokens);
+  const outputCannotRun = commands.every(
+    (simple) =>
+      simple.after !== "(" &&
+      simple.after !== "`" &&
+      redirectsWriteNothing(simple) &&
+      (!/^\|&?$/.test(simple.before ?? "") || DATA_ONLY_COMMANDS.has(simple.words[0]?.text ?? "")),
+  );
+  if (!outputCannotRun) return [];
+  const spans: Array<[number, number]> = [];
+  for (const loop of commands) {
+    const [keyword, variable, separator, ...names] = withoutReservedWords(loop.words);
+    if (keyword?.text !== "for" || separator?.text !== "in") continue;
+    if (!/^[A-Za-z_]\w*$/.test(variable.text)) continue;
+    const mention = new RegExp(`\\b${variable.text}\\b`);
+    const onlyChecked = commands.every(
+      (simple) =>
+        simple === loop ||
+        !simple.words.some((word) => mention.test(word.text)) ||
+        onlyChecksNames(simple),
+    );
+    if (!onlyChecked) continue;
+    for (const name of names) {
+      if (/^[\w./+-]+$/.test(name.text)) spans.push([name.start, name.end]);
+    }
+  }
+  return spans;
+}
+
 /** Mask only arguments the shell parser recognizes as data. Keep ambiguous input intact. */
 export function maskShellDataArguments(command: string): string {
   // Single quotes and shell metacharacter escapes differ between cmd and PowerShell.
@@ -552,7 +697,10 @@ export function maskShellDataArguments(command: string): string {
     return command;
   const tokens = tokenizeShell(command);
   return tokens
-    ? maskDataArguments(command, tokens, splitSegments(tokens, command.length), true)
+    ? maskDataArguments(command, tokens, splitSegments(tokens, command.length), true, [
+        ...readOnlyDdSpans(command),
+        ...checkedNameListSpans(command, tokens),
+      ])
     : command;
 }
 

@@ -13,7 +13,10 @@ import { globToRegExp } from "./check-agent-rules.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scripts = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")).scripts;
-const workflow = load(readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+/** The workflows that test every change; macos-tests.yml is the macOS half of CI. */
+const workflows = ["ci.yml", "macos-tests.yml"].map((name) =>
+  load(readFileSync(path.join(repoRoot, ".github/workflows", name), "utf8")),
+);
 
 /** CI steps that prepare the runner rather than check the code. */
 const SETUP_PATTERNS = [
@@ -65,7 +68,7 @@ const CI_ONLY = new Map([
 
 function ciCommands() {
   const commands = [];
-  for (const [jobId, job] of Object.entries(workflow.jobs)) {
+  for (const [jobId, job] of workflows.flatMap(({ jobs }) => Object.entries(jobs))) {
     for (const step of job.steps ?? []) {
       if (typeof step.run !== "string") continue;
       const lines = step.run
@@ -152,10 +155,10 @@ test("npm run verify runs every check CI runs, apart from the listed CI-only one
   );
 });
 
-test("every CI-only entry still exists in ci.yml", () => {
+test("every CI-only entry still exists in a CI workflow", () => {
   const commands = new Set(ciCommands().map(({ command }) => command));
   for (const command of CI_ONLY.keys()) {
-    assert.ok(commands.has(command), `CI_ONLY lists \`${command}\`, which ci.yml no longer runs`);
+    assert.ok(commands.has(command), `CI_ONLY lists \`${command}\`, which CI no longer runs`);
   }
 });
 

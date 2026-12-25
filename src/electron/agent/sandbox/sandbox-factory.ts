@@ -46,7 +46,10 @@ export interface SandboxOptions {
    * cannot be safely enforced by macOS seatbelt or a process-group monitor.
    */
   allowLoopbackListen?: boolean;
-  /** spawnProcess only: lead a new process group so the whole tree can be stopped. */
+  /**
+   * Lead a new process group so the whole tree can be stopped. Used by spawnProcess, and by
+   * execute without a sandbox; the sandboxes' own execute decides for itself.
+   */
   detached?: boolean;
   /** Additional allowed paths for read access */
   allowedReadPaths?: string[];
@@ -157,13 +160,19 @@ export class NoSandbox implements ISandbox {
 
       const shell = process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh";
       const auditEnv = auditShellEnvironment();
-      const processEnv = auditEnv ? { env: { ...process.env, ...auditEnv } } : {};
+      const processEnv = options.envPassthrough
+        ? { env: this.minimalEnvironment(options.envPassthrough) }
+        : auditEnv
+          ? { env: { ...process.env, ...auditEnv } }
+          : {};
+      const detached = options.detached === true && process.platform !== "win32";
       const proc =
         args.length > 0
           ? dispatchExternal(() =>
               spawn(command, args, {
                 cwd,
                 ...processEnv,
+                detached,
                 shell: false,
                 stdio: ["pipe", "pipe", "pipe"],
               }),
@@ -175,6 +184,7 @@ export class NoSandbox implements ISandbox {
                 {
                   cwd,
                   ...processEnv,
+                  detached,
                   shell: false,
                   stdio: ["pipe", "pipe", "pipe"],
                 },
@@ -185,6 +195,13 @@ export class NoSandbox implements ISandbox {
       const timeoutHandle = setTimeout(() => {
         timedOut = true;
         killed = true;
+        if (detached && proc.pid) {
+          try {
+            process.kill(-proc.pid, "SIGKILL");
+          } catch {
+            // The group is already gone.
+          }
+        }
         proc.kill("SIGKILL");
         releaseHeldOutput(proc);
       }, timeout);
@@ -219,22 +236,9 @@ export class NoSandbox implements ISandbox {
     });
   }
 
-  spawnProcess(
-    command: string,
-    args: string[] = [],
-    options: SandboxOptions = {},
-  ): SandboxedProcess {
-    const cwd = options.cwd || this.workspace.path;
+  /** Only the named variables, so the app's API keys do not reach the process. */
+  private minimalEnvironment(passthrough: string[]): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {};
-    const passthrough = options.envPassthrough || [
-      "PATH",
-      "HOME",
-      "USER",
-      "SHELL",
-      "LANG",
-      "TERM",
-      "TMPDIR",
-    ];
     for (const key of passthrough) {
       if (process.env[key]) env[key] = process.env[key];
     }
@@ -242,6 +246,18 @@ export class NoSandbox implements ISandbox {
     env.PATH ||= process.env.PATH || "/usr/local/bin:/usr/bin:/bin";
     env.HOME ||= process.env.HOME;
     env.TMPDIR ||= process.env.TMPDIR;
+    return env;
+  }
+
+  spawnProcess(
+    command: string,
+    args: string[] = [],
+    options: SandboxOptions = {},
+  ): SandboxedProcess {
+    const cwd = options.cwd || this.workspace.path;
+    const env = this.minimalEnvironment(
+      options.envPassthrough || ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"],
+    );
 
     const proc = dispatchExternal(() =>
       spawn(command, args, {

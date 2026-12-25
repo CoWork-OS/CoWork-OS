@@ -682,15 +682,31 @@ describe.skipIf(process.platform === "win32")("run_command background processes"
       });
       expect(result).toMatchObject({
         terminationReason: "timeout",
-        hint: LONG_RUNNING_COMMAND_HINT,
+        hint: `It hit its 0.8s limit. ${LONG_RUNNING_COMMAND_HINT}`,
       });
     }, 15_000);
 
-    it("does not add the hint to other timeouts", async () => {
+    it("names the limit and the ways past it when any other command times out", async () => {
       const { shellTools } = newShellTools();
       const result = await shellTools.runCommand("sleep 5; true", {
         cwd: workspacePath,
         timeout: 800,
+      });
+      expect(result.terminationReason).toBe("timeout");
+      expect(result.hint).toContain("It hit its 0.8s limit.");
+      expect(result.hint).toContain("up to 1800000 ms, 30 minutes");
+      expect(result.hint).toContain("background: true");
+      expect(result.hint).not.toContain("server or watcher");
+    }, 15_000);
+
+    it("does not claim a limit was hit when the call was aborted", async () => {
+      const { shellTools } = newShellTools();
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 500);
+      const result = await shellTools.runCommand("sleep 5; true", {
+        cwd: workspacePath,
+        timeout: 60_000,
+        signal: controller.signal,
       });
       expect(result.terminationReason).toBe("timeout");
       expect(result.hint).toBeUndefined();

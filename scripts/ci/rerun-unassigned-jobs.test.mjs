@@ -80,7 +80,7 @@ test("the workflow follows workflows that exist", () => {
     .filter((name) => name.endsWith(".yml"))
     .map((name) => read(name).name);
   const followed = read("rerun-unassigned-jobs.yml").on.workflow_run.workflows;
-  assert.deepEqual(followed, ["CI", "Installers"]);
+  assert.deepEqual(followed, ["CI", "macOS Tests", "Installers"]);
   assert.deepEqual(
     followed.filter((name) => !names.includes(name)),
     [],

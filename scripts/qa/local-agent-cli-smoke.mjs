@@ -290,14 +290,16 @@ try {
   });
 
   await check("the chosen model and effort reach the model, and can change", async () => {
-    for (const [name, effort] of [
-      ["sonnet", "low"],
-      ["opus", "max"],
+    for (const [name, effort, id] of [
+      ["sonnet", "low", "claude-sonnet-5-6"],
+      ["opus", "max", "claude-opus-5-6"],
+      ["fable", "high", "claude-fable-5-2"],
+      ["haiku", "medium", "claude-haiku-5-5"],
     ]) {
       const runner = createRunner({ getOptions: () => ({ model: name, effort }) });
       await turn("Again", [], runner);
       const sent = model.requests.findLast((request) => request.tools?.length);
-      assert.match(sent.model, new RegExp(name));
+      assert.equal(sent.model, id);
       assert.equal(sent.output_config?.effort, effort);
     }
   });

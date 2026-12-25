@@ -130,10 +130,18 @@ export interface ClaudeCodeOptions {
 }
 
 export const CLAUDE_CODE_MODEL_LABELS: Record<ClaudeCodeModel, string> = {
-  fable: "Fable",
-  opus: "Opus",
-  sonnet: "Sonnet",
-  haiku: "Haiku",
+  fable: "Fable 5.2",
+  opus: "Opus 5.6",
+  sonnet: "Sonnet 5.6",
+  haiku: "Haiku 5.5",
+};
+
+/** Sent instead of the family name, so an update of Claude Code can't make a label wrong. */
+export const CLAUDE_CODE_MODEL_IDS: Record<ClaudeCodeModel, string> = {
+  fable: "claude-fable-5-2",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
+  haiku: "claude-haiku-5-5",
 };
 
 export const CLAUDE_CODE_EFFORT_LABELS: Record<ClaudeCodeEffort, string> = {

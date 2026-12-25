@@ -73,10 +73,16 @@ describe("the arguments Claude Code is started with", () => {
       buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", options }).slice(-4);
     expect(args({ model: "opus", effort: "xhigh" })).toEqual([
       "--model",
-      "opus",
+      "claude-opus-5-6",
       "--effort",
       "xhigh",
     ]);
+    const cloud = buildClaudeArgs({
+      mcpConfigPath: "/tmp/mcp.json",
+      options: { model: "opus" },
+      cloud: true,
+    });
+    expect(cloud.slice(-2)).toEqual(["--model", "opus"]);
     const unknown = args({ model: "--dangerously-skip-permissions", effort: "all" }).join(" ");
     expect(unknown).not.toMatch(/--model|--effort|--dangerously/);
   });
@@ -230,7 +236,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     runner.admitTurn();
     await runner.prompt("Two");
     expect(starts()[0].args).not.toContain("--model");
-    expect(starts()[1].args.join(" ")).toContain("--model sonnet --effort low --resume");
+    expect(starts()[1].args.join(" ")).toContain("--model claude-sonnet-5-6 --effort low --resume");
   });
 
   it("does not start when the person stopped it before it began", async () => {

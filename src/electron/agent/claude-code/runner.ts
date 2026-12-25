@@ -9,7 +9,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { ClaudeCodeOptions } from "../../../shared/claude-code-runtime";
+import { CLAUDE_CODE_MODEL_IDS, type ClaudeCodeOptions } from "../../../shared/claude-code-runtime";
 import {
   CLAUDE_CODE_EFFORTS,
   CLAUDE_CODE_MODELS,
@@ -67,10 +67,18 @@ export function buildClaudeSettings(): Record<string, unknown> {
   };
 }
 
+const usesCloudProvider = (env: NodeJS.ProcessEnv): boolean =>
+  Object.entries(env).some(
+    ([name, value]) =>
+      name.startsWith("CLAUDE_CODE_USE_") && !/^(?:|0|false|no|off)$/i.test(value ?? ""),
+  );
+
 export function buildClaudeArgs(input: {
   mcpConfigPath: string;
   resume?: string;
   options?: ClaudeCodeOptions;
+  /** Bedrock and the like name models their own way; Claude Code translates only the family. */
+  cloud?: boolean;
 }): string[] {
   // Saved tasks are read back unchecked, so only known names ever reach the command line.
   const model = CLAUDE_CODE_MODELS.find((name) => name === input.options?.model);
@@ -97,7 +105,7 @@ export function buildClaudeArgs(input: {
     CLAUDE_CODE_TOOLS.join(","),
     "--settings",
     JSON.stringify(buildClaudeSettings()),
-    ...(model ? ["--model", model] : []),
+    ...(model ? ["--model", input.cloud ? model : CLAUDE_CODE_MODEL_IDS[model]] : []),
     ...(effort ? ["--effort", effort] : []),
     ...(input.resume ? ["--resume", input.resume] : []),
   ];
@@ -373,7 +381,12 @@ export class ClaudeCodeRunner {
 
       const child = spawnClaude(
         launcher,
-        buildClaudeArgs({ mcpConfigPath, resume, options: this.input.getOptions?.() }),
+        buildClaudeArgs({
+          mcpConfigPath,
+          resume,
+          options: this.input.getOptions?.(),
+          cloud: usesCloudProvider(env),
+        }),
         {
           cwd: workspace.path,
           env,

@@ -28,7 +28,7 @@ Anthropic's sales team answers questions about a specific setup; the legal page 
 2. In your own terminal, run `claude auth login`. CoWork has no sign-in screen for it.
 3. Open **Settings > AI & Models > Claude Code**, read the notice, accept it and choose **Turn on**.
 4. In a new session, open the model menu and pick **Claude Code**. Choose the **Full access** profile yourself; CoWork never switches it for you.
-5. In the same menu, choose the model (Fable, Opus, Sonnet or Haiku, the newest of each) and how much it reasons. **Default** follows your own Claude Code settings. You can change both during a session under the message box; the change applies from your next message.
+5. In the same menu, choose the model (Fable 5.2, Opus 5.6, Sonnet 5.6 or Haiku 5.5) and how much it reasons. **Default** follows your own Claude Code settings. With a cloud provider set in the environment, CoWork passes only the family name and your provider setup decides the version. You can change both during a session under the message box; the change applies from your next message.
 
 No other model provider is needed. A session stays in Claude Code for its whole life, and CoWork never moves it to another model. To stop, choose **Turn off** in the same place: new turns are refused at once, also in existing sessions.
 

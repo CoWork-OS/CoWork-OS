@@ -2503,7 +2503,7 @@ export function normalizeExternalRuntimeAgent(value: unknown): ExternalRuntimeAg
     : undefined;
 }
 
-/** Names Claude Code itself resolves to the newest model of that family. */
+/** The families a person can choose; CLAUDE_CODE_MODEL_IDS says which version each one is. */
 export const CLAUDE_CODE_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
 export type ClaudeCodeModel = (typeof CLAUDE_CODE_MODELS)[number];
 export const CLAUDE_CODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;

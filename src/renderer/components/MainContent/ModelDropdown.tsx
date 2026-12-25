@@ -471,7 +471,7 @@ export function ModelDropdown({
         >
           {pickerView === "quick" && claudeCodeChosen ? (
             <div
-              className="model-dropdown-panel model-quick-panel"
+              className="model-dropdown-panel model-quick-panel claude-code-quick"
               role="dialog"
               aria-label="Claude Code model and reasoning"
             >

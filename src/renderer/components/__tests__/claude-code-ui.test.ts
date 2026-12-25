@@ -220,7 +220,7 @@ describe("Claude Code in the composer", () => {
           onChange: async () => {},
         }),
       );
-    expect(chip({ model: "opus", effort: "xhigh" })).toContain("Opus · Extra high");
+    expect(chip({ model: "opus", effort: "xhigh" })).toContain("Opus 5.6 · Extra high");
     expect(chip({})).toContain("Claude Code");
     expect(chip({})).not.toMatch(/%|Default/);
   });
@@ -233,8 +233,17 @@ describe("Claude Code in the composer", () => {
       }),
     );
     const checked = [...markup.matchAll(/checked=""[^>]*\/>([^<]+)/g)].map((match) => match[1]);
-    expect(checked).toEqual(["Sonnet", "Default"]);
-    for (const label of ["Fable", "Opus", "Haiku", "Low", "Medium", "High", "Extra high", "Max"]) {
+    expect(checked).toEqual(["Sonnet 5.6", "Default"]);
+    for (const label of [
+      "Fable 5.2",
+      "Opus 5.6",
+      "Haiku 5.5",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+      "Max",
+    ]) {
       expect(markup).toContain(label);
     }
   });

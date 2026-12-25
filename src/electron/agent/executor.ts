@@ -800,6 +800,7 @@ import {
   type StepContractEnforcementLevel,
   type StepContractMode,
 } from "./step-contract";
+import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
   getEquivalentRequiredToolsForCall,
@@ -14941,6 +14942,9 @@ ${transcript}
       required.delete("canvas_create");
       required.add("canvas_push");
     }
+    // read_file refuses an image, so a plan that asks for it there asks for a call that
+    // cannot succeed. How the image is opened is left to the step.
+    if (required.has("read_file") && stepReadsOnlyImages(step)) required.delete("read_file");
     return required;
   }
 

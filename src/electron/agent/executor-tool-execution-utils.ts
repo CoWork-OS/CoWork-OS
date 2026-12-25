@@ -522,6 +522,7 @@ const TOOL_FAILURE_RESULT_ITEMS_MAX = 8;
 const TOOL_FAILURE_DETAIL_FIELDS = [
   "message",
   "hint",
+  "did_you_mean",
   "suggestion",
   "details",
   "status",
@@ -1484,6 +1485,9 @@ export function isHardToolFailure(toolName: string, result: Any, failureReason =
   }
 
   if (toolName === "Skill") {
+    // The answer names a real skill close to the one asked for, so the next call can use it.
+    // The tool failure tracker still stops a model that keeps guessing.
+    if (message.endsWith("not found") && result.did_you_mean?.length > 0) return false;
     return /not currently executable|cannot be invoked automatically|not found|blocked by|disabled/.test(
       message,
     );

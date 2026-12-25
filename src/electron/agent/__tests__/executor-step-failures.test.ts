@@ -9763,6 +9763,154 @@ describe("TaskExecutor step loop control", () => {
       },
     );
 
+    describe("after a wrong skill name", () => {
+      /** Answers as the Skill tool does, with the outcome fields the coordinator adds. */
+      const skillTool =
+        (closeMatches: string[]) =>
+        ({ skill }: Any) => {
+          const answer =
+            skill === "cloud-gpu"
+              ? { success: true, skill, message: "Skill 'cloud-gpu' loaded." }
+              : {
+                  success: false,
+                  error: `Skill '${skill}' not found`,
+                  ...(closeMatches.length > 0
+                    ? { did_you_mean: closeMatches, retryable: true }
+                    : {}),
+                  available_skills: ["summarize"],
+                };
+          return projectToolResult(
+            answer,
+            normalizeToolOutcome(answer, undefined, { toolName: "Skill", effect: "unknown" }),
+          );
+        };
+      const createSkillExecutor = (responses: LLMResponse[], closeMatches = ["cloud-gpu"]) => {
+        const executor = createFollowUpExecutor(responses, { Skill: skillTool(closeMatches) });
+        const tools = [
+          { name: "Skill", description: "", input_schema: { type: "object", properties: {} } },
+          { name: "read_file", description: "", input_schema: { type: "object", properties: {} } },
+        ];
+        executor.getAvailableTools = vi.fn(() => tools);
+        executor.toolRegistry.getTools = () => tools;
+        executor.toolFailureTracker = new ToolFailureTracker();
+        executor.toolCallDeduplicator = new ToolCallDeduplicator();
+        return executor;
+      };
+      const calledSkills = (executor: Any) =>
+        executor.toolRegistry.executeTool.mock.calls
+          .filter(([name]: [string]) => name === "Skill")
+          .map(([, input]: [string, Any]) => input.skill);
+      const skillStep = (fields: Any = {}): Any => ({
+        id: "load-skill",
+        description: "Load the skill for GPU machines and summarize what it covers.",
+        status: "pending",
+        ...fields,
+      });
+      const answer = "The skill covers renting a GPU machine, running a job on it and stopping it.";
+
+      it.each(["step", "follow-up"])("lets a %s retry with the suggested name", async (phase) => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        if (phase === "follow-up") await sendFollowUp(executor, step.description);
+        else await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines", "cloud-gpu"]);
+        expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(3);
+        expect(executor.getLatestAssistantConversationText()).toContain("renting a GPU machine");
+        if (phase === "follow-up") {
+          expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+        } else {
+          expect(step.status, String(step.error || "")).toBe("completed");
+          expect(step.error).toBeUndefined();
+        }
+      });
+
+      it("counts the second call for a step that requires Skill", async () => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep({ kind: "primary", outputs: [], requiredTools: ["Skill"] });
+        expect(Array.from(executor.resolveStepExecutionContract(step).requiredTools)).toEqual([
+          "Skill",
+        ]);
+
+        await executor.executeStep(step);
+
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+        expect(executor.daemon.logEvent).toHaveBeenCalledWith(
+          "task-1",
+          "log",
+          expect.objectContaining({ metric: "required_tool_satisfied", tool: "Skill" }),
+        );
+      });
+
+      it.each([
+        ["wrong name first", ["gpu-machines", "cloud-gpu"]],
+        ["right name first", ["cloud-gpu", "gpu-machines"]],
+      ])("completes when both names come in one turn, %s", async (_label, names) => {
+        const executor = createSkillExecutor([
+          multiToolUseResponse(names.map((skill) => ({ name: "Skill", input: { skill } }))),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor).sort()).toEqual(["cloud-gpu", "gpu-machines"]);
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+      });
+
+      it.each(["step", "follow-up"])(
+        "stops a %s that keeps guessing different names",
+        async (phase) => {
+          const executor = createSkillExecutor(
+            Array.from({ length: 30 }, (_, index) =>
+              toolCall("Skill", { skill: `gpu-guess-${index}` }, `guess-${index}`),
+            ),
+          );
+          const step = skillStep();
+
+          if (phase === "follow-up") await sendFollowUp(executor, step.description);
+          else await executor.executeStep(step);
+
+          // The tracker switches a tool off after eight calls with wrong input.
+          expect(calledSkills(executor)).toHaveLength(8);
+          expect(executor.toolFailureTracker.isDisabled("Skill")).toBe(true);
+          if (phase === "step") {
+            expect(step.status).toBe("failed");
+            expect(step.error).toContain("not found");
+          }
+        },
+      );
+
+      it("still ends the step at once when no skill is close to the name", async () => {
+        const executor = createSkillExecutor(
+          [
+            toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+            toolCall("Skill", { skill: "cloud-gpu" }, "unused"),
+            textResponse(answer),
+          ],
+          [],
+        );
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines"]);
+        expect(step.status).toBe("failed");
+        expect(step.error).toContain("Skill 'gpu-machines' not found");
+      });
+    });
+
     function createParkedExecutor(answer: string) {
       const executor = createFollowUpExecutor([textResponse(answer)]);
       executor.task.status = "paused";

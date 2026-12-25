@@ -8525,7 +8525,7 @@ ${skillDescriptions}`;
       return {
         success: false,
         error: `Skill '${skill_id}' not found`,
-        ...(closestSkillIds.length > 0 ? { did_you_mean: closestSkillIds } : {}),
+        ...(closestSkillIds.length > 0 ? { did_you_mean: closestSkillIds, retryable: true } : {}),
         available_skills: availableSkills.slice(0, 20), // Show up to 20 skills
         hint:
           closestSkillIds.length > 0

@@ -306,6 +306,68 @@ describe("tool failure normalization", () => {
     expect(isHardToolFailure("web_fetch", { success: false, error }, error)).toBe(true);
   });
 
+  describe("Skill calls with an ID that does not exist", () => {
+    const notFound = {
+      success: false,
+      error: "Skill 'gpu-machines' not found",
+      available_skills: ["cloud-gpu", "summarize"],
+    };
+
+    it("lets the model retry when the answer names a close match", () => {
+      const result = { ...notFound, did_you_mean: ["cloud-gpu"] };
+      expect(isHardToolFailure("Skill", result, result.error)).toBe(false);
+      expect(
+        recordToolFailureOutcome({
+          toolName: "Skill",
+          failureReason: result.error,
+          result,
+          persistentToolFailures: new Map(),
+          recordFailure: () => false,
+          isHardToolFailure,
+        }),
+      ).toEqual({ shouldDisable: false, isHardFailure: false, failureCount: 1 });
+    });
+
+    it.each([
+      ["no close match", notFound],
+      ["an empty list of matches", { ...notFound, did_you_mean: [] }],
+    ])("stays a hard failure with %s", (_label, result) => {
+      expect(isHardToolFailure("Skill", result, result.error)).toBe(true);
+    });
+
+    it.each([
+      "Skill 'cloud-gpu' is disabled",
+      "Skill 'cloud-gpu' is blocked by skill allowlist/denylist policy",
+      "Skill 'cloud-gpu' cannot be invoked automatically",
+      "Skill 'cloud-gpu' is not currently executable",
+    ])("keeps a skill that cannot be used a hard failure: %s", (error) => {
+      expect(isHardToolFailure("Skill", { success: false, error }, error)).toBe(true);
+      expect(
+        isHardToolFailure("Skill", { success: false, error, did_you_mean: ["cloud-gpu"] }, error),
+      ).toBe(true);
+    });
+
+    it("shows the model every close match, not only the one in the hint", () => {
+      const { toolResult } = buildNormalizedToolResult({
+        toolName: "Skill",
+        toolUseId: "tool-1",
+        result: {
+          ...notFound,
+          did_you_mean: ["cloud-gpu", "gpu-notes"],
+          hint: "Retry Skill with the exact ID, for example 'cloud-gpu'.",
+        },
+        rawResult: "{}",
+        sanitizeToolResult: (_toolName, text) => text,
+        getToolFailureReason: (result) => String(result.error),
+      });
+      expect(JSON.parse(String(toolResult.content))).toEqual({
+        error: "Skill 'gpu-machines' not found",
+        hint: "Retry Skill with the exact ID, for example 'cloud-gpu'.",
+        did_you_mean: ["cloud-gpu", "gpu-notes"],
+      });
+    });
+  });
+
   it("treats structured unavailable, disabled and blocked flags as hard regardless of message", () => {
     for (const flag of ["unavailable", "disabled", "blocked"]) {
       expect(

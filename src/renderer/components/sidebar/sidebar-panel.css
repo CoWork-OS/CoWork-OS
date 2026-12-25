@@ -69,6 +69,32 @@ html.visual-calm .app-layout {
   border-top-left-radius: 14px;
 }
 
+/* The panel's right edge can be dragged (SidebarResizeHandle). Its width follows the
+   pointer directly, together with the session header and tabs above the main view. */
+.app-layout > .sidebar.sidebar-panel {
+  transition: opacity 0.3s ease;
+}
+
+/* The accent line already shows focus; the global focus ring would add two more. */
+html .app-layout > .left-sidebar-resize-handle:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.left-sidebar-resizing .left-sidebar-resize-handle::before {
+  background: var(--color-accent);
+}
+
+.left-sidebar-resizing,
+.left-sidebar-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+.left-sidebar-resizing :is(iframe, webview) {
+  pointer-events: none !important;
+}
+
 /* The macOS and Calm sidebar surfaces are set with !important elsewhere. */
 .app-layout > .sidebar.sidebar-panel,
 html.platform-darwin .app-layout > .sidebar.sidebar-panel,

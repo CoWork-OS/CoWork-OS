@@ -126,6 +126,8 @@ These are not checked mechanically. Follow them in new and changed code.
   clients with `createAnthropicClient` in `src/electron/agent/llm/sdk-loaders.ts`; any other client
   that may reach Anthropic calls `assertNotAnthropicSubscriptionToken` from
   `src/shared/anthropic-subscription-token.ts`.
+- Claude Code runs only through `src/electron/agent/claude-code/`. Never read its credentials, add a
+  sign-in for it, or start it without `admitClaudeCodeTurn`.
 
 ## IPC and the renderer
 

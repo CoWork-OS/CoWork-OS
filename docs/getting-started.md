@@ -95,6 +95,7 @@ If you use the API-key path, open **Settings > AI & Models > Model Access** and 
 - **MLX (Apple Silicon)** - Native Apple Silicon local inference through [MLX-LM](mlx-lm.md); install `mlx-lm`, select a quantized model, and start the local server
 
 3. If you choose **Claude**, paste an API key from [console.anthropic.com](https://console.anthropic.com/). Claude subscription tokens (`sk-ant-oat...`) are refused, and one saved in an earlier version is deleted from CoWork's settings but not revoked at Anthropic. See [Claude subscription tokens](providers.md#claude-subscription-tokens).
+   - Already use Claude Code? You can turn it on under **Settings > AI & Models > Claude Code**. No other provider is needed. See [Running a session in your own Claude Code](claude-code-runtime.md).
 4. If you choose **Grok OAuth**, click **Sign in with Grok**, complete the xAI browser flow, then refresh and select a model available to that account. No `XAI_API_KEY` is required for this route.
 5. Click **Refresh Models** to load the live models available to your credential, then choose a model
    - For OpenRouter coding work, choose `openrouter/pareto-code` or `openrouter/pareto-code:nitro`. The optional Pareto score is a decimal from `0` to `1`, not a percentage.

@@ -328,6 +328,13 @@ failure, saving, password managers, every client type),
 `src/electron/agent-import/__tests__/agent-import.test.ts` and
 `src/electron/utils/__tests__/env-migration.test.ts` (imports).
 
+### Claude Code Sessions
+
+Claude Code sessions run outside CoWork's sandbox and need Full access. Each write, command, web
+request and read outside the workspace needs its own approval; protected paths and blocked commands
+are refused. Only messages the person sends in the desktop window can start a turn. The checks and
+their tests are in [Running a session in your own Claude Code](../claude-code-runtime.md).
+
 ### Memory Write Governance
 
 Durable memory writes can be approval-gated before commit. The Memory Hub setting `memoryWriteApprovalMode` supports:

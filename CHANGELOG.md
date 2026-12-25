@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Claude Opus 5.6 and Claude Sonnet 5.6 can be selected on the Claude API, Azure Anthropic, Amazon Bedrock, OpenRouter, OpenCode Zen, Vercel AI Gateway and NanoGPT. Existing model choices and defaults do not change. See [Models and Access](docs/providers.md#claude-opus-56-and-sonnet-56).
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](docs/cli.md#task-results-and-exit-codes).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](docs/cli.md).
 

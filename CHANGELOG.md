@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hiding the left sidebar now leaves a useful icon strip instead of only the page icons. It starts a new session and shows a colored tile with initials for each project and for each pinned, waiting, running, unread and recent session, with a dot when one needs you, is running or has a new result. Click a session to open it, or a project to list its sessions. Project folders have the same colors in the full sidebar, and the app remembers whether the sidebar was hidden. See [Getting Started](docs/getting-started.md#sidebar-left).
 - Videos in the chat are shown as the picture itself, with rounded corners and a play button. The controls appear over its lower edge when the pointer is on it, in place of a boxed card with a file header.
 - The panel beside a task is shorter and calmer. The task's files come first, five at a time, then its sub-agents on one line. The folder, connectors, skills, tools used and files read are one **Context** section with a line each; open a line for its details. "In flight" is now **Other tasks**, a single line that leaves out the task you have open. Lists no longer scroll inside the panel.
 - In the Calm visual style, the top bar no longer has a vertical line between the sidebar and the session title. It stopped just above the rounded corner of the main view.

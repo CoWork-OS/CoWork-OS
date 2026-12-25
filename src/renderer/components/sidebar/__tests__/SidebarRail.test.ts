@@ -35,6 +35,37 @@ describe("SidebarRail", () => {
     expect(markup).not.toContain('aria-label="Library"');
   });
 
+  it("starts sessions and lists current ones as icons while the panel is hidden", () => {
+    expect(renderRail()).not.toContain('aria-label="New session"');
+    const strip = {
+      tasks: [
+        {
+          id: "t1",
+          title: "Compare venues",
+          prompt: "",
+          status: "paused" as const,
+          workspaceId: "w1",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      selectedTaskId: "t1",
+      unseenCompletedTaskIds: [],
+      onSelectTask: () => {},
+      onNewSession: () => {},
+      onShowHome: () => {},
+      onNewProjectSession: () => {},
+    };
+    const markup = renderRail({ strip });
+    expect(markup.indexOf('aria-label="New session"')).toBeLessThan(
+      markup.indexOf('aria-label="Home"'),
+    );
+    expect(markup).toMatch(/aria-label="Compare venues, Paused" aria-current="page"/);
+    expect(markup).toContain("sidebar-strip-dot-needs-you");
+    // The open session is the only item marked as current; Home isn't a second one.
+    expect(markup.match(/aria-current="page"/g)).toHaveLength(1);
+  });
+
   it("marks the active destination as the current page", () => {
     const markup = renderRail({ activeId: "automations" });
     expect(markup).toMatch(

@@ -11,7 +11,7 @@ Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser)
 | Open sidebar destination 1–9 (Home, Inbox …) | Cmd+1 … Cmd+9 | Ctrl+1 … Ctrl+9 |
 | Command menu | Cmd+K | Ctrl+K |
 
-- **Session 1–9** counts the sessions in the sidebar's session list from the top, as they are shown: pinned sessions first, then projects and days. Sessions inside a collapsed group, sub-agents and the **Automated sessions** drawer are not counted. Cmd/Ctrl+number stays with the rail; Option+number types characters on macOS, so sessions use Ctrl there.
+- **Session 1–9** counts the sessions in the sidebar's session list from the top, as they are shown: pinned sessions first, then projects and days. Sessions inside a collapsed group, sub-agents and the **Automated sessions** drawer are not counted. With the sidebar hidden, it counts the round session tiles in the icon strip. Cmd/Ctrl+number stays with the rail; Option+number types characters on macOS, so sessions use Ctrl there.
 - **Next session that needs you** opens the next session, in sidebar order, that waits on an approval or a question, or that finished while you were elsewhere and is still marked unread. It wraps to the top, and also reaches waiting sessions the sidebar is not showing. If nothing waits, a short notice says so.
 - **Mark all sessions as read** (command menu action, no shortcut) clears the unread dot on every finished session. Sessions waiting on an approval or a question stay marked until you answer.
 

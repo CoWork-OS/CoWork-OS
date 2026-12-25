@@ -27,12 +27,7 @@ vi.mock("@anthropic-ai/sdk", async (importOriginal) => {
   };
 });
 
-const routes = [
-  "Claude API",
-  "Claude subscription token",
-  "Azure Anthropic",
-  "Anthropic-compatible",
-] as const;
+const routes = ["Claude API", "Azure Anthropic", "Anthropic-compatible"] as const;
 function provider(route: (typeof routes)[number]): LLMProvider {
   if (route === "Azure Anthropic")
     return new AzureAnthropicProvider({
@@ -52,8 +47,7 @@ function provider(route: (typeof routes)[number]): LLMProvider {
   return new AnthropicProvider({
     type: "anthropic",
     model: "claude-sonnet-4-6",
-    anthropicApiKey:
-      route === "Claude subscription token" ? "sk-ant-oat01-fixture-token" : "fixture-key",
+    anthropicApiKey: "fixture-key",
   });
 }
 function request(context: string): LLMRequest {
@@ -248,10 +242,13 @@ describe("Anthropic cache controls through real HTTP transports", () => {
       expect(
         headers.every((header) => header["anthropic-beta"].includes(ANTHROPIC_TURN_CONTEXT_BETA)),
       ).toBe(true);
-      if (route === "Claude subscription token") {
-        expect(headers[0]["anthropic-beta"]).toContain("oauth-2025-04-20");
-        expect(headers[0]["anthropic-beta"]).toContain("claude-code-20250219");
-        expect(headers[0].authorization).toBe("Bearer sk-ant-oat01-fixture-token");
+      for (const header of headers) {
+        // The SDK decides which header carries the API key.
+        if (route === "Claude API") {
+          expect(header["x-api-key"] ?? header.authorization).toMatch(/^(Bearer )?fixture-key$/);
+        }
+        expect(header["x-app"]).toBeUndefined();
+        expect(header["anthropic-beta"]).not.toMatch(/oauth-|claude-code-/);
       }
     },
   );

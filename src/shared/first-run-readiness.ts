@@ -1,3 +1,4 @@
+import { isAnthropicSubscriptionToken } from "./anthropic-subscription-token";
 import { CUSTOM_PROVIDER_MAP } from "./llm-provider-catalog";
 import { getModelAccessDescriptor } from "./model-access";
 import {
@@ -52,8 +53,8 @@ function hasOpenAiApiKey(settings: LLMSettingsData): boolean {
 
 function hasClaudeCredential(settings: LLMSettingsData): boolean {
   return (
-    hasCredential(settings.anthropic, "apiKey") ||
-    hasCredential(settings.anthropic, "subscriptionToken")
+    hasCredential(settings.anthropic, "apiKey") &&
+    !isAnthropicSubscriptionToken(settings.anthropic?.apiKey)
   );
 }
 
@@ -61,13 +62,6 @@ function hasAccountCredential(settings: LLMSettingsData, providerType: LLMProvid
   switch (providerType) {
     case "openai":
       return hasOpenAiOAuth(settings);
-    case "anthropic":
-      return (
-        hasCredential(settings.anthropic, "subscriptionToken") ||
-        (settings.anthropic?.authMethod === "subscription" &&
-          hasCredential(settings.anthropic, "apiKey")) ||
-        settings.anthropic?.apiKey?.includes("sk-ant-oat") === true
-      );
     case "xai":
     case "xai-oauth":
       return (

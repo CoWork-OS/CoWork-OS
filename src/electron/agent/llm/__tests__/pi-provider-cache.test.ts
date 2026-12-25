@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED } from "../../../../shared/anthropic-subscription-token";
 import { PiProvider } from "../pi-provider";
 import type { LLMRequest } from "../types";
 
@@ -39,6 +40,18 @@ describe("Pi provider prompt caching", () => {
     getModels.mockReturnValue([
       { id: "claude-sonnet-4-6", provider: "anthropic", api: "anthropic-messages" },
     ]);
+  });
+
+  it("refuses a Claude subscription token before pi-ai can use it", () => {
+    expect(
+      () =>
+        new PiProvider({
+          type: "pi",
+          piProvider: "anthropic",
+          model: "claude-sonnet-4-6",
+          piApiKey: "sk-ant-oat01-fixture",
+        }),
+    ).toThrow(ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED);
   });
 
   it.each([

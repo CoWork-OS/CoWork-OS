@@ -1390,9 +1390,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
       switch (provider) {
         case "anthropic":
-          return !!(
-            existingSettings.anthropic?.apiKey || existingSettings.anthropic?.subscriptionToken
-          );
+          return !!existingSettings.anthropic?.apiKey;
         case "openai":
           return !!(
             existingSettings.openai?.apiKey ||
@@ -1438,15 +1436,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       };
 
       if (provider === "anthropic") {
-        const shouldUseApiKey =
-          !!trimmedApiKey ||
-          existingSettings?.anthropic?.authMethod === "api_key" ||
-          !existingSettings?.anthropic?.subscriptionToken;
-        const authMethod = shouldUseApiKey ? "api_key" : "subscription";
         settings.anthropic = {
           ...existingSettings?.anthropic,
           ...(trimmedApiKey ? { apiKey: trimmedApiKey } : {}),
-          authMethod,
         };
       } else if (provider === "openai") {
         settings.openai = {

@@ -44,6 +44,43 @@ Account-based routes use provider-controlled authentication. They are not univer
 subscription compatibility, and an eligible plan does not guarantee that every request is
 included in a subscription allowance.
 
+### Claude subscription tokens
+
+CoWork OS does not accept Claude subscription tokens: the `sk-ant-oat...` values that
+`claude setup-token` creates. To use Claude models, add an API key from the
+[Claude Console](https://console.anthropic.com/), or use a cloud provider or gateway with its own
+credentials, such as Amazon Bedrock, Azure Anthropic or OpenRouter.
+
+**Why.** Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance)
+reserves subscription sign-in for Claude Code and Anthropic's own apps. It does not allow other
+products to collect or store those credentials, or to send requests with them, and it directs
+developers to Console API keys or a supported cloud provider.
+
+**What is refused.** Any provider key that is a subscription token, whether it is typed in
+Settings, imported from another assistant, read from an environment variable or `.env` file, or
+returned by a password manager. The error says to create an API key instead. An import skips the
+token, says so, and brings in the rest.
+
+**If you saved a token in an earlier version.** The first time the new version reads your provider
+settings, it deletes the token from CoWork's encrypted settings. A Claude API key saved next to it,
+your model choice and all other settings stay. If the token was your only Claude credential, Claude
+shows as not configured, and Settings and the first request say why. If CoWork can't decrypt the
+settings, for example because the keychain is locked, it changes nothing and removes the token once
+it can read them. Each profile is cleaned when you open it. Backups you made of the CoWork data
+folder are not changed.
+
+**What to do next.**
+
+1. Create an API key in the [Claude Console](https://console.anthropic.com/). API use is billed
+   separately from a Claude subscription.
+2. Paste it in **Settings > AI & Models > Model Access > Claude**, then click **Test Connection**.
+3. Revoke the old token yourself in your Anthropic account settings. CoWork only deletes its own
+   copy; it does not revoke the token at Anthropic, so the token may keep working elsewhere until
+   you revoke it or it expires.
+
+The rule and the tests behind it are in the
+[security model](security/security-model.md#subscription-tokens).
+
 ### APIs, gateways, and cloud credentials
 
 Direct API routes are billed by the configured provider. Compatible endpoints and gateways
@@ -99,7 +136,7 @@ keys and messaging channel tokens, still need the key itself.
 
 | Provider               | Configuration                                                  | Billing                                                                                                            |
 | ---------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Claude                 | Claude API key or supported account token in Settings          | API or provider-controlled extra usage; verify current Anthropic terms                                             |
+| Claude                 | Claude API key in Settings                                     | Pay-per-token through the Claude Console                                                                           |
 | Azure Anthropic        | API key + endpoint + deployment in Settings                    | Pay-per-token via Azure                                                                                            |
 | Google Gemini          | API key in Settings                                            | Free usage available through Google AI Studio subject to Google's current limits; pay-per-token beyond free limits |
 | OpenRouter             | Sign in during onboarding (no key), or API key in Settings     | Free model options available; pay-per-token for premium models                                                     |
@@ -211,7 +248,7 @@ CoWork OS enables prompt caching by default in `auto` mode for supported model r
 
 ### Strategy by provider family
 
-- **Claude API / subscription tokens / Azure Anthropic / Anthropic-compatible**: CoWork marks the stable system prefix and prefers Anthropic automatic caching for the conversation. On supported Claude models, changing turn context is appended after the latest user/tool results as a scoped system message. Earlier context snapshots are persisted with assistant responses and replayed unchanged, including across session restoration; signed thinking is preserved when its original prefix still matches. If an endpoint rejects scoped context, CoWork remembers the rejection for that model and retries with the complete current global system prompt. If a route rejects automatic cache control, CoWork tries explicit breakpoints, then removes rejected cache controls for that model while retaining all instructions. Explicit caching uses at most four breakpoints, including the stable system marker; scoped system messages never receive cache markers.
+- **Claude API / Azure Anthropic / Anthropic-compatible**: CoWork marks the stable system prefix and prefers Anthropic automatic caching for the conversation. On supported Claude models, changing turn context is appended after the latest user/tool results as a scoped system message. Earlier context snapshots are persisted with assistant responses and replayed unchanged, including across session restoration; signed thinking is preserved when its original prefix still matches. If an endpoint rejects scoped context, CoWork remembers the rejection for that model and retries with the complete current global system prompt. If a route rejects automatic cache control, CoWork tries explicit breakpoints, then removes rejected cache controls for that model while retaining all instructions. Explicit caching uses at most four breakpoints, including the stable system marker; scoped system messages never receive cache markers.
 - **OpenRouter Claude**: CoWork uses explicit cache breakpoints over the stable system prefix plus the last 3 non-system messages, with a maximum of 4 total breakpoints.
 - **OpenAI / Azure OpenAI**: CoWork derives a deterministic stable-prefix cache key and sends it through OpenAI-style prompt-cache fields. Changing turn context follows conversation history as a system message, preserving earlier message prefixes on both Chat Completions and Responses routes.
 - **OpenAI ChatGPT subscriptions**: CoWork uses the Codex HTTP/SSE transport and forwards a stable session key as `prompt_cache_key` and session routing headers. Stable instructions and conversation history stay unchanged; changing turn context is sent as a developer message after the history, so it does not invalidate earlier messages. This route uses backend-managed implicit caching and omits the API-only `prompt_cache_options` / `prompt_cache_retention` fields. The configured short/long retention is passed to the SDK, but does not guarantee that lifetime on the ChatGPT backend.
@@ -699,7 +736,7 @@ model/effort combination.
 
 | Provider | Opus 5.6 | Sonnet 5.6 |
 | --- | --- | --- |
-| Claude API or subscription token, Azure Anthropic, OpenCode Zen | `claude-opus-5-6` | `claude-sonnet-5-6` |
+| Claude API, Azure Anthropic, OpenCode Zen | `claude-opus-5-6` | `claude-sonnet-5-6` |
 | OpenRouter, Vercel AI Gateway, NanoGPT | `anthropic/claude-opus-5.6` | `anthropic/claude-sonnet-5.6` |
 | Amazon Bedrock | `global.anthropic.claude-opus-5-6` | `global.anthropic.claude-sonnet-5-6` |
 
@@ -797,7 +834,7 @@ Open **Settings > AI & Models > Model Access**:
 
 | Provider            | Setup                                                                                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude              | Use **Claude API** with a key from [console.anthropic.com](https://console.anthropic.com), or, where supported and permitted for your account, use the **Claude Subscription** UI route with a token from `claude setup-token` |
+| Claude              | Enter an API key from [console.anthropic.com](https://console.anthropic.com). [Subscription tokens are refused](#claude-subscription-tokens)                                                                                   |
 | Google Gemini       | Enter API key from [aistudio.google.com](https://aistudio.google.com/apikey); Google AI Studio free usage may be available subject to current limits                                                                           |
 | OpenRouter          | Enter API key from [openrouter.ai](https://openrouter.ai/keys); free model options are available, and `openrouter/pareto-code` / `openrouter/pareto-code:nitro` support coding-score-based routing                             |
 | OpenAI (API Key)    | Enter API key from [platform.openai.com](https://platform.openai.com/api-keys)                                                                                                                                                 |

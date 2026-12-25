@@ -120,9 +120,9 @@ import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
 import {
   buildClaudeCredentialInput,
+  claudeKeyNotice,
   resolveOpenAIReasoningEffort,
   resolveOpenAITextVerbosity,
-  resolveClaudeAuthMethod,
   resolveOpenRouterSignIn,
   selectClaudeModelKey,
 } from "./settings-llm-helpers";
@@ -1799,10 +1799,8 @@ export function Settings({
   }, []);
   // Form state for credentials (not persisted directly)
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
-  const [anthropicSubscriptionToken, setAnthropicSubscriptionToken] = useState("");
-  const [anthropicAuthMethod, setAnthropicAuthMethod] = useState<"api_key" | "subscription">(
-    "api_key",
-  );
+  const [anthropicSignInRemoved, setAnthropicSignInRemoved] = useState(false);
+  const claudeKeyProblem = claudeKeyNotice(anthropicApiKey, anthropicSignInRemoved);
   const [loadingClaudeModels, setLoadingClaudeModels] = useState(false);
   const [awsRegion, setAwsRegion] = useState("us-east-1");
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -2640,12 +2638,7 @@ export function Settings({
           providerType === "anthropic"
             ? (
                 await window.electronAPI.getAnthropicModels(
-                  claudeCredentials ||
-                    buildClaudeCredentialInput({
-                      apiKey: anthropicApiKey,
-                      subscriptionToken: anthropicSubscriptionToken,
-                      authMethod: anthropicAuthMethod,
-                    }),
+                  claudeCredentials || buildClaudeCredentialInput({ apiKey: anthropicApiKey }),
                 )
               ).map((model) => ({
                 key: model.id,
@@ -2668,7 +2661,7 @@ export function Settings({
         return [];
       }
     },
-    [anthropicApiKey, anthropicAuthMethod, anthropicSubscriptionToken],
+    [anthropicApiKey],
   );
 
   const loadProviderRoutingModels = async (
@@ -2896,12 +2889,7 @@ export function Settings({
     try {
       setLoadingClaudeModels(true);
       const models = await window.electronAPI.getAnthropicModels(
-        claudeCredentials ||
-          buildClaudeCredentialInput({
-            apiKey: anthropicApiKey,
-            subscriptionToken: anthropicSubscriptionToken,
-            authMethod: anthropicAuthMethod,
-          }),
+        claudeCredentials || buildClaudeCredentialInput({ apiKey: anthropicApiKey }),
       );
       const providerModels = (models || []).map((model) => ({
         key: model.id,
@@ -3021,19 +3009,12 @@ export function Settings({
       } else {
         setCustomProviders({});
       }
-      const loadedClaudeAuthMethod = resolveClaudeAuthMethod(loadedSettings.anthropic);
-      const loadedClaudeCredentials = buildClaudeCredentialInput({
-        ...loadedSettings.anthropic,
-        authMethod: loadedClaudeAuthMethod,
-      });
+      const loadedClaudeCredentials = buildClaudeCredentialInput(loadedSettings.anthropic);
 
       if (loadedSettings.anthropic?.apiKey) {
         setAnthropicApiKey(loadedSettings.anthropic.apiKey);
       }
-      if (loadedSettings.anthropic?.subscriptionToken) {
-        setAnthropicSubscriptionToken(loadedSettings.anthropic.subscriptionToken);
-      }
-      setAnthropicAuthMethod(loadedClaudeAuthMethod);
+      setAnthropicSignInRemoved(loadedSettings.anthropic?.legacySignInRemoved === true);
 
       await loadProviderRoutingModels(
         loadedSettings.providerType as LLMProviderType,
@@ -4162,8 +4143,7 @@ export function Settings({
     switch (providerType) {
       case "anthropic":
         setAnthropicApiKey("");
-        setAnthropicSubscriptionToken("");
-        setAnthropicAuthMethod("api_key");
+        setAnthropicSignInRemoved(false);
         break;
       case "bedrock":
         setAwsRegion("us-east-1");
@@ -4406,8 +4386,6 @@ export function Settings({
       };
       const anthropicCredentialSettings = {
         apiKey: anthropicApiKey || undefined,
-        subscriptionToken: anthropicSubscriptionToken || undefined,
-        authMethod: anthropicAuthMethod,
       };
       const xaiAuthMethod =
         currentSettings.providerType === "xai"
@@ -4730,8 +4708,6 @@ export function Settings({
       const azureAnthropicSettings = buildAzureAnthropicSettings();
       const anthropicCredentialSettings = {
         apiKey: anthropicApiKey || undefined,
-        subscriptionToken: anthropicSubscriptionToken || undefined,
-        authMethod: anthropicAuthMethod,
       };
 
       const testConfig = {
@@ -6351,73 +6327,26 @@ export function Settings({
         {settings.providerType === "anthropic" && (
           <>
             <div className="settings-section">
-              <h3>Claude</h3>
+              <h3>Claude API Key</h3>
               <p className="settings-description">
-                Choose between direct Claude API access and a Claude subscription token.
+                Enter your API key from{" "}
+                <a href="https://console.anthropic.com/" target="_blank" rel="noopener noreferrer">
+                  console.anthropic.com
+                </a>
               </p>
-              <div className="auth-method-tabs" style={{ marginBottom: "1rem" }}>
-                <button
-                  type="button"
-                  className={`auth-method-tab ${anthropicAuthMethod === "api_key" ? "active" : ""}`}
-                  onClick={() => setAnthropicAuthMethod("api_key")}
-                >
-                  Claude API
-                </button>
-                <button
-                  type="button"
-                  className={`auth-method-tab ${anthropicAuthMethod === "subscription" ? "active" : ""}`}
-                  onClick={() => setAnthropicAuthMethod("subscription")}
-                >
-                  Claude Subscription
-                </button>
-              </div>
+              <input
+                type={secretFieldInputType(anthropicApiKey)}
+                className="settings-input"
+                placeholder="sk-ant-api..."
+                value={anthropicApiKey}
+                onChange={(e) => setAnthropicApiKey(e.target.value)}
+              />
+              {claudeKeyProblem && (
+                <p className="settings-hint warning" role="status">
+                  {claudeKeyProblem}
+                </p>
+              )}
             </div>
-
-            {anthropicAuthMethod === "api_key" ? (
-              <div className="settings-section">
-                <h3>Claude API Key</h3>
-                <p className="settings-description">
-                  Enter your API key from{" "}
-                  <a
-                    href="https://console.anthropic.com/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    console.anthropic.com
-                  </a>
-                </p>
-                <input
-                  type={secretFieldInputType(anthropicApiKey)}
-                  className="settings-input"
-                  placeholder="sk-ant-..."
-                  value={anthropicApiKey}
-                  onChange={(e) => setAnthropicApiKey(e.target.value)}
-                />
-              </div>
-            ) : (
-              <div className="settings-section">
-                <h3>Claude Subscription Token</h3>
-                <p className="settings-description">
-                  Paste your Claude subscription token (for example, <code>sk-ant-oat...</code>).
-                </p>
-                <p className="settings-description">
-                  To get one, install Claude Code, sign in by running <code>claude</code>, then run{" "}
-                  <code>claude setup-token</code> locally and paste the generated token here.
-                </p>
-                <p className="settings-description">
-                  Provider notice: third-party harness usage may draw from provider-controlled extra
-                  usage rather than your included subscription allowance. Verify current Anthropic
-                  eligibility, limits, and billing terms before using this route.
-                </p>
-                <input
-                  type={secretFieldInputType(anthropicSubscriptionToken)}
-                  className="settings-input"
-                  placeholder="sk-ant-oat..."
-                  value={anthropicSubscriptionToken}
-                  onChange={(e) => setAnthropicSubscriptionToken(e.target.value)}
-                />
-              </div>
-            )}
 
             <div className="settings-section">
               <h3>Model</h3>

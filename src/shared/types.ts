@@ -9975,8 +9975,8 @@ export interface LLMSettingsData {
   jev?: JevSettingsData;
   anthropic?: {
     apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
+    /** A saved subscription token was deleted and no API key has been added since. */
+    legacySignInRemoved?: boolean;
   } & ProviderRoutingSettings;
   bedrock?: {
     region?: string;

@@ -71,6 +71,25 @@ describe("importProcessEnvToSettings", () => {
     expect(saved.providerType).toBe("openai");
   });
 
+  it.each(["merge", "overwrite"] as const)(
+    "skips a subscription token in ANTHROPIC_API_KEY and imports the rest (%s)",
+    async (mode) => {
+      process.env.ANTHROPIC_API_KEY = "sk-ant-oat01-fixture";
+      process.env.OPENAI_API_KEY = "sk-test";
+      mocks.llmLoad.mockReturnValue({
+        providerType: "anthropic",
+        modelKey: "opus-4-5",
+        anthropic: { apiKey: "sk-ant-api-existing" },
+      });
+      mocks.searchLoad.mockReturnValue({ primaryProvider: null, fallbackProvider: null });
+
+      const res = await importProcessEnvToSettings({ mode });
+
+      expect(res.migratedKeys).toEqual(["OpenAI API Key"]);
+      expect(mocks.llmSave.mock.calls[0][0].anthropic).toEqual({ apiKey: "sk-ant-api-existing" });
+    },
+  );
+
   it("does not flip provider if current provider is already configured", async () => {
     process.env.OPENAI_API_KEY = "sk-test";
 

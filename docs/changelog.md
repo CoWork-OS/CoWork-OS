@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](cli.md).
 - **Always allow** on a request to look at a picture or PDF pages now covers all of them in that workspace, for later tasks and sub-agents too, instead of one file, and the card shows the picture. A new switch, **Look at pictures and PDF pages without asking** in **Settings > Built-in Tools > Shell Commands**, or `cowork tools auto-approve analyze_image on|off`, covers every workspace, so an unattended run can use them. It is off by default. Each picture or page is sent to your model provider, and files outside the workspace can still ask first. See [Looking at pictures and PDF pages](permission-system.md#looking-at-pictures-and-pdf-pages) and [CLI](cli.md).
 
+### Removed
+
+- Claude subscription tokens (`sk-ant-oat...`) can no longer be used as a model credential, because Anthropic's terms don't allow it in third-party apps. The **Claude Subscription** tab is gone, and a saved token is deleted from CoWork's encrypted settings when they are next read; API keys and other settings stay. Deleting it does not revoke it at Anthropic, so revoke it in your account there and add an API key from the Claude Console. See [Claude subscription tokens](providers.md#claude-subscription-tokens).
+
 ### Fixed
 
 - In the left sidebar, sessions with a second line, such as **Needs you** or **Running**, no longer touch each other. In the Calm visual style, the filter icon is no longer covered by a count, sub-agent counts line up with the other buttons on the right edge, and **Recent** lists up to eight sessions instead of five while no project is in the sidebar.

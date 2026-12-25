@@ -1,3 +1,4 @@
+import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 import { throwIfProviderBlocked } from "./provider-error-classifier";
 import type { ProviderDiagnosticFetch } from "./provider-diagnostic-fetch";
 import { LLMProvider, LLMProviderType, LLMRequest, LLMResponse, LLMProviderError } from "./types";
@@ -227,6 +228,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
   private vertexResponsesProvider?: LLMProvider;
 
   constructor(options: OpenAICompatibleProviderOptions) {
+    // The endpoint may be Anthropic's own OpenAI-compatible one.
+    assertNotAnthropicSubscriptionToken(options.apiKey);
     this.type = options.type;
     this.diagnosticFetch = options.diagnosticFetch;
     this.apiKey = options.apiKey;

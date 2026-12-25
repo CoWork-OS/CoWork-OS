@@ -37,7 +37,8 @@ import {
 } from "./anthropic-turn-context";
 import { createLogger } from "../../utils/logger";
 import { ANTHROPIC_TOOL_NAME_MAX_LENGTH, withProviderSafeToolNames } from "./provider-tool-names";
-import { lazyClient, loadAnthropicSdk } from "./sdk-loaders";
+import { createAnthropicClient, lazyClient } from "./sdk-loaders";
+import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 
 /**
  * Anthropic API provider implementation
@@ -73,7 +74,6 @@ export class AnthropicProvider implements LLMProvider {
   /** Models whose endpoint rejected thinking/effort parameters (sticky per instance). */
   private readonly thinkingConfigRejectedModels = new Set<string>();
   private readonly turnContextRejectedModels = new Set<string>();
-  private readonly subscriptionBetas: string;
   private static readonly STREAMING_REQUIRED_ERROR_FRAGMENT =
     "Streaming is required for operations that may take longer than 10 minutes";
 
@@ -81,27 +81,15 @@ export class AnthropicProvider implements LLMProvider {
     const apiKey = config.anthropicApiKey;
     if (!apiKey) {
       throw new Error(
-        "Claude API key or subscription token is required. Configure it in Settings or get one from https://console.anthropic.com/",
+        "Claude API key is required. Configure it in Settings or get one from https://console.anthropic.com/",
       );
     }
 
+    assertNotAnthropicSubscriptionToken(apiKey);
+
     this.configuredModel = config.model;
     this.reasoningEffort = config.anthropicReasoningEffort;
-    const isSubscriptionToken = apiKey.includes("sk-ant-oat");
-    this.subscriptionBetas = isSubscriptionToken ? "claude-code-20250219,oauth-2025-04-20" : "";
-    const clientOptions: ConstructorParameters<typeof Anthropic>[0] = isSubscriptionToken
-      ? {
-          apiKey: null,
-          authToken: apiKey,
-          defaultHeaders: {
-            "anthropic-beta": this.subscriptionBetas,
-            "x-app": "cli",
-          },
-        }
-      : { apiKey };
-    this.getClient = lazyClient(
-      async () => new (await loadAnthropicSdk())({ ...clientOptions, fetch: providerSdkFetch }),
-    );
+    this.getClient = lazyClient(() => createAnthropicClient(apiKey, { fetch: providerSdkFetch }));
   }
 
   async createMessage(request: LLMRequest): Promise<LLMResponse> {
@@ -393,9 +381,7 @@ export class AnthropicProvider implements LLMProvider {
       ...(built.usesTurnContext
         ? {
             headers: {
-              "anthropic-beta": [this.subscriptionBetas, ANTHROPIC_TURN_CONTEXT_BETA]
-                .filter(Boolean)
-                .join(","),
+              "anthropic-beta": ANTHROPIC_TURN_CONTEXT_BETA,
             },
           }
         : {}),

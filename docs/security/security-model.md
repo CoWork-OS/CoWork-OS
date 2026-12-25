@@ -292,6 +292,42 @@ All sensitive settings including API keys, preferences, and configurations are s
 - Channel/gateway settings
 - All user preferences
 
+### Subscription Tokens
+
+No path in CoWork OS may use a Claude subscription token (`sk-ant-oat...`) as a model credential.
+[Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) don't let third-party
+products collect, store or send requests with one. The user-facing side is in
+[Claude subscription tokens](../providers.md#claude-subscription-tokens).
+
+`src/shared/anthropic-subscription-token.ts` is the only definition of what such a token looks like
+and of the messages people see. The checks run in the main process; the note in Settings is only a
+convenience.
+
+| Stage | Check |
+| --- | --- |
+| Final gate | `createAnthropicClient` in `src/electron/agent/llm/sdk-loaders.ts` is the only place that creates the direct Anthropic SDK client. It refuses a token as the key or in `ANTHROPIC_CUSTOM_HEADERS`. It also refuses a missing key, because the SDK would then look for other credentials on the machine. |
+| Other clients | The Pi, Anthropic-compatible and OpenAI-compatible providers refuse a token when they are created. |
+| Provider factory | `LLMProviderFactory` refuses a token for any provider, also after resolving a password manager reference. |
+| Saving | `LLMProviderFactory.saveSettings` rejects provider settings that contain a token, whoever the caller is. |
+| Loading | `LLMProviderFactory.loadSettings` deletes a saved token and writes the cleaned settings. It writes nothing when there is nothing to remove or the settings can't be decrypted. If the write fails, the token is still left out of the settings in use. |
+| Importing | Imports from other assistants, `.env` files and the process environment skip a token and report it. |
+| Agent commands | `ShellTools` does not pass a token in `ANTHROPIC_API_KEY` to the command-line agents it starts. |
+
+Deleting a token does not revoke it at Anthropic. Copies of the database made before the upgrade,
+and profiles that have not been opened since, still hold it in encrypted form.
+
+New code that sends a model credential to Anthropic must use `createAnthropicClient`, or call
+`assertNotAnthropicSubscriptionToken` where it creates its client. Redaction still covers these
+tokens, so keep the `sk-ant-` patterns.
+
+Tests: `src/shared/__tests__/anthropic-subscription-token.test.ts` (detection and cleanup),
+`src/electron/agent/llm/__tests__/subscription-token-removal.test.ts` (saved settings, decryption
+failure, saving, password managers, every client type),
+`src/electron/agent/llm/__tests__/sdk-loaders.test.ts` (final gate),
+`src/electron/agent/llm/__tests__/anthropic-cache-transport.test.ts` (headers sent),
+`src/electron/agent-import/__tests__/agent-import.test.ts` and
+`src/electron/utils/__tests__/env-migration.test.ts` (imports).
+
 ### Memory Write Governance
 
 Durable memory writes can be approval-gated before commit. The Memory Hub setting `memoryWriteApprovalMode` supports:

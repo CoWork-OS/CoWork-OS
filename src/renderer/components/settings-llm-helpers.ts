@@ -1,49 +1,26 @@
+import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED,
+  isAnthropicSubscriptionToken,
+} from "../../shared/anthropic-subscription-token";
 import { OPENROUTER_FREE_MODEL_ID } from "../../shared/llm-provider-catalog";
 import type { LLMSettingsData, OpenAIReasoningEffort, LLMTextVerbosity } from "../../shared/types";
 
 export interface ClaudeCredentialInput {
-  apiKey?: string;
-  subscriptionToken?: string;
-  authMethod: "api_key" | "subscription";
-}
-
-export function isClaudeSubscriptionToken(value?: string | null): boolean {
-  return typeof value === "string" && value.includes("sk-ant-oat");
-}
-
-export function resolveClaudeAuthMethod(
-  anthropic?: LLMSettingsData["anthropic"],
-): "api_key" | "subscription" {
-  if (anthropic?.authMethod) {
-    return anthropic.authMethod;
-  }
-  if (anthropic?.subscriptionToken || isClaudeSubscriptionToken(anthropic?.apiKey)) {
-    return "subscription";
-  }
-  return "api_key";
+  apiKey: string;
 }
 
 export function buildClaudeCredentialInput(
   anthropic?: LLMSettingsData["anthropic"] | null,
 ): ClaudeCredentialInput | undefined {
-  if (!anthropic) return undefined;
+  const apiKey = anthropic?.apiKey?.trim();
+  return apiKey ? { apiKey } : undefined;
+}
 
-  const apiKey = anthropic.apiKey?.trim() || undefined;
-  const subscriptionToken = anthropic.subscriptionToken?.trim() || undefined;
-
-  if (!apiKey && !subscriptionToken) {
-    return undefined;
-  }
-
-  return {
-    apiKey,
-    subscriptionToken,
-    authMethod: resolveClaudeAuthMethod({
-      ...anthropic,
-      apiKey,
-      subscriptionToken,
-    }),
-  };
+/** What the Claude API key field says about a key it can't use, or a removed sign-in. */
+export function claudeKeyNotice(apiKey: string, signInRemoved: boolean): string | null {
+  if (isAnthropicSubscriptionToken(apiKey)) return ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED;
+  return signInRemoved && !apiKey.trim() ? ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED : null;
 }
 
 export function selectClaudeModelKey(

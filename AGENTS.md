@@ -122,6 +122,10 @@ These are not checked mechanically. Follow them in new and changed code.
   through `SecureSettingsRepository` (`src/electron/database/SecureSettingsRepository.ts`), not
   with Electron's `safeStorage` directly. Never write a secret in plaintext to SQLite, logs, IPC
   responses or test fixtures, and flag any you find.
+- Never use a Claude subscription token (`sk-ant-oat`) as a model credential. Create Anthropic
+  clients with `createAnthropicClient` in `src/electron/agent/llm/sdk-loaders.ts`; any other client
+  that may reach Anthropic calls `assertNotAnthropicSubscriptionToken` from
+  `src/shared/anthropic-subscription-token.ts`.
 
 ## IPC and the renderer
 

@@ -44,6 +44,7 @@ import {
   prepareAnthropicConversation,
 } from "./anthropic-turn-context";
 import { createLogger } from "../../utils/logger";
+import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 
 const logger = createLogger("AnthropicCompatible");
 
@@ -148,6 +149,7 @@ export class AnthropicCompatibleProvider implements LLMProvider {
   private readonly turnContextRejectedModels = new Set<string>();
 
   constructor(options: AnthropicCompatibleProviderOptions) {
+    assertNotAnthropicSubscriptionToken(options.apiKey);
     this.type = options.type;
     this.diagnosticFetch = options.diagnosticFetch;
     this.apiKey = options.apiKey;

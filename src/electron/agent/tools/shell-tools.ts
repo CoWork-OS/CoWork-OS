@@ -1,4 +1,5 @@
 import { connectorPauseStore } from "../../mcp/connector-pause";
+import { isAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 import {
   assertExternalActionCurrent,
   auditShellEnvironment,
@@ -2732,6 +2733,8 @@ export class ShellTools {
         "NODE_PATH",
       ];
       for (const key of CLI_AGENT_ENV_PASSTHROUGH) {
+        // CoWork never hands a Claude subscription token on as an API key.
+        if (key === "ANTHROPIC_API_KEY" && isAnthropicSubscriptionToken(process.env[key])) continue;
         if (process.env[key] && !safeEnv[key]) {
           safeEnv[key] = process.env[key]!;
         }

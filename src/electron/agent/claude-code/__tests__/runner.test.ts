@@ -207,6 +207,74 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(starts()).toHaveLength(1);
   });
 
+  it("does not start when the person stopped it before it began", async () => {
+    steps({ init: {} }, done());
+    const runner = create();
+    await runner.cancel();
+    expect(await runner.prompt("One")).toMatchObject({ stopReason: "cancelled" });
+    expect(fs.existsSync(log)).toBe(false);
+    await expect(runner.prompt("One")).rejects.toThrow("you send yourself");
+    runner.admitTurn();
+    expect((await runner.prompt("Two")).assistantText).toBe("All done");
+  });
+
+  it("keeps secrets in a tool's output out of the task's history", async () => {
+    const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
+    const result = (id: string, content: string) => ({
+      print: {
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+      },
+    });
+    const call = (id: string, name: string, input: unknown) => ({
+      print: { type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } },
+    });
+    steps(
+      { init: {} },
+      call("a", "Bash", { command: "printenv" }),
+      result("a", `ANTHROPIC_API_KEY=${key}`),
+      call("b", "Read", { file_path: "notes.txt" }),
+      // Lies across the point where long output is cut.
+      result("b", `${"x ".repeat(9_990)}${key}`),
+      done(),
+    );
+    await create().prompt("Go");
+    const kept = events.filter(({ type }) => ["command_output", "tool_result"].includes(type));
+    expect(kept).toHaveLength(3);
+    expect(JSON.stringify(kept)).not.toContain("sk-ant-api03");
+    expect(JSON.stringify(kept[0])).toContain("REDACTED");
+  });
+
+  it("finishes normally when it goes on after a reported problem", async () => {
+    steps(
+      { init: {} },
+      {
+        print: {
+          type: "assistant",
+          error: "server_error",
+          message: { content: [{ type: "text", text: "Overloaded" }] },
+        },
+      },
+      say("Here it is"),
+      done(),
+    );
+    expect((await create().prompt("Go")).assistantText).toBe("All done");
+  });
+
+  it("gives a fork the earlier messages once, and says so", async () => {
+    steps({ init: {} }, done());
+    const runner = create({ forkedHistory: () => "User: Fix file one\n\nAssistant: Fixed" });
+    await runner.prompt("Same for file two");
+    const sent = starts()[0].stdin.message.content[0].text;
+    expect(sent).toContain("Assistant: Fixed");
+    expect(sent).toMatch(/Same for file two$/);
+    expect(JSON.stringify(events)).toContain("This session is a fork");
+    env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done()]);
+    runner.admitTurn();
+    await runner.prompt("Next");
+    expect(starts()[1].stdin.message.content[0].text).toBe("Next");
+  });
+
   it("asks for a write and lists the file only when it was allowed and worked", async () => {
     const write = (name: string, id: string) => ({
       approve: {

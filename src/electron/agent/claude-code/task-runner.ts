@@ -20,7 +20,12 @@ const SESSION_EVENT_TYPE = "log";
 const SESSION_FIELD = "claudeCodeSession";
 
 type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
-  Partial<Pick<AgentDaemon, "getTaskEvents" | "getPendingInputRequests" | "respondToInputRequest">>;
+  Partial<
+    Pick<
+      AgentDaemon,
+      "getTask" | "getTaskEvents" | "getPendingInputRequests" | "respondToInputRequest"
+    >
+  >;
 
 /** The newest conversation id saved for this folder; one from another folder can't be continued. */
 export function findSavedSession(events: readonly TaskEvent[], cwd: string): string | undefined {
@@ -33,6 +38,30 @@ export function findSavedSession(events: readonly TaskEvent[], cwd: string): str
     if (!newest || event.timestamp >= newest.at) newest = { id: saved.id, at: event.timestamp };
   }
   return newest?.id;
+}
+
+/** The end of a long conversation matters most, so the start is what gets left out. */
+const MAX_FORKED_HISTORY = 40_000;
+
+/**
+ * The messages copied into a forked task; its own are not part of this. The first prompt of the
+ * task it came from is not stored as a message, so it is given separately.
+ */
+export function forkedConversation(events: readonly TaskEvent[], firstPrompt = ""): string {
+  const lines: string[] = [];
+  for (const event of events) {
+    const payload = event.payload as Record<string, unknown> | undefined;
+    const message = typeof payload?.message === "string" ? payload.message.trim() : "";
+    if (!payload?.forkedFromTaskId || payload.internal === true || !message) continue;
+    const speaker = (event.legacyType ?? event.type) === "user_message" ? "User" : "Assistant";
+    lines.push(`${speaker}: ${message}`);
+  }
+  const opening = firstPrompt.trim() ? `User: ${firstPrompt.trim()}` : "";
+  if (opening && !lines.includes(opening)) lines.unshift(opening);
+  const text = lines.join("\n\n");
+  return text.length > MAX_FORKED_HISTORY
+    ? `[Earlier messages left out]\n\n${text.slice(-MAX_FORKED_HISTORY)}`
+    : text;
 }
 
 export function createClaudeCodeTaskRunner(input: {
@@ -92,6 +121,15 @@ export function createClaudeCodeTaskRunner(input: {
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
     originalPrompt: input.originalPrompt,
+    forkedHistory: () => {
+      const sourceId = input.getTask().branchFromTaskId;
+      if (!sourceId) return "";
+      const source = daemon.getTask?.(sourceId);
+      return forkedConversation(
+        daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [],
+        source?.rawPrompt || source?.userPrompt || source?.prompt,
+      );
+    },
   });
 }
 

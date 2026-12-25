@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { AgentDaemon } from "../daemon";
 
 describe("AgentDaemon.forkTaskSession", () => {
@@ -318,6 +319,15 @@ describe("AgentDaemon.forkTaskSession", () => {
       undefined,
       { textProvenance: "user_typed" },
     );
+    // Only a message sent from the app's own window may run in the person's Claude Code.
+    const message = "Also write the release notes.";
+    expect(claudeCodeTurnPermits.takeMessage("bg-task", message)).toBe(false);
+    await AgentDaemon.prototype.forkTaskSession.call(daemonLike, {
+      taskId: "task-1",
+      initialMessage: message,
+      sentFromMainWindow: true,
+    });
+    expect(claudeCodeTurnPermits.takeMessage("bg-task", message)).toBe(true);
   });
 
   it("starts nothing in a fork without a first message", async () => {

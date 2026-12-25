@@ -167,3 +167,11 @@ export async function runClaudeOnce(
 export function redactForLog(output: string, maxLength = 2_000): string {
   return redactSecrets(redactShellOutput(output)).text.slice(-maxLength);
 }
+
+/**
+ * The start of a tool's output, for the task's history. Secrets are replaced before the cut, so
+ * one that lies across it is still recognized; twice the length is enough text for that.
+ */
+export function redactForHistory(output: string, maxLength: number): string {
+  return redactSecrets(redactShellOutput(output.slice(0, maxLength * 2))).text.slice(0, maxLength);
+}

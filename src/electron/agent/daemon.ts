@@ -5405,6 +5405,8 @@ export class AgentDaemon extends EventEmitter {
      * the source task's Task.promptProvenance.
      */
     keepPromptProvenance?: boolean;
+    /** True only when the person sent `initialMessage` from this app's own window. */
+    sentFromMainWindow?: boolean;
   }): Promise<Task> {
     const sourceTask = this.taskRepo.findById(params.taskId);
     if (!sourceTask) {
@@ -5501,6 +5503,9 @@ export class AgentDaemon extends EventEmitter {
     });
     this.logTaskIntentRouted(forkedTask.id, derived);
     if (initialMessage) {
+      if (params.sentFromMainWindow === true) {
+        claudeCodeTurnPermits.permitMessage(forkedTask.id, initialMessage);
+      }
       // The user typed this first message in the desktop app (side chat or send in background).
       void this.sendMessage(
         forkedTask.id,

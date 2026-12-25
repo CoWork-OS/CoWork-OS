@@ -5894,7 +5894,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(
     IPC_CHANNELS.TASK_FORK_SESSION,
     async (
-      _,
+      event,
       data: {
         taskId: string;
         prompt?: string;
@@ -5925,6 +5925,7 @@ export async function setupIpcHandlers(
         // The owner forked this in the desktop app: the fork may keep the source task's prompt
         // provenance (Task.promptProvenance).
         keepPromptProvenance: true,
+        sentFromMainWindow: isMainWindowSender(event, computerUseMainWindow()),
       });
       if (forkedTask) {
         try {

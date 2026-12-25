@@ -24,7 +24,7 @@ import {
   neutralizeMentions,
   type PermissionQuestion,
 } from "./permission";
-import { redactForLog, spawnClaude, stopClaude } from "./process";
+import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "./process";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
@@ -179,6 +179,8 @@ export interface ClaudeCodeRunnerInput {
   saveSessionId: (sessionId: string) => void;
   /** The task's first message, repeated when an old conversation can't be continued. */
   originalPrompt: () => string;
+  /** The messages a forked task was created with, which Claude Code has not seen; else "". */
+  forkedHistory?: () => string;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
@@ -192,7 +194,8 @@ interface TurnOutcome {
 }
 
 export class ClaudeCodeRunner {
-  private admitted = false;
+  /** "stopped": the person stopped the turn after it was let through and before it began. */
+  private admitted: "no" | "yes" | "stopped" = "no";
   private sessionId?: string;
   private active: { child?: ChildProcessWithoutNullStreams; abort: AbortController } | null = null;
 
@@ -200,7 +203,7 @@ export class ClaudeCodeRunner {
 
   /** Lets exactly one prompt() through. Call it only after admitClaudeCodeTurn has passed. */
   admitTurn(): void {
-    this.admitted = true;
+    this.admitted = "yes";
   }
 
   async createSession(): Promise<AcpxPromptResult> {
@@ -213,7 +216,10 @@ export class ClaudeCodeRunner {
 
   async cancel(): Promise<void> {
     const active = this.active;
-    if (!active) return;
+    if (!active) {
+      if (this.admitted === "yes") this.admitted = "stopped";
+      return;
+    }
     active.abort.abort();
     if (active.child) await stopClaude(active.child);
   }
@@ -224,8 +230,10 @@ export class ClaudeCodeRunner {
   }
 
   async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
-    if (!this.admitted) throw claudeCodeErrors.notPersonStarted();
-    this.admitted = false;
+    const { admitted } = this;
+    this.admitted = "no";
+    if (admitted === "stopped") return { assistantText: "", stopReason: "cancelled" };
+    if (admitted === "no") throw claudeCodeErrors.notPersonStarted();
     if (this.active) throw claudeCodeErrors.startup("another turn is still running.");
     const active: NonNullable<ClaudeCodeRunner["active"]> = { abort: new AbortController() };
     this.active = active;
@@ -233,7 +241,19 @@ export class ClaudeCodeRunner {
     try {
       const saved = this.sessionId ?? this.input.loadSessionId();
       const resume = isClaudeSessionId(saved) ? saved : undefined;
-      let outcome = await this.runTurn(prompt, images, resume, active);
+      const history = resume ? "" : (this.input.forkedHistory?.() ?? "");
+      if (history) {
+        this.input.emitEvent("progress_update", {
+          phase: "claude_code_runtime",
+          message:
+            "This session is a fork, so Claude Code starts a new conversation. It gets the text of the earlier messages, but not what its tools returned.",
+          state: "active",
+        });
+      }
+      const first = history
+        ? `This conversation continues from an earlier one. Its messages were:\n\n${history}\n\nThe user's new message is:\n\n${prompt}`
+        : prompt;
+      let outcome = await this.runTurn(first, images, resume, active);
       if (outcome.missingSession && !active.abort.signal.aborted) {
         this.input.emitEvent("progress_update", {
           phase: "claude_code_runtime",
@@ -413,6 +433,11 @@ export class ClaudeCodeRunner {
       const error = text(message.error);
       // Messages of a nested agent; none is available, so there is nothing to show.
       if (message.parent_tool_use_id) return;
+      // It went on after an earlier problem, so that one no longer decides how the turn ended.
+      if (!error && blocks.length > 0) {
+        apiError = "";
+        signedOut = false;
+      }
       for (const block of blocks) {
         if (block.type === "text" && text(block.text).trim()) {
           if (error) {
@@ -451,7 +476,7 @@ export class ClaudeCodeRunner {
         const call = calls.get(text(block.tool_use_id));
         if (block.type !== "tool_result" || !call) continue;
         calls.delete(text(block.tool_use_id));
-        const output = toolResultText(block.content).slice(0, MAX_EVENT_TEXT);
+        const output = redactForHistory(toolResultText(block.content), MAX_EVENT_TEXT);
         const success = block.is_error !== true;
         if (call.tool === "run_command") {
           emitEvent("command_output", {

@@ -43,7 +43,9 @@ No other model provider is needed. A session stays in Claude Code for its whole 
 
 CoWork never reads your tokens, the Keychain, `~/.claude.json` or `~/.claude/.credentials.json`, and never calls Anthropic for this feature. Claude Code does that itself.
 
-Claude Code keeps its own transcript of each conversation in its own folder, as it does in a terminal. Deleting a session in CoWork does not delete it there. In CoWork, the session is stored like any other.
+Claude Code keeps its own transcript of each conversation in its own folder, as it does in a terminal. Deleting a session in CoWork does not delete it there. In CoWork, the session is stored like any other, with recognized keys and tokens removed from what commands and files returned.
+
+A fork of a session starts a new conversation in Claude Code. With your first message there, CoWork sends the text of the earlier messages, shortened from the start when it is very long, but not what the tools returned.
 
 CoWork's suggested replies, automatic titles and icons, and the watchdog's progress check don't send a Claude Code session to a model. Memory does treat it like any other session: if memory is on, notes from it can be shortened by the model provider you set up in CoWork, and other sessions can use them.
 

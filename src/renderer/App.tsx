@@ -5444,12 +5444,18 @@ export function App() {
         })();
       }
 
+      // Parallel tool calls can each ask for something: one answer must not hide the others.
+      const hasOpenRequest = [
+        ...pendingApprovalsRef.current.values(),
+        ...pendingInputRequestsRef.current.values(),
+      ].some((request) => request.taskId === event.taskId);
       if (
-        event.type === "task_resumed" ||
-        event.type === "approval_granted" ||
-        event.type === "approval_denied" ||
-        event.type === "input_request_resolved" ||
-        event.type === "input_request_dismissed"
+        !hasOpenRequest &&
+        (event.type === "task_resumed" ||
+          event.type === "approval_granted" ||
+          event.type === "approval_denied" ||
+          event.type === "input_request_resolved" ||
+          event.type === "input_request_dismissed")
       ) {
         void (async () => {
           try {

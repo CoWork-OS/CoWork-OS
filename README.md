@@ -30,7 +30,7 @@ CoWork OS is a free, open-source alternative to Claude Cowork: an AI agent deskt
   <img src="resources/branding/images/readme-demo.gif" alt="A task in CoWork OS: the plan fills in, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="820">
 </p>
 
-<p align="center"><sub>MIT licensed · runs on your machine · 25,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
+<p align="center"><sub>MIT licensed · runs on your machine · 26,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
 
 ## What you can do with it
 

@@ -1,0 +1,381 @@
+/* Task panel sections: a quiet title over one-line rows, the same in every theme.
+   Titles, icons and labels share one left edge: 8px card inset + 8px row inset. Rows have no
+   box of their own, only a fill on hover, and lists grow with the panel instead of scrolling
+   inside it. */
+.right-panel {
+  --panel-row-height: 30px;
+  --panel-row-hover: color-mix(in srgb, var(--right-panel-text-primary) 6%, transparent);
+}
+
+.visual-warm .right-panel .cli-section,
+.visual-oblivion .right-panel .cli-section,
+.visual-calm .right-panel .cli-section {
+  font-family: var(--font-ui);
+}
+
+html.visual-calm .right-panel {
+  --right-panel-text-primary: var(--calm-text);
+  --right-panel-text-secondary: var(--calm-text-secondary);
+  --right-panel-text-muted: var(--calm-text-muted);
+}
+
+.right-panel .cli-section {
+  padding: 0 8px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.right-panel .cli-section + .cli-section {
+  margin-top: 12px;
+}
+
+/* ---------- Header ---------- */
+.right-panel .cli-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.right-panel .cli-section-title {
+  flex-shrink: 0;
+  color: var(--right-panel-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.right-panel .cli-section-header:hover .cli-section-title {
+  color: var(--right-panel-text-primary);
+}
+
+.right-panel .cli-section-meta {
+  margin-left: auto;
+  min-width: 0;
+  color: var(--right-panel-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.right-panel .cli-section-toggle {
+  margin-left: -4px;
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--right-panel-text-muted);
+  font-size: 11px;
+}
+
+.right-panel .cli-section-chevron {
+  opacity: 0;
+  transition:
+    opacity 0.12s var(--ease-out),
+    transform 0.15s var(--ease-out);
+}
+
+/* An open section needs no arrow until the pointer or focus is on it. */
+.right-panel
+  .cli-section-header:is(:hover, :focus-visible, [aria-expanded="false"])
+  .cli-section-chevron {
+  opacity: 1;
+}
+
+.right-panel .cli-section-header[aria-expanded="false"] .cli-section-chevron {
+  transform: rotate(-90deg);
+}
+
+.right-panel
+  :is(
+    .cli-section-header,
+    .cli-section-more,
+    .cli-file-name,
+    .cli-file-more,
+    .context-row,
+    .context-detail-name,
+    .in-flight-row,
+    .session-members-card-trigger,
+    .session-dashboard-preview-trigger
+  ):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* ---------- Rows ---------- */
+.right-panel
+  :is(
+    .cli-file-item,
+    .cli-progress-item,
+    .context-row,
+    .context-detail,
+    .collab-agent-summary-row,
+    .in-flight-row,
+    .session-members-card-trigger,
+    .session-dashboard-preview-trigger
+  ) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--panel-row-height);
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--right-panel-text-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.right-panel
+  :is(
+    .context-row,
+    .in-flight-row,
+    .session-members-card-trigger,
+    .session-dashboard-preview-trigger
+  ) {
+  cursor: pointer;
+}
+
+.right-panel
+  :is(
+    .cli-file-item,
+    .context-row,
+    .context-connector,
+    button.collab-agent-summary-row,
+    .in-flight-row,
+    .session-members-card-trigger,
+    .session-dashboard-preview-trigger
+  ):hover {
+  background: var(--panel-row-hover);
+}
+
+.right-panel :is(.cli-file-name, .context-row-label, .context-detail-name, .cli-progress-text) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.right-panel button:is(.cli-file-name, .context-detail-name) {
+  display: block;
+  align-self: stretch;
+  cursor: pointer;
+}
+
+.right-panel .cli-section-more {
+  padding: 0 8px;
+  min-height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--right-panel-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.right-panel .cli-section-more:hover {
+  color: var(--right-panel-text-primary);
+}
+
+/* ---------- Files ---------- */
+.right-panel .cli-file-action {
+  display: inline-flex;
+  flex: 0 0 16px;
+  justify-content: center;
+  color: var(--right-panel-text-muted);
+}
+
+.right-panel .cli-file-item.deleted .cli-file-name {
+  color: var(--right-panel-text-muted);
+  text-decoration: line-through;
+}
+
+/* Per-file actions (open with another app, Finder, copy path); shown on row hover or focus. */
+.right-panel .cli-file-more {
+  display: inline-flex;
+  flex: 0 0 22px;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--right-panel-text-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.right-panel .cli-file-item:is(:hover, :focus-within) .cli-file-more {
+  opacity: 1;
+}
+
+.right-panel .cli-file-more:hover {
+  background: var(--panel-row-hover);
+  color: var(--right-panel-text-primary);
+}
+
+.right-panel .cli-file-item.highlight-output {
+  animation: output-row-flash 2.2s var(--ease-out);
+}
+
+@keyframes output-row-flash {
+  from {
+    background: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  }
+}
+
+/* ---------- Plan and checklist ---------- */
+.right-panel .cli-progress-item.compact-overflow,
+.right-panel .cli-progress-item:is(.completed, .skipped) .cli-progress-text {
+  color: var(--right-panel-text-muted);
+}
+
+.right-panel .cli-progress-num {
+  display: none;
+}
+
+.right-panel .cli-progress-status {
+  display: inline-flex;
+  flex: 0 0 16px;
+  justify-content: center;
+  color: var(--right-panel-text-muted);
+}
+
+.right-panel .cli-progress-status.in_progress {
+  color: var(--color-accent);
+}
+
+.right-panel .cli-progress-status.failed {
+  color: var(--color-error);
+}
+
+/* Text and figures inside a section start on the rows' text column. */
+.right-panel
+  .cli-section-content
+  > :is(
+    p,
+    .cli-empty-state,
+    .collab-agents-summary-card,
+    .collab-agents-stat-grid,
+    [role="meter"]
+  ) {
+  margin-inline: 8px;
+}
+
+/* ---------- Context ---------- */
+.right-panel :is(.context-row-icon, .context-connector > svg) {
+  flex: 0 0 16px;
+  color: var(--right-panel-text-muted);
+}
+
+/* The label keeps its width; a long value, such as a skill's name, is cut instead. */
+.right-panel .context-row[aria-expanded] .context-row-label {
+  flex: 1 0 auto;
+}
+
+.right-panel .context-row-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--right-panel-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.right-panel .context-row-chevron {
+  flex-shrink: 0;
+  color: var(--right-panel-text-muted);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.right-panel .context-row[aria-expanded="true"] .context-row-chevron {
+  transform: rotate(90deg);
+}
+
+/* Details line up under the row's label. */
+.right-panel .context-details {
+  padding: 0 0 6px 24px;
+}
+
+.right-panel .context-detail {
+  min-height: 26px;
+  color: var(--right-panel-text-secondary);
+  font-size: 12px;
+}
+
+.right-panel .context-detail-value {
+  flex-shrink: 0;
+  color: var(--right-panel-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.right-panel button.context-detail-name:hover {
+  color: var(--right-panel-text-primary);
+}
+
+/* Off for this conversation: the row fades, the switch stays clear. */
+.right-panel .context-connector.is-off > :is(svg, .context-detail-name) {
+  opacity: 0.45;
+}
+
+.right-panel .context-note {
+  padding: 4px 8px;
+  color: var(--right-panel-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.right-panel .context-note.is-error {
+  color: var(--color-error);
+}
+
+/* ---------- Share and local preview ---------- */
+.right-panel > :is(.session-members-card-trigger, .session-dashboard-preview-trigger) {
+  width: calc(100% - 16px);
+  margin: 12px 8px 0;
+  color: var(--right-panel-text-secondary);
+}
+
+.right-panel > .session-dashboard-preview-trigger {
+  margin: 0 8px 12px;
+}
+
+.right-panel > :is(.session-members-card-trigger, .session-dashboard-preview-trigger) svg {
+  flex: 0 0 16px;
+  color: var(--right-panel-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .right-panel .cli-file-item.highlight-output {
+    animation: none;
+    outline: 1px solid var(--color-accent);
+  }
+
+  .right-panel :is(.cli-section-chevron, .context-row-chevron) {
+    transition: none;
+  }
+}

@@ -264,9 +264,8 @@ export function SessionDashboardCard({
         onClick={() => setPreviewExpanded(true)}
         aria-expanded={false}
       >
-        <Play size={12} aria-hidden="true" />
+        <Play size={15} strokeWidth={1.75} aria-hidden="true" />
         <span>Local preview</span>
-        <ChevronDown size={12} aria-hidden="true" />
       </button>
     );
   }

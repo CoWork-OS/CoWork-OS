@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Copy, UserPlus, Users } from "lucide-react";
+import { Check, Copy, UserPlus, Users } from "lucide-react";
 import type { SessionHumanRole, SessionShareSnapshot, Task } from "../../shared/types";
 import { hasSharedSessionActivity } from "../utils/session-sidebar-visibility";
 import { hasHostMethod } from "../host/browser-capabilities";
@@ -78,9 +78,8 @@ function SessionMembers({ taskId, refreshKey }: { taskId: string; refreshKey?: s
         onClick={() => setExpanded(true)}
         aria-expanded={false}
       >
-        <Users size={13} aria-hidden="true" />
+        <UserPlus size={15} strokeWidth={1.75} aria-hidden="true" />
         <span>{sharedSessionActive ? "Shared session" : "Share session"}</span>
-        <ChevronDown size={12} aria-hidden="true" />
       </button>
     );
   }

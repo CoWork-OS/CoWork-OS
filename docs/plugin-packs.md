@@ -150,10 +150,10 @@ Clicking a prompt pre-fills the chat input and starts the task immediately.
 
 ### Context Panel
 
-The Context Panel is a collapsible sidebar that shows what capabilities are currently active in your session:
+The **Context** section of the panel beside a task shows what the task works with, one line each. Open a line for its details:
 
-- **Connectors** — Connected MCP servers with status indicators
-- **Skills** — Enabled skills from active packs
+- **Connectors** — Connected MCP servers, with a switch to turn each off for this conversation
+- **Skills** — Skills used so far, and how many more are available
 
 It auto-refreshes every 30 seconds and provides at-a-glance awareness of your active tooling.
 

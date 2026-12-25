@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In deep work and `/goal` tasks, plan steps that fit the task are no longer rewritten because they share few words with it. The model now reviews the plan once and replaces only steps that are off task.
 - After a PDF's text was extracted, a command that only looks up or names a PDF or OCR tool, such as `which pdftotext` or `tesseract --version`, is no longer refused. Only running such a tool on a file is.
 - A step that only reads an image no longer has to use `read_file`, which cannot open one. Such a step could not be completed however the task went. `read_file` now also points to `analyze_image` when it refuses an image.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".

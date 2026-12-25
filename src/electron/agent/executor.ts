@@ -433,10 +433,10 @@ import {
 import { reconcileAnswerCitations, type AnswerCitationSource } from "../../shared/answer-citations";
 import { WorkflowDecomposer } from "./strategy/WorkflowDecomposer";
 import {
-  scorePlanStepIntentAlignment,
-  scoreStepIntentContainment,
-  scoreStepIntentOverlap,
-  STEP_INTENT_MIN_CONTAINMENT,
+  buildStepAlignmentPrompt,
+  type MisalignedStep,
+  parseMisalignedSteps,
+  STEP_ALIGNMENT_SYSTEM_PROMPT,
 } from "./step-intent-alignment";
 import {
   buildProjectGuidanceContext,
@@ -7456,6 +7456,7 @@ ${transcript}
 
   // Plan revision tracking to prevent infinite revision loops
   private planRevisionCount: number = 0;
+  private planAlignmentReview?: { plan: Plan; misaligned: MisalignedStep[] };
   private planRevisionLimitLogged = false;
   private readonly maxPlanRevisions: number = 5;
   private planScaffoldRoot: string | null = null;
@@ -34680,8 +34681,6 @@ Return ONLY a JSON object:
       });
       this.emitEvent("plan_created", { plan: this.plan });
     }
-
-    this.emitStepIntentAlignmentIfEnabled();
   }
 
   private getStepIntentAlignmentPolicy(): "off" | "balanced" | "strict" {
@@ -34695,51 +34694,6 @@ Return ONLY a JSON object:
     const c = this.task.agentConfig?.stepDecompositionPolicy;
     if (c === "off" || c === "balanced" || c === "strict") return c;
     return this.task.agentConfig?.deepWorkMode ? "balanced" : "off";
-  }
-
-  private emitStepIntentAlignmentIfEnabled(): void {
-    const policy = this.getStepIntentAlignmentPolicy();
-    if (policy === "off" || !this.plan) return;
-    const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
-    const { rows, lowAlignmentStepIds, minScore } = scorePlanStepIntentAlignment(
-      this.plan,
-      taskText,
-    );
-    this.emitEvent("step_intent_scored", { policy, rows, lowAlignmentStepIds, minScore });
-  }
-
-  private emitStepIntentScore(
-    step: PlanStep,
-    phase: "pre_execution" | "post_execution",
-    observedText?: string,
-  ): { lowAlignment: boolean; taskScore: number; observedScore?: number } {
-    const policy = this.getStepIntentAlignmentPolicy();
-    const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
-    const taskScore = scoreStepIntentOverlap(step.description, taskText);
-    const observedScore =
-      typeof observedText === "string" && observedText.trim().length > 0
-        ? scoreStepIntentOverlap(step.description, observedText)
-        : undefined;
-    const threshold = policy === "strict" ? 0.1 : 0.08;
-    // Jaccard alone flags every step of a long task prompt (an orchestration
-    // node prompt runs to thousands of tokens); require low containment too.
-    const taskContainment = scoreStepIntentContainment(step.description, taskText);
-    const lowAlignment =
-      phase === "pre_execution"
-        ? taskScore < threshold && taskContainment < STEP_INTENT_MIN_CONTAINMENT
-        : typeof observedScore === "number" && observedScore < threshold && taskScore < 0.2;
-    this.emitEvent("step_intent_scored", {
-      policy,
-      phase,
-      stepId: step.id,
-      stepKind: step.kind,
-      taskScore,
-      taskContainment,
-      observedScore,
-      lowAlignment,
-      description: step.description.slice(0, 240),
-    });
-    return { lowAlignment, taskScore, observedScore };
   }
 
   private buildObservedStepAlignmentText(stepId: string): string {
@@ -34814,39 +34768,36 @@ Return ONLY a JSON object:
     };
   }
 
-  private async suggestAlignedReplacementSteps(step: PlanStep): Promise<NewPlanStep[] | null> {
+  /** Steps the model judges to be off task. A failed or unreadable reply flags none. */
+  private async findMisalignedSteps(
+    steps: PlanStep[],
+    phase: "pre_execution" | "post_execution",
+    observedText?: string,
+  ): Promise<MisalignedStep[]> {
     try {
+      const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
       const response: LLMResponse = await this.callLLMWithRetry(
         () =>
           this.createMessageWithTimeout(
             {
               model: this.modelId,
-              maxTokens: 1024,
-              system:
-                "You repair a misaligned execution step for a coding agent. " +
-                'Output ONLY a JSON array of 1-3 objects with key "description" (string). ' +
-                "Each replacement step must be concrete, aligned to the original task, and executable.",
+              maxTokens: 2048,
+              system: STEP_ALIGNMENT_SYSTEM_PROMPT,
               messages: [
                 {
                   role: "user",
                   content: [
-                    {
-                      type: "text",
-                      text:
-                        `Original task:\n${this.task.title || ""}\n${this.getContractPrompt()}\n\n` +
-                        `Misaligned step:\n${step.description}\n\n` +
-                        "Return replacement steps only.",
-                    },
+                    { type: "text", text: buildStepAlignmentPrompt(taskText, steps, observedText) },
                   ],
                 },
               ],
             },
             LLM_TIMEOUT_MS,
-            "repair misaligned step",
+            "check step alignment",
             undefined,
             { suppressStreaming: true },
           ),
-        "repair misaligned step",
+        "check step alignment",
         0,
       );
       if (response.usage) {
@@ -34856,26 +34807,24 @@ Return ONLY a JSON object:
           response.usage.cachedTokens,
         );
       }
-      const text = (response.content || [])
+      const reply = (response.content || [])
         .filter(
           (b): b is { type: "text"; text: string } =>
             b.type === "text" && typeof b.text === "string",
         )
         .map((b) => b.text)
         .join("");
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) return null;
-      const parsed = JSON.parse(jsonMatch[0]) as Array<{ description?: string }>;
-      const out = parsed
-        .slice(0, 3)
-        .map((item) => ({
-          description: String(item.description || "").trim(),
-          kind: "primary" as const,
-        }))
-        .filter((item) => item.description.length > 8);
-      return out.length > 0 ? out : null;
-    } catch {
-      return null;
+      const misaligned = parseMisalignedSteps(reply, steps);
+      this.emitEvent("step_intent_scored", {
+        policy: this.getStepIntentAlignmentPolicy(),
+        phase,
+        stepIds: steps.map((step) => step.id),
+        misaligned,
+      });
+      return misaligned;
+    } catch (error) {
+      logger.warn(`${this.logTag} Step alignment check failed; keeping the plan as is.`, error);
+      return [];
     }
   }
 
@@ -34894,12 +34843,28 @@ Return ONLY a JSON object:
     const policy = this.getStepIntentAlignmentPolicy();
     if (policy === "off" || step.kind === "verification" || step.kind === "recovery") return false;
     if (!this.canRewriteStepViaPlanRevision(step)) return false;
-    const assessment = this.emitStepIntentScore(step, "pre_execution");
-    if (!assessment.lowAlignment) return false;
     if (policy === "balanced" && !this.task.agentConfig?.deepWorkMode) return false;
-    const replacements = await this.suggestAlignedReplacementSteps(step);
-    if (!replacements || replacements.length === 0) return false;
-    return this.replaceCurrentStepWithRevision(step, replacements, "step_intent_realignment");
+    if (!this.plan) return false;
+    // One review covers the whole plan, so later steps cost no further call.
+    if (this.planAlignmentReview?.plan !== this.plan) {
+      const plan = this.plan;
+      const steps = plan.steps.filter(
+        (s) =>
+          s === step ||
+          (s.status === "pending" && s.kind !== "verification" && s.kind !== "recovery"),
+      );
+      this.planAlignmentReview = {
+        plan,
+        misaligned: await this.findMisalignedSteps(steps, "pre_execution"),
+      };
+    }
+    const finding = this.planAlignmentReview.misaligned.find((item) => item.stepId === step.id);
+    if (!finding || finding.replacements.length === 0) return false;
+    return this.replaceCurrentStepWithRevision(
+      step,
+      finding.replacements.map((description) => ({ description, kind: "primary" as const })),
+      "step_intent_realignment",
+    );
   }
 
   /**
@@ -35912,13 +35877,16 @@ Return ONLY a JSON object:
 
       const postVerificationStatus = step.status as PlanStep["status"];
       if (postVerificationStatus === "completed" || postVerificationStatus === "failed") {
-        const observedText = this.buildObservedStepAlignmentText(step.id);
-        const postAssessment = this.emitStepIntentScore(step, "post_execution", observedText);
-        if (
-          postAssessment.lowAlignment &&
+        const observedText =
           this.getStepIntentAlignmentPolicy() === "strict" &&
           step.kind !== "verification" &&
-          step.kind !== "recovery"
+          step.kind !== "recovery" &&
+          this.planRevisionCount < this.maxPlanRevisions
+            ? this.buildObservedStepAlignmentText(step.id)
+            : "";
+        if (
+          observedText &&
+          (await this.findMisalignedSteps([step], "post_execution", observedText)).length > 0
         ) {
           const priorStatus = postVerificationStatus;
           step.status = "in_progress";

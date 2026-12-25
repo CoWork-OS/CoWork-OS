@@ -2036,6 +2036,7 @@ describe("ToolRegistry child task control tools", () => {
         "parent-task",
         "child-4",
         expect.any(Number),
+        undefined,
       );
     });
 

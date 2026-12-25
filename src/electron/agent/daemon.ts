@@ -7212,12 +7212,18 @@ export class AgentDaemon extends EventEmitter {
     return this.orchestrationGraphEngine.resolveHandle(rootTaskId, handle);
   }
 
-  async waitForDelegatedNode(rootTaskId: string, handle: string, timeoutSeconds: number) {
+  async waitForDelegatedNode(
+    rootTaskId: string,
+    handle: string,
+    timeoutSeconds: number,
+    signal?: AbortSignal,
+  ) {
     return this.orchestrationGraphEngine.waitForHandle(
       rootTaskId,
       handle,
       timeoutSeconds,
       (taskId) => this.pictureConsentCards?.heldUpMs(taskId) ?? 0,
+      signal,
     );
   }
 

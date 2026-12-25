@@ -946,6 +946,72 @@ describe("a main task that waits for the sub-agent", () => {
     expect(ended).toMatchObject({ success: true });
   });
 
+  const look = { prompt: "Look at the frame", title: "Look", worker_role: "verifier" };
+  const queued = { id: "later", runId: "run", title: "Later", status: "pending" };
+  const stopped = { success: false, status: "cancelled" };
+  const stoppedCalls: Array<[string, string, Any, Any, Any[]?]> = [
+    ["wait_for_agent", "wait_for_agent", { task_id: "child" }, stopped],
+    ["spawn_agent with wait", "spawn_agent", { ...look, wait: true }, stopped],
+    [
+      "orchestrate_agents",
+      "orchestrate_agents",
+      { tasks: [look] },
+      { ...stopped, failed: 0, results: [{ task_id: "child", status: "running" }] },
+    ],
+    [
+      "orchestrate_agents with a task that has not started",
+      "orchestrate_agents",
+      { tasks: [look] },
+      { ...stopped, failed: 0, queued: 1, results: [{ task_id: "later", status: "queued" }] },
+      [queued],
+    ],
+  ];
+  it.each([
+    ...stoppedCalls,
+    ["wait_for_agent without a delegated node", "wait_for_agent", { task_id: "child" }, stopped],
+  ] as typeof stoppedCalls)(
+    "ends at once on Wrap up, and leaves the sub-agent and its card: %s",
+    async (name, tool, input, expected, nodes) => {
+      if (name.endsWith("without a delegated node")) daemon.findDelegatedNode = undefined;
+      if (nodes) {
+        const snapshot = { run: { id: "run", status: "running", maxParallel: 1 }, nodes };
+        daemon.createOrchestrationGraphRun = async () => snapshot;
+        daemon.getOrchestrationGraphSnapshot = async () => snapshot;
+      }
+      const child = await startChild();
+      const turn = child.turn();
+      const card = await nextCard(1);
+      vi.useFakeTimers();
+      const wrapUp = new AbortController();
+      let ended: Any;
+      void parent
+        .executeToolWithRuntime(tool, input, { signal: wrapUp.signal })
+        .then(({ result }: Any) => (ended = result));
+      await parentWaits();
+      await vi.advanceTimersByTimeAsync(6 * MINUTE + 300);
+      expect(ended).toBeUndefined();
+      wrapUp.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ended).toMatchObject(expected);
+      expect(daemon.logEvent).not.toHaveBeenCalledWith("parent", "agent_failed", expect.anything());
+      expect(daemon.pictureConsentCards.isWaiting("parent")).toBe(false);
+      card.answer("Allow once");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(turn).resolves.toMatchObject({ success: true });
+    },
+  );
+
+  it("still reports a sub-agent that had finished when Wrap up came", async () => {
+    await startChild();
+    finish("completed");
+    const { result } = await parent.executeToolWithRuntime(
+      "orchestrate_agents",
+      { tasks: [look] },
+      { signal: AbortSignal.abort() },
+    );
+    expect(result).toMatchObject({ success: true, completed: 1, failed: 0 });
+  });
+
   it("ends when the main task and with it the sub-agent is cancelled", async () => {
     const child = await startChild();
     const look = child.turn().catch(() => undefined);

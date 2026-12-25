@@ -36,6 +36,7 @@ import {
   type OrchestrationGraphSnapshot,
 } from "./OrchestrationGraphRepository";
 import { OrchestrationGraphRepository } from "./orchestration-graph-repository-facades";
+import { sleepUnlessAborted, stoppedWaitResult } from "./stopped-wait";
 
 const activeDispatchClaimIds = new Set<string>();
 /** How much of one earlier task's result a workspace project task is given. */
@@ -509,6 +510,8 @@ export class OrchestrationGraphEngine extends EventEmitter {
     timeoutSeconds: number,
     /** Time so far that a person's answer held up the node's task; it does not count here. */
     heldUpMs: (taskId: string) => number = () => 0,
+    /** Ends the wait, not the delegated work. */
+    signal?: AbortSignal,
   ): Promise<{
     success: boolean;
     status: string;
@@ -535,7 +538,7 @@ export class OrchestrationGraphEngine extends EventEmitter {
         };
       }
       const snapshot = await this.repo.findSnapshotByRunId(node.runId);
-      if (snapshot?.run.status === "running") {
+      if (snapshot?.run.status === "running" && !signal?.aborted) {
         await this.tickRun(node.runId);
       }
       const refreshed = await this.resolveHandle(rootTaskId, handle);
@@ -560,7 +563,8 @@ export class OrchestrationGraphEngine extends EventEmitter {
           node: refreshed,
         };
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (signal?.aborted) return stoppedWaitResult(handle);
+      await sleepUnlessAborted(1000, signal);
     }
     return {
       success: false,

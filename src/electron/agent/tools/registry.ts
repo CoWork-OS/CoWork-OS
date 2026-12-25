@@ -87,6 +87,7 @@ import {
   resolveHumanInputPolicy,
 } from "../../../shared/human-input-policy";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
+import { WAIT_STOPPED, sleepUnlessAborted, stoppedWaitResult } from "../orchestration/stopped-wait";
 import { delegatedBatchResult, delegatedTaskResult } from "../runtime/delegated-outcome";
 import {
   approveExternalDelegation,
@@ -5264,10 +5265,19 @@ export class ToolRegistry {
         ),
       exclusiveSchedulerSpec,
     );
-    register("wait_for_agent", async ({ request }) => this.waitForAgent(request.input));
+    register("wait_for_agent", async ({ request }) =>
+      this.waitForAgent(
+        request.input,
+        request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+      ),
+    );
     register(
       "orchestrate_agents",
-      async ({ request }) => this.orchestrateAgents(request.input),
+      async ({ request }) =>
+        this.orchestrateAgents(
+          request.input,
+          request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+        ),
       exclusiveSchedulerSpec,
     );
     register("get_agent_status", async ({ request }) => this.getAgentStatus(request.input));
@@ -7485,10 +7495,16 @@ ${skillDescriptions}`;
       );
     }
     if (name === "wait_for_agent") {
-      return await this.waitForAgent(input);
+      return await this.waitForAgent(
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     }
     if (name === "orchestrate_agents") {
-      return await this.orchestrateAgents(input);
+      return await this.orchestrateAgents(
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
     }
     if (name === "get_agent_status") {
       return await this.getAgentStatus(input);
@@ -14895,10 +14911,11 @@ ${skillDescriptions}`;
       // If wait=true, wait for completion
       if (wait) {
         const result = await this.whileWaitingForAgents(() =>
-          this.waitForAgentInternal(handle, 300),
+          this.waitForAgentInternal(handle, 300, signal),
         );
         return {
           success: result.success,
+          ...(result.error === WAIT_STOPPED ? { status: result.status } : {}),
           task_id: handle,
           title: prepared.taskTitle,
           message: result.message + roleNote,
@@ -15003,6 +15020,8 @@ ${skillDescriptions}`;
   private async waitForAgentInternal(
     taskId: string,
     timeoutSeconds: number,
+    /** Ends the wait, not the agent. */
+    signal?: AbortSignal,
   ): Promise<{
     success: boolean;
     status: string;
@@ -15015,7 +15034,12 @@ ${skillDescriptions}`;
         ? await this.daemon.findDelegatedNode(this.taskId, taskId)
         : undefined;
     if (delegatedNode) {
-      const result = await this.daemon.waitForDelegatedNode(this.taskId, taskId, timeoutSeconds);
+      const result = await this.daemon.waitForDelegatedNode(
+        this.taskId,
+        taskId,
+        timeoutSeconds,
+        signal,
+      );
       if (ToolRegistry.returnedNodeText(result)) {
         this.takeOnOutputOfNode(result.node || delegatedNode);
       }
@@ -15086,8 +15110,9 @@ ${skillDescriptions}`;
         return result;
       }
 
+      if (signal?.aborted) return stoppedWaitResult(resolvedTaskId);
       // Wait before polling again
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await sleepUnlessAborted(pollInterval, signal);
     }
 
     // Timeout reached
@@ -15103,7 +15128,10 @@ ${skillDescriptions}`;
    * Report a spawned agent's state. A spawn_agent child pushes its result as an event, so this
    * never blocks on one: it waits only for an explicit short timeout (capped), then returns.
    */
-  private async waitForAgent(input: { task_id: string; timeout_seconds?: number }): Promise<{
+  private async waitForAgent(
+    input: { task_id: string; timeout_seconds?: number },
+    signal?: AbortSignal,
+  ): Promise<{
     success: boolean;
     status: string;
     task_id: string;
@@ -15121,7 +15149,7 @@ ${skillDescriptions}`;
     if (!pushedNode) {
       // No event will come for this agent (another tool started it): wait as before.
       const result = await this.whileWaitingForAgents(() =>
-        this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300),
+        this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300, signal),
       );
       return {
         success: result.success,
@@ -15147,7 +15175,7 @@ ${skillDescriptions}`;
     const result =
       waitSeconds > 0 && !nodeTerminal
         ? await this.whileWaitingForAgents(() =>
-            this.daemon.waitForDelegatedNode(this.taskId, task_id, waitSeconds),
+            this.daemon.waitForDelegatedNode(this.taskId, task_id, waitSeconds, signal),
           )
         : {
             success: pushedNode.status === "completed",
@@ -15169,7 +15197,7 @@ ${skillDescriptions}`;
       };
     }
     // The same terminal result was pushed as an event, which also logged agent_completed/failed.
-    this.takeOnOutputOfNode(pushedNode);
+    if (result.error !== WAIT_STOPPED) this.takeOnOutputOfNode(pushedNode);
     return {
       success: result.success,
       status: result.status,
@@ -15209,6 +15237,7 @@ ${skillDescriptions}`;
     created: OrchestrationGraphNode,
     /** Moves on while a picture question of one of the sub-agents is open. */
     getDeadline: () => number,
+    signal?: AbortSignal,
   ): Promise<{
     task_id: string;
     title: string;
@@ -15225,10 +15254,13 @@ ${skillDescriptions}`;
       status === "blocked";
 
     let node = created;
-    while (!handleOf(node) && !isTerminal(node.status) && Date.now() < getDeadline()) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.min(1_000, getDeadline() - Date.now())),
-      );
+    while (
+      !handleOf(node) &&
+      !isTerminal(node.status) &&
+      Date.now() < getDeadline() &&
+      !signal?.aborted
+    ) {
+      await sleepUnlessAborted(Math.min(1_000, getDeadline() - Date.now()), signal);
       const latest = await this.daemon.getOrchestrationGraphSnapshot(runId);
       node = latest?.nodes.find((candidate) => candidate.id === created.id) ?? node;
     }
@@ -15242,12 +15274,22 @@ ${skillDescriptions}`;
         title: node.title,
         status: terminal ? node.status : "queued",
         result_summary: node.summary || node.output,
-        error: node.error || (terminal ? undefined : "NOT_STARTED_BEFORE_TIMEOUT"),
+        error:
+          node.error ||
+          (terminal ? undefined : signal?.aborted ? WAIT_STOPPED : "NOT_STARTED_BEFORE_TIMEOUT"),
       };
     }
 
     const remainingSeconds = Math.max(1, Math.round((getDeadline() - Date.now()) / 1000));
-    const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, remainingSeconds);
+    const result = await this.daemon.waitForDelegatedNode(
+      this.taskId,
+      handle,
+      remainingSeconds,
+      signal,
+    );
+    if (result.error === WAIT_STOPPED) {
+      return { task_id: handle, title: node.title, status: "running", error: WAIT_STOPPED };
+    }
     if (ToolRegistry.returnedNodeText(result)) {
       this.takeOnOutputOfNode(result.node || node);
     }
@@ -15264,18 +15306,22 @@ ${skillDescriptions}`;
    * Orchestrate multiple agents in parallel: spawn all, wait for all, return combined results.
    * Tasks beyond the free child-agent slots are queued by the graph and start as slots free up.
    */
-  private async orchestrateAgents(input: {
-    tasks: Array<{
-      prompt: string;
-      title?: string;
-      model_preference?: string;
-      capability_hint?: string;
-      acp_agent_id?: string;
-      worker_role?: string;
-    }>;
-    timeout_seconds?: number;
-  }): Promise<{
+  private async orchestrateAgents(
+    input: {
+      tasks: Array<{
+        prompt: string;
+        title?: string;
+        model_preference?: string;
+        capability_hint?: string;
+        acp_agent_id?: string;
+        worker_role?: string;
+      }>;
+      timeout_seconds?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
     success: boolean;
+    status?: string;
     results: Array<{
       task_id: string;
       title: string;
@@ -15402,7 +15448,9 @@ ${skillDescriptions}`;
 
     await this.whileWaitingForAgents(async () => {
       for (const node of snapshot.nodes) {
-        results.push(await this.waitForOrchestrationNode(snapshot.run.id, node, getDeadline));
+        results.push(
+          await this.waitForOrchestrationNode(snapshot.run.id, node, getDeadline, signal),
+        );
       }
     });
 
@@ -15410,9 +15458,13 @@ ${skillDescriptions}`;
       results,
       tasks.length,
     );
+    const waitStopped = results.some((result) => result.error === WAIT_STOPPED);
+    const stoppedNote = waitStopped
+      ? " The wait was stopped; the agents were not stopped and may still be running."
+      : "";
     const queuedNote =
       queued > 0
-        ? ` ${queued} queued task(s) had not started before the timeout; they start as child-agent ` +
+        ? ` ${queued} queued task(s) had not started before the wait ended; they start as child-agent ` +
           `slots free up. Track them with get_orchestration_status run_id=${snapshot.run.id}.`
         : "";
     const roleNotes = preparedNodes
@@ -15421,13 +15473,14 @@ ${skillDescriptions}`;
 
     return {
       success,
+      ...(waitStopped ? { status: "cancelled" } : {}),
       results,
       completed,
       failed,
       run_id: snapshot.run.id,
       max_parallel: maxParallel,
       ...(queued > 0 ? { queued } : {}),
-      message: message + queuedNote + roleNotes,
+      message: message + stoppedNote + queuedNote + roleNotes,
     };
   }
 

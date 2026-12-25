@@ -378,12 +378,22 @@ describe("spawn_agent results arrive as events", () => {
       task_id: "child-1",
       timeout_seconds: 300,
     });
-    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith("parent-task", "child-1", 15);
+    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith(
+      "parent-task",
+      "child-1",
+      15,
+      undefined,
+    );
     expect(result).toMatchObject({ success: true, status: "running" });
 
     s.toolDaemon.waitForDelegatedNode.mockClear();
     await s.registry.executeTool("wait_for_agent", { task_id: "child-1", timeout_seconds: 4 });
-    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith("parent-task", "child-1", 4);
+    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith(
+      "parent-task",
+      "child-1",
+      4,
+      undefined,
+    );
   });
 
   it("returns a finished child's result at once", async () => {
@@ -417,7 +427,12 @@ describe("spawn_agent results arrive as events", () => {
       node: s.node,
     });
     const result = await s.registry.executeTool("wait_for_agent", { task_id: "child-1" });
-    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith("parent-task", "child-1", 300);
+    expect(s.toolDaemon.waitForDelegatedNode).toHaveBeenCalledWith(
+      "parent-task",
+      "child-1",
+      300,
+      undefined,
+    );
     expect(result).toMatchObject({ success: true, status: "completed", result_summary: "done" });
   });
 

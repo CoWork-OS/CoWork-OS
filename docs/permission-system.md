@@ -379,9 +379,10 @@ another sub-agent of it, is open in the same workspace, a sub-agent that calls o
 the answer, and then the saved rules are read again. Waiting never gives consent, and neither the wait
 nor the card counts against the sub-agent's time limits, or against those of a task that waits for the
 sub-agent with `spawn_agent`, `orchestrate_agents` or `wait_for_agent`. Both end when the sub-agent or its
-main task is stopped, and the card then disappears. A card of an unrelated task, in another workspace, or
-about something else is not waited for. **Always allow** on an unrelated task's card is still saved for
-the workspace, so it also lets a waiting sub-agent go on.
+main task is stopped, and the card then disappears. **Wrap up** ends only the main task's wait: the
+sub-agent goes on, and its card stays in that chat until it is answered or lapses. A card of an
+unrelated task, in another workspace, or about something else is not waited for. **Always allow** on an
+unrelated task's card is still saved for the workspace, so it also lets a waiting sub-agent go on.
 
 Without a person in the main task's chat, nothing is asked: in a headless, command-line, scheduled or
 Autonomous task, a live session, a channel chat, or a task that may not ask for input, a sub-agent

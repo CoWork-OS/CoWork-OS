@@ -769,7 +769,6 @@ import {
   GENERATED_HANDOFF_STEP_DESCRIPTION,
   FINISH_HOOK_STEP_DESCRIPTION,
   isGeneratedHandoffStep,
-  MAX_VERIFICATION_REPAIR_PASSES,
   MIN_TURNS_FOR_VERIFICATION_REPAIR,
   SOURCED_ANSWER_VERIFICATION_STEP_DESCRIPTION,
   MATCHING_OUTPUTS_VERIFICATION_STEP_DESCRIPTION,
@@ -780,6 +779,8 @@ import {
   answerLinksOutput,
   buildOfficeArtifactVerificationGuidance,
   buildUnlinkedSourceCellsFinding,
+  REPAIR_PROGRESS_SYSTEM_PROMPT,
+  buildRepairProgressPrompt,
   buildVerificationRecheckStepContext,
   buildVerificationRepairStepContext,
   buildVerificationSeverityGuidance,
@@ -789,6 +790,8 @@ import {
   isBlockingVerificationVerdict,
   isVerificationRecheckStepDescription,
   isVerificationRepairStepDescription,
+  parseRepairProgressReply,
+  type VerificationRepairAttempt,
   mentionsOfficeArtifact,
   requestsFileLinks,
   requestsSourceLinks,
@@ -1842,16 +1845,24 @@ export class TaskExecutor {
       if (reconciledPosthoc) return true;
 
       return (
-        this.hasCompletedRecoveryStepAfter(failedStepIndex) ||
+        this.isRecoverySettledAfter(failedStepIndex) ||
         this.isFailedLookupStepSupersededByVerification(steps[failedStepIndex])
       );
     });
   }
 
-  private hasCompletedRecoveryStepAfter(failedStepIndex: number): boolean {
+  /**
+   * A completed recovery step makes up for the failure before it. So does a finished re-check,
+   * whatever it found: it looked at the work as it is now, so its own result decides.
+   */
+  private isRecoverySettledAfter(failedStepIndex: number): boolean {
     return (this.plan?.steps || [])
       .slice(failedStepIndex + 1)
-      .some((candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate));
+      .some((candidate) =>
+        isVerificationRecheckStepDescription(candidate.description)
+          ? candidate.status === "completed" || candidate.status === "failed"
+          : candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
+      );
   }
 
   /**
@@ -7487,9 +7498,11 @@ ${transcript}
   private planRevisionLimitLogged = false;
   private readonly maxPlanRevisions: number = 5;
   private planScaffoldRoot: string | null = null;
-  // Verification repair pass (one per task): findings by repair/re-check step id.
+  // Verification repair passes: findings by repair/re-check step id.
   private verificationRepairPassesUsed = 0;
   private verificationRepairFindingsByStepId: Map<string, string> = new Map();
+  /** The closing message of each finished repair step, for the pass after it. */
+  private verificationRepairReportsByStepId: Map<string, string> = new Map();
 
   // Failed approach tracking to prevent retrying the same failed strategies
   private failedApproaches: Set<string> = new Set();
@@ -18018,6 +18031,91 @@ ${transcript}
     return undefined;
   }
 
+  /** The repair passes of this task that have finished, oldest first. */
+  private getFinishedVerificationRepairs(): VerificationRepairAttempt[] {
+    return (this.plan?.steps || [])
+      .filter(
+        (step) =>
+          isVerificationRepairStepDescription(step.description) &&
+          (step.status === "completed" || step.status === "failed"),
+      )
+      .map((step) => ({
+        findings: this.getVerificationRepairFindingsForStep(step) || "(not recorded)",
+        report: this.verificationRepairReportsByStepId?.get(step.id),
+      }));
+  }
+
+  /**
+   * The re-check still found blocking issues, so the repair before it did not do its job:
+   * show it as failed. The re-check carries the open issues, so the repair itself no longer
+   * decides the outcome.
+   */
+  private markRepairRefutedByRecheck(recheckStep: PlanStep, findings: string): void {
+    const steps = this.plan?.steps || [];
+    const repair = steps
+      .slice(
+        0,
+        steps.findIndex((candidate) => candidate.id === recheckStep.id),
+      )
+      .findLast((candidate) => isVerificationRepairStepDescription(candidate.description));
+    if (!repair) return;
+    this.getSessionRuntime().markRecoveredFailureStep(repair.id);
+    if (repair.status !== "completed") return;
+    repair.status = "failed";
+    repair.error = `The re-check still found: ${findings || "blocking issues"}`;
+    this.emitEvent("step_failed", { step: repair, reason: repair.error });
+  }
+
+  /**
+   * After a failed re-check, asks the model whether one more repair is worth it. A judgement
+   * that could not run ends the repairs: the next repair would need the same model.
+   */
+  private async isAnotherVerificationRepairWorthIt(
+    attempts: VerificationRepairAttempt[],
+    findings: string,
+  ): Promise<boolean> {
+    const operation = "Review the repair progress";
+    try {
+      const response: LLMResponse = await this.callLLMWithRetry(
+        () =>
+          this.createMessageWithTimeout(
+            {
+              model: this.modelId,
+              maxTokens: 512,
+              system: REPAIR_PROGRESS_SYSTEM_PROMPT,
+              messages: [
+                {
+                  role: "user",
+                  content: buildRepairProgressPrompt({
+                    request: String(this.getContractPrompt() || ""),
+                    attempts,
+                    findings,
+                  }),
+                },
+              ],
+            },
+            LLM_TIMEOUT_MS,
+            operation,
+          ),
+        operation,
+        0,
+      );
+      if (response.usage) {
+        this.updateTracking(
+          response.usage.inputTokens,
+          response.usage.outputTokens,
+          response.usage.cachedTokens,
+        );
+      }
+      return parseRepairProgressReply(
+        String(this.extractTextFromLLMContent(response.content) || ""),
+      );
+    } catch (error: unknown) {
+      logger.warn(`${this.logTag} Repair progress review did not run:`, error);
+      return false;
+    }
+  }
+
   /** Whether the task can still afford a repair step plus a re-check. */
   private hasBudgetForVerificationRepair(stepLoopBudgetStopped: boolean): boolean {
     if (stepLoopBudgetStopped) return false;
@@ -18043,9 +18141,7 @@ ${transcript}
   private findDeterministicVerificationGap(step: PlanStep, stepLoopBudgetStopped: boolean): string {
     if (!this.isVerificationStep(step)) return "";
     if (isVerificationRecheckStepDescription(step.description)) return "";
-    if ((Number(this.verificationRepairPassesUsed) || 0) >= MAX_VERIFICATION_REPAIR_PASSES) {
-      return "";
-    }
+    if ((Number(this.verificationRepairPassesUsed) || 0) > 0) return "";
     if (!requestsSourceLinks(`${this.task?.title || ""}\n${this.getContractPrompt() || ""}`)) {
       return "";
     }
@@ -18060,30 +18156,44 @@ ${transcript}
    * When the final verification step answers FAIL_BLOCKING with fixable
    * findings, append one repair step and one re-check step through the plan
    * revision path. The failed verification counts as recovered only once the
-   * repair step completes; the re-check then decides the outcome. At most one
-   * repair pass runs per task, and none runs for failures that need the user
-   * or outside access, or when the task is out of budget.
+   * repair step completes; the re-check then decides the outcome. A failed
+   * re-check gets another pass while the model judges that worthwhile. None runs
+   * for failures that need the user or outside access, or when the task is out
+   * of budget.
    */
-  private maybeScheduleVerificationRepair(opts: {
+  private async maybeScheduleVerificationRepair(opts: {
     step: PlanStep;
     verdictText: string;
     failureReason: string;
     isFinalVerification: boolean;
     stepLoopBudgetStopped: boolean;
     inPlaceRetryCouldEdit: boolean;
-  }): boolean {
+  }): Promise<boolean> {
     if (!this.plan) return false;
     const { step } = opts;
     const isFinalVerification = opts.isFinalVerification && this.isVerificationStep(step);
-    const decision = decideVerificationRepair({
+    let decision = decideVerificationRepair({
       verdictText: opts.verdictText,
       failureReason: opts.failureReason,
       isFinalVerification,
-      isRecheckStep: isVerificationRecheckStepDescription(step.description),
-      repairPassesUsed: Number(this.verificationRepairPassesUsed) || 0,
       priorRepairAttemptInStep: opts.inPlaceRetryCouldEdit,
-      budgetAvailable: this.hasBudgetForVerificationRepair(opts.stepLoopBudgetStopped),
+      // A repair without room in the plan for its re-check would go unchecked.
+      budgetAvailable:
+        this.hasBudgetForVerificationRepair(opts.stepLoopBudgetStopped) &&
+        this.plan.steps.length + 2 <= MAX_TOTAL_STEPS,
     });
+    if (decision.repair) {
+      const attempts = this.getFinishedVerificationRepairs();
+      if (
+        attempts.length > 0 &&
+        !(await this.isAnotherVerificationRepairWorthIt(attempts, decision.findings))
+      ) {
+        decision = { repair: false, reason: "no_progress" };
+      } else if (this.cancelled || this.wrapUpRequested) {
+        // Asked to stop while the model was judging.
+        decision = { repair: false, reason: "budget_exhausted" };
+      }
+    }
     if (!decision.repair) {
       if (
         decision.reason !== "not_final_verification" &&
@@ -18265,8 +18375,7 @@ ${transcript}
       if (candidate.status !== "failed") return false;
       return (
         Boolean(this.stepContractReconciliationLedger?.[candidate.id]) ||
-        (recovered.has(candidate.id) &&
-          this.hasCompletedRecoveryStepAfter(failedStepIndex + 1 + index)) ||
+        (recovered.has(candidate.id) && this.isRecoverySettledAfter(failedStepIndex + 1 + index)) ||
         this.isFailedLookupStepSupersededByVerification(candidate)
       );
     });
@@ -18301,7 +18410,19 @@ ${transcript}
     const recoverySteps = steps
       .slice(failedStepIndex + 1)
       .filter((candidate) => this.isRecoveryPlanStep(candidate));
-    if (recoverySteps.some((candidate) => candidate.status !== "completed")) return false;
+    // A verification repair is judged by its re-check, not by its own status.
+    if (
+      recoverySteps.some(
+        (candidate) =>
+          candidate.status !== "completed" &&
+          !(
+            isVerificationRepairStepDescription(candidate.description) &&
+            this.getResolvedRecoveredFailureStepIds().includes(candidate.id)
+          ),
+      )
+    ) {
+      return false;
+    }
 
     const stepContract = this.resolveStepExecutionContract(step);
     if (stepContract.targetPaths.length > 0) {
@@ -25302,7 +25423,7 @@ You are continuing a previous conversation. The context from the previous conver
 
     // Create new PlanStep objects for each new step
     const newPlanSteps: PlanStep[] = newSteps.map((step, index) => ({
-      id: `revised-${Date.now()}-${index}`,
+      id: `revised-${Date.now()}-${this.planRevisionCount}-${index}`,
       ...step,
       status: "pending" as const,
     }));
@@ -26161,7 +26282,8 @@ You are continuing a previous conversation. The context from the previous conver
    * signature is the file — different patterns on the same file IS a loop.
    * For read-like tools (sed/cat/head/tail), the signature includes the
    * line-range arguments so that reading *different* sections of the same
-   * file is NOT treated as a loop.
+   * file is NOT treated as a loop.  For shell commands it includes the whole
+   * command.
    */
   private extractToolSignature(toolName: string, input: Any): string {
     const file = this.extractToolTarget(toolName, input);
@@ -26177,17 +26299,14 @@ You are continuing a previous conversation. The context from the previous conver
       return `${file}#${payloadHash}`;
     }
 
-    const category = this.normalizeToolCategory(toolName, input);
+    // A shell command can do anything with the file it names: write a test program to it, run
+    // it, read another part of it. Only the same command again is a repeat.
+    if (toolName === "run_command" || toolName === "execute_command") {
+      return `${file}#${createHash("sha1").update(String(input.command)).digest("hex").slice(0, 12)}`;
+    }
 
     // For read-like ops, include the line-range so different sections don't match
-    if (category === "read") {
-      if ((toolName === "run_command" || toolName === "execute_command") && input?.command) {
-        // Extract sed line range like "360,580" or head/tail -n count
-        const rangeMatch = input.command.match(/-n\s+'?(\d+[,p]\d*p?)'?/);
-        const headTailMatch = input.command.match(/(?:head|tail)\s+-(?:n\s*)?(\d+)/);
-        const qualifier = rangeMatch?.[1] || headTailMatch?.[1] || "";
-        return qualifier ? `${file}:${qualifier}` : file;
-      }
+    if (this.normalizeToolCategory(toolName, input) === "read") {
       // Built-in read_file with offset/limit
       const offset = input?.offset ?? input?.start_line ?? "";
       const limit = input?.limit ?? input?.end_line ?? "";
@@ -26201,12 +26320,17 @@ You are continuing a previous conversation. The context from the previous conver
 
   /**
    * Extract a coarse-grained target key for progress checks.
-   * Unlike `extractToolSignature`, this intentionally drops read-range qualifiers
-   * so repeated probing of different ranges on the same file can still be detected.
+   * Unlike `extractToolSignature`, this intentionally drops read-range and command
+   * qualifiers so repeated probing of different ranges on the same file can still be detected.
    */
   private extractToolBaseTarget(toolName: string, input: Any): string {
     const category = this.normalizeToolCategory(toolName, input);
-    if (category === "read" || isFileMutationToolNameUtil(canonicalizeToolNameUtil(toolName))) {
+    if (
+      category === "read" ||
+      toolName === "run_command" ||
+      toolName === "execute_command" ||
+      isFileMutationToolNameUtil(canonicalizeToolNameUtil(toolName))
+    ) {
       const file = this.extractToolTarget(toolName, input);
       if (file) return file;
     }
@@ -26219,9 +26343,11 @@ You are continuing a previous conversation. The context from the previous conver
    * same target repeatedly without making meaningful progress.
    * Returns true if a loop is detected and a break message should be injected.
    *
-   * - search/grep: 3+ calls on the same file (regardless of pattern) = loop
-   * - read/sed/cat: 3+ calls on the same file AND same line range = loop
+   * `threshold` calls in a row count as a loop when they are:
+   * - search tools on the same file (regardless of pattern)
+   * - read tools on the same file AND same line range
    *   (different line ranges = progressive exploration, not a loop)
+   * - the same shell command, or the same edit, again
    */
   private detectToolLoop(
     recentCalls: ToolLoopCall[],
@@ -36421,10 +36547,7 @@ Return ONLY a JSON object:
       if (failedStepIndex < 0) {
         return true;
       }
-      const hasCompletedRecoveryStep = this.plan!.steps.slice(failedStepIndex + 1).some(
-        (candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
-      );
-      return !hasCompletedRecoveryStep;
+      return !this.isRecoverySettledAfter(failedStepIndex);
     });
     const successfulSteps = this.plan.steps.filter((s) => s.status === "completed");
     if (this.reliabilityContractReconciliationV3Enabled && unrecoveredFailedSteps.length > 0) {
@@ -37281,7 +37404,10 @@ Return ONLY a JSON object:
       const verificationRepairFindings = this.getVerificationRepairFindingsForStep(step);
       if (verificationRepairFindings) {
         stepContext += isVerificationRepairStepDescription(step.description)
-          ? buildVerificationRepairStepContext(verificationRepairFindings)
+          ? buildVerificationRepairStepContext(
+              verificationRepairFindings,
+              this.getFinishedVerificationRepairs(),
+            )
           : buildVerificationRecheckStepContext(verificationRepairFindings);
       }
       if (this.finishHookFix?.stepId === step.id) {
@@ -42112,9 +42238,15 @@ Return ONLY a JSON object:
         }
         const isNonBlockingVerificationFailure =
           this.getVerificationState().nonBlockingVerificationFailedStepIds.has(step.id);
+        if (
+          isVerificationRecheckStepDescription(step.description) &&
+          isBlockingVerificationVerdict(finalAssistantText)
+        ) {
+          this.markRepairRefutedByRecheck(step, extractVerificationFindings(finalAssistantText));
+        }
         const verificationRepairScheduled =
           !isNonBlockingVerificationFailure &&
-          this.maybeScheduleVerificationRepair({
+          (await this.maybeScheduleVerificationRepair({
             step,
             verdictText: finalAssistantText,
             failureReason: String(lastFailureReason || ""),
@@ -42122,7 +42254,7 @@ Return ONLY a JSON object:
             stepLoopBudgetStopped: Boolean(stepLoopBudgetStopReason),
             inPlaceRetryCouldEdit:
               verificationRewindAlreadyAttempted && this.getEffectiveTaskDomain() === "code",
-          });
+          }));
 
         const isRecoveryStep = this.isRecoveryPlanStep(step);
         const capabilityRecoveryRequested =
@@ -42456,6 +42588,10 @@ Return ONLY a JSON object:
         step.status = "completed";
         step.error = undefined;
         step.completedAt = Date.now();
+        if (isVerificationRepairStepDescription(step.description)) {
+          this.verificationRepairReportsByStepId ??= new Map();
+          this.verificationRepairReportsByStepId.set(step.id, finalAssistantText);
+        }
         this.pruneSatisfiedGenericRecoverySteps(step);
         this.persistBestKnownOutcome();
         delete (step as Any).__verificationRewindAttempted;

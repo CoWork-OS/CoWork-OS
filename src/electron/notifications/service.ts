@@ -50,6 +50,9 @@ type AddNotificationParams = {
   openTarget?: AppNotification["openTarget"];
 };
 
+/** How many settled tasks to remember; a late notice arrives within moments of the answer. */
+const MAX_SETTLED_TASKS = 500;
+
 function getInputRequiredDedupeKey(notification: AppNotification): string | null {
   if (notification.type !== "input_required" || !notification.taskId) return null;
   return `input_required:${notification.taskId}`;
@@ -116,6 +119,8 @@ export class NotificationService {
   private inbox?: InstanceType<typeof NotificationInboxRepository>;
   private initialized: Promise<void> = Promise.resolve();
   private additions: Promise<unknown> = Promise.resolve();
+  /** Tasks whose last request was answered or ended, oldest first. */
+  private settledTaskIds = new Set<string>();
 
   constructor(config: NotificationServiceConfig = {}) {
     this.storePath = config.storePath || getNotificationStorePath();
@@ -201,6 +206,11 @@ export class NotificationService {
     authority?: BotInboxAuthority,
   ): Promise<{ notification: AppNotification; desktopRequested: boolean }> {
     await this.initialized;
+    if (!authority && this.isLateInputNotice(params))
+      return {
+        notification: { ...this.makeNotification(params), read: true },
+        desktopRequested: false,
+      };
     if (this.inbox) {
       await params.beforePublish?.();
       const notification = this.makeNotification(params);
@@ -359,6 +369,41 @@ export class NotificationService {
     return true;
   }
 
+  /** The task asked for something again, so a notice about it is current. */
+  inputRequested(taskId: string): void {
+    this.settledTaskIds.delete(taskId);
+  }
+
+  /**
+   * The task's request was answered, dismissed or timed out, or the task ended: remove its
+   * "Input needed" notices. A window raises them a few calls after the request, so one that
+   * arrives after the answer is dropped until the task asks again.
+   */
+  inputSettled(taskId: string): Promise<void> {
+    this.settledTaskIds.delete(taskId);
+    this.settledTaskIds.add(taskId);
+    if (this.settledTaskIds.size > MAX_SETTLED_TASKS) {
+      const [oldest] = this.settledTaskIds;
+      this.settledTaskIds.delete(oldest);
+    }
+    return this.serialize(async () => {
+      await this.initialized;
+      // Every automatic approval lands here too, so look before reading the database.
+      const stale = this.notifications.filter(
+        (item) => item.type === "input_required" && item.taskId === taskId,
+      );
+      for (const item of stale) await this.deletePersisted(item.id);
+    });
+  }
+
+  private isLateInputNotice(params: AddNotificationParams): boolean {
+    return (
+      params.type === "input_required" &&
+      params.taskId !== undefined &&
+      this.settledTaskIds.has(params.taskId)
+    );
+  }
+
   /**
    * Delete all notifications
    */
@@ -368,17 +413,20 @@ export class NotificationService {
   private async deleteAllPersisted(): Promise<void> {
     await this.initialized;
     if (this.inbox) {
+      await this.refresh();
+      const removed = this.notifications;
       await this.inbox.deleteAll();
       await this.refresh();
-      this.emit({ type: "cleared" });
+      this.emit({ type: "cleared", notifications: removed });
       return;
     }
     if (this.notifications.length === 0) return;
 
+    const removed = this.notifications;
     this.notifications = [];
     await this.save();
 
-    this.emit({ type: "cleared" });
+    this.emit({ type: "cleared", notifications: removed });
   }
 
   /**

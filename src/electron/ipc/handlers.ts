@@ -630,7 +630,14 @@ import {
   MCPRegistrySearchSchema,
 } from "../utils/validation";
 import { NotificationService, NativeNotificationCenter } from "../notifications";
-import { showDesktopNotification } from "../notifications/desktop-delivery";
+import {
+  showDesktopNotification,
+  withdrawSettledNotifications,
+} from "../notifications/desktop-delivery";
+import {
+  attachInputRequiredCleanup,
+  clearEndedInputNotices,
+} from "../notifications/input-required-cleanup";
 import {
   notifyDetectedIntegrationAuthIssue,
   setIntegrationAuthNotificationServiceProvider,
@@ -11621,6 +11628,17 @@ export async function setupIpcHandlers(
   // Notification handlers
   setupNotificationHandlers();
   if (notificationService) {
+    const reportCleanupError = (error: unknown) =>
+      logger.warn("[Notifications] Could not clear an answered request:", error);
+    attachInputRequiredCleanup({
+      daemon: agentDaemon,
+      notifications: notificationService,
+      reportError: reportCleanupError,
+    });
+    void clearEndedInputNotices({
+      notifications: notificationService,
+      findTask: (taskId) => taskRepo.findById(taskId),
+    }).catch(reportCleanupError);
     const stopReminders = startPersonalAppReminders(
       db,
       (id) => workspaceRepo.findById(id),
@@ -13122,6 +13140,8 @@ function setupNotificationHandlers(): void {
           win.webContents.send(IPC_CHANNELS.NOTIFICATION_EVENT, event);
         }
       }
+
+      withdrawSettledNotifications(event);
 
       // Deliver exactly one alert through the system notification center.
       if (

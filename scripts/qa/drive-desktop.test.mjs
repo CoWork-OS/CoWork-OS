@@ -13,6 +13,8 @@ test("reads the steps file and options, and explains a wrong one", () => {
   assert.equal(readOptions(["steps.mjs", "--sessions=0"]).sessions, 0);
   assert.deepEqual(options.size, { width: 800, height: 600 });
   assert.equal(readOptions(["steps.mjs"]).shots, null);
+  assert.equal(options.notifications, false);
+  assert.equal(readOptions(["steps.mjs", "--notifications"]).notifications, true);
 
   assert.throws(() => readOptions([]), /Give one steps file/);
   assert.throws(() => readOptions(["steps.mjs", "--theme=blue"]), /warm, calm or terminal/);

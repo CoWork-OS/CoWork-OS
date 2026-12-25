@@ -25,7 +25,9 @@
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }
 //
 // Options: --sessions=1 (how many finished sessions to start with, 0 for an empty app),
-// --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>.
+// --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
+// --notifications (send real system notifications; off, because a signed local Electron shows them
+// as if your own app had sent them).
 // The window stays hidden, no account or real profile is used, and nothing leaves the machine
 // unless a step does it.
 import assert from "node:assert/strict";
@@ -57,6 +59,7 @@ export function readOptions(argv) {
     options: {
       app: { type: "string", default: fileURLToPath(new URL("../../", import.meta.url)) },
       mode: { type: "string", default: "light" },
+      notifications: { type: "boolean", default: false },
       sessions: { type: "string", default: "1" },
       shots: { type: "string" },
       size: { type: "string", default: "1440x900" },
@@ -75,6 +78,7 @@ export function readOptions(argv) {
     shots: values.shots ? path.resolve(values.shots) : null,
     theme: values.theme,
     mode: values.mode,
+    notifications: values.notifications,
     sessions: Number(values.sessions),
     size: { width: Number(size[1]), height: Number(size[2]) },
   };
@@ -210,7 +214,7 @@ function seedProfile({ root, profile, theme, mode, sessions, baseUrl }) {
   }
 }
 
-async function launch({ electron, root, home, profile, size, onPageError }) {
+async function launch({ electron, root, home, profile, size, notifications, onPageError }) {
   const app = await launchCoworkDesktop(electron, {
     root,
     args: [`--user-data-dir=${profile}`, "--no-import-env-settings"],
@@ -228,6 +232,7 @@ async function launch({ electron, root, home, profile, size, onPageError }) {
       COWORK_DISABLE_UPDATE_CHECK: "1",
       COWORK_IMPORT_ENV_SETTINGS: "0",
       COWORK_TEST_HIDE_MAIN_WINDOW: "1",
+      COWORK_TEST_NATIVE_NOTIFICATIONS: notifications ? "1" : "0",
       COWORK_DEV_BRAND_APP: "0",
     },
   });
@@ -258,7 +263,9 @@ async function launch({ electron, root, home, profile, size, onPageError }) {
 }
 
 async function main() {
-  const { mode, root, sessions, shots, size, steps, theme } = readOptions(process.argv.slice(2));
+  const { mode, notifications, root, sessions, shots, size, steps, theme } = readOptions(
+    process.argv.slice(2),
+  );
   for (const built of ["dist/electron/electron/main.js", "dist/renderer/index.html"]) {
     assert(
       fs.existsSync(path.join(root, built)),
@@ -288,7 +295,15 @@ async function main() {
   let current;
   const open = async () => {
     const onPageError = (error) => errors.push(String(error));
-    current = await launch({ electron, root, home, profile, size, onPageError });
+    current = await launch({
+      electron,
+      root,
+      home,
+      profile,
+      size,
+      notifications,
+      onPageError,
+    });
     return current;
   };
   const shot = async (name) => {

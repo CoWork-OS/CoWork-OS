@@ -51,6 +51,8 @@ Pick the rows that match your change, not the whole table. Most take under a min
 
 Set `COWORK_QA_SCREENSHOTS=<folder>` to keep pictures from the desktop checks.
 
+Checks that hide the window (`COWORK_TEST_HIDE_MAIN_WINDOW=1`) send no system notifications, because a signed local Electron would show them as if your own app had sent them. The in-app inbox still fills. For a check that needs real ones, pass `--notifications` to `drive-desktop.mjs` or set `COWORK_TEST_NATIVE_NOTIFICATIONS=1`. On macOS that also needs a signed Electron.
+
 ## 3. Nothing covers it: drive the app yourself
 
 `scripts/qa/drive-desktop.mjs` opens the built desktop app in a hidden window, with one folder, one finished session and a scripted model. `--sessions=8` starts with more, `--sessions=0` with none, and `--theme` and `--mode` set the look. You write only the steps:

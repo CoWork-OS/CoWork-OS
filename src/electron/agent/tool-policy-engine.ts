@@ -18,6 +18,7 @@ import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
+import { namesGpuMachine } from "../gpu-machines/request";
 import { mentionsSession } from "./tools/session-read";
 
 export type ToolLane =
@@ -613,6 +614,7 @@ export function evaluateToolAvailability(
   // GPU machines: offered when the task needs one, or once the agent has looked at them.
   if (isGpuToolName(normalizedToolName)) {
     return hasGpuMachineIntent(taskText) ||
+      namesGpuMachine(taskText) ||
       Array.from(ctx.recentlyUsedTools ?? []).some((name) => isGpuToolName(String(name)))
       ? { decision: "allow", metadata }
       : { decision: "defer", reason: "gpu_intent_missing", metadata };

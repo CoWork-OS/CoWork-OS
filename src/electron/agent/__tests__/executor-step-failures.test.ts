@@ -3338,6 +3338,123 @@ relationship_memory:
     expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
   });
 
+  describe("a step whose work runs on a GPU machine", () => {
+    let folder: string;
+    beforeEach(() => {
+      folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "cowork-gpu-step-"));
+    });
+    afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+    const renderStep = (): Any => ({
+      id: "render",
+      description: "Render the frames on the machine and show four of them",
+      kind: "primary",
+      outputs: ["previews/frame-01.png"],
+      requiredTools: ["gpu_job_start", "gpu_job_wait"],
+      status: "pending",
+    });
+
+    function createGpuExecutor(responses: LLMResponse[]): { executor: Any; calls: string[] } {
+      const gpuExecutor = createExecutorWithStubs(responses, {}) as Any;
+      const calls: string[] = [];
+      gpuExecutor.workspace.path = folder;
+      gpuExecutor.getAvailableTools = vi
+        .fn()
+        .mockReturnValue(
+          ["gpu_job_start", "gpu_job_wait", "gpu_run_command", "gpu_download", "write_file"].map(
+            (name) => ({ name, description: "", input_schema: { type: "object", properties: {} } }),
+          ),
+        );
+      gpuExecutor.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
+        calls.push(name);
+        if (name !== "gpu_download") return { success: true, machine: "box" };
+        const file = path.join("previews", path.basename(input.path));
+        fs.mkdirSync(path.join(folder, "previews"), { recursive: true });
+        fs.writeFileSync(path.join(folder, file), "png");
+        return { success: true, machine: "box", files: [file], file_count: 1, bytes: 3 };
+      });
+      return { executor: gpuExecutor, calls };
+    }
+
+    it("counts a downloaded file as the file the step had to make", async () => {
+      const { executor: gpuExecutor } = createGpuExecutor([
+        toolUseResponse("gpu_job_start", { command: "./render" }),
+        ...Array.from({ length: 7 }, (_, index) =>
+          toolUseResponse("gpu_run_command", { command: `ls frames/${index}` }),
+        ),
+        toolUseResponse("gpu_download", { path: "out/frame-01.png", to: "previews" }),
+        toolUseResponse("gpu_job_wait", { job_id: "job-1" }),
+        textResponse("The frames are rendered."),
+      ]);
+      const step = renderStep();
+      await gpuExecutor.executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it("still fails when nothing came to the workspace", async () => {
+      const { executor: gpuExecutor } = createGpuExecutor([
+        toolUseResponse("gpu_job_start", { command: "./render" }),
+        toolUseResponse("gpu_job_wait", { job_id: "job-1" }),
+        textResponse("The frames are rendered."),
+      ]);
+      const step = renderStep();
+      await gpuExecutor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("written artifact");
+    });
+
+    it("is not pushed or failed while its job is waited for", async () => {
+      const { executor: gpuExecutor } = createGpuExecutor([
+        toolUseResponse("gpu_job_start", { command: "./render" }),
+        toolUseResponse("gpu_job_wait", { job_id: "job-1" }),
+        textResponse("The job runs. I go on when it ends."),
+      ]);
+      gpuExecutor.daemon.isWaitingForEvent = vi.fn(
+        () => gpuExecutor.toolRegistry.executeTool.mock.calls.length === 2,
+      );
+      const step = renderStep();
+      await gpuExecutor.executeStep(step);
+      expect(step.status).toBe("in_progress");
+      const logged = gpuExecutor.daemon.logEvent.mock.calls.map((call: Any[]) => call[1]);
+      expect(logged).not.toContain("step_contract_escalated");
+      expect(logged).not.toContain("step_failed");
+    });
+
+    it.each([
+      ["names the GPU tools", ["gpu_job_start", "gpu_job_wait"]],
+      // Then the contract asks for write_file, which the downloaded file stands for.
+      ["names no tools", []],
+    ])("goes on after its wait without starting the job again: plan %s", async (_case, tools) => {
+      const { executor: gpuExecutor, calls } = createGpuExecutor([
+        textResponse("Both halves are rendered and four frames are in previews."),
+      ]);
+      fs.mkdirSync(path.join(folder, "previews"));
+      fs.writeFileSync(path.join(folder, "previews", "frame-01.png"), "png");
+      const now = Date.now();
+      const step = { ...renderStep(), requiredTools: tools };
+      const history: Any[] = [
+        { type: "step_started", payload: { step: { id: step.id } } },
+        // The timeline also starts tool groups as steps.
+        { type: "step_started", payload: { groupId: "tools:step:render:1" } },
+        { type: "step_started", payload: { step: { id: "tool_lane:step:c1" } } },
+        { type: "tool_result", payload: { tool: "gpu_job_start", result: { success: true } } },
+        { type: "file_created", payload: { path: "previews/frame-01.png" } },
+        { type: "tool_result", payload: { tool: "gpu_job_wait", result: { success: true } } },
+        { type: "event_wait_parked", payload: {} },
+      ].map((event, index) => ({ id: `e${index}`, taskId: "task-1", timestamp: now, ...event }));
+      gpuExecutor.daemon.getTaskEvents = vi.fn((_id: string, options?: { types?: string[] }) =>
+        history.filter((event) => !options?.types || options.types.includes(event.type)),
+      );
+
+      await gpuExecutor.executeStep(step);
+
+      expect(step.status, String(step.error)).toBe("completed");
+      expect(calls).toEqual([]);
+      const sent = JSON.stringify(gpuExecutor.conversationHistory);
+      expect(sent).toContain("CONTINUING AFTER A WAIT");
+    });
+  });
+
   it("does not convert an in-flight cancellation into an incomplete-step failure", async () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
     const step: Any = { id: "plan-cancel-2", description: "Run the command", status: "pending" };

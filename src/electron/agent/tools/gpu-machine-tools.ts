@@ -299,10 +299,11 @@ export class GpuMachineTools {
       {
         name: "gpu_preview",
         description:
-          "Show the user frames or a short clip from a GPU machine in the chat, also while a job still runs, " +
-          "and see the frames yourself. Use when the user asks how it looks, after the first good test frame, " +
-          "once or twice during a long render, and before spending many GPU hours on a look they may not want. " +
-          "Not after every frame, and not for the final result: use gpu_download for that.",
+          "Show the user frames or a short clip from a GPU machine in the chat, also while a job runs, " +
+          "and see the frames yourself. Use when the user asks how it looks, after the first good test " +
+          "frame, once or twice in a long render, and to check frames there: downloading them for " +
+          "analyze_image makes the user approve every file. Not after every frame, and not for the " +
+          "final result: use gpu_download.",
         input_schema: {
           type: "object",
           properties: {

@@ -1459,6 +1459,15 @@ export class AgentDaemon extends EventEmitter {
       .filter((wait) => wait.kind === "external" && wait.requestId?.startsWith(EVENT_WAIT_PREFIX));
   }
 
+  /** Whether the task asked to wait for an event that has not come yet. */
+  isWaitingForEvent(taskId: string): boolean {
+    try {
+      return this.pendingEventWaits(taskId).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** A task that asked to wait for an event pauses, at the end of a plan step or of its turn. */
   parkForEventWait(taskId: string): boolean {
     let waits: WaitState[];

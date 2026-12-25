@@ -134,7 +134,7 @@ import { MentionTools } from "./mention-tools";
 import { XSearchTools } from "./x-search-tools";
 import { PACT_TOOL_NAMES, PactTools } from "./pact-tools";
 import { GpuMachineTools } from "./gpu-machine-tools";
-import { GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
+import { GPU_CHANGE_TOOLS, GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
 import { NotionTools } from "./notion-tools";
 import { BoxTools } from "./box-tools";
 import { OneDriveTools } from "./onedrive-tools";
@@ -5849,7 +5849,8 @@ GPU machines the user rents or owns, over SSH:
 - gpu_machines: List them; with machine set, show GPUs, free disk, tools and this task's jobs
 - gpu_run_command: Short command there. gpu_job_start / gpu_job_wait / gpu_job_status / gpu_job_stop: long renders, simulations and training
 - gpu_upload / gpu_download: Copy files between the workspace and this task's folder there
-- gpu_preview: Show the user frames or a short clip in the chat, and look at the frames yourself`;
+- gpu_preview: Show the user frames or a short clip in the chat, and look at the frames yourself
+- A sub-agent that works there, also only to check files, needs worker_role "implementer"; the read-only roles cannot run commands there`;
     }
 
     descriptions += `
@@ -14177,6 +14178,16 @@ ${skillDescriptions}`;
       requestedRole: worker_role,
       prompt,
     });
+    const roleRestrictions = getWorkerRoleSpec(workerRole).toolRestrictions ?? [];
+    const deniedGpuTool = GPU_CHANGE_TOOLS.find(
+      (tool) => prompt.includes(tool) && roleRestrictions.includes(tool),
+    );
+    if (deniedGpuTool) {
+      throw new Error(
+        `A ${workerRole} is read-only and has no ${deniedGpuTool}, so it could not do this. ` +
+          `Use worker_role "implementer" for an agent that works on a GPU machine, also when it only checks files there.`,
+      );
+    }
     const extractionMode = phaseCEnabled && isExtractionLikePrompt(prompt, workerRole);
     const parentTask = await this.getDelegationParentTask();
 

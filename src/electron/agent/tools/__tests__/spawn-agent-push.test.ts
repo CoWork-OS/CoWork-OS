@@ -421,6 +421,31 @@ describe("spawn_agent results arrive as events", () => {
     expect(result).toMatchObject({ success: true, status: "completed", result_summary: "done" });
   });
 
+  it.each(["verifier", "researcher"])(
+    "refuses to give a %s work on a GPU machine, which that role cannot do",
+    async (worker_role) => {
+      const { registry, toolDaemon } = scenario();
+      const prompt = "Use gpu_run_command to check that frames 000-095 open without errors.";
+      const refused = await registry.executeTool("spawn_agent", {
+        title: "Check frames",
+        prompt,
+        worker_role,
+      });
+      expect(refused).toMatchObject({
+        success: false,
+        error: expect.stringContaining('worker_role "implementer"'),
+      });
+      expect(toolDaemon.createOrchestrationGraphRun).not.toHaveBeenCalled();
+
+      await registry.executeTool("spawn_agent", {
+        title: "Check frames",
+        prompt,
+        worker_role: "implementer",
+      });
+      expect(toolDaemon.createOrchestrationGraphRun).toHaveBeenCalledOnce();
+    },
+  );
+
   it("describes event delivery in the spawn_agent and wait_for_agent tools", () => {
     const s = scenario();
     const tools = s.registry.getTools();

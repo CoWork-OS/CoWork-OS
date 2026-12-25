@@ -143,6 +143,7 @@ describe("Google search ended notice (#914)", () => {
   const visibility = {
     composerPredictionAvailable: false,
     searchMovedOffRetiredProvider: false,
+    fileDeletionDisabled: false,
   };
 
   it("shows only after search was moved off Google", () => {
@@ -167,5 +168,33 @@ describe("Google search ended notice (#914)", () => {
     events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
     endedNotice.onActivate({ openUseCasesFallback: vi.fn() });
     expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "search" });
+  });
+});
+
+describe("file deletion disabled notice (#609)", () => {
+  const notice = SIDEBAR_NOTICES.find((entry) => entry.id === "file-deletion-disabled-v1")!;
+  const visibility = {
+    composerPredictionAvailable: false,
+    searchMovedOffRetiredProvider: false,
+    fileDeletionDisabled: false,
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows only when the selected workspace has a stored delete: false", () => {
+    expect(notice.isVisible?.(visibility)).toBe(false);
+    expect(notice.isVisible?.({ ...visibility, fileDeletionDisabled: true })).toBe(true);
+  });
+
+  it("explains the setting concisely and opens System & Security settings", () => {
+    expect(notice.description).toBe(
+      "The agent can't delete files in this workspace, so commands like rm are refused. You can allow it in settings.",
+    );
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const opened = vi.fn();
+    events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
+    notice.onActivate({ openUseCasesFallback: vi.fn() });
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "system" });
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "../../shared/types";
+import { WORKSPACE_PERMISSIONS_CHANGED } from "../hooks/useFileDeletionDisabledWorkspaces";
 import "./space-sandbox-settings.css";
 
 type WorkspacePermissionsApi = Pick<Window["electronAPI"], "updateWorkspacePermissions">;
@@ -107,6 +108,7 @@ export function WorkspaceFileDeletionSettings({ workspaceId }: { workspaceId?: s
       const updated = await saveWorkspaceFileDeletion(window.electronAPI, workspace.id, allowed);
       if (selection.current !== generation) return;
       setWorkspace(updated);
+      window.dispatchEvent(new CustomEvent(WORKSPACE_PERMISSIONS_CHANGED));
       setMessage(
         updated.permissions.delete ? "File deletion allowed." : "File deletion turned off.",
       );

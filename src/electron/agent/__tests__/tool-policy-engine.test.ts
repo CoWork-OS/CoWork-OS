@@ -657,6 +657,14 @@ describe("app names that are also everyday words", () => {
     "Send mail via SMTP from a script",
     "Create a file that stores music metadata",
     "Open the preview pane and read the text",
+    "Validate recursive interpretation using the calculator example",
+    "Run the suite in the simulator class and open the calculator module",
+    "Fix the bug in calculator.py",
+    "Write the parser in terminal.ts and save it in notes.md",
+    "Store the tracks in music/ and use mail-parser",
+    "Build a simple calculator app in React and run the tests",
+    "Write tests for the app and delete the old ones",
+    "Create a Dockerfile for the app and add a type to this application",
   ])("reads %s as ordinary work", (taskText) => {
     expect(hasNativeDesktopGuiIntent(taskText.toLowerCase())).toBe(false);
   });
@@ -670,6 +678,12 @@ describe("app names that are also everyday words", () => {
     "Open the iOS simulator and tap the run button",
     "Open file explorer and rename report.txt",
     "Open Windows Explorer and delete the temp folder",
+    "Work out 12 times 12 using the calculator",
+    "Use Calculator, then tell me the result",
+    'Open "release.md" in Preview.',
+    "Add a file in the Notes app",
+    "Open my Notes app and read the first one",
+    "Click Save in the app",
   ])("reads %s as a desktop request", (taskText) => {
     expect(hasNativeDesktopGuiIntent(taskText.toLowerCase())).toBe(true);
   });

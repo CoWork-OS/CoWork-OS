@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A command that only names `dd`, as in `for x in ls dd od; do command -v "$x"; done`, or only reads with it, as in `dd if=archive bs=1 count=160 | od -c`, is no longer blocked or held for consent. A `dd` that writes a file or a device, or that could, is handled as before.
+- A coding step that mentions a word like "calculator" or "notes", as in "using the calculator example" or "fix `calculator.py`", is no longer taken for work in the Mac app of that name, which blocked shell commands for the step. A run with no tools to control the desktop, such as one in a container, now always keeps its shell commands.
 - After a PDF's text was extracted, a command that only looks up or names a PDF or OCR tool, such as `which pdftotext` or `tesseract --version`, is no longer refused. Only running such a tool on a file is.
 - A step that only reads an image no longer has to use `read_file`, which cannot open one. Such a step could not be completed however the task went. `read_file` now also points to `analyze_image` when it refuses an image.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A step that failed to write its file no longer fails the whole task once a later recovery step has written it. Before, the task was reported as failed although the work was done. The recovery step must really have changed the file.
 - A command that only mentions `sudo`, `rm` or another sensitive command — in a quoted string, a commit message or a file it writes — no longer needs your consent. The guard now reads where a command runs, and still asks for `sudo apt-get install`, `rm -rf build` and anything it cannot read plainly, such as `bash -c` or a name from a variable.
+- A command that only names `dd`, as in `for x in ls dd od; do command -v "$x"; done`, or only reads with it, as in `dd if=archive bs=1 count=160 | od -c`, is no longer blocked or held for consent. A `dd` that writes a file or a device, or that could, is handled as before.
 
 - A task that asks for one file or another, such as "`a.txt` or `b.txt`", now counts as done when either is saved. Before, CoWork wanted both and reported the task as partly done.
 - Reading an image or another binary file as text now fails with a clear message. Before, the agent got the raw bytes, which filled its context and told it nothing.

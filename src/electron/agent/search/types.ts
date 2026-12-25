@@ -1,6 +1,6 @@
 /**
  * Search Provider abstraction types
- * Allows switching between Tavily, Exa, Brave Search, SerpAPI, SearXNG, Keenable and DuckDuckGo
+ * Allows switching between Tavily, Exa, Brave Search, SerpAPI, SearXNG, Keenable, WebRouter and DuckDuckGo
  */
 import type { AccessDomainRule, AccessNetworkMode } from "../../../shared/access-profiles";
 
@@ -11,6 +11,7 @@ export type SearchProviderType =
   | "serpapi"
   | "searxng"
   | "keenable"
+  | "webrouter"
   | "duckduckgo";
 
 export type SearchType = "web" | "news" | "images";
@@ -30,6 +31,10 @@ export interface SearchProviderConfig {
   searxngAllowPrivate?: boolean;
   // Keenable-specific (optional: without a key the keyless endpoint is used)
   keenableApiKey?: string;
+  // WebRouter-specific: off unless turned on, and only for the service list the user accepted
+  webrouterEnabled?: boolean;
+  webrouterAcceptedServices?: string[];
+  webrouterAcceptedVersion?: string;
 }
 
 export interface SearchQuery {
@@ -162,6 +167,12 @@ export const SEARCH_PROVIDER_INFO = {
     supportedTypes: ["web"] as SearchType[],
     envVar: "KEENABLE_API_KEY",
     signupUrl: "https://docs.keenable.ai/api-keys",
+  },
+  webrouter: {
+    displayName: "WebRouter",
+    description: "Open-source router that tries several keyless search services in a fixed order",
+    supportedTypes: ["web"] as SearchType[],
+    signupUrl: "https://github.com/Nimbleway/webrouter",
   },
   duckduckgo: {
     displayName: "DuckDuckGo",

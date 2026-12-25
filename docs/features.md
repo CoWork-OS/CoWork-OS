@@ -1268,7 +1268,7 @@ The browser workbench supports:
 
 Use `web_fetch` for reading a known static URL. Use the browser workbench for interactive websites, JavaScript-heavy pages, forms, app testing, and visual checks. See [Browser Workbench](browser-workbench.md) for user behavior and [Browser V2 Architecture](browser-v2-architecture.md) for the implementation contract.
 
-### Web Search (6 providers, always available)
+### Web Search (7 providers, always available)
 
 Multi-provider web search with a primary and an optional fallback provider. DuckDuckGo is built-in and requires no API key, so `web_search` works out of the box for every user.
 
@@ -1280,6 +1280,7 @@ Multi-provider web search with a primary and an optional fallback provider. Duck
 | **Brave Search**         | Web, News, Images | Required     | Privacy-focused                              |
 | **SerpAPI**              | Web, News, Images | Required     | Google results                               |
 | **Keenable**             | Web               | Optional     | Opt-in; keyless up to 1,000 searches/hour    |
+| **WebRouter**            | Web               | Not required | Opt-in; tries six keyless services in order  |
 
 Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. Includes retry with exponential backoff and provider cooldowns.
 

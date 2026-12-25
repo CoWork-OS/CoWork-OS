@@ -1366,7 +1366,7 @@ export const LLMSettingsSchema = z.object({
 // ============ Search Settings Schemas ============
 
 export const SearchProviderTypeSchema = z
-  .enum(["tavily", "exa", "brave", "serpapi", "searxng", "keenable", "duckduckgo"])
+  .enum(["tavily", "exa", "brave", "serpapi", "searxng", "keenable", "webrouter", "duckduckgo"])
   .nullable();
 
 export const SearchSettingsSchema = z.object({
@@ -1402,6 +1402,12 @@ export const SearchSettingsSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       apiKey: z.string().max(500).optional(),
+    })
+    .optional(),
+  webrouter: z
+    .object({
+      enabled: z.boolean().optional(),
+      acceptedServices: z.array(z.string().max(100)).max(20).optional(),
     })
     .optional(),
 });

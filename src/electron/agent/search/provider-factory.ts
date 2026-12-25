@@ -16,6 +16,8 @@ import { SerpApiProvider } from "./serpapi-provider";
 import { SearXngProvider } from "./searxng-provider";
 import { DuckDuckGoProvider } from "./duckduckgo-provider";
 import { KeenableProvider } from "./keenable-provider";
+import { WebRouterProvider, isWebRouterConsentCurrent } from "./webrouter-provider";
+import { WEBROUTER_VERSION } from "../../../shared/webrouter-services";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { getUserDataDir } from "../../utils/user-data-dir";
 
@@ -47,6 +49,15 @@ export interface SearchSettings {
   keenable?: {
     enabled?: boolean;
     apiKey?: string;
+  };
+  /**
+   * WebRouter is opt-in and never picked automatically. Turning it on stores the service list
+   * and version the user accepted; a different list or version needs a new acceptance.
+   */
+  webrouter?: {
+    enabled?: boolean;
+    acceptedServices?: string[];
+    acceptedVersion?: string;
   };
   /** Set when search was moved off a provider whose service shut down (#914). */
   retiredProviderSwitch?: RetiredSearchProviderSwitch;
@@ -107,7 +118,7 @@ export class SearchProviderFactory {
       settings.fallbackProvider = null;
     }
     if (this.isRemoved(primary)) {
-      const usable = this.getConfiguredProvidersFromSettings(settings);
+      const usable = this.getImplicitProviders(settings);
       const currentFallback = settings.fallbackProvider;
       const to: SearchProviderType =
         currentFallback && usable.includes(currentFallback)
@@ -437,8 +448,16 @@ export class SearchProviderFactory {
     if (settings.keenable?.enabled === true) {
       configured.push("keenable");
     }
+    if (settings.webrouter?.enabled === true) {
+      configured.push("webrouter");
+    }
 
     return configured;
+  }
+
+  /** Configured providers that may be picked without the user naming them (never WebRouter). */
+  private static getImplicitProviders(settings: SearchSettings): SearchProviderType[] {
+    return this.getConfiguredProvidersFromSettings(settings).filter((p) => p !== "webrouter");
   }
 
   /**
@@ -478,6 +497,9 @@ export class SearchProviderFactory {
               apiKey: settings.keenable?.apiKey?.trim() || existingSettings.keenable?.apiKey,
             }
           : existingSettings.keenable,
+        webrouter: Object.prototype.hasOwnProperty.call(settings, "webrouter")
+          ? this.mergeWebRouterSettings(settings.webrouter)
+          : existingSettings.webrouter,
         retiredProviderSwitch: existingSettings.retiredProviderSwitch,
       };
 
@@ -490,7 +512,7 @@ export class SearchProviderFactory {
         settingsToSave.primaryProvider !== "duckduckgo" &&
         !configuredProviders.includes(settingsToSave.primaryProvider)
       ) {
-        settingsToSave.primaryProvider = configuredProviders[0] || null;
+        settingsToSave.primaryProvider = this.getImplicitProviders(settingsToSave)[0] || null;
       }
       if (
         settingsToSave.fallbackProvider &&
@@ -508,6 +530,29 @@ export class SearchProviderFactory {
       console.error("[SearchProviderFactory] Failed to save settings:", error);
       throw error;
     }
+  }
+
+  /** WebRouter turns on only with an acceptance of the current service list and version. */
+  private static mergeWebRouterSettings(
+    webrouter: SearchSettings["webrouter"],
+  ): SearchSettings["webrouter"] {
+    const acceptedServices = webrouter?.acceptedServices;
+    const accepted =
+      webrouter?.enabled === true && isWebRouterConsentCurrent(acceptedServices, WEBROUTER_VERSION);
+    return accepted
+      ? {
+          enabled: true,
+          acceptedServices: [...(acceptedServices || [])],
+          acceptedVersion: WEBROUTER_VERSION,
+        }
+      : { enabled: false };
+  }
+
+  /**
+   * Fetch WebRouter's pinned packages so later searches can run offline.
+   */
+  static async setupWebRouter(): Promise<{ success: boolean; error?: string }> {
+    return WebRouterProvider.setup();
   }
 
   /**
@@ -533,6 +578,9 @@ export class SearchProviderFactory {
       searxngBaseUrl: settings.searxng?.baseUrl,
       searxngAllowPrivate: settings.searxng?.allowPrivate,
       keenableApiKey: settings.keenable?.apiKey,
+      webrouterEnabled: settings.webrouter?.enabled === true,
+      webrouterAcceptedServices: settings.webrouter?.acceptedServices,
+      webrouterAcceptedVersion: settings.webrouter?.acceptedVersion,
     };
   }
 
@@ -568,6 +616,8 @@ export class SearchProviderFactory {
         return new SearXngProvider(config);
       case "keenable":
         return new KeenableProvider(config);
+      case "webrouter":
+        return new WebRouterProvider(config);
       case "duckduckgo":
         return new DuckDuckGoProvider(config);
       default:
@@ -738,6 +788,13 @@ export class SearchProviderFactory {
         supportedTypes: [...SEARCH_PROVIDER_INFO.keenable.supportedTypes],
       },
       {
+        type: "webrouter",
+        name: SEARCH_PROVIDER_INFO.webrouter.displayName,
+        description: SEARCH_PROVIDER_INFO.webrouter.description,
+        configured: settings.webrouter?.enabled === true,
+        supportedTypes: [...SEARCH_PROVIDER_INFO.webrouter.supportedTypes],
+      },
+      {
         type: "duckduckgo",
         name: SEARCH_PROVIDER_INFO.duckduckgo.displayName,
         description: SEARCH_PROVIDER_INFO.duckduckgo.description,
@@ -760,6 +817,7 @@ export class SearchProviderFactory {
    * Only an explicitly selected fallback may receive a query after the primary fails.
    * SearXNG is isolation-enforced and can never fall through to another provider.
    * DuckDuckGo is used only when it is selected or no provider is configured.
+   * WebRouter runs only as the selected primary or fallback, never as an implicit pick.
    */
   private static getProviderExecutionOrder(settings: SearchSettings): SearchProviderType[] {
     const configuredProviders = this.getConfiguredProvidersFromSettings(settings);
@@ -775,7 +833,8 @@ export class SearchProviderFactory {
     const primary =
       settings.primaryProvider && configuredProviders.includes(settings.primaryProvider)
         ? settings.primaryProvider
-        : configuredProviders[0];
+        : this.getImplicitProviders(settings)[0];
+    if (!primary) return ["duckduckgo"];
     if (primary === "searxng") return ["searxng"];
 
     const order: SearchProviderType[] = [primary];
@@ -800,6 +859,7 @@ export class SearchProviderFactory {
     retiredProviderSwitch?: RetiredSearchProviderSwitch;
     searxng: { baseUrl?: string; allowPrivate: boolean };
     keenable: { enabled: boolean; hasApiKey: boolean };
+    webrouter: { enabled: boolean; consentCurrent: boolean };
   } {
     const settings = this.loadSettings();
     return {
@@ -817,6 +877,13 @@ export class SearchProviderFactory {
       keenable: {
         enabled: settings.keenable?.enabled === true,
         hasApiKey: !!settings.keenable?.apiKey,
+      },
+      webrouter: {
+        enabled: settings.webrouter?.enabled === true,
+        consentCurrent: isWebRouterConsentCurrent(
+          settings.webrouter?.acceptedServices,
+          settings.webrouter?.acceptedVersion,
+        ),
       },
     };
   }

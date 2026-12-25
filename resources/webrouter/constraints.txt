@@ -1,0 +1,17 @@
+# Exact versions for the WebRouter web search provider (src/electron/agent/search/webrouter-provider.ts).
+# Every search runs uvx with --constraints pointing here, so WebRouter's dependencies stay pinned too.
+# Regenerate when WEBROUTER_VERSION changes:
+#   echo "webrouter==0.19.0" > req.in
+#   uv pip compile req.in --universal --python-version 3.11 --no-header --no-annotate
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.22
+pydantic==2.14.4
+pydantic-core==2.50.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+webrouter==0.19.0

@@ -429,6 +429,10 @@
         "to": "bot-desktop"
       },
       {
+        "from": "resources/webrouter",
+        "to": "webrouter"
+      },
+      {
         "from": "build/numbat",
         "to": "numbat",
         "filter": [

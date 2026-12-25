@@ -129,6 +129,22 @@ export function hasArtifactExtensionMention(text: string): boolean {
  * one to read. "Read the CSV file using pandas" names the input of the work, not its output, so a
  * mention that every time follows a reading cue does not make the type a required artifact.
  */
+/**
+ * Drops the lines of a request that only point at something to work from, such as
+ * "`climate_data.csv` - Input data" or "`legacy.py` - Original script (DO NOT MODIFY)". A file
+ * named there is the material of the task, not a file the task has to produce.
+ */
+function dropInputOnlyLines(text: string): string {
+  const inputMarker =
+    /\b(?:input|inputs|input data|original|existing|legacy|source file|source data|provided|given|sample data|do not modify|don't modify|read-only|readonly)\b/i;
+  const creationMarker =
+    /\b(?:create|creates|write|writes|save|saves|produce|produces|generate|generates|output|outputs|export|exports|new|modernized|updated)\b/i;
+  return text
+    .split("\n")
+    .filter((line) => !(inputMarker.test(line) && !creationMarker.test(line)))
+    .join("\n");
+}
+
 function namesOutputFormat(normalized: string, word: string): boolean {
   const mentions = [...normalized.matchAll(new RegExp(String.raw`\b(?:${word})\b`, "g"))];
   if (mentions.length === 0) return false;
@@ -151,12 +167,13 @@ function namesOutputFormat(normalized: string, word: string): boolean {
 export function extractArtifactExtensionsFromText(text: string): string[] {
   // An extension shorthand names alternative files, not two required output
   // formats. Concrete paths selected by the caller contribute their extension.
-  const normalized = String(text || "")
-    // A sample command shows how the reader will run the work: the file after its redirect,
-    // as in `node extract.js /app/a.out > out.json`, is the reader's, not a deliverable.
-    .replace(/`[^`\n]*>>?[^`\n]*`/g, " ")
-    .replace(ALTERNATE_EXTENSION_PATH_REGEX, " ")
-    .toLowerCase();
+  const normalized = dropInputOnlyLines(
+    String(text || "")
+      // A sample command shows how the reader will run the work: the file after its redirect,
+      // as in `node extract.js /app/a.out > out.json`, is the reader's, not a deliverable.
+      .replace(/`[^`\n]*>>?[^`\n]*`/g, " ")
+      .replace(ALTERNATE_EXTENSION_PATH_REGEX, " "),
+  ).toLowerCase();
   if (!normalized.trim()) return [];
 
   const extensions = new Set<string>();

@@ -72,6 +72,14 @@ describe("AgentDaemon watchdog host surface", () => {
     expect(AgentDaemon.prototype.listRunningTaskIdsForWatchdog.call(target)).toEqual(["t1"]);
   });
 
+  it("leaves a sub-agent alone that waits for another task's picture card", () => {
+    const { target } = daemonLike({ task: { id: "t1", status: "executing" } });
+    target.pictureConsentCards = { isWaiting: (taskId: string) => taskId === "t1" };
+    expect(AgentDaemon.prototype.getWatchdogTaskRuntime.call(target, "t1").waitingForUser).toBe(
+      true,
+    );
+  });
+
   it("recovers an orphaned task through the interrupted resume path", async () => {
     const { target, rows } = daemonLike({ task: { id: "t1", status: "executing" } });
     await expect(

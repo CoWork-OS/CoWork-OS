@@ -372,6 +372,8 @@ import { getMeshyService } from "../../meshy/meshy-service";
 import { getNumbatService } from "../../security/numbat";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "../approval-policy";
 import { findUnreachableTools, isUnreachableTool } from "./unreachable-tools";
+import type { PictureConsentCards } from "../picture-consent-cards";
+import { isVisualAnalysisTool } from "../../../shared/visual-consent";
 import {
   getResponsibilityActionReviewContext,
   responsibilityWriteReviewTarget,
@@ -1776,6 +1778,11 @@ export class ToolRegistry {
 
   /** Tools whose consent nobody can give in this task; see unreachable-tools.ts. */
   private unreachableTools: ReadonlySet<string> = new Set();
+  /** Picture tools offered to this sub-agent only because a card about them is open. */
+  private heldPictureTools: ReadonlySet<string> = new Set();
+  private pictureCardsVersion = 0;
+  private pictureWaitMs = 0;
+  private pictureWaitStartedAt: number | undefined;
 
   /**
    * Work out again which tools this task could never run. Only the offered list changes: a call
@@ -1784,6 +1791,9 @@ export class ToolRegistry {
   async refreshUnreachableTools(): Promise<void> {
     const daemon = this.daemon as Any;
     let unreachable: ReadonlySet<string> = new Set();
+    let held: ReadonlySet<string> = new Set();
+    const cards = this.pictureConsentCards();
+    this.pictureCardsVersion = cards?.version ?? 0;
     try {
       const task = await daemon?.getTaskById?.(this.taskId);
       const nobodyCanConsent =
@@ -1791,7 +1801,7 @@ export class ToolRegistry {
         !canAnswerInlineApproval(task, { headless: isHeadlessMode() }) &&
         (approvalPromptsDisabled() || this.workspace.permissions.accessApprovalPolicy === "never");
       if (nobodyCanConsent && typeof daemon.evaluateToolPermission === "function") {
-        unreachable = await findUnreachableTools({
+        ({ unreachable, held } = await findUnreachableTools({
           evaluate: (toolName, approvalType) =>
             daemon.evaluateToolPermission(this.taskId, {
               toolName,
@@ -1799,13 +1809,78 @@ export class ToolRegistry {
               allowPersistence: false,
             }),
           hasPossibleAllowRule: (toolName) => daemon.couldRuleAllowTool(this.taskId, toolName),
-        });
+          // Only a sub-agent waits: other unattended work is not part of what the person is
+          // looking at.
+          consentMayArrive: (toolName) =>
+            isVisualAnalysisTool(toolName) &&
+            Boolean(task.parentTaskId) &&
+            cards?.hasOpen(this.workspace.id) === true,
+        }));
       }
     } catch {
       // Unknown: keep offering the tools. Each call is still checked.
       unreachable = new Set();
+      held = new Set();
     }
     this.unreachableTools = unreachable;
+    this.heldPictureTools = held;
+  }
+
+  private pictureConsentCards(): PictureConsentCards | undefined {
+    return (this.daemon as { pictureConsentCards?: PictureConsentCards })?.pictureConsentCards;
+  }
+
+  /** Look again when a picture card opened or closed since the offered tools were worked out. */
+  async refreshForPictureCards(): Promise<void> {
+    const version = this.pictureConsentCards()?.version ?? 0;
+    if (version !== this.pictureCardsVersion) await this.refreshUnreachableTools();
+  }
+
+  isPictureToolHeld(toolName: string): boolean {
+    return this.heldPictureTools.has(toolName);
+  }
+
+  /** Time this session has spent waiting for picture cards, including a wait still going on. */
+  pictureConsentWaitMs(): number {
+    const current = this.pictureWaitStartedAt;
+    return this.pictureWaitMs + (current === undefined ? 0 : Date.now() - current);
+  }
+
+  /**
+   * Waits while an open card could still give this sub-agent a held picture tool. True when the
+   * call may go on; it is then checked like any other call, so nothing is granted here. The card
+   * itself ends the wait at the latest: every card is answered, cancelled or lapses.
+   */
+  async waitForPictureConsent(
+    toolName: string,
+    input: unknown,
+    signal: AbortSignal,
+    onWaiting: () => void,
+  ): Promise<boolean> {
+    const cards = this.pictureConsentCards();
+    while (cards && this.heldPictureTools.has(toolName)) {
+      // The rules about this file: a refused one has nothing to wait for.
+      const { decision } = await this.daemon.evaluateToolPermission(this.taskId, {
+        toolName,
+        approvalType: "data_export",
+        details: { params: input },
+        allowPersistence: false,
+      });
+      if (decision !== "ask") return decision === "allow";
+      if (cards.hasOpen(this.workspace.id)) {
+        onWaiting();
+        this.pictureWaitStartedAt = Date.now();
+        try {
+          await cards.waitForClose(this.workspace.id, this.taskId, signal);
+        } finally {
+          this.pictureWaitMs += Date.now() - this.pictureWaitStartedAt;
+          this.pictureWaitStartedAt = undefined;
+        }
+      }
+      if (signal.aborted) return false;
+      await this.refreshUnreachableTools();
+    }
+    return !this.unreachableTools.has(toolName);
   }
 
   private isToolAllowedForListing(toolName: string, listing: ToolListingContext): boolean {

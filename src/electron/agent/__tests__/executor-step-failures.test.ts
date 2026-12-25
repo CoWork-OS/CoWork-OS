@@ -412,6 +412,59 @@ function createExecutorWithLLMHandler(handler: (messages: Any[]) => LLMResponse)
   };
 }
 
+describe("a sub-agent's step while a picture consent card is open", () => {
+  /** The model asks for the picture; the held call is answered by `waitForPictureConsent`. */
+  function createLookingChild(consent: () => Promise<boolean>) {
+    const child = createExecutorWithStubs(
+      [
+        toolUseResponse("read_pdf_visual", { path: "report.pdf" }),
+        textResponse("I could not look at the page. The text of the report is complete."),
+      ],
+      { read_pdf_visual: { success: true, text: "A page" } },
+    ) as Any;
+    child.task.parentTaskId = "parent";
+    let held = true;
+    child.toolRegistry.refreshForPictureCards = vi.fn();
+    child.toolRegistry.isPictureToolHeld = () => held;
+    child.toolRegistry.waitForPictureConsent = vi.fn(async () => {
+      const allowed = await consent();
+      held = false;
+      return allowed;
+    });
+    const step: Any = {
+      id: "look",
+      description: "Check how the pages look",
+      kind: "primary",
+      status: "pending",
+    };
+    child.plan = { description: "Plan", steps: [step] };
+    return { child, step };
+  }
+
+  it("runs the call after the answer, outside the tool's own time limit", async () => {
+    // The tool may take one second; the person takes longer.
+    const { child, step } = createLookingChild(
+      () => new Promise((resolve) => setTimeout(() => resolve(true), 1_200)),
+    );
+    const run = child.executeStep(step);
+    await vi.waitFor(() => expect(child.toolRegistry.waitForPictureConsent).toHaveBeenCalled());
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    await run;
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledWith("read_pdf_visual", {
+      path: "report.pdf",
+    });
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("finishes with an honest answer when no consent came", async () => {
+    const { child, step } = createLookingChild(async () => false);
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+    expect(JSON.stringify(child.conversationHistory)).toContain("could not check");
+  });
+});
+
 describe("TaskExecutor executeStep failure handling", () => {
   let executor: ReturnType<typeof createExecutorWithStubs>;
   let originalConsoleLog: typeof console.log;

@@ -8,6 +8,7 @@ import {
 } from "../../../shared/llm-provider-catalog";
 import {
   getAnthropicModelCapabilities,
+  isClaude56Model,
   isFable52Model,
 } from "../../../shared/anthropic-model-capabilities";
 import { throwIfProviderBlocked } from "./provider-error-classifier";
@@ -285,7 +286,8 @@ export class OpenRouterProvider implements LLMProvider {
   }
 
   async testConnection(): Promise<{ success: boolean; error?: string }> {
-    if (isFable52Model(this.defaultModel)) return this.claudeProvider.testConnection();
+    if (isFable52Model(this.defaultModel) || isClaude56Model(this.defaultModel))
+      return this.claudeProvider.testConnection();
     try {
       const response = await (this.diagnosticFetch ?? fetch)(`${this.baseUrl}/chat/completions`, {
         method: "POST",

@@ -94,6 +94,53 @@ describe("ToolCallDeduplicator read-history invalidation", () => {
     expect(nextPageCall.isDuplicate).toBe(false);
   });
 
+  it("lets a task read many different URLs within a minute, up to a higher limit", () => {
+    for (const tool of ["http_request", "web_fetch"]) {
+      const dedupe = new ToolCallDeduplicator(3, 120_000, 4);
+      for (let i = 0; i < 120; i++) {
+        const input = { url: `https://example.com/entry/${i}`, headers: { "X-Api-Key": "k" } };
+        expect(dedupe.checkDuplicate(tool, input).isDuplicate).toBe(false);
+        dedupe.recordCall(tool, input);
+      }
+      expect(dedupe.checkDuplicate(tool, { url: "https://example.com/entry/120" })).toMatchObject({
+        isDuplicate: true,
+        kind: "rate_limit",
+        reason: expect.stringContaining("Max allowed: 120/min"),
+      });
+    }
+  });
+
+  it("still limits HTTP writes to 20 a minute, counted apart from reads", () => {
+    const dedupe = new ToolCallDeduplicator(3, 120_000, 4);
+    for (let i = 0; i < 40; i++) {
+      dedupe.recordCall("http_request", { url: `https://example.com/entry/${i}` });
+    }
+    const write = (i: number) => ({
+      url: `https://example.com/entry/${i}`,
+      method: "POST",
+      body: `{"id":${i}}`,
+    });
+    for (let i = 0; i < 20; i++) {
+      expect(dedupe.checkDuplicate("http_request", write(i)).isDuplicate).toBe(false);
+      dedupe.recordCall("http_request", write(i));
+    }
+    expect(dedupe.checkDuplicate("http_request", write(20))).toMatchObject({
+      isDuplicate: true,
+      kind: "rate_limit",
+      reason: expect.stringContaining("Max allowed: 20/min"),
+    });
+  });
+
+  it("still catches the same URL fetched over and over", () => {
+    const dedupe = new ToolCallDeduplicator(3, 120_000, 4);
+    const input = { url: "https://example.com/entry/1" };
+    for (let i = 0; i < 3; i++) dedupe.recordCall("http_request", input);
+    expect(dedupe.checkDuplicate("http_request", input)).toMatchObject({
+      isDuplicate: true,
+      kind: "exact",
+    });
+  });
+
   it("keeps strict rate limit for mutating cloud actions", () => {
     const dedupe = new ToolCallDeduplicator(2, 60_000, 2, 20);
 
@@ -744,6 +791,27 @@ describe("TaskExecutor read cache invalidation", () => {
     expect(executor.toolCallDeduplicator.checkDuplicate("run_command", testRun).isDuplicate).toBe(
       false,
     );
+  });
+
+  it.each([
+    { kind: "rate_limit" as const, flags: { rate_limited: true } },
+    { kind: "exact" as const, flags: { duplicate: true } },
+  ])("tells the model whether a call was refused as $kind", ({ kind, flags }) => {
+    const { toolResult, hasDuplicateAttempt, hasRateLimitedAttempt } = buildDuplicateToolResult({
+      toolName: "http_request",
+      toolUseId: "tool-1",
+      duplicateCheck: { kind, reason: "Refused." },
+      isIdempotentTool: () => false,
+      suggestion: "Wait.",
+    });
+
+    expect(JSON.parse(String(toolResult.content))).toEqual({
+      error: "Refused.",
+      suggestion: "Wait.",
+      ...flags,
+    });
+    expect(hasRateLimitedAttempt).toBe(kind === "rate_limit");
+    expect(hasDuplicateAttempt).toBe(kind === "exact");
   });
 
   it("labels a duplicate read served from the duplicate-call cache", () => {

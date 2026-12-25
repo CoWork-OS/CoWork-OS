@@ -137,70 +137,72 @@ describe("OpenRouterProvider attribution headers", () => {
     },
   );
 
-  it.each(["anthropic/claude-fable-5.2", "anthropic/claude-sonnet-4.6"])(
-    "replays %s thinking and tool results through OpenRouter Messages",
-    async (model) => {
-      const thinking = { type: "thinking", thinking: "", signature: "signed-thinking" };
-      const toolCall = { type: "tool_use", id: "call_1", name: "lookup", input: {} };
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(
-          Response.json({ content: [thinking, toolCall], stop_reason: "tool_use" }),
-        )
-        .mockResolvedValueOnce(
-          Response.json({ content: [{ type: "text", text: "Done" }], stop_reason: "end_turn" }),
-        );
-      vi.stubGlobal("fetch", fetchMock);
-      const provider = new OpenRouterProvider({
-        type: "openrouter",
-        model,
-        openrouterApiKey: "test-key",
-      });
-      const request: LLMRequest = {
-        model,
-        maxTokens: 128,
-        reasoningEffort: "high",
-        messages: [{ role: "user", content: "Check the fixture" }],
-        tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
-      };
-
-      const first = await provider.createMessage(request);
-      expect(first.content).toEqual([toolCall]);
-      const toolResult = {
-        type: "tool_result" as const,
-        tool_use_id: "call_1",
-        content: "fixture",
-      };
-      await provider.createMessage({
-        ...request,
-        toolChoice: "none",
-        messages: [
-          ...request.messages,
-          { role: "assistant", content: first.content, reasoning: first.reasoning },
-          { role: "user", content: [toolResult] },
-        ],
-      });
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "https://openrouter.ai/api/v1/messages",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: "Bearer test-key",
-            "X-OpenRouter-Title": "CoWork OS",
-          }),
-        }),
+  it.each([
+    "anthropic/claude-fable-5.2",
+    "anthropic/claude-opus-5.6",
+    "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-sonnet-4.6",
+  ])("replays %s thinking and tool results through OpenRouter Messages", async (model) => {
+    const thinking = { type: "thinking", thinking: "", signature: "signed-thinking" };
+    const toolCall = { type: "tool_use", id: "call_1", name: "lookup", input: {} };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ content: [thinking, toolCall], stop_reason: "tool_use" }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ content: [{ type: "text", text: "Done" }], stop_reason: "end_turn" }),
       );
-      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
-        output_config: { effort: "high" },
-        thinking: { type: "adaptive" },
-        tool_choice: { type: "none" },
-        model,
-        messages: expect.arrayContaining([
-          { role: "assistant", content: [thinking, toolCall] },
-          { role: "user", content: [toolResult] },
-        ]),
-      });
-    },
-  );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenRouterProvider({
+      type: "openrouter",
+      model,
+      openrouterApiKey: "test-key",
+    });
+    const request: LLMRequest = {
+      model,
+      maxTokens: 128,
+      reasoningEffort: "high",
+      messages: [{ role: "user", content: "Check the fixture" }],
+      tools: [{ name: "lookup", description: "Read fixture", input_schema: { type: "object" } }],
+    };
+
+    const first = await provider.createMessage(request);
+    expect(first.content).toEqual([toolCall]);
+    const toolResult = {
+      type: "tool_result" as const,
+      tool_use_id: "call_1",
+      content: "fixture",
+    };
+    await provider.createMessage({
+      ...request,
+      toolChoice: "none",
+      messages: [
+        ...request.messages,
+        { role: "assistant", content: first.content, reasoning: first.reasoning },
+        { role: "user", content: [toolResult] },
+      ],
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://openrouter.ai/api/v1/messages",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer test-key",
+          "X-OpenRouter-Title": "CoWork OS",
+        }),
+      }),
+    );
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      output_config: { effort: "high" },
+      thinking: { type: "adaptive" },
+      tool_choice: { type: "none" },
+      model,
+      messages: expect.arrayContaining([
+        { role: "assistant", content: [thinking, toolCall] },
+        { role: "user", content: [toolResult] },
+      ]),
+    });
+  });
 
   it("sends default attribution headers on chat completions", async () => {
     const fetchMock = vi.fn().mockResolvedValue({

@@ -11,6 +11,7 @@ import type {
 } from "@aws-sdk/client-bedrock-runtime";
 import {
   getAnthropicModelCapabilities,
+  isClaude56Model,
   isFable52Model,
 } from "../../../shared/anthropic-model-capabilities";
 import {
@@ -364,7 +365,7 @@ export class BedrockProvider implements LLMProvider {
     if (cached) return cached;
 
     // If it's already an inference profile ID/ARN, use as-is.
-    if (/^(?:us|eu|apac|au|jp|ca|global|us-gov)\./.test(trimmed) || trimmed.startsWith("arn:")) {
+    if (/^(?:us|eu|apac|au|jp|ca|in|global|us-gov)\./.test(trimmed) || trimmed.startsWith("arn:")) {
       this.resolvedModelCache.set(trimmed, trimmed);
       return trimmed;
     }
@@ -390,7 +391,9 @@ export class BedrockProvider implements LLMProvider {
     if (profiles.length === 0) return null;
 
     const token = this.extractModelToken(requestedModel);
-    const exactModelOnly = isFable52Model(requestedModel);
+    // "claude-opus-5" is a prefix of "claude-opus-5-6", so a partial match would
+    // silently run (and bill) an older model.
+    const exactModelOnly = isFable52Model(requestedModel) || isClaude56Model(requestedModel);
     let best: { id: string; score: number; tokenMatchRank: number } | null = null;
     let sawTokenCompatibleProfile = false;
 
@@ -518,7 +521,7 @@ export class BedrockProvider implements LLMProvider {
       }
     }
 
-    s = s.replace(/^(?:(?:us|eu|apac|au|jp|ca|global|us-gov)\.)?anthropic\./, "");
+    s = s.replace(/^(?:(?:us|eu|apac|au|jp|ca|in|global|us-gov)\.)?anthropic\./, "");
 
     // Drop trailing :N.
     s = s.replace(/:\d+$/, "");
@@ -550,7 +553,7 @@ export class BedrockProvider implements LLMProvider {
     // Claude 3.5: 8192 output tokens
     { pattern: /claude-3-5-sonnet/i, limit: 8192 },
     { pattern: /claude-3-5-haiku/i, limit: 8192 },
-    { pattern: /claude-fable-5-2/i, limit: 128_000 },
+    { pattern: /claude-(?:fable-5-2|(?:opus|sonnet)-5-6)/i, limit: 128_000 },
   ];
 
   private clampToKnownOutputLimit(resolvedModel: string, requestedMaxTokens: number): number {

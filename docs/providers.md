@@ -220,7 +220,7 @@ CoWork OS enables prompt caching by default in `auto` mode for supported model r
 - **Bedrock Claude/Nova and Pi-backed Claude/OpenAI routes**: CoWork forwards provider-native cache retention controls and preserves cache-read/cache-write usage in telemetry. Pi keeps every system block when caching is off or rejected, preserves SDK-owned authentication instructions, and surfaces failed requests for normal error handling. Bedrock only retries cache compatibility errors when cache controls were sent. Nova uses system/message checkpoints with its supported short TTL; tool checkpoints and long TTLs remain Claude-specific where supported.
 - **Gemini and DeepSeek**: Their upstream implicit caches operate automatically. CoWork records Gemini's `cachedContentTokenCount` and DeepSeek's `prompt_cache_hit_tokens` as cached input tokens, including through the shared compatible-provider adapters where applicable.
 
-Claude's scoped-context path uses the `mid-conversation-system-clear-at-2026-08-21` beta on [documented Messages API routes](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages). It supports Fable 5, 5.1, and 5.2, Mythos 5 and 5.1, Opus 4.8, 5, and 5.5, Sonnet 5.5, and Haiku 5.5. Cleared context remains byte-for-byte in the request history and costs no input tokens. On the request that clears it, Claude may reprocess the latest assistant reply. The reusable prefix ends at the user turn preceding that context. Stable system instructions and tools must still match, and compaction or history edits invalidate affected replay metadata.
+Claude's scoped-context path uses the `mid-conversation-system-clear-at-2026-08-21` beta on [documented Messages API routes](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages). It supports Fable 5, 5.1, and 5.2, Mythos 5 and 5.1, Opus 4.8, 5, 5.5, and 5.6, Sonnet 5.5 and 5.6, and Haiku 5.5. Cleared context remains byte-for-byte in the request history and costs no input tokens. On the request that clears it, Claude may reprocess the latest assistant reply. The reusable prefix ends at the user turn preceding that context. Stable system instructions and tools must still match, and compaction or history edits invalidate affected replay metadata.
 
 Routes that still use one global system field, including Bedrock Converse, Pi-backed Claude, OpenRouter Claude, Gemini, and unsupported compatible gateways, reuse the stable system prefix. Reusing later conversation history also requires the preceding system text to remain unchanged. Current turn instructions retain their system priority on these routes.
 
@@ -692,6 +692,20 @@ Model and effort availability remains account-, plan-, and entitlement-dependent
 If a model is listed locally but the ChatGPT backend rejects it, refresh the
 model list, confirm the signed-in account has access, or select an available
 model/effort combination.
+
+---
+
+## Claude Opus 5.6 and Sonnet 5.6
+
+| Provider | Opus 5.6 | Sonnet 5.6 |
+| --- | --- | --- |
+| Claude API or subscription token, Azure Anthropic, OpenCode Zen | `claude-opus-5-6` | `claude-sonnet-5-6` |
+| OpenRouter, Vercel AI Gateway, NanoGPT | `anthropic/claude-opus-5.6` | `anthropic/claude-sonnet-5.6` |
+| Amazon Bedrock | `global.anthropic.claude-opus-5-6` | `global.anthropic.claude-sonnet-5-6` |
+
+For Azure Anthropic, add your Foundry deployment name in **Model Access**. In Bedrock you can also pick a regional inference profile, such as `us.anthropic.claude-opus-5-6`. Other Claude gateways work too: enter the model ID that the gateway documents.
+
+Both models always think, and their default effort is `medium`. Choosing no reasoning runs them at `low` effort instead. Opus 5.6 requires 30-day data retention unless Anthropic has approved your organization for zero data retention; Sonnet 5.6 does not. On Bedrock, turn on the `aws_review` data retention mode before you use Opus 5.6. [Opus 5.6 migration guide](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide)
 
 ---
 

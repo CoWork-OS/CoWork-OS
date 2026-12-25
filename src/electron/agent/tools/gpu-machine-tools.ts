@@ -719,7 +719,7 @@ export class GpuMachineTools {
       this.daemon.logEvent(taskId, "gpu_preview_shown", shown);
     }
     const frames = results.filter(({ mimeType }) => mimeType.startsWith("image/"));
-    const seen = await this.framesForModel(frames.slice(0, MAX_FRAMES_FOR_MODEL));
+    const seen = await this.framesForModel(machine, frames.slice(0, MAX_FRAMES_FOR_MODEL));
     return {
       success: true,
       machine: machine.name,
@@ -742,10 +742,11 @@ export class GpuMachineTools {
   }
 
   private async framesForModel(
-    frames: { name: string; absolutePath: string; mimeType: string }[],
+    machine: GpuMachine,
+    frames: { name: string; remotePath: string; absolutePath: string; mimeType: string }[],
   ): Promise<GpuPreviewImage[]> {
     const images: GpuPreviewImage[] = [];
-    for (const { name, absolutePath, mimeType } of frames) {
+    for (const { name, remotePath, absolutePath, mimeType } of frames) {
       const small = await downscaleImage(await fs.promises.readFile(absolutePath), mimeType, {
         maxDimension: FRAME_SIZE_FOR_MODEL,
       });
@@ -757,6 +758,7 @@ export class GpuMachineTools {
           data: small.buffer.toString("base64"),
           mimeType: small.mimeType as LLMImageMimeType,
           originalSizeBytes: small.buffer.length,
+          openedWith: `gpu_preview of ${remotePath} on ${machine.name}`,
         },
       });
     }

@@ -891,6 +891,10 @@ function buildComputerUseCompanionContent(
         type: "image",
         data: imageBase64,
         mimeType: mediaType,
+        // A built page can be judged in a later step. A live screen must be captured again.
+        ...(toolName === "preview_web_page"
+          ? { openedWith: `preview_web_page of ${result.path}` }
+          : {}),
       },
     ],
   };

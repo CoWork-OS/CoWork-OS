@@ -127,7 +127,12 @@ function describeMessage(message: LLMMessage): HostDurableMessage | null {
   if (!message || shouldSkipInjectedMessage(message)) return null;
   const text = normalizeText(firstTextBlock(message));
   if (!text) return null;
-  const contentJson = JSON.stringify(message.content ?? "");
+  // Picture data is never stored; its hash keeps messages with different pictures apart.
+  const contentJson = JSON.stringify(message.content ?? "", (_key, value) =>
+    value?.type === "image" && typeof value.data === "string"
+      ? { ...value, data: `[image data left out ${hashText(value.data)}]` }
+      : value,
+  );
   return {
     role: message.role,
     text,

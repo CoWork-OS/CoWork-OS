@@ -206,6 +206,10 @@ export interface LLMImageContent {
   mimeType: LLMImageMimeType;
   /** Original byte size before any processing (for limit enforcement) */
   originalSizeBytes?: number;
+  /** The tool and file it was opened with. Set only when later steps may see it again. */
+  openedWith?: string;
+  /** Set on a picture kept from an earlier step: no other provider may receive it. */
+  onlyForProvider?: LLMProviderType;
 }
 
 export type LLMContent = LLMToolUse | LLMTextContent | LLMImageContent;

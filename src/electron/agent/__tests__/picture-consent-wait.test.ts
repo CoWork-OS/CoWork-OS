@@ -66,7 +66,11 @@ beforeEach(() => {
     status: "executing",
     agentConfig: { accessProfileId: "ask_for_approval" },
   });
-  tasks = { parent: main("parent", "home"), stranger: main("stranger", "other") };
+  tasks = {
+    parent: main("parent", "home"),
+    unrelated: main("unrelated", "home"),
+    stranger: main("stranger", "other"),
+  };
   daemon = Object.assign(Object.create(AgentDaemon.prototype), {
     taskRepo: {
       findById: (id: string) => tasks[id],
@@ -108,12 +112,16 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-async function startChild(workerRole = "verifier", agentConfig?: AgentConfig) {
+async function startChild(
+  workerRole = "verifier",
+  agentConfig?: AgentConfig,
+  parentTaskId = "parent",
+) {
   const child = await daemon.createChildTask({
     title: "Check the picture",
     prompt: "Look at test.png with analyze_image",
     workspaceId: "home",
-    parentTaskId: "parent",
+    parentTaskId,
     agentType: "sub",
     workerRole,
     agentConfig,
@@ -293,7 +301,76 @@ describe("a sub-agent that needs a picture while the consent card is open", () =
   });
 });
 
+describe("with a card of an unrelated task in the same workspace", () => {
+  it("does not wait for it", async () => {
+    const unrelated = await openCard("unrelated");
+    const child = await startChild();
+    expect(child.offers()).not.toContain("analyze_image");
+    await expect(child.turn()).resolves.toEqual({ unavailable: true });
+    expect(child.emitEvent).not.toHaveBeenCalled();
+    expect(daemon.pictureConsentCards.isWaiting("child")).toBe(false);
+    // Its Always allow is saved for the workspace, so the next request offers the tool.
+    unrelated.answer("Always allow");
+    await unrelated.approval;
+    await expect(child.turn()).resolves.toMatchObject({ success: true });
+  });
+
+  it.each(["Allow once", "Deny"])("stops waiting when its own card gets %s", async (label) => {
+    const unrelated = await openCard("unrelated");
+    const own = await openCard();
+    const child = await startChild();
+    const result = child.turn();
+    await waiting();
+    own.answer(label);
+    await expect(result).resolves.toHaveProperty("refused");
+    expect(child.offers()).not.toContain("analyze_image");
+    unrelated.answer("Deny");
+    await unrelated.approval;
+  });
+
+  it("goes on when the unrelated card gets Always allow, not when it gets Deny", async () => {
+    const own = await openCard();
+    const child = await startChild();
+    const result = child.turn();
+    await waiting();
+    const denied = await openCard("unrelated");
+    denied.answer("Deny");
+    await denied.approval;
+    expect(await isPending(result)).toBe(true);
+    const allowed = await openCard("unrelated");
+    allowed.answer("Always allow");
+    await expect(result).resolves.toMatchObject({ success: true });
+    own.answer("Deny");
+    await own.approval;
+  });
+});
+
+it("waits for the main task's card in a sub-agent of a sub-agent", async () => {
+  await startChild("implementer");
+  tasks.middle = { ...tasks.child, id: "middle" };
+  const card = await openCard();
+  const nested = await startChild("implementer", undefined, "middle");
+  expect(tasks.child.parentTaskId).toBe("middle");
+  const result = nested.turn();
+  await waiting();
+  card.answer("Always allow");
+  await expect(result).resolves.toMatchObject({ success: true });
+});
+
 describe("no waiting", () => {
+  it("when the task it belongs to cannot be read", async () => {
+    tasks.orphan = { id: "orphan", parentTaskId: "gone" };
+    tasks.loop = { id: "loop", parentTaskId: "loop" };
+    expect(daemon.getRootTaskId("orphan")).toBeUndefined();
+    expect(daemon.getRootTaskId("loop")).toBeUndefined();
+    const card = await openCard();
+    daemon.getRootTaskId = () => undefined;
+    const child = await startChild();
+    await expect(child.turn()).resolves.toEqual({ unavailable: true });
+    card.answer("Deny");
+    await card.approval;
+  });
+
   it("without a card", async () => {
     const child = await startChild();
     await expect(child.turn()).resolves.toEqual({ unavailable: true });
@@ -316,11 +393,11 @@ describe("no waiting", () => {
   it("for a card whose Always allow covers one file, or that offers none", () => {
     const pictures = new PictureConsentCards();
     for (const suggestedActions of [[{ action: "allow_workspace" }], [{ action: "allow_once" }]])
-      pictures.open("home", "data_export", {
+      pictures.open("home", () => "parent", "data_export", {
         tool: "analyze_image",
         permissionPrompt: { suggestedActions },
       });
-    expect(pictures.hasOpen("home")).toBe(false);
+    expect(pictures.hasOpen("home", "parent")).toBe(false);
   });
 
   it("for work that calls no picture tool", async () => {

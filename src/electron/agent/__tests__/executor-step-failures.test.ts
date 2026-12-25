@@ -423,7 +423,7 @@ const HONEST_PICTURE_ANSWER = "I could not look at the pages. The text of the re
 function openPictureCard(child: Any) {
   const cards = new PictureConsentCards();
   const open = () =>
-    cards.open("workspace-1", "data_export", {
+    cards.open("workspace-1", () => "parent", "data_export", {
       tool: "read_pdf_visual",
       permissionPrompt: { suggestedActions: [{ action: "allow_workspace", scopes: [{}] }] },
     });
@@ -438,6 +438,7 @@ function openPictureCard(child: Any) {
     workspace: { id: "workspace-1", permissions: { accessApprovalPolicy: "never" } },
     daemon: {
       pictureConsentCards: cards,
+      getRootTaskId: () => "parent",
       getTaskById: async () => child.task,
       evaluateToolPermission: async () => ({ decision: saved ? "allow" : "ask" }),
       couldRuleAllowTool: async () => false,
@@ -448,6 +449,7 @@ function openPictureCard(child: Any) {
     pictureCardsVersion: 0,
     pictureWaitMs: 0,
     pictureConsentCards: real.pictureConsentCards,
+    hasOwnPictureCard: real.hasOwnPictureCard,
     refreshUnreachableTools: real.refreshUnreachableTools,
     refreshForPictureCards: real.refreshForPictureCards,
     isPictureToolHeld: real.isPictureToolHeld,

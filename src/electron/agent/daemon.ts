@@ -1126,7 +1126,7 @@ export class AgentDaemon extends EventEmitter {
   private orchestrationGraphEngine: OrchestrationGraphEngine;
   private activeTasks: Map<string, CachedExecutor> = new Map();
   private pendingApprovals: Map<string, PendingApprovalEntry> = new Map();
-  /** Open picture cards that sub-agents in the same workspace may wait for. */
+  /** Open picture cards that sub-agents of the same main task may wait for. */
   readonly pictureConsentCards = new PictureConsentCards();
 
   /**
@@ -6194,6 +6194,23 @@ export class AgentDaemon extends EventEmitter {
   /**
    * Get a task by its ID
    */
+  /** The main task above a sub-agent, or the task itself. Undefined when a task can't be read. */
+  getRootTaskId(taskId: string): string | undefined {
+    const seen = new Set<string>();
+    try {
+      for (let id = taskId; !seen.has(id);) {
+        seen.add(id);
+        const task = this.taskRepo.findById(id);
+        if (!task) return undefined;
+        if (!task.parentTaskId) return id;
+        id = task.parentTaskId;
+      }
+    } catch {
+      // Unknown, like a missing task.
+    }
+    return undefined;
+  }
+
   async getTaskById(taskId: string): Promise<Task | undefined> {
     return this.taskRepo.findById(taskId);
   }
@@ -11554,6 +11571,7 @@ export class AgentDaemon extends EventEmitter {
     const openPictureCard = () =>
       (this as Partial<Pick<AgentDaemon, "pictureConsentCards">>).pictureConsentCards?.open(
         permission.workspace?.id,
+        () => this.getRootTaskId(taskId),
         type,
         permissionDetails,
       );

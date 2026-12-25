@@ -4,7 +4,8 @@ import { isVisualAnalysisConsentRequest } from "./visual-consent-policy";
 /**
  * The open "send this picture to your model provider?" cards whose "Always allow" would cover a
  * whole workspace. A sub-agent has no card of its own, so one that calls a picture tool while such
- * a card is open waits for the answer (ToolRegistry.waitForPictureConsent). Nothing here gives
+ * a card is open waits for the answer (ToolRegistry.waitForPictureConsent). It waits only for cards
+ * of its own task tree: an unrelated task's card may stay unanswered for hours. Nothing here gives
  * consent: when a card closes, the sub-agent only asks the permission engine again, which knows
  * what the person saved.
  *
@@ -13,35 +14,44 @@ import { isVisualAnalysisConsentRequest } from "./visual-consent-policy";
 export class PictureConsentCards {
   /** Changes whenever a card opens or closes, so a session can tell that it must look again. */
   version = 0;
-  /** The workspace of each open card. */
-  private readonly cards = new Map<symbol, string>();
+  /** Each open card's workspace, and the main task it belongs to when that is known. */
+  private readonly cards = new Map<symbol, { workspaceId: string; rootTaskId?: string }>();
   private readonly waits = new Set<{ workspaceId: string; taskId: string; wake: () => void }>();
 
   /** Notes a card that is about to be shown. Call the result once its answer has been saved. */
-  open(workspaceId: string | undefined, approvalType: string, details: unknown): () => void {
+  open(
+    workspaceId: string | undefined,
+    getRootTaskId: () => string | undefined,
+    approvalType: string,
+    details: unknown,
+  ): () => void {
     if (!workspaceId || !coversWorkspacePictures(approvalType, details)) return () => {};
     const card = Symbol();
-    this.cards.set(card, workspaceId);
+    this.cards.set(card, { workspaceId, rootTaskId: getRootTaskId() });
     this.version += 1;
     return () => {
       if (!this.cards.delete(card)) return;
       this.version += 1;
-      // Also those that began to wait before this card opened: its answer may cover them.
+      // Every wait in the workspace, whatever it waits for: "Always allow" covers them all.
       for (const wait of this.waits) if (wait.workspaceId === workspaceId) wait.wake();
     };
   }
 
-  hasOpen(workspaceId: string): boolean {
-    return [...this.cards.values()].includes(workspaceId);
+  /** Whether a card of this task tree is open in the workspace. Never for an unknown tree. */
+  hasOpen(workspaceId: string, rootTaskId: string | undefined): boolean {
+    if (!rootTaskId) return false;
+    return [...this.cards.values()].some(
+      (card) => card.workspaceId === workspaceId && card.rootTaskId === rootTaskId,
+    );
   }
 
   isWaiting(taskId: string): boolean {
     return [...this.waits].some((wait) => wait.taskId === taskId);
   }
 
-  /** Resolves when a card of the workspace closes, or when the signal aborts. */
+  /** Resolves when any card of the workspace closes, or when the signal aborts. */
   async waitForClose(workspaceId: string, taskId: string, signal: AbortSignal): Promise<void> {
-    if (!this.hasOpen(workspaceId) || signal.aborted) return;
+    if (signal.aborted) return;
     let wake = () => {};
     const woken = new Promise<void>((resolve) => (wake = resolve));
     const wait = { workspaceId, taskId, wake };

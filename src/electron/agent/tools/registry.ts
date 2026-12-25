@@ -1783,6 +1783,8 @@ export class ToolRegistry {
   /** Picture tools that were held, until every card closed without an answer that covers them. */
   private withheldPictureTools: ReadonlySet<string> = new Set();
   private pictureCardsVersion = 0;
+  /** The main task above this one, once read; its tree's cards are the ones to wait for. */
+  private pictureCardRootTaskId: string | undefined;
   private pictureWaitMs = 0;
   private pictureWaitStartedAt: number | undefined;
 
@@ -1816,7 +1818,7 @@ export class ToolRegistry {
           consentMayArrive: (toolName) =>
             isVisualAnalysisTool(toolName) &&
             Boolean(task.parentTaskId) &&
-            cards?.hasOpen(this.workspace.id) === true,
+            this.hasOwnPictureCard(),
         }));
       }
     } catch {
@@ -1835,6 +1837,14 @@ export class ToolRegistry {
 
   private pictureConsentCards(): PictureConsentCards | undefined {
     return (this.daemon as { pictureConsentCards?: PictureConsentCards })?.pictureConsentCards;
+  }
+
+  /** Whether a picture card of this task's own tree is open. */
+  private hasOwnPictureCard(): boolean {
+    const cards = this.pictureConsentCards();
+    if (!cards) return false;
+    this.pictureCardRootTaskId ??= this.daemon.getRootTaskId(this.taskId);
+    return cards.hasOpen(this.workspace.id, this.pictureCardRootTaskId);
   }
 
   /** Look again when a picture card opened or closed since the offered tools were worked out. */
@@ -1879,7 +1889,7 @@ export class ToolRegistry {
         allowPersistence: false,
       });
       if (decision !== "ask") return decision === "allow";
-      if (cards.hasOpen(this.workspace.id)) {
+      if (this.hasOwnPictureCard()) {
         onWaiting();
         this.pictureWaitStartedAt = Date.now();
         try {

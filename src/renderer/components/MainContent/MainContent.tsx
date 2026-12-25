@@ -1850,6 +1850,8 @@ function MainContentComponent({
   // A task saved before access profiles shows the profile its permission mode runs as.
   const selectedProfileId = task?.id
     ? (selectedTaskAccessProfileOverride ??
+      // After a restart the task's settings can arrive later than its id.
+      task.agentConfig?.accessProfileId ??
       getAccessProfileIdForPermissionMode(task.agentConfig?.permissionMode))
     : permissionAccessMode;
   const [accessProfiles, setAccessProfiles] = useState<AccessProfileDefinition[]>([]);
@@ -8591,8 +8593,10 @@ function MainContentComponent({
 
             {/* Input Area */}
             {renderAttachmentPanel()}
-            {claudeCodeNotice}
-            <div className="task-notices">{voiceNotice}</div>
+            <div className="task-notices">
+              {claudeCodeNotice}
+              {voiceNotice}
+            </div>
             <div
               className={`welcome-input-container cli-input-container ${isDraggingFiles ? "drag-over" : ""}`}
               onDragOver={handleDragOver}
@@ -10755,6 +10759,7 @@ function MainContentComponent({
             </TaskNotice>
           )}
           {voiceNotice}
+          {claudeCodeNotice}
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
               key={`review:${task.id}:${task.runId}:${task.runRevision}`}
@@ -10777,7 +10782,6 @@ function MainContentComponent({
           )}
         </div>
         {renderAttachmentPanel()}
-        {claudeCodeNotice}
         {buildChangesOpen && isBuildTaskView && (
           <Suspense fallback={null}>
             <BuildChangesPanel

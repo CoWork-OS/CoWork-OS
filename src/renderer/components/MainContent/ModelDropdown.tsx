@@ -42,6 +42,7 @@ interface QuickModelPickerProps {
   reasoningEffortOptions: ReasoningEffortOption[];
   onReasoningEffortChange: (reasoningEffort: LLMReasoningEffort) => void;
   onOpenAdvanced: () => void;
+  children?: React.ReactNode;
 }
 
 function QuickModelPicker({
@@ -54,6 +55,7 @@ function QuickModelPicker({
   reasoningEffortOptions,
   onReasoningEffortChange,
   onOpenAdvanced,
+  children,
 }: QuickModelPickerProps) {
   const isCalm = useIsCalmTheme();
   const effortRef = useRef<HTMLInputElement>(null);
@@ -166,6 +168,7 @@ function QuickModelPicker({
         <strong>Custom</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
+      {children}
     </div>
   );
 }
@@ -473,7 +476,11 @@ export function ModelDropdown({
                 })
               }
               onOpenAdvanced={() => setPickerView("advanced")}
-            />
+            >
+              {claudeCode && (
+                <ClaudeCodeOption choice={claudeCode} onPicked={closeAndRestoreFocus} />
+              )}
+            </QuickModelPicker>
           ) : (
             <ModelSourcePicker
               providers={configuredProviders}
@@ -499,7 +506,6 @@ export function ModelDropdown({
               onManageSources={handleOpenProviders}
             />
           )}
-          {claudeCode && <ClaudeCodeOption choice={claudeCode} onPicked={closeAndRestoreFocus} />}
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { ClaudeCodeRunner } from "../claude-code/runner";
 import { ClaudeCodeSettingsManager } from "../claude-code/settings";
 import { TaskExecutor } from "../executor";
+import { LLMProviderFactory } from "../llm/provider-factory";
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn(() => "/tmp"), isPackaged: false },
@@ -79,6 +80,20 @@ describe("a task that runs in the person's Claude Code", () => {
     });
     await expect(executor.executeWithAcpxRuntime("First")).rejects.toThrow("you send yourself");
     expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs no provider and never sends the conversation to one", async () => {
+    const createProvider = vi.spyOn(LLMProviderFactory, "createProvider");
+    const executor = create();
+    executor.modelSelectionConfig = () => undefined;
+    executor.applyResolvedProviderSelection({
+      providerType: "openai",
+      modelId: "m",
+      modelKey: "m",
+    });
+    expect(createProvider).not.toHaveBeenCalled();
+    await expect(executor.provider.createMessage({})).rejects.toThrow("runs in Claude Code");
+    expect(executor.providerConnection.key).toBeUndefined();
   });
 
   it("refuses less than Full access, on every turn", async () => {

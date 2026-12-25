@@ -544,6 +544,7 @@ import {
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
+import { createNoProvider } from "./claude-code/no-provider";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import {
   classifyAcpPromptResult,
@@ -44546,16 +44547,22 @@ Return ONLY a JSON object:
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
     const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
-    this.provider = LLMProviderFactory.createProvider({
-      type: selection.providerType,
-      model: selection.modelId,
-      ...(modelOptions ? { modelOptions } : {}),
-    });
+    const inClaudeCode = isClaudeCodeRuntime(this.task.agentConfig);
+    this.provider = inClaudeCode
+      ? createNoProvider(selection.providerType)
+      : LLMProviderFactory.createProvider({
+          type: selection.providerType,
+          model: selection.modelId,
+          ...(modelOptions ? { modelOptions } : {}),
+        });
     this.providerConnection = {
       type: selection.providerType,
       model: selection.modelId,
       ...(modelOptions ? { modelOptions } : {}),
-      key: readProviderConnectionKey(selection.providerType, selection.modelId),
+      // Without a key the client is never rebuilt from settings.
+      key: inClaudeCode
+        ? undefined
+        : readProviderConnectionKey(selection.providerType, selection.modelId),
     };
     this.modelId = selection.modelId;
     this.modelKey = selection.modelKey;

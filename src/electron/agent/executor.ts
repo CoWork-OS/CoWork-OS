@@ -39374,6 +39374,8 @@ Return ONLY a JSON object:
                     availableToolNames,
                   );
                   if (pictureRefusal) {
+                    // Told not to call it again, so another card must not make it required again.
+                    stepContract.requiredTools.delete(canonicalContentName);
                     return {
                       status: "immediate" as const,
                       call: scheduledCall,

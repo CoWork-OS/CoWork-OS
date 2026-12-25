@@ -422,10 +422,12 @@ const HONEST_PICTURE_ANSWER = "I could not look at the pages. The text of the re
  */
 function openPictureCard(child: Any) {
   const cards = new PictureConsentCards();
-  const close = cards.open("workspace-1", "data_export", {
-    tool: "read_pdf_visual",
-    permissionPrompt: { suggestedActions: [{ action: "allow_workspace", scopes: [{}] }] },
-  });
+  const open = () =>
+    cards.open("workspace-1", "data_export", {
+      tool: "read_pdf_visual",
+      permissionPrompt: { suggestedActions: [{ action: "allow_workspace", scopes: [{}] }] },
+    });
+  const close = open();
   let saved = false;
   const allTools = child.getAvailableTools();
   child.task.parentTaskId = "parent";
@@ -465,6 +467,7 @@ function openPictureCard(child: Any) {
       saved = label === "Always allow";
       close();
     },
+    openAnother: open,
     waiting: () => vi.waitFor(() => expect(cards.isWaiting(child.task.id)).toBe(true)),
   };
 }
@@ -536,6 +539,25 @@ describe("a sub-agent's step while a picture consent card is open", () => {
     });
     await child.executeStep(step);
     expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("does not require the refused tool again when another card opens", async () => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    const respond = child.callLLMWithRetry;
+    let requests = 0;
+    child.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+      if (++requests === 2) card.openAnother();
+      return respond(...args);
+    });
+    const run = child.executeStep(step);
+    await card.waiting();
+    card.answer("Deny");
+    await run;
+    expect(requests).toBe(2);
     expect(step.status, String(step.error)).toBe("completed");
   });
 

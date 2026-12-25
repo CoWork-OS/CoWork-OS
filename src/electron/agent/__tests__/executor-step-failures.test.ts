@@ -2980,6 +2980,19 @@ relationship_memory:
       expect(step.error).toContain("no canvas session interaction evidence");
     });
 
+    it("fails a web game's canvas check when nothing was played", async () => {
+      executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
+      const step = {
+        ...gameStep(),
+        description: "Verify the player moves on the canvas and responds to keys",
+        outputs: [],
+        requiredTools: [],
+      };
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
     it("does not route a native game's verification to the in-app canvas", () => {
       executor = gameExecutor({ success: true }, "native");
       expect((executor as Any).resolveVerificationModeForStep(gameStep())).toBe("none");

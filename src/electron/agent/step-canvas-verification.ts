@@ -38,7 +38,10 @@ export function canvasHintIsAboutCanvas(params: {
 }): boolean {
   const desc = String(params.step.description || "").toLowerCase();
   if (params.taskHasCanvas || APP_CANVAS_PATTERN.test(desc)) return true;
-  if (params.playsWebGame && PLAYABLE_PAGE_PATTERN.test(desc)) return true;
+  // A web game usually draws on a <canvas>, so there the word is about the game itself.
+  if (params.playsWebGame && (PLAYABLE_PAGE_PATTERN.test(desc) || CANVAS_WORD_PATTERN.test(desc))) {
+    return true;
+  }
   // A plain-text plan states no tools or outputs, so the word itself is all there is to go on.
   const planStatedFields =
     params.step.outputs !== undefined || params.step.requiredTools !== undefined;

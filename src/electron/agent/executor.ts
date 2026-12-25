@@ -572,6 +572,7 @@ import {
   requestsMatchingDocumentFormats,
   type MatchingDocumentDecision,
 } from "./executor-matching-documents-guard";
+import { runsPdfExtractorOnFile } from "./executor-pdf-extractor-utils";
 import { CsvArithmeticVerifier } from "./csv-arithmetic-verifier";
 import { CsvReportEvidenceVerifier } from "./data-evidence-verifier";
 import { ExecutorEventEmitter } from "./executor-event-emitter";
@@ -19765,10 +19766,7 @@ ${transcript}
       return false;
     }
 
-    const command = String(opts.input?.command || "").toLowerCase();
-    if (!command) return false;
-
-    return /\b(pdftotext|pdfinfo|mutool|qpdf|ocrmypdf|tesseract|pdftoppm)\b/.test(command);
+    return runsPdfExtractorOnFile(String(opts.input?.command || ""));
   }
 
   private buildPdfExtractionProbeBlockedPayload(): {

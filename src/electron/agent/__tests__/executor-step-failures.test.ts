@@ -6639,11 +6639,11 @@ relationship_memory:
     });
   });
 
-  it("blocks alternate OCR probing after reliable PDF extraction already succeeded", async () => {
+  it("blocks running another extractor after reliable PDF extraction already succeeded", async () => {
     executor = createExecutorWithStubs(
       [
         toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
-        toolUseResponse("run_command", { command: "which pdftotext && which ocrmypdf" }),
+        toolUseResponse("run_command", { command: "pdftotext Sens_et_Dieu_finale.pdf -" }),
         textResponse(
           "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
         ),
@@ -6680,6 +6680,53 @@ relationship_memory:
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("read_file", {
       path: "Sens_et_Dieu_finale.pdf",
+    });
+  });
+
+  it("lets a command look up PDF tools after reliable PDF extraction already succeeded", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
+        toolUseResponse("run_command", {
+          command: "command -v convert || true; tesseract --version | head -1",
+        }),
+        textResponse(
+          "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
+        ),
+      ],
+      {
+        read_file: {
+          success: true,
+          content:
+            "[PDF Metadata: Pages: 66 | Extraction: complete via embedded text layer; OCR not needed]\n\nKitabın metni burada.",
+          format: "pdf",
+          pdf_extraction: {
+            status: "complete",
+            mode: "pdf-parse",
+            used_fallback: false,
+            preview_limited: false,
+            note: "complete via embedded text layer; OCR not needed",
+            page_count: 66,
+          },
+        },
+        run_command: { success: true, stdout: "tesseract 5.3.4", exitCode: 0 },
+      },
+    );
+
+    const step: Any = {
+      id: "pdf-tool-lookup",
+      description: "PDF metnine dayanarak kitabı değerlendir.",
+      status: "pending",
+      kind: "primary",
+    };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+
+    await (executor as Any).executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("run_command", {
+      command: "command -v convert || true; tesseract --version | head -1",
     });
   });
 

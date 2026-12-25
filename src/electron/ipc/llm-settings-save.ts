@@ -13,7 +13,6 @@ import {
  */
 const PRESERVED_CREDENTIAL_KEYS = [
   "apiKey",
-  "subscriptionToken",
   "accessToken",
   "refreshToken",
   "idToken",
@@ -46,7 +45,6 @@ function cleanString(value: string | undefined): string | undefined {
 
 const PROVIDER_STRING_KEYS = [
   "apiKey",
-  "subscriptionToken",
   "accessToken",
   "refreshToken",
   "idToken",

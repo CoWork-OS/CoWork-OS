@@ -3,6 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
+import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+  assertNotAnthropicSubscriptionToken,
+  removeAnthropicSubscriptionTokens,
+} from "../src/shared/anthropic-subscription-token";
 import { LLM_PROVIDER_TYPES, type LLMProviderType } from "../src/shared/types";
 import { MCPSettingsSchema } from "../src/electron/utils/validation";
 import { DEFAULT_MCP_SETTINGS, type MCPSettings } from "../src/electron/mcp/types";
@@ -63,6 +68,8 @@ function settingsFunctions(bindings: Record<string, unknown> = {}): SettingsFunc
       resolveSupportedProviderType,
       MCPSettingsSchema,
       DEFAULT_MCP_SETTINGS,
+      assertNotAnthropicSubscriptionToken,
+      removeAnthropicSubscriptionTokens,
       path,
       writeEvent: vi.fn(),
       ...bindings,
@@ -106,6 +113,27 @@ describe("CLI provider settings contracts", () => {
       expect.objectContaining({ providerType, modelKey: "synthetic-model" }),
     );
   });
+
+  it.each(["anthropic", "pi", "openai-compatible"])(
+    "refuses a Claude subscription token as the %s key",
+    (providerType) => {
+      const saveSettings = vi.fn();
+      const settings = { providerType: "openai" };
+      const functions = settingsFunctions({
+        LLMProviderFactory: {
+          loadSettings: () => settings,
+          getConfigStatus: () => ({ providers: [] }),
+          saveSettings,
+        },
+      });
+
+      expect(() =>
+        functions.configureLocalProvider({ providerType, apiKey: "sk-ant-oat01-fixture" }),
+      ).toThrow(ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED);
+      expect(saveSettings).not.toHaveBeenCalled();
+      expect(settings).toEqual({ providerType: "openai" });
+    },
+  );
 
   it.each(["not-a-provider", "OPENAI", "provider-with-a-custom-url"])(
     "rejects unsupported provider %s before persisting configure or fallback settings",

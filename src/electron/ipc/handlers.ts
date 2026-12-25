@@ -7823,12 +7823,6 @@ export async function setupIpcHandlers(
       providerLabel: `Custom provider ${resolvedProviderType}`,
       allowLoopback: true,
     });
-    const anthropicCredential =
-      validatedConfig.anthropic?.authMethod === "subscription"
-        ? validatedConfig.anthropic?.subscriptionToken || validatedConfig.anthropic?.apiKey
-        : validatedConfig.anthropic?.authMethod === "api_key"
-          ? validatedConfig.anthropic?.apiKey || validatedConfig.anthropic?.subscriptionToken
-          : validatedConfig.anthropic?.subscriptionToken || validatedConfig.anthropic?.apiKey;
     const azureDeployment =
       validatedConfig.azure?.deployment || validatedConfig.azure?.deployments?.[0];
     const azureAnthropicDeployment =
@@ -7852,7 +7846,7 @@ export async function setupIpcHandlers(
         validatedConfig.customProviders,
         validatedConfig.bedrock?.model,
       ),
-      anthropicApiKey: anthropicCredential,
+      anthropicApiKey: validatedConfig.anthropic?.apiKey,
       awsRegion: validatedConfig.bedrock?.region,
       awsAccessKeyId: validatedConfig.bedrock?.accessKeyId,
       awsSecretAccessKey: validatedConfig.bedrock?.secretAccessKey,
@@ -8094,8 +8088,6 @@ export async function setupIpcHandlers(
       _,
       credentials?: {
         apiKey?: string;
-        subscriptionToken?: string;
-        authMethod?: "api_key" | "subscription";
       },
     ) => {
       checkRateLimit(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS);

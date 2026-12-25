@@ -14,7 +14,14 @@ import * as fs from "fs";
 import * as path from "path";
 import { LLMProviderFactory, type LLMProviderType } from "../agent/llm";
 import { SearchProviderFactory } from "../agent/search";
+import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+  isAnthropicSubscriptionToken,
+} from "../../shared/anthropic-subscription-token";
+import { createLogger } from "./logger";
 import { getUserDataDir } from "./user-data-dir";
+
+const logger = createLogger("EnvMigration");
 
 export interface MigrationResult {
   migrated: boolean;
@@ -49,6 +56,13 @@ function normalizeEnvValue(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** ANTHROPIC_API_KEY, or undefined (and a warning) when it holds a Claude subscription token. */
+function usableAnthropicKey(value: string | undefined, from: string): string | undefined {
+  if (!isAnthropicSubscriptionToken(value)) return value;
+  logger.warn(`Skipped ANTHROPIC_API_KEY from ${from}. ${ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED}`);
+  return undefined;
+}
+
 function shouldWriteValue(
   existing: unknown,
   next: string | undefined,
@@ -63,10 +77,7 @@ function shouldWriteValue(
 function isProviderConfigured(providerType: LLMProviderType, settings: Any): boolean {
   switch (providerType) {
     case "anthropic":
-      return !!(
-        normalizeEnvValue(settings?.anthropic?.apiKey) ||
-        normalizeEnvValue(settings?.anthropic?.subscriptionToken)
-      );
+      return !!normalizeEnvValue(settings?.anthropic?.apiKey);
     case "openai":
       return !!(
         normalizeEnvValue(settings?.openai?.apiKey) ||
@@ -116,11 +127,7 @@ function pickProviderFromSettings(settings: Any): LLMProviderType | null {
     normalizeEnvValue(settings?.openai?.accessToken)
   )
     return "openai";
-  if (
-    normalizeEnvValue(settings?.anthropic?.apiKey) ||
-    normalizeEnvValue(settings?.anthropic?.subscriptionToken)
-  )
-    return "anthropic";
+  if (normalizeEnvValue(settings?.anthropic?.apiKey)) return "anthropic";
   if (normalizeEnvValue(settings?.gemini?.apiKey)) return "gemini";
   if (normalizeEnvValue(settings?.openrouter?.apiKey)) return "openrouter";
   if (normalizeEnvValue(settings?.deepseek?.apiKey)) return "deepseek";
@@ -252,12 +259,9 @@ export async function migrateEnvToSettings(): Promise<MigrationResult> {
     let searchChanged = false;
 
     // Migrate Anthropic API key
-    if (env.ANTHROPIC_API_KEY && !llmSettings.anthropic?.apiKey) {
-      llmSettings.anthropic = {
-        ...llmSettings.anthropic,
-        apiKey: env.ANTHROPIC_API_KEY,
-        authMethod: "api_key",
-      };
+    const anthropicApiKey = usableAnthropicKey(env.ANTHROPIC_API_KEY, "the .env file");
+    if (anthropicApiKey && !llmSettings.anthropic?.apiKey) {
+      llmSettings.anthropic = { ...llmSettings.anthropic, apiKey: anthropicApiKey };
       migratedKeys.push("Anthropic API Key");
       llmChanged = true;
     }
@@ -429,12 +433,14 @@ export async function importProcessEnvToSettings(
       llmChanged = true;
     }
 
-    const anthropicApiKey = normalizeEnvValue(process.env.ANTHROPIC_API_KEY);
+    const anthropicApiKey = usableAnthropicKey(
+      normalizeEnvValue(process.env.ANTHROPIC_API_KEY),
+      "the environment",
+    );
     if (shouldWriteValue(llmSettings?.anthropic?.apiKey, anthropicApiKey, mode)) {
       llmSettings.anthropic = {
         ...llmSettings.anthropic,
         apiKey: anthropicApiKey,
-        authMethod: "api_key",
       };
       migratedKeys.push("Anthropic API Key");
       llmChanged = true;

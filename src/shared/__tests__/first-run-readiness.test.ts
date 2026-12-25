@@ -103,20 +103,21 @@ describe("first-run readiness", () => {
     });
   });
 
-  it("classifies Claude account tokens separately from API keys", () => {
-    const settings: LLMSettingsData = {
+  it("counts a Claude API key, never a subscription token", () => {
+    const settings = (apiKey: string): LLMSettingsData => ({
       providerType: "anthropic",
       modelKey: "sonnet-4-5",
-      anthropic: {
-        authMethod: "subscription",
-        subscriptionToken: "sk-ant-oat-example",
-      },
-    };
+      anthropic: { apiKey },
+    });
 
-    expect(getFirstRunReadiness(settings, { workspace })).toMatchObject({
+    expect(getFirstRunReadiness(settings("sk-ant-api-example"), { workspace })).toMatchObject({
       modelReady: true,
-      modelPath: "account_or_subscription",
+      modelPath: "api_key",
       providerType: "anthropic",
+    });
+    expect(getFirstRunReadiness(settings("sk-ant-oat-example"), { workspace })).toMatchObject({
+      modelReady: false,
+      modelPath: "missing",
     });
   });
 

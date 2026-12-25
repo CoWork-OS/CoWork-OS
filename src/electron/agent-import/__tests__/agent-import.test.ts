@@ -3,6 +3,7 @@
  * only), the preview never holding a secret, and the applier's checks, dry run and
  * fail-soft reporting against fake targets.
  */
+import { ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED } from "../../../shared/anthropic-subscription-token";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -499,6 +500,28 @@ describe("applying a plan", () => {
     expect(status("channel:telegram")?.reason).toMatch(/switched off/);
     expect(result.failed).toBe(0);
   });
+
+  it.each([true, false])(
+    "skips a Claude subscription token and says why (dry run %s)",
+    async (dryRun) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-hermes-token-"));
+      try {
+        fs.writeFileSync(path.join(home, "config.yaml"), "model: {}\n");
+        fs.writeFileSync(path.join(home, ".env"), "ANTHROPIC_API_KEY=sk-ant-oat01-fixture\n");
+        const plan = readHermesHome(home, { withSecrets: true, nowMs: NOW });
+        const { targets, calls } = fakeTargets();
+        const result = await applyImportPlan(plan, targets, { dryRun });
+        expect(result.items.find((item) => item.id === "key:anthropic")).toMatchObject({
+          status: "skipped",
+          reason: ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+        });
+        expect(calls.some((call) => call[0] === "key")).toBe(false);
+        expect(JSON.stringify(result)).not.toContain("sk-ant-oat");
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("keeps an existing persona and model, and needs a workspace for scheduled tasks", async () => {
     const plan = readHermesHome(hermesHome, { withSecrets: false, nowMs: NOW });

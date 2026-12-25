@@ -82,7 +82,7 @@ with the current access. The same setup applies to local task follow-ups.
 
 If you use the API-key path, open **Settings > AI & Models > Model Access** and choose a provider:
 
-- **Claude** - Claude API key or a supported Claude account-token route, subject to Anthropic's current terms and eligibility
+- **Claude** - Claude models through the Anthropic API (requires an API key from [console.anthropic.com](https://console.anthropic.com/))
 - **Google Gemini** - Gemini models through Google AI Studio; free usage is available subject to Google's current limits (API key from [aistudio.google.com](https://aistudio.google.com/apikey))
 - **OpenRouter** - Multiple models, including free model options and the Pareto Code coding router (API key from [openrouter.ai](https://openrouter.ai/keys))
 - **OpenAI API** - OpenAI API models (requires API key from [platform.openai.com](https://platform.openai.com/api-keys))
@@ -94,9 +94,7 @@ If you use the API-key path, open **Settings > AI & Models > Model Access** and 
 - **Ollama** - Local inference with [Ollama](https://ollama.ai) installed; there is no hosted-model usage charge from CoWork, but compute runs on your hardware
 - **MLX (Apple Silicon)** - Native Apple Silicon local inference through [MLX-LM](mlx-lm.md); install `mlx-lm`, select a quantized model, and start the local server
 
-3. If you choose **Claude**, pick one of these tabs:
-   - **Claude API**: paste an API key from [console.anthropic.com](https://console.anthropic.com/)
-   - **Claude Subscription**: where supported and permitted for your account, install the provider's terminal app, run its token setup flow, and paste the generated `sk-ant-oat...` token
+3. If you choose **Claude**, paste an API key from [console.anthropic.com](https://console.anthropic.com/). Claude subscription tokens (`sk-ant-oat...`) are refused, and one saved in an earlier version is deleted from CoWork's settings but not revoked at Anthropic. See [Claude subscription tokens](providers.md#claude-subscription-tokens).
 4. If you choose **Grok OAuth**, click **Sign in with Grok**, complete the xAI browser flow, then refresh and select a model available to that account. No `XAI_API_KEY` is required for this route.
 5. Click **Refresh Models** to load the live models available to your credential, then choose a model
    - For OpenRouter coding work, choose `openrouter/pareto-code` or `openrouter/pareto-code:nitro`. The optional Pareto score is a decimal from `0` to `1`, not a percentage.
@@ -166,7 +164,7 @@ Three defaults use model tokens or money, so check them once:
 ## Troubleshooting
 
 - If **Test Connection** fails with 401/403, verify the API key or token and the account permissions behind it.
-- If the Claude model list is empty, click **Refresh Models** after entering your API key or supported account token.
+- If the Claude model list is empty, click **Refresh Models** after entering your API key.
 - If a provider endpoint changes, override the **Base URL** in Settings (custom providers or Groq/xAI/Kimi/OpenRouter).
 - If Ollama fails to connect, confirm the service is running and the base URL is correct (default `http://localhost:11434`).
 - If MLX-LM is unavailable, confirm that CoWork is running natively on an Apple Silicon Mac, install `mlx-lm` with the same `python3` interpreter CoWork can find, and restart the app. See [MLX-LM Local Inference](mlx-lm.md).

@@ -261,7 +261,7 @@ export function createDefaultImportTargets(deps: DefaultImportTargetDeps): Agent
         const settings = LLMProviderFactory.loadSettings() as unknown as Record<string, unknown>;
         const node = settingsNode(settings, provider);
         node.apiKey = value;
-        if (provider === "anthropic" || provider === "openai") node.authMethod = "api_key";
+        if (provider === "openai") node.authMethod = "api_key";
         LLMProviderFactory.saveSettings(
           settings as unknown as ReturnType<typeof LLMProviderFactory.loadSettings>,
         );

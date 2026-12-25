@@ -26,7 +26,15 @@ import {
   isRetiredAnthropicModelReference,
 } from "./types";
 import { AnthropicProvider } from "./anthropic-provider";
-import { loadAnthropicSdk } from "./sdk-loaders";
+import { createAnthropicClient } from "./sdk-loaders";
+import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED,
+  AnthropicSubscriptionTokenError,
+  assertNotAnthropicSubscriptionToken,
+  hasAnthropicSubscriptionToken,
+  isAnthropicSubscriptionToken,
+  removeAnthropicSubscriptionTokens,
+} from "../../../shared/anthropic-subscription-token";
 import { BedrockProvider } from "./bedrock-provider";
 import { OllamaProvider } from "./ollama-provider";
 import { GeminiProvider } from "./gemini-provider";
@@ -874,24 +882,30 @@ function normalizeProviderConfig(config: LLMProviderConfig): LLMProviderConfig {
   };
 }
 
-function resolveAnthropicCredential(
-  anthropic?:
-    | LLMSettings["anthropic"]
-    | { apiKey?: string; subscriptionToken?: string; authMethod?: string },
-): string | undefined {
-  if (!anthropic) return undefined;
+function resolveAnthropicCredential(anthropic?: LLMSettings["anthropic"]): string | undefined {
+  const apiKey = normalizeSecret(anthropic?.apiKey);
+  return isAnthropicSubscriptionToken(apiKey) ? undefined : apiKey;
+}
 
-  const apiKey = normalizeSecret(anthropic.apiKey);
-  const subscriptionToken = normalizeSecret(anthropic.subscriptionToken);
-
-  switch (anthropic.authMethod) {
-    case "subscription":
-      return subscriptionToken || apiKey;
-    case "api_key":
-      return apiKey || subscriptionToken;
+/** The config field that holds a built-in provider's API key. */
+function providerApiKeyField(type: LLMProviderType): keyof LLMProviderConfig {
+  switch (type) {
+    case "azure-anthropic":
+      return "azureAnthropicApiKey";
+    case "openai-compatible":
+      return "openaiCompatibleApiKey";
+    case "xai-oauth":
+      return "xaiApiKey";
     default:
-      return subscriptionToken || apiKey;
+      return `${type}ApiKey` as keyof LLMProviderConfig;
   }
+}
+
+/** Reads a provider key (or its vault reference) and refuses a Claude subscription token. */
+async function resolveProviderKey(value: string | undefined): Promise<string | undefined> {
+  const resolved = await resolveSecretValue(value);
+  assertNotAnthropicSubscriptionToken(resolved);
+  return resolved;
 }
 
 /**
@@ -906,7 +920,6 @@ function sanitizeSettings(settings: LLMSettings): LLMSettings {
     sanitized.anthropic = {
       ...sanitized.anthropic,
       apiKey: decryptSecret(sanitized.anthropic.apiKey),
-      subscriptionToken: decryptSecret(sanitized.anthropic.subscriptionToken),
     };
   }
 
@@ -1082,8 +1095,8 @@ export interface LLMSettings {
   jev?: JevSettingsData;
   anthropic?: {
     apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
+    /** A saved subscription token was deleted and no API key has been added since. */
+    legacySignInRemoved?: boolean;
   } & ProviderRoutingSettings;
   bedrock?: {
     region?: string;
@@ -2302,7 +2315,9 @@ export class LLMProviderFactory {
         // Read and decrypt legacy settings
         const data = fs.readFileSync(this.legacySettingsPath, "utf-8");
         const legacySettings = { ...DEFAULT_SETTINGS, ...JSON.parse(data) };
-        const decryptedSettings = sanitizeSettings(legacySettings);
+        const decryptedSettings = removeAnthropicSubscriptionTokens(
+          sanitizeSettings(legacySettings),
+        ).settings;
 
         // Save to encrypted database
         repository.save("llm", decryptedSettings);
@@ -2347,7 +2362,6 @@ export class LLMProviderFactory {
       .toLowerCase();
     if (SUBSCRIPTION_PROVIDER_TYPES.has(provider)) return true;
     if (provider === "openai") return resolveOpenAIAuthMethod(settings.openai) === "oauth";
-    if (provider === "anthropic") return settings.anthropic?.authMethod === "subscription";
     return false;
   }
 
@@ -2365,7 +2379,7 @@ export class LLMProviderFactory {
         const repository = SecureSettingsRepository.getInstance();
         const stored = repository.load<LLMSettings>("llm");
         if (stored) {
-          settings = { ...DEFAULT_SETTINGS, ...stored };
+          settings = { ...DEFAULT_SETTINGS, ...this.removeSubscriptionTokens(repository, stored) };
           this.dropRetiredProviders(settings);
           this.normalizeCustomProviders(settings);
           settingsExist = true;
@@ -2387,6 +2401,36 @@ export class LLMProviderFactory {
     const normalizedSettings = this.applyProfileRoutingDefaults(settings);
     this.cachedSettings = normalizedSettings;
     return normalizedSettings;
+  }
+
+  /**
+   * Drop a saved Claude subscription token from settings that were just read, and from the
+   * encrypted store. Only runs on settings that decrypted; `update` re-reads the row and
+   * refuses, instead of overwriting, one it cannot read or may not write. The token is never
+   * used either way, and the next load tries again.
+   */
+  private static removeSubscriptionTokens(
+    repository: SecureSettingsRepository,
+    stored: LLMSettings,
+  ): LLMSettings {
+    const cleanup = removeAnthropicSubscriptionTokens(stored);
+    if (!cleanup.changed) return stored;
+    try {
+      repository.update<LLMSettings>("llm", (current) => {
+        if (!current) return undefined;
+        const latest = removeAnthropicSubscriptionTokens(current);
+        return latest.changed ? latest.settings : undefined;
+      });
+      if (cleanup.tokenRemoved) {
+        logger.warn("Deleted a saved Claude subscription token from the provider settings.");
+      }
+    } catch (error) {
+      logger.warn(
+        "Could not delete a saved Claude subscription token yet; it is not used:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    return cleanup.settings;
   }
 
   /**
@@ -2500,7 +2544,14 @@ export class LLMProviderFactory {
       }
 
       const repository = SecureSettingsRepository.getInstance();
-      const normalizedSettings = this.applyProfileRoutingDefaults(settings);
+      if (hasAnthropicSubscriptionToken(settings)) {
+        // Callers may have edited the cached object in place.
+        this.clearCache();
+        throw new AnthropicSubscriptionTokenError();
+      }
+      const normalizedSettings = this.applyProfileRoutingDefaults(
+        removeAnthropicSubscriptionTokens(settings).settings,
+      );
 
       // Save entire settings object to encrypted database
       // No need for per-field encryption - the entire object is encrypted
@@ -2550,7 +2601,15 @@ export class LLMProviderFactory {
    * Environment variables are no longer used for security reasons.
    */
   static createProvider(overrideConfig?: Partial<LLMProviderConfig>): LLMProvider {
-    return this.createProviderFromConfig(this.resolveProviderConfig(overrideConfig));
+    const config = this.resolveProviderConfig(overrideConfig);
+    if (
+      config.type === "anthropic" &&
+      !config.anthropicApiKey &&
+      this.loadSettings().anthropic?.legacySignInRemoved
+    ) {
+      throw new AnthropicSubscriptionTokenError(ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED);
+    }
+    return this.createProviderFromConfig(config);
   }
 
   /**
@@ -2745,6 +2804,10 @@ export class LLMProviderFactory {
       );
     }
     const customEntry = getCustomProviderEntry(config.type);
+    // Resolved vault references come back through here, so they are checked as well.
+    assertNotAnthropicSubscriptionToken(
+      config[customEntry ? "providerApiKey" : providerApiKeyField(config.type)],
+    );
     if (customEntry) {
       const resolvedType = resolveCustomProviderId(config.type);
       const provider = createCustomProvider(config, customEntry, resolvedType);
@@ -4134,10 +4197,10 @@ export class LLMProviderFactory {
   }): Promise<Array<{ id: string; name: string; provider: string; description: string }>> {
     const settings = this.loadSettings();
     const region = config?.region || settings.bedrock?.region || "us-east-1";
-    const accessKeyId = await resolveSecretValue(
+    const accessKeyId = await resolveProviderKey(
       config?.accessKeyId || settings.bedrock?.accessKeyId,
     );
-    const secretAccessKey = await resolveSecretValue(
+    const secretAccessKey = await resolveProviderKey(
       config?.secretAccessKey || settings.bedrock?.secretAccessKey,
     );
     const profile = config?.profile || settings.bedrock?.profile;
@@ -4291,7 +4354,7 @@ export class LLMProviderFactory {
   ): Promise<Array<{ name: string; size: number; modified: string }>> {
     const settings = this.loadSettings();
     const url = baseUrl || settings.ollama?.baseUrl || "http://localhost:11434";
-    const apiKey = await resolveSecretValue(
+    const apiKey = await resolveProviderKey(
       resolveEndpointCredential({
         saved: settings.ollama?.apiKey,
         endpoint: url,
@@ -4329,7 +4392,7 @@ export class LLMProviderFactory {
     // Normalize empty strings to undefined
     const normalizedApiKey = apiKey?.trim() || undefined;
     const settingsKey = settings.gemini?.apiKey;
-    const key = await resolveSecretValue(normalizedApiKey || settingsKey);
+    const key = await resolveProviderKey(normalizedApiKey || settingsKey);
 
     const defaultModels = GeminiProvider.getDefaultModels();
 
@@ -4357,12 +4420,10 @@ export class LLMProviderFactory {
    */
   static async getAnthropicModels(credentials?: {
     apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
   }): Promise<Array<{ id: string; displayName: string; description: string }>> {
     const settings = this.loadSettings();
-    const credential = await resolveSecretValue(
-      resolveAnthropicCredential(credentials || settings.anthropic),
+    const credential = await resolveProviderKey(
+      normalizeSecret((credentials || settings.anthropic)?.apiKey),
     );
 
     const defaultModels = [
@@ -4421,18 +4482,7 @@ export class LLMProviderFactory {
     }
 
     try {
-      const isSubscriptionToken = credential.includes("sk-ant-oat");
-      const Anthropic = await loadAnthropicSdk();
-      const client = isSubscriptionToken
-        ? new Anthropic({
-            apiKey: null,
-            authToken: credential,
-            defaultHeaders: {
-              "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
-              "x-app": "cli",
-            },
-          })
-        : new Anthropic({ apiKey: credential });
+      const client = await createAnthropicClient(credential);
 
       const page = await client.models.list({ limit: 100 });
       const knownIds = new Map<string, { key: string; displayName: string }>();
@@ -4476,7 +4526,7 @@ export class LLMProviderFactory {
     const normalizedApiKey = apiKey?.trim() || undefined;
     const normalizedBaseUrl = baseUrl?.trim() || undefined;
     const resolvedBaseUrl = normalizedBaseUrl || settings.openrouter?.baseUrl;
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: normalizedApiKey,
         saved: settings.openrouter?.apiKey,
@@ -4589,7 +4639,7 @@ export class LLMProviderFactory {
       "https://openrouter.ai/api/v1"
     ).replace(/\/+$/, "");
     const savedImageKey = settings.imageGeneration?.openrouter?.apiKey?.trim();
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: apiKey,
         saved: savedImageKey || settings.openrouter?.apiKey,
@@ -4673,7 +4723,7 @@ export class LLMProviderFactory {
       !normalizedApiKey && resolveOpenAIAuthMethod(settings.openai) === "oauth";
     const key = useSubscription
       ? undefined
-      : await resolveSecretValue(normalizedApiKey || settings.openai?.apiKey);
+      : await resolveProviderKey(normalizedApiKey || settings.openai?.apiKey);
     // Check for OAuth access token if no API key
     const accessToken = settings.openai?.accessToken;
     const refreshToken = settings.openai?.refreshToken;
@@ -4775,7 +4825,7 @@ export class LLMProviderFactory {
     const normalizedApiKey = apiKey?.trim() || undefined;
     const normalizedBaseUrl = baseUrl?.trim() || undefined;
     const resolvedBaseUrl = normalizedBaseUrl || settings.groq?.baseUrl;
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: normalizedApiKey,
         saved: settings.groq?.apiKey,
@@ -4827,7 +4877,7 @@ export class LLMProviderFactory {
     const normalizedApiKey = apiKey?.trim() || undefined;
     const normalizedBaseUrl = baseUrl?.trim() || undefined;
     const resolvedBaseUrl = normalizedBaseUrl || settings.xai?.baseUrl;
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: normalizedApiKey,
         saved: settings.xai?.apiKey,
@@ -4876,7 +4926,7 @@ export class LLMProviderFactory {
     const normalizedApiKey = apiKey?.trim() || undefined;
     const normalizedBaseUrl = baseUrl?.trim() || undefined;
     const resolvedBaseUrl = normalizedBaseUrl || settings.kimi?.baseUrl;
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: normalizedApiKey,
         saved: settings.kimi?.apiKey,
@@ -4927,7 +4977,7 @@ export class LLMProviderFactory {
     const normalizedApiKey = apiKey?.trim() || undefined;
     const normalizedBaseUrl = baseUrl?.trim() || undefined;
     const resolvedBaseUrl = normalizedBaseUrl || settings.deepseek?.baseUrl;
-    const key = await resolveSecretValue(
+    const key = await resolveProviderKey(
       resolveEndpointCredential({
         explicit: normalizedApiKey,
         saved: settings.deepseek?.apiKey,
@@ -5153,7 +5203,7 @@ export class LLMProviderFactory {
       diagnosticFetch: options.diagnosticFetch,
       type: "openai-compatible",
       providerName: "OpenAI-Compatible",
-      apiKey: (await resolveSecretValue(apiKey)) || "",
+      apiKey: (await resolveProviderKey(apiKey)) || "",
       baseUrl,
       defaultModel: "",
     });
@@ -5243,7 +5293,7 @@ export class LLMProviderFactory {
     // Static catalogs above do not send credentials. Bind only before creating
     // a provider that can contact the selected destination.
     const apiKey =
-      (await resolveSecretValue(
+      (await resolveProviderKey(
         resolveEndpointCredential({
           explicit: overrides?.apiKey,
           saved: existingConfig.apiKey,
@@ -5367,7 +5417,7 @@ export class LLMProviderFactory {
     const existingConfig = getCustomProviderConfig(settings.customProviders, "atomic-chat") || {};
     const baseUrl = overrides?.baseUrl?.trim() || existingConfig.baseUrl || entry?.baseUrl || "";
     const apiKey =
-      (await resolveSecretValue(
+      (await resolveProviderKey(
         resolveEndpointCredential({
           explicit: overrides?.apiKey,
           saved: existingConfig.apiKey,

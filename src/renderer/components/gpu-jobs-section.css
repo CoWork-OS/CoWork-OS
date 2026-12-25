@@ -104,8 +104,9 @@
 }
 
 .gpu-jobs-note {
-  margin: 0;
-  padding: 4px 8px;
+  /* The panel sets the side margins of a section's paragraphs. */
+  margin-block: 0;
+  padding: 4px 0;
   color: var(--right-panel-text-muted, var(--color-text-muted));
   font-size: 12px;
   line-height: 18px;

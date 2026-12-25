@@ -43,7 +43,7 @@ const START =
   "(?:baslat|calistir|kullan|gorevlendir|cagir|ata|devreye (?:al|sok)|spawn(?:la| e[dt]))";
 const CREATE = "(?:olustur|ac|yarat)";
 const SPLIT = "(?:bol|bolustur|dagit|paylastir)";
-const HAND_OVER = `(?:${SPLIT}|yaptir|incelet|(?:arastir|calistir)t|yazdir|hazirlat|devre[dt]|delege e[dt]|\\S+ ettir)`;
+const HAND_OVER = `(?:${SPLIT}|yaptir|(?:ince|denet)let|dogrulat|(?:arastir|calistir)t|yazdir|hazirlat|devre[dt]|delege e[dt]|\\S+ ettir)`;
 const GIVE = "(?:ver|ata|birak|aktar)";
 const WORK =
   "(?:yap|calis|calistir|arastir|incele|oku|yaz|tara|topla|bul|hazirla|uret|olustur|gelistir|" +

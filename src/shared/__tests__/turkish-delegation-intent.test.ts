@@ -33,6 +33,8 @@ describe("asking for sub-agents in Turkish", () => {
     "Bir alt ajana log'ları kontrol etme görevini ver.",
     "Testleri bir alt ajana bırak.",
     "Kontrolü bir alt ajana yaptır.",
+    "Kareleri iki alt ajana denetlet.",
+    "Sonuçları bir alt ajana doğrulat.",
     "Raporu yaz, sonra bir alt ajana kontrol ettir.",
     "Bu görevi alt ajana devreder misin?",
     "İşi iki alt ajan arasında paylaştır.",

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Every notice around a task now has the same look and stands clear of the message box: errors, warnings, questions, approvals, queued messages, and paused, blocked, cancelled, interrupted and partly done tasks. Each state is told once, with the rest under **Details**. The bar that shows the current step is a card of the same width instead of a tab tucked behind the message box. The cards stay small: a long question or queue scrolls inside its card, and the running plan takes one line per step.
+- The message box no longer shows a line of keyboard shortcuts while the agent works. The shortcuts still work, and are listed in [Keyboard Shortcuts](docs/keyboard-shortcuts.md#sending-while-the-agent-works).
 - Activity rows in a task use thin line icons of one size and color, chosen by what the row did (reading, searching, running a command, editing, waiting and so on). The icon of the running row moves, unless reduced motion is on. An approval no longer has a green badge.
 - A failed task now shows one card above the message box instead of three stacked notices. It says in plain words what happened and which steps are unfinished, offers **Try again**, and keeps the original error under **Details**.
 - Plans now state each step's type, the files it changes and the tools it needs. Before, the app guessed the tools from the wording of the step, which depended on English phrasing.

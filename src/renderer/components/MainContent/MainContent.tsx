@@ -555,7 +555,6 @@ import {
   DEFAULT_RUNNING_SEND_MODE,
   isAlternateSendChord,
   isBackgroundSendChord,
-  runningSendHint,
   shouldWaitForTurn,
 } from "../../utils/running-send";
 import type { SuggestedTaskOptionsContext } from "./SuggestedTaskOptionsPopover";
@@ -11010,11 +11009,6 @@ function MainContentComponent({
           {composerHold && (
             <div className="composer-follow-up-hold" role="status">
               {composerHold}
-            </div>
-          )}
-          {isTaskWorking && !followUpHold && !isBrowserHost && (
-            <div className="composer-running-send-hint">
-              {runningSendHint(runningSendMode, isMacPlatform, canSendInBackground)}
             </div>
           )}
           <div className="input-below-actions">

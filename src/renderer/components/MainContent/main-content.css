@@ -9449,7 +9449,6 @@ button.collab-timeline-thought-agent:hover {
   transform: rotate(180deg);
 }
 
-.model-selector-icon,
 .model-dropdown-chevron {
   flex-shrink: 0;
 }
@@ -12248,10 +12247,6 @@ button.collab-timeline-thought-agent:hover {
     height: 32px;
     padding: 0;
     justify-content: center;
-  }
-
-  .density-focused .input-actions .model-label-subtle .model-label-icon {
-    display: block;
   }
 
   .density-focused .input-actions .model-label-subtle .model-label-text,

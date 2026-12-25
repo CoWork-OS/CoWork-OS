@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, SquareTerminal } from "lucide-react";
+import { Check } from "lucide-react";
 import type { ClaudeCodeState } from "../../shared/claude-code-runtime";
 import { summarizeClaudeCodeLimits } from "../claude-code/limits-text";
+import { LLMProviderIcon } from "./llm-provider-icons";
 import "./claude-code.css";
 
 export interface ClaudeCodeChoice {
@@ -30,7 +31,7 @@ export function ClaudeCodeOption({
         onPicked();
       }}
     >
-      <SquareTerminal size={16} aria-hidden="true" />
+      <LLMProviderIcon provider="claude-code" />
       <span className="claude-code-option-copy">
         <strong>Claude Code</strong>
         <span>
@@ -71,12 +72,16 @@ export function ClaudeCodeRuntimeChip({
       type="button"
       className={`claude-code-chip${summary?.tone === "warning" ? " warning" : ""}`}
       title={title}
+      aria-label={summary ? `Claude Code, ${summary.text}` : "Claude Code"}
       onClick={onOpenSettings}
       disabled={!onOpenSettings}
     >
-      <SquareTerminal size={14} aria-hidden="true" />
-      <span className="claude-code-chip-name">Claude Code</span>
-      {summary && <span className="claude-code-chip-limit">{summary.text}</span>}
+      <LLMProviderIcon provider="claude-code" size={14} />
+      {summary ? (
+        <span className="claude-code-chip-limit">{summary.text}</span>
+      ) : (
+        <span className="claude-code-chip-name">Claude Code</span>
+      )}
     </button>
   );
 }

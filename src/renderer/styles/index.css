@@ -19994,11 +19994,6 @@ a,
   transform: rotate(180deg);
 }
 
-.model-label-icon {
-  display: none;
-  flex-shrink: 0;
-}
-
 .model-label-text {
   min-width: 0;
   /* A long name must not push the send button out of the message box. */

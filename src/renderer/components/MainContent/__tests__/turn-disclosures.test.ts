@@ -122,6 +122,51 @@ describe("applyTurnDisclosures", () => {
     ]);
   });
 
+  // Live 2026-12-25: a film downloaded from a GPU machine, and the frames shown while it was
+  // rendered, disappeared behind "Worked for ..." as soon as the agent answered.
+  it("keeps a folded turn's latest pictures in view", () => {
+    const pictures = (key: string) =>
+      ({
+        kind: "image-stack",
+        key,
+        estimatedHeight: 300,
+        images: [{ path: `${key}.png`, eventIndex: 1 }],
+        revision: key,
+        visiblePerfEventId: null,
+      }) as TaskFeedRow;
+    const { rows } = applyTurnDisclosures(
+      [
+        pictures("frame-1"),
+        blockRow("block-render", [makeEvent("call-render", 110, "tool_call")]),
+        pictures("frame-2"),
+        eventRow("answer-render", 130, "assistant_message", { message: "The film is ready." }),
+      ],
+      { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => false },
+    );
+    expect(keysOf(rows)).toEqual([
+      `turn-header:${INITIAL_TURN_ID}`,
+      "frame-2",
+      "event:answer-render",
+    ]);
+  });
+
+  it("keeps a folded turn's new video in view, unless the answer plays it", () => {
+    const videoRow = eventRow("video-row", 120, "assistant_message", {
+      message: 'Preview ready.\n\n::video{path="video/dew-drop.mp4" title="dew-drop.mp4"}',
+      internal: true,
+      generatedBy: "media_preview",
+    });
+    const shown = (answer: string) =>
+      keysOf(
+        applyTurnDisclosures(
+          [videoRow, eventRow("answer-video", 130, "assistant_message", { message: answer })],
+          { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => false },
+        ).rows,
+      ).includes("event:video-row");
+    expect(shown("The film is ready: video/dew-drop.mp4.")).toBe(true);
+    expect(shown('Here it is.\n\n::video{path="video/dew-drop.mp4"}')).toBe(false);
+  });
+
   it("keeps the person's answers to questions in view when the turn folds", () => {
     const { rows } = applyTurnDisclosures(
       [

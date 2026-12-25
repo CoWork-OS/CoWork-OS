@@ -9,7 +9,11 @@ import {
   resolveTaskOutputSummaryFromCompletionEvent,
   hasTaskOutputs,
 } from "../../utils/task-outputs";
-import { isReadableAssistantMessage, type GeneratedImageCard } from "./artifact-logic";
+import {
+  collectMarkdownEmbeddedImageNames,
+  isReadableAssistantMessage,
+  type GeneratedImageCard,
+} from "./artifact-logic";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
 import type { AgentLifecycleRow } from "../../utils/agent-lifecycle-rows";
@@ -1054,6 +1058,13 @@ function isTurnAnswerRow(row: TaskFeedRow): boolean {
   return event.payload?.internal !== true;
 }
 
+/** The names of the videos a row plays, when it is the message the app adds for a new video. */
+function getNewVideoNames(row: TaskFeedRow): string[] {
+  const event = getTaskFeedRowEvent(row);
+  if (event?.payload?.generatedBy !== "media_preview") return [];
+  return [...collectMarkdownEmbeddedImageNames([event])];
+}
+
 /**
  * Splits the feed into conversation turns — each user message opens one, and the task prompt
  * opens the first — and gives every turn a "Working for / Worked for" header. A finished turn
@@ -1176,13 +1187,23 @@ export function applyTurnDisclosures(
       rows.push(...work);
     } else {
       // Folded work still surfaces what needs attention: failures and requests for action.
-      // The turn's live canvas is what it made, so its latest card stays in view too.
-      const lastCanvasRow = [...work]
-        .reverse()
-        .find((row) => row.kind === "timeline" && row.item.kind === "canvas");
+      // The turn's live canvas is what it made, so its latest card stays in view too, and so do
+      // its latest pictures or video, unless the answer shows them itself.
+      const latest = (made: (row: TaskFeedRow) => boolean) => [...work].reverse().find(made);
+      const lastCanvasRow = latest((row) => row.kind === "timeline" && row.item.kind === "canvas");
+      const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
+      const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
+      const lastPicturesRow = latest(
+        (row) =>
+          row.kind === "image-stack" || getNewVideoNames(row).some((name) => !inAnswer.has(name)),
+      );
       for (const row of work) {
         const keptEventId = getTaskFeedRowEvent(row)?.id;
-        if (row === lastCanvasRow || (keptEventId && options.keptEventIds?.has(keptEventId))) {
+        if (
+          row === lastCanvasRow ||
+          row === lastPicturesRow ||
+          (keptEventId && options.keptEventIds?.has(keptEventId))
+        ) {
           rows.push(row);
           continue;
         }

@@ -563,7 +563,11 @@ import { getTasteManager } from "../settings/taste-manager";
 import { describeAndStoreTaste } from "../settings/taste-describe";
 import { createTaskReadHandler } from "./task-read-authorization";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
-import { buildVideoPreviewTranscodeArgs } from "./video-preview-transcode";
+import {
+  buildVideoPreviewProbeArgs,
+  buildVideoPreviewTranscodeArgs,
+  canPlayVideoAsIs,
+} from "./video-preview-transcode";
 import { YouTubeQuestionService } from "../youtube";
 import { assertYouTubeIngestionAccess, createYouTubeIngestionOptions } from "../youtube/access";
 
@@ -706,6 +710,7 @@ import { setupMemoryHealthHandlers } from "./memory-health-handlers";
 import { setupPersonalAppHandlers } from "../personal-apps/ipc";
 import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
+import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -980,6 +985,15 @@ const generateTranscodedVideoPreviewDataUrl = async (
   const hasFfmpeg = await isFfmpegInstalled();
   if (!hasFfmpeg) {
     return null;
+  }
+
+  try {
+    const { stdout } = await execFileAsync("ffprobe", buildVideoPreviewProbeArgs(resolvedPath), {
+      timeout: VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS,
+    });
+    if (canPlayVideoAsIs(String(stdout))) return null;
+  } catch {
+    // Without an answer from ffprobe, make the copy that is sure to play.
   }
 
   try {
@@ -3353,7 +3367,8 @@ export async function setupIpcHandlers(
               }
               playbackUrl = createMediaPlaybackUrl({
                 resolvedPath: fileReadPath,
-                workspaceRoot: workspacePath,
+                // The file's own path has its links resolved, so the folder's must as well.
+                workspaceRoot: await fs.realpath(workspacePath),
                 mimeType,
               });
             }
@@ -3390,7 +3405,8 @@ export async function setupIpcHandlers(
               }
               playbackUrl = createMediaPlaybackUrl({
                 resolvedPath: fileReadPath,
-                workspaceRoot: workspacePath,
+                // The file's own path has its links resolved, so the folder's must as well.
+                workspaceRoot: await fs.realpath(workspacePath),
                 mimeType,
               });
             }
@@ -11887,6 +11903,13 @@ export async function setupIpcHandlers(
   setupMemoryHealthHandlers({
     service: createMemoryHealthService(db),
     workspaceExists: async (workspaceId) => Boolean(await workspaceRepo.findById(workspaceId)),
+  });
+
+  // Settings > Integrations > GPU Machines: computers with GPUs reached over SSH.
+  setupGpuMachineHandlers({
+    getMainWindow: computerUseMainWindow,
+    listJobEvents: (taskId) => taskEventRepo.findByTaskIds([taskId], ["gpu_job_updated"]),
+    logJobUpdate: (taskId, update) => agentDaemon.logEvent(taskId, "gpu_job_updated", update),
   });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.

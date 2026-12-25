@@ -195,6 +195,8 @@ export type SettingsCategory =
   | "browser-sessions"
   // Computer Use backend that drives a Cua Space; holds its bearer token.
   | "cua-space"
+  // GPU machines the agent may use over SSH: addresses, key file paths and trusted host keys.
+  | "gpu-machines"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
   // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.

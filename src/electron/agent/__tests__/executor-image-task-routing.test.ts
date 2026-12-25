@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
+import type { GpuMachine } from "../../../shared/gpu-machines";
+import { GpuMachineSettingsManager } from "../../gpu-machines/settings";
 import { TaskExecutor } from "../executor";
 import { VERIFICATION_REPAIR_STEP_DESCRIPTION } from "../executor-verification-repair-utils";
 import { hasNativeDesktopGuiIntent } from "../tool-policy-engine";
@@ -101,6 +103,26 @@ describe("text-to-image intent", () => {
     "paint a watercolor of the harbor at dawn",
   ])("still routes picture requests to the image path: %s", (prompt) => {
     const executor = createExecutor(prompt, prompt);
+    expect(executor.isSimpleImageGenerationTask()).toBe(true);
+  });
+
+  it.each([
+    "Render a test frame on my GPU machine Lambda H100 over SSH as a job",
+    "Render a picture of three marbles with CUDA",
+    "Render one frame of a glass marble on bilge",
+    "Use the two GPUs on my rented box: render a still image of a dewdrop on both GPUs",
+  ])("leaves a render on a GPU machine to a real plan: %s", (prompt) => {
+    const machines = vi
+      .spyOn(GpuMachineSettingsManager, "list")
+      .mockReturnValue([{ name: "bilge" } as GpuMachine]);
+    const executor = createExecutor(prompt);
+    expect(executor.isSimpleImageGenerationTask()).toBe(false);
+    expect(executor.isTerminalImageGenerationTask()).toBe(false);
+    machines.mockRestore();
+  });
+
+  it("still draws a picture that only shows a GPU", () => {
+    const executor = createExecutor("Draw a picture of a GPU with neon lights");
     expect(executor.isSimpleImageGenerationTask()).toBe(true);
   });
 

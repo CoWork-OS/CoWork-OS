@@ -241,6 +241,36 @@ describe("activity and status projections", () => {
     ).toHaveLength(2_000);
   });
 
+  it("says what a task that continues by itself is waiting for", () => {
+    const input = {
+      task: { id: "task-1", status: "paused", outcomeReason: "awaiting_event" } as Any,
+      events: [
+        event("parked", 1, "event_wait_parked", {
+          waits: [{ reason: "GPU job render on Lambda A10" }],
+        }),
+      ],
+      planSteps: [{ id: "one", description: "Download the video", status: "pending" as const }],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    };
+    expect(deriveTaskStatusStrip(input)).toMatchObject({
+      primaryLabel: "Waiting",
+      phaseLabel: "GPU job render on Lambda A10",
+    });
+    // What it waits for matters more than a second count, and the strip has room for two.
+    const metric = (kind: "files_changed" | "artifacts_created") => ({
+      kind,
+      value: 1,
+      sourceEventIds: ["e"],
+    });
+    const outcomeMetrics = [metric("files_changed"), metric("artifacts_created")] as Any;
+    expect(deriveTaskStatusStrip({ ...input, outcomeMetrics }).compactMetricSlots).toHaveLength(1);
+    expect(
+      deriveTaskStatusStrip({ ...input, task: { ...input.task, outcomeReason: undefined } }),
+    ).toMatchObject({ state: "paused", primaryLabel: "Paused" });
+  });
+
   it("keeps the latest group running and uses sanitized typed labels", () => {
     const planSteps = [
       { id: "one", description: "Research competitors", status: "in_progress" as const },

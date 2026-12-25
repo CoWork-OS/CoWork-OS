@@ -18,6 +18,20 @@ describe("TaskPauseBanner", () => {
     expect(markup).toContain("Stop task");
   });
 
+  it("does not ask for a reply when the task waits for an event, such as a GPU job", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(TaskPauseBanner, {
+        reasonCode: "awaiting_event",
+        waitingFor: "GPU job render on Test box",
+        onStopTask: vi.fn(),
+      }),
+    );
+    expect(markup).toContain("Waiting · GPU job render on Test box");
+    expect(markup).toContain("goes on by itself");
+    expect(markup).not.toContain("Task paused");
+    expect(markup).toContain("Stop task");
+  });
+
   it("renders profile-first actions for command-tool pauses", () => {
     const markup = renderToStaticMarkup(
       React.createElement(TaskPauseBanner, {

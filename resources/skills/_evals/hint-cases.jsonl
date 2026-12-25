@@ -28,3 +28,6 @@
 {"prompt":"Pull last month's playable ads spend from the ad dashboard","hintSkillIds":[]}
 {"prompt":"Run a usability test of our onboarding screens with three users","hintSkillIds":[]}
 {"prompt":"Who won last night's basketball game?","hintSkillIds":[]}
+{"prompt":"Render this animation on my rented cloud GPU over SSH","hintSkillIds":["cloud-gpu"]}
+{"prompt":"Write a CUDA path tracer and run it on my Lambda GPU machine","hintSkillIds":["cloud-gpu"]}
+{"prompt":"Which graphics card should I buy for gaming?","hintSkillIds":[]}

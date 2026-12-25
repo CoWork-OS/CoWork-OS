@@ -1,4 +1,5 @@
 import { truncateToolResult } from "./context-manager";
+import { takeGpuPreviewImages } from "./gpu-preview-images";
 import type { LLMImageMimeType, LLMToolResult, LLMToolResultCompanionContent } from "./llm";
 import { canonicalizeToolName } from "./tool-semantics";
 import {
@@ -895,6 +896,25 @@ function buildComputerUseCompanionContent(
   };
 }
 
+/** Frames from a GPU machine: the person sees them in the chat, and the model judges the same ones. */
+function buildGpuPreviewCompanionContent(
+  result: Any,
+): { compactResult: string; companionUserContent: LLMToolResultCompanionContent[] } | null {
+  const images = takeGpuPreviewImages(result?.preview_id);
+  if (images.length === 0) return null;
+  const { preview_id: _shown, ...compact } = result;
+  return {
+    compactResult: JSON.stringify(compact),
+    companionUserContent: [
+      {
+        type: "text",
+        text: `Preview from the GPU machine, in this order: ${images.map(({ name }) => name).join(", ")}. The user sees the same frames in the chat.`,
+      },
+      ...images.map(({ image }) => image),
+    ],
+  };
+}
+
 /** A job acknowledgement is useful for the next poll but cannot prove artifact delivery. */
 export function isPendingVideoJob(toolName: string, result: Any): boolean {
   return (
@@ -955,9 +975,11 @@ export function buildNormalizedToolResult(opts: {
     sanitizedResult = prependRunCommandTerminationContext(sanitizedResult, opts.result);
   }
 
-  const companion = !resultIsError
-    ? buildComputerUseCompanionContent(opts.toolName, opts.result)
-    : null;
+  const companion = resultIsError
+    ? null
+    : opts.toolName === "gpu_preview"
+      ? buildGpuPreviewCompanionContent(opts.result)
+      : buildComputerUseCompanionContent(opts.toolName, opts.result);
   // Failure diagnostics go through the same sanitizer as success payloads.
   const failureContent =
     normalizedFailure && sendsFailurePayload

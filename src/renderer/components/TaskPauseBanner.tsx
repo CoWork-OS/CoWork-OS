@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import { fixUnclosedBold } from "../utils/markdown-inline-lists";
 import { buildPauseBannerPreview } from "../utils/pause-banner-summary";
 
@@ -13,6 +14,8 @@ type TaskPauseBannerProps = {
   /** The conversation already displays this exact text directly above the composer. */
   messageInConversation?: boolean;
   reasonCode?: string | null;
+  /** What a task that goes on by itself waits for, such as a GPU job. */
+  waitingFor?: string;
   markdownComponents?: Any;
   onStopTask?: (() => void) | undefined;
   /** Offered when the app closed before the turn saved anything (crashed_before_progress). */
@@ -62,6 +65,7 @@ function hasConcreteDecisionRequest(message: string): boolean {
 function getPauseBannerCopy(
   reasonCode?: string | null,
   displayMessage: string = "",
+  waitingFor: string = "",
 ): { title: string; instruction: string } {
   if (
     reasonCode === "shell_permission_required" ||
@@ -71,6 +75,13 @@ function getPauseBannerCopy(
       title: "This task needs command tools to continue.",
       instruction:
         "Choose an access profile that permits command tools, or continue without commands using a limited path.",
+    };
+  }
+  if (reasonCode === AWAITING_EVENT_REASON) {
+    return {
+      title: waitingFor ? `Waiting · ${waitingFor}` : "Waiting",
+      instruction:
+        "This task goes on by itself. You can close it, reply with a new instruction, or stop it here.",
     };
   }
   if (reasonCode === "crashed_before_progress") {
@@ -153,6 +164,7 @@ export function TaskPauseBanner({
   message,
   messageInConversation,
   reasonCode,
+  waitingFor,
   markdownComponents,
   onStopTask,
   onResumeTask,
@@ -173,7 +185,7 @@ export function TaskPauseBanner({
     () => buildInlineMarkdownComponents(markdownComponents),
     [markdownComponents],
   );
-  const copy = getPauseBannerCopy(reasonCode, displayMessage);
+  const copy = getPauseBannerCopy(reasonCode, displayMessage, waitingFor);
   const waitingForShellPermission =
     reasonCode === "shell_permission_required" || reasonCode === "shell_permission_still_disabled";
   const canResume = reasonCode === "crashed_before_progress" && Boolean(onResumeTask);

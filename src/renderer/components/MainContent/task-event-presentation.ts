@@ -300,6 +300,8 @@ export function shouldSuppressInitialPromptUserEvent(params: {
 }): boolean {
   const { event, initialPromptEventId, trimmedPrompt, taskCreatedAt } = params;
   if (getEffectiveTaskEventType(event) !== "user_message") return false;
+  // The app wrote it to wake the task, such as "the event you were waiting for arrived".
+  if (event.payload?.hidden === true) return true;
   if (initialPromptEventId && event.id === initialPromptEventId) return true;
 
   const promptText = normalizeInitialPromptText(trimmedPrompt);

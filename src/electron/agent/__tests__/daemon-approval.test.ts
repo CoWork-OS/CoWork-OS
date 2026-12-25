@@ -1816,6 +1816,26 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     expect(daemon.approvalRepo.create).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["asks in an interactive", "0", 1],
+    ["does not ask in a headless", "1", 0],
+  ])("%s Full access task before it uses a GPU machine", async (_label, headless, cards) => {
+    useInlineCardRuntime();
+    if (headless === "1") process.env.COWORK_HEADLESS = "1";
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+
+    await AgentDaemon.prototype.requestApproval.call(
+      daemon,
+      "task-inline",
+      "external_service",
+      "Let this task use the GPU machine render-box?",
+      { tool: "gpu_machines", params: { machine: "render-box" } },
+      { allowAutoApprove: false, requireExplicitApproval: true },
+    );
+
+    expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(cards);
+  });
+
   it("does not raise a Full access visual consent card in a headless task", async () => {
     useInlineCardRuntime();
     process.env.COWORK_HEADLESS = "1";
@@ -2081,10 +2101,13 @@ describe("task consent authority snapshots", () => {
         definition: { approval: "never" },
       })),
     } as Any;
-    const snapshot = (tool: string) =>
-      AgentDaemon.prototype.getTaskConsentAuthority.call(fixture, "task", { tool }, "data_export");
+    const snapshot = (tool: string, type: "data_export" | "external_service" = "data_export") =>
+      AgentDaemon.prototype.getTaskConsentAuthority.call(fixture, "task", { tool }, type);
     expect(await snapshot("read_terminal")).toBeTruthy();
     expect(await snapshot("http_request")).toBeNull();
+    // One answer for a GPU machine covers the task there too.
+    expect(await snapshot("gpu_machines", "external_service")).toBeTruthy();
+    expect(await snapshot("pact_send_message", "external_service")).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildVideoPreviewTranscodeArgs } from "../video-preview-transcode";
+import { buildVideoPreviewTranscodeArgs, canPlayVideoAsIs } from "../video-preview-transcode";
 
 describe("buildVideoPreviewTranscodeArgs", () => {
   it("builds a video-only ffmpeg command so silent mp4 previews still transcode", () => {
@@ -30,5 +30,27 @@ describe("buildVideoPreviewTranscodeArgs", () => {
     ]);
     expect(args).not.toContain("-c:a");
     expect(args).not.toContain("-b:a");
+  });
+});
+
+describe("canPlayVideoAsIs", () => {
+  const probe = (...streams: Array<Record<string, string>>) => JSON.stringify({ streams });
+  const h264 = { codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" };
+
+  it("plays an ordinary MP4 itself, so it keeps its quality and its sound", () => {
+    expect(canPlayVideoAsIs(probe(h264))).toBe(true);
+    expect(canPlayVideoAsIs(probe(h264, { codec_type: "audio", codec_name: "aac" }))).toBe(true);
+  });
+
+  it("asks for a copy when the picture or the sound would not play", () => {
+    expect(canPlayVideoAsIs(probe({ ...h264, codec_name: "hevc" }))).toBe(false);
+    expect(canPlayVideoAsIs(probe({ ...h264, pix_fmt: "yuv444p10le" }))).toBe(false);
+    expect(canPlayVideoAsIs(probe(h264, { codec_type: "audio", codec_name: "ac3" }))).toBe(false);
+  });
+
+  it("asks for a copy when there is nothing to go by", () => {
+    for (const output of ["", "not json", "{}", "null", '{"streams":{}}', probe()]) {
+      expect(canPlayVideoAsIs(output)).toBe(false);
+    }
   });
 });

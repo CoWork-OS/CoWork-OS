@@ -16,6 +16,7 @@ import { computerToolKind, type BotWorksOn } from "./bot-computer";
  * - local_web: a browser on this computer that may open its local servers (QA)
  * - browser: the in-app browser ("Works on")
  * - bot_desktop: the bot's own desktop container
+ * - remote_machine: a GPU machine the person added, over SSH with their key
  * - handoff: handing a step to the person
  * - connector: a tool of an MCP connector (decided at run time by its server)
  */
@@ -32,6 +33,7 @@ export type ToolBoundaryClass =
   | "local_web"
   | "browser"
   | "bot_desktop"
+  | "remote_machine"
   | "handoff"
   | "connector";
 
@@ -44,6 +46,7 @@ export type ToolBoundaryClass =
 const PREFIX_CLASSES: ReadonlyArray<readonly [string, ToolBoundaryClass]> = [
   ["android_phone_", "host_device"],
   ["git_", "host_shell"],
+  ["gpu_", "remote_machine"],
   ["local_photoshop_", "host_computer"],
   ["qa_", "local_web"],
 ];
@@ -298,10 +301,11 @@ export function toolBoundaryClass(
 }
 
 /**
- * Whether a run in a bot's own folder may use a tool of this class. Unclassified tools, this
- * computer's environment, processes, phone and local servers, and connectors that run as
- * programs on this computer (stdio) are refused. Host commands are refused for a bot with its
- * own desktop (they run there instead). "Works on" still decides the computer tools.
+ * Whether a run in a bot's own folder may use a tool of this class. Unclassified tools, machines
+ * reached with the person's SSH key, this computer's environment, processes, phone and local
+ * servers, and connectors that run as programs on this computer (stdio) are refused. Host commands
+ * are refused for a bot with its own desktop (they run there instead). "Works on" still decides the
+ * computer tools.
  */
 export function isToolBoundaryAllowedForContainedRun(
   boundary: ToolBoundaryClass | undefined,
@@ -312,6 +316,7 @@ export function isToolBoundaryAllowedForContainedRun(
     case "host_system":
     case "host_device":
     case "local_web":
+    case "remote_machine":
       return false;
     case "host_shell":
       return context.worksOn !== "own_desktop";

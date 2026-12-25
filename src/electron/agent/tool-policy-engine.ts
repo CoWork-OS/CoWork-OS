@@ -16,6 +16,9 @@ import {
 import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantics";
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
+import { hasGpuMachineIntent } from "./gpu-tool-intent";
+import { isGpuToolName } from "../../shared/gpu-machines";
+import { namesGpuMachine } from "../gpu-machines/request";
 import { mentionsSession } from "./tools/session-read";
 
 export type ToolLane =
@@ -444,6 +447,15 @@ function inferToolExposureMetadata(
   if (SESSION_CHECKLIST_TOOLS.has(toolName)) {
     return { lane: "core", exposure: "conditional", overlapGroup: "session_checklist" };
   }
+  // Offered only once the person added a machine; listing the machines is always possible, so a
+  // task that turns out to need a GPU can find them.
+  if (isGpuToolName(toolName)) {
+    return {
+      lane: "integration",
+      exposure: toolName === "gpu_machines" ? "always" : "conditional",
+      overlapGroup: "gpu_machine",
+    };
+  }
   if (toolName.startsWith("pact_")) {
     return { lane: "business", exposure: "conditional", overlapGroup: "business_agent" };
   }
@@ -597,6 +609,15 @@ export function evaluateToolAvailability(
     return mentionsSession(taskText)
       ? { decision: "allow", metadata }
       : { decision: "defer", reason: "session_mention_missing", metadata };
+  }
+
+  // GPU machines: offered when the task needs one, or once the agent has looked at them.
+  if (isGpuToolName(normalizedToolName)) {
+    return hasGpuMachineIntent(taskText) ||
+      namesGpuMachine(taskText) ||
+      Array.from(ctx.recentlyUsedTools ?? []).some((name) => isGpuToolName(String(name)))
+      ? { decision: "allow", metadata }
+      : { decision: "defer", reason: "gpu_intent_missing", metadata };
   }
 
   // Secrets: offered when the task calls an API or needs a key or token.
@@ -753,6 +774,15 @@ const ALWAYS_MUTATING = new Set([
   "send_agent_message",
   // Sends to a business agent, which may change the user's account: never in plan/analyze mode.
   "pact_send_message",
+  // Run code on, or copy files to and from, a machine the person pays for by the hour.
+  "gpu_run_command",
+  "gpu_upload",
+  "gpu_download",
+  "gpu_preview",
+  "gpu_job_start",
+  "gpu_job_stop",
+  // Parks the task, as wait_for_event does.
+  "gpu_job_wait",
   "cancel_agent",
   "pause_agent",
   "resume_agent",

@@ -1,0 +1,73 @@
+.gpu-machine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.gpu-machine + .gpu-machine {
+  border-top: 1px solid var(--color-border);
+}
+
+.gpu-machine-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gpu-machine-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gpu-machine-body code,
+.gpu-machine-key code {
+  overflow-wrap: anywhere;
+}
+
+.gpu-machine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gpu-machine-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.gpu-machine-key p {
+  margin: 0;
+}
+
+.gpu-machine-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.gpu-machine-form .settings-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gpu-machine-pair {
+  display: flex;
+  gap: 12px;
+}
+
+.gpu-machine-add {
+  align-self: flex-start;
+}

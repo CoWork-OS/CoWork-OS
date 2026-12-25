@@ -152,4 +152,11 @@ describe("timeline-tool-labels", () => {
     expect(friendlyToolLaneCompletedLabel("browser_network", false)).toBe("Browser network");
     expect(friendlyToolLaneCompletedLabel("skill", false)).toBe("Read skill");
   });
+
+  it("says what happens on a GPU machine in plain words", () => {
+    expect(friendlyToolLaneCompletedLabel("gpu_job_start", false)).toBe("Started a GPU job");
+    expect(friendlyToolLaneCompletedLabel("gpu_download", false)).toBe(
+      "Copied files from a GPU machine",
+    );
+  });
 });

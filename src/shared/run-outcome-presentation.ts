@@ -1,5 +1,10 @@
 import type { Task, TaskEvent } from "./types";
-import { classifyRunOutcome, type RunOutcome, type RunSnapshot } from "./run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  type RunOutcome,
+  type RunSnapshot,
+} from "./run-outcome";
 
 /** A pending request row can outlive the run that created it. */
 export function canRespondToTaskRequest(task: RunSnapshot): boolean {
@@ -10,6 +15,7 @@ export function canRespondToTaskRequest(task: RunSnapshot): boolean {
     task.terminalStatus !== "resume_available" &&
     task.outcomeReason !== "tool_outcome_unknown" &&
     task.outcomeReason !== "ledger_unavailable" &&
+    task.outcomeReason !== AWAITING_EVENT_REASON &&
     task.outcomeReason !== "cancelling"
   );
 }

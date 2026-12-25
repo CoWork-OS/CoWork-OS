@@ -36,6 +36,10 @@ vi.mock("../../admin/policies", async (importOriginal) => ({
 
 describe("latex compiler", () => {
   const workspaces: string[] = [];
+  beforeEach(async () => {
+    // LuaLaTeX compiles keep their font cache in the app's data folder.
+    vi.stubEnv("COWORK_USER_DATA_DIR", await makeWorkspace());
+  });
   afterEach(async () => {
     vi.unstubAllEnvs();
     await Promise.all(workspaces.splice(0).map((p) => fs.rm(p, { recursive: true, force: true })));

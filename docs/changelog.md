@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compiling a document with LuaLaTeX on macOS takes about two seconds instead of about twenty from the second compile on. CoWork indexed all installed fonts again for every compile; it now does so once, and again when TeX or the system fonts change. Each compile works on its own copy, so a document cannot change what a later one uses.
 - In the left sidebar, sessions with a second line, such as **Needs you** or **Running**, no longer touch each other. In the Calm visual style, the filter icon is no longer covered by a count, sub-agent counts line up with the other buttons on the right edge, and **Recent** lists up to eight sessions instead of five while no project is in the sidebar.
 - A session started from a channel message with files is no longer named after the "Attachments saved to workspace" note that CoWork adds for the agent.
 - A repair after a failed final check is no longer shown as done while the re-check still finds the fault, and the task no longer stops after one repair. CoWork repairs again, starting from what the last repair learned, while the model judges that another try is worthwhile and the task has turns and plan changes left (at most five plan changes per run). When the fault stays, the task still finishes as partly done and says what is wrong.

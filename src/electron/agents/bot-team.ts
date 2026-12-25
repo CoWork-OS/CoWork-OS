@@ -1,7 +1,7 @@
 import type { AgentRole } from "../../shared/types";
 import {
   affirmativeDelegationText,
-  hasAffirmativeDelegationAction,
+  hasEnglishDelegationAction,
   DELEGATION_REQUEST_LEAD,
 } from "../../shared/delegation-intent";
 
@@ -37,7 +37,7 @@ export function buildBotTeamContextPrompt(context: BotTeamPromptContext): string
 /** Recognize configured identities without granting any messaging authority. */
 export function hasBotTeamDelegationRequest(text: string, context?: BotTeamPromptContext): boolean {
   text = affirmativeDelegationText(text);
-  if (hasAffirmativeDelegationAction(text)) {
+  if (hasEnglishDelegationAction(text)) {
     return true;
   }
   const selectors = context?.peers.flatMap((peer) => [peer.id, peer.name, peer.displayName]) || [];

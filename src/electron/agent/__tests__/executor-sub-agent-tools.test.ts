@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
 import { TaskExecutor } from "../executor";
+import { requestsSubAgents } from "../executor-sub-agent-tools";
 
 const SUB_AGENT_TOOLS = ["spawn_agent", "orchestrate_agents", "wait_for_agent", "get_agent_status"];
 const PERMITTED = ["read_file", "list_directory", "write_file", ...SUB_AGENT_TOOLS].map((name) => ({
   name,
 }));
 const ONE_AGENT = "Please spawn one sub-agent to list the files in this folder.";
+const ONE_AGENT_TURKISH = "Bu klasördeki dosyaları listelemek için bir alt ajan başlat.";
 
 function executorFor(options: {
   request: string;
@@ -60,6 +62,8 @@ describe("sub-agent tools the person asked for", () => {
     // The wording filter knows only the singular "sub-agent", so these need the request itself.
     "Spawn three sub-agents to compare the options.",
     "Have separate agents investigate each option.",
+    ONE_AGENT_TURKISH,
+    "Bu işi iki alt ajana böl.",
   ])("stay available in the dispatch step for: %s", (request) => {
     expect(subAgentTools(offered(executorFor({ request })))).toEqual(SUB_AGENT_TOOLS);
   });
@@ -76,6 +80,11 @@ describe("sub-agent tools the person asked for", () => {
       step,
       kind,
     });
+    expect(subAgentTools(offered(executor))).toEqual(SUB_AGENT_TOOLS);
+  });
+
+  it("stay available in later steps of a Turkish request", () => {
+    const executor = executorFor({ request: ONE_AGENT_TURKISH, step: "Write the list to a file." });
     expect(subAgentTools(offered(executor))).toEqual(SUB_AGENT_TOOLS);
   });
 
@@ -107,6 +116,14 @@ describe("sub-agent tools the person asked for", () => {
       { request: "Compare the options.", step: "Use spawn_agent to compare the options." },
     ],
     ["the person ruled them out", { request: "Do not spawn sub-agents.", step: "Compare them." }],
+    [
+      "the person ruled them out in Turkish",
+      { request: "Dosyaları listele. Alt ajan kullanma.", step: "List the files." },
+    ],
+    [
+      "a Turkish request is about the feature",
+      { request: "Alt ajan panelindeki hatayı düzelt.", step: "Fix the panel." },
+    ],
     ["the task is itself a sub-agent", { request: ONE_AGENT, task: { parentTaskId: "parent" } }],
     [
       "the task is a bot conversation",
@@ -118,5 +135,23 @@ describe("sub-agent tools the person asked for", () => {
     ],
   ])("stay hidden when %s", (_reason, options) => {
     expect(subAgentTools(offered(executorFor(options)))).toEqual([]);
+  });
+});
+
+describe("requestsSubAgents", () => {
+  it.each([
+    ["a task asked in English", {}, ONE_AGENT, true],
+    ["a task asked in Turkish", {}, ONE_AGENT_TURKISH, true],
+    ["a sub-agent", { parentTaskId: "parent" }, ONE_AGENT_TURKISH, false],
+    // A request makes a bot message its team or report that it can't delegate.
+    ["a bot asked in English", { agentConfig: { botConversation: true } }, ONE_AGENT, true],
+    [
+      "a bot asked in Turkish",
+      { agentConfig: { botConversation: true } },
+      ONE_AGENT_TURKISH,
+      false,
+    ],
+  ])("%s", (_who, task, request, expected) => {
+    expect(requestsSubAgents(task, request)).toBe(expected);
   });
 });

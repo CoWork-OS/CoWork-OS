@@ -580,7 +580,12 @@ import { ExecutorEventEmitter } from "./executor-event-emitter";
 import { createTimelineEmitter } from "./timeline-emitter";
 import { FinishHookGate } from "./executor-finish-hooks";
 import { LifecycleMutex } from "./executor-lifecycle-mutex";
-import { keepsSubAgentTools, SUB_AGENT_TOOLS, withSubAgentTools } from "./executor-sub-agent-tools";
+import {
+  keepsSubAgentTools,
+  requestsSubAgents,
+  SUB_AGENT_TOOLS,
+  withSubAgentTools,
+} from "./executor-sub-agent-tools";
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
 import { processAssistantResponseText as processAssistantResponseTextUtil } from "./executor-assistant-output-utils";
@@ -9572,10 +9577,7 @@ ${transcript}
       lines.push(buildOfficeArtifactVerificationGuidance());
     }
 
-    if (
-      !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest())
-    ) {
+    if (requestsSubAgents(this.task, this.currentDelegationRequest())) {
       lines.push(
         "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
       );
@@ -14887,8 +14889,7 @@ ${transcript}
 
     if (
       this.task &&
-      !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest()) &&
+      requestsSubAgents(this.task, this.currentDelegationRequest()) &&
       !nextPlan.steps.some((step) =>
         /\b(spawn_agent|orchestrate_agents)\b/.test(step.description),
       ) &&
@@ -22095,10 +22096,7 @@ ${transcript}
       taskIntent,
       this.getEffectiveTaskDomain(),
     );
-    if (
-      !this.task.parentTaskId &&
-      TaskStrategyService.hasExplicitDelegationRequest(this.currentDelegationRequest())
-    ) {
+    if (requestsSubAgents(this.task, this.currentDelegationRequest())) {
       for (const name of SUB_AGENT_TOOLS) relevantTools.add(name);
     }
     if (relevantTools.has("*")) {

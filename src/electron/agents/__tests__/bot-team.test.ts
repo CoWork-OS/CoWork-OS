@@ -85,6 +85,18 @@ describe("configured bot team guidance", () => {
     expect(TaskStrategyService.hasExplicitDelegationRequest(text)).toBe(false);
   });
 
+  // A match limits a bot to send_agent_message, so asking for an "alt ajan" is not one: the bot
+  // keeps its tools, and can still message its team.
+  it.each([
+    "Bu işi iki alt ajana böl.",
+    "İki alt ajan başlat, her biri bir GPU'yu kullansın.",
+    "Bunu iki sub-agent ile yap.",
+    "İşi ajanlara dağıt.",
+  ])("starts no team handoff for a Turkish sub-agent request: %s", (text) => {
+    expect(TaskStrategyService.hasExplicitDelegationRequest(text)).toBe(true);
+    expect(hasBotTeamDelegationRequest(text, context)).toBe(false);
+  });
+
   it("uses configured stable selectors and replies to the actual requester without inventing a lead", () => {
     const prompt = buildBotTeamContextPrompt(context);
     expect(prompt).toContain('bot="user-bot-id"');

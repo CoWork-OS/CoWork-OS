@@ -1,17 +1,26 @@
+import { asksForSubAgentsInTurkish } from "./turkish-delegation-intent";
+
+/** The text without code, quotes and what follows a colon: none of it is an instruction. */
+function withoutQuotedText(text: string): string {
+  return (
+    String(text || "")
+      .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
+      .replace(/^[\t ]*>.*$/gm, " ")
+      .replace(
+        /\x60[^\x60\n]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu,
+        " ",
+      )
+      // A quoted instruction or pasted example after a colon is not an imperative.
+      .replace(/[:：][^.!?;]*/g, " ")
+  );
+}
+
 /**
  * A local planning hint only. The caller must pass the user's request without
  * generated titles, tool output or agent notes. It grants no external authority.
  */
 export function affirmativeDelegationText(text: string): string {
-  const request = String(text || "")
-    .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
-    .replace(/^[\t ]*>.*$/gm, " ")
-    .replace(
-      /\x60[^\x60\n]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu,
-      " ",
-    )
-    // A quoted instruction or pasted example after a colon is not an imperative.
-    .replace(/[:：][^.!?;]*/g, " ")
+  const request = withoutQuotedText(text)
     // Line wrapping and commas can continue a prohibition. A new sentence,
     // semicolon or explicit contrast can introduce a distinct request.
     .replace(
@@ -46,6 +55,17 @@ const ACTION = new RegExp(
   "iu",
 );
 
-export function hasAffirmativeDelegationAction(text: string): boolean {
+/** English only: what bot conversations use. See `requestsSubAgents` for the reason. */
+export function hasEnglishDelegationAction(text: string): boolean {
   return ACTION.test(affirmativeDelegationText(text));
+}
+
+/** Whether the person asked for sub-agents, in English or in Turkish. */
+export function hasAffirmativeDelegationAction(text: string): boolean {
+  if (hasEnglishDelegationAction(text)) return true;
+  // The Turkish rules read the text as typed: the English clean-up would cut a sentence at
+  // "GPU no 1". An apostrophe inside a word is made curly, or the quote rule would take the one
+  // in "GPU 2'yi" for an opening quote.
+  const typed = String(text || "").replace(/(?<=[\p{L}\p{N}])'(?=\p{L})/gu, "’");
+  return asksForSubAgentsInTurkish(withoutQuotedText(typed));
 }

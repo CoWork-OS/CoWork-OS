@@ -13,6 +13,7 @@ import {
 } from "../../claude-code/composer";
 import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/limits-text";
 import { ClaudeCodeOption, ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import { QuickModelPicker } from "../MainContent/ModelDropdown";
 import {
   ClaudeCodeLimitsView,
   ClaudeCodeSettings,
@@ -189,6 +190,31 @@ describe("Claude Code in the composer", () => {
     expect(option(false, null)).not.toContain("disabled");
     expect(option(false, "Not signed in")).toContain("disabled");
     expect(option(true, "Not signed in")).not.toContain("disabled");
+  });
+
+  it("offers the model again, without its effort slider, while Claude Code is picked", () => {
+    const menu = (chosen: boolean) =>
+      renderToStaticMarkup(
+        createElement(QuickModelPicker, {
+          providerType: "openai",
+          providerLabel: "OpenAI",
+          accessLabel: "API key",
+          selectedModelLabel: "Model A",
+          selectedReasoningEffort: "low",
+          reasoningEffortOptions: [
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+          ],
+          onReasoningEffortChange: () => {},
+          onOpenAdvanced: () => {},
+          claudeCode: { chosen, problem: null, onChoose: () => {} },
+          onPicked: () => {},
+        }),
+      );
+    expect(menu(false)).toContain('type="range"');
+    expect(menu(false)).not.toContain("instead of Claude Code");
+    expect(menu(true)).not.toContain('type="range"');
+    expect(menu(true)).toContain("Use Model A instead of Claude Code");
   });
 
   it("names the runtime in a running task and the fullest limit, when one is known", () => {

@@ -27,6 +27,13 @@ describe("Model dropdown styles", () => {
     );
   });
 
+  it("scrolls the quick controls in a short window instead of cutting their text", () => {
+    const source = readFileSync(stylesPath, "utf8");
+
+    expect(source).toMatch(/\.model-quick-panel\s*\{[^}]*overflow-y:\s*auto;/s);
+    expect(source).toMatch(/\.model-quick-panel > \*\s*\{[^}]*flex-shrink:\s*0;/s);
+  });
+
   it("styles the full picker as one column with source chips and a reasoning row", () => {
     const source = readFileSync(pickerStylesPath, "utf8");
 

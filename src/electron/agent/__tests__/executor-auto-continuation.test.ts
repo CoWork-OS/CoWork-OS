@@ -433,6 +433,7 @@ describe("TaskExecutor continuation budgets", () => {
         },
         appendConversationHistory: vi.fn(),
         executePlan: vi.fn(async () => undefined),
+        passCompletionGates: vi.fn(async () => true),
         finalizeTask: vi.fn(),
         buildResultSummary: vi.fn(() => "done"),
         toolRegistry: {

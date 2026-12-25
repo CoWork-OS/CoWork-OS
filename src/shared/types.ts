@@ -2817,6 +2817,12 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /**
+   * Set only by the daemon on a verifier it starts: the session that started it could itself
+   * reach the network, so the verifier's picture tools may reach the model provider. It gives
+   * no consent and no other network access. Never honored from follow-up overrides.
+   */
+  visualAnalysisAllowed?: boolean;
   /** Internal read-only verifier scope. Only an answer may be checked from the supplied text alone. */
   verificationInput?: "answer" | "work";
   /** Internal control-plane record. The graph is the sole executor for these board cards. */
@@ -5399,6 +5405,11 @@ export interface WorkspacePermissions {
   accessFilesystemScoped?: boolean;
   /** The selected named profile could not be resolved; fail closed. */
   accessProfileUnavailable?: boolean;
+  /**
+   * A verifier's view, whose network is off: `analyze_image` and `read_pdf_visual` may still
+   * reach the model provider. Set by the access-profile resolver on every view, never stored.
+   */
+  accessVisualAnalysis?: boolean;
 }
 
 /**

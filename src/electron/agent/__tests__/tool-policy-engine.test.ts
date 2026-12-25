@@ -904,3 +904,17 @@ describe("admin tools open only on the user's own words", () => {
     ).toBe("allow");
   });
 });
+
+describe("picture tools", () => {
+  const decide = (tool: string, taskText: string) =>
+    evaluateToolAvailability(tool, { executionMode: "verified", taskDomain: "code", taskText })
+      .decision;
+
+  it("are offered when the task names a picture file or the tool", () => {
+    expect(decide("analyze_image", "Check shots/frame-012.png")).toBe("allow");
+    expect(decide("analyze_image", "Look at the last frame with analyze_image")).toBe("allow");
+    expect(decide("read_pdf_visual", "Use read_pdf_visual on the result")).toBe("allow");
+    expect(decide("analyze_image", "Fix the parser")).toBe("defer");
+    expect(decide("read_pdf_visual", "Check shots/frame-012.png")).toBe("defer");
+  });
+});

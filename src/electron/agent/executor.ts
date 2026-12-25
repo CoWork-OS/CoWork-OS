@@ -11194,7 +11194,12 @@ ${transcript}
     )
       availableToolNames.add(call.name);
     if (!availableToolNames.has(call.name)) return;
-    if (!this.toolRegistry.isPictureToolHeld?.(call.name)) return;
+    // Withheld: the card closed since this turn's tools were offered, maybe on an earlier call.
+    if (
+      !this.toolRegistry.isPictureToolHeld?.(call.name) &&
+      !this.toolRegistry.isPictureToolWithheld?.(call.name)
+    )
+      return;
     let announced = false;
     const allowed = await this.toolRegistry.waitForPictureConsent(
       call.name,
@@ -13825,6 +13830,8 @@ ${transcript}
     return Array.from(stepContract.requiredTools.values()).filter(
       (toolName) =>
         !requiredToolsSucceeded.has(toolName) &&
+        // Required while a picture card was open, but no consent came: as if never offered.
+        !this.toolRegistry?.isPictureToolWithheld?.(toolName) &&
         !(SUB_AGENT_CHECK_TOOLS.has(toolName) && this.hasEverySubAgentResult()),
     );
   }
@@ -42094,6 +42101,8 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
+      // The card may have closed since the last model request.
+      if (this.task.parentTaskId) await this.toolRegistry?.refreshForPictureCards?.();
       const missingRequiredTools = this.getMissingRequiredTools(
         stepContract,
         requiredToolsSucceeded,

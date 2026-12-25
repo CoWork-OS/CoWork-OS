@@ -1780,6 +1780,8 @@ export class ToolRegistry {
   private unreachableTools: ReadonlySet<string> = new Set();
   /** Picture tools offered to this sub-agent only because a card about them is open. */
   private heldPictureTools: ReadonlySet<string> = new Set();
+  /** Picture tools that were held, until every card closed without an answer that covers them. */
+  private withheldPictureTools: ReadonlySet<string> = new Set();
   private pictureCardsVersion = 0;
   private pictureWaitMs = 0;
   private pictureWaitStartedAt: number | undefined;
@@ -1823,6 +1825,11 @@ export class ToolRegistry {
       held = new Set();
     }
     this.unreachableTools = unreachable;
+    this.withheldPictureTools = new Set(
+      [...this.heldPictureTools, ...this.withheldPictureTools].filter((name) =>
+        unreachable.has(name),
+      ),
+    );
     this.heldPictureTools = held;
   }
 
@@ -1838,6 +1845,11 @@ export class ToolRegistry {
 
   isPictureToolHeld(toolName: string): boolean {
     return this.heldPictureTools.has(toolName);
+  }
+
+  /** Offered because of a card, and taken back when no consent came. */
+  isPictureToolWithheld(toolName: string): boolean {
+    return this.withheldPictureTools.has(toolName);
   }
 
   /** Time this session has spent waiting for picture cards, including a wait still going on. */

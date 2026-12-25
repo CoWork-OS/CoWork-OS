@@ -300,6 +300,7 @@ export const AnnotationRepository = repositoryFacade<
 
 const APPROVAL_METHODS = [
   "draftPreviews",
+  "draftVisualFile",
   "approvedRevisionCurrent",
   "resolvePending",
   "create",

@@ -57,13 +57,6 @@ describe("VisionTools cache and page range guards", () => {
     expect(vision.visionCache.has("k-139")).toBe(true);
   });
 
-  it("normalizes reversed page ranges", () => {
-    const vision = createVisionTools();
-
-    expect(vision.parsePageRange("5-1")).toEqual({ firstPage: 1, lastPage: 5 });
-    expect(vision.parsePageRange("1-20")).toEqual({ firstPage: 1, lastPage: 5 });
-  });
-
   it("retries only transient vision errors", () => {
     const vision = createVisionTools();
 

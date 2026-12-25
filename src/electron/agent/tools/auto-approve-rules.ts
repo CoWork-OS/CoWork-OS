@@ -1,8 +1,9 @@
 import type { PermissionRule } from "../../../shared/types";
 import {
-  ANALYZE_IMAGE_AUTO_APPROVE_KEY,
   RUN_COMMAND_AUTO_APPROVE_KEY,
+  VISUAL_ANALYSIS_AUTO_APPROVE_KEY,
 } from "../../../shared/command-auto-approve";
+import { visualConsentScopes } from "../runtime/visual-standing-consent";
 
 /** The allow rules that the saved `toolAutoApprove` settings stand for. */
 export function buildAutoApproveRules(isOn: (key: string) => boolean): PermissionRule[] {
@@ -14,13 +15,10 @@ export function buildAutoApproveRules(isOn: (key: string) => boolean): Permissio
       scope: { kind: "tool", toolName: "run_command" },
     });
   }
-  if (isOn(ANALYZE_IMAGE_AUTO_APPROVE_KEY)) {
-    rules.push({
-      source: "legacy_builtin_settings",
-      effect: "allow",
-      // The effect class is what lets a rule cover an export; one without it never does.
-      scope: { kind: "tool", toolName: "analyze_image", effectClass: "data_export" },
-    });
+  if (isOn(VISUAL_ANALYSIS_AUTO_APPROVE_KEY)) {
+    for (const scope of visualConsentScopes()) {
+      rules.push({ source: "legacy_builtin_settings", effect: "allow", scope });
+    }
   }
   return rules;
 }

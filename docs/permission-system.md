@@ -321,9 +321,37 @@ This is separate from the coarse workspace `network` capability:
 The session-level "Approve all" convenience toggle also stays narrow. It can auto-approve
 `run_command` and `network_access`, but not `data_export`.
 
-`cowork tools auto-approve analyze_image on` is standing consent for that one tool. It works like a
-saved allow rule for `analyze_image`, so an unattended run can read images; every other export
-still asks.
+### Looking at pictures and PDF pages
+
+The card for `analyze_image` or `read_pdf_visual` shows what would be sent: the picture, or the first
+requested page of the PDF. The main process reads it from the exact file version the request
+recorded and checks its type; a file it cannot show is named in a sentence instead.
+
+There are two ways to stop the question. Both cover `analyze_image` and `read_pdf_visual`, in every
+task and sub-agent they apply to, and no other export:
+
+- **Always allow** on the card covers the workspace. It saves one tool rule for each of the two
+  tools, with the effect class `data_export`. The card says what it covers before you answer.
+  **Allow once** and every deny answer stay about the one file.
+- **Settings > Built-in Tools > Shell Commands > Look at pictures and PDF pages without asking** covers every
+  workspace. It is off by default and applies from the next request. `cowork tools auto-approve
+  analyze_image on` saves the same setting for the data folder the CLI uses. With it on, a run that
+  nobody watches is offered both tools.
+
+This consent answers only whether the file may go to the model provider
+(`src/electron/agent/runtime/visual-standing-consent.ts`):
+
+- A deny rule wins, from any source, for the tool, the file or its folder, also when the request
+  names the file through a link or another spelling. So do Plan mode, administrator policy, the
+  access profile and network rules.
+- Reading a file outside the workspace is a separate question (`external_file_access`), or is
+  refused by the access profile. The consent does not answer it.
+- Where nothing else would ask about a file outside the workspace, as in Full access, the consent
+  does not cover that file: it asks, and **Always allow** then covers only that file. Folders you
+  added to the workspace or the access profile are covered.
+
+Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts` and
+`src/electron/agent/__tests__/visual-consent-workspace.test.ts`.
 
 ## Denial Fallback
 

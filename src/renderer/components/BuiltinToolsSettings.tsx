@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import {
   RUN_COMMAND_RM_AUTO_APPROVE_KEY,
+  VISUAL_ANALYSIS_AUTO_APPROVE_KEY,
   withSafeCommandAutoApprove,
+  withVisualAnalysisAutoApprove,
 } from "../../shared/command-auto-approve";
 
 interface ToolCategoryConfig {
@@ -246,13 +248,10 @@ export function BuiltinToolsSettings() {
     }
   };
 
-  const handleRunCommandAutoApprove = async (enabled: boolean) => {
+  const handleToolAutoApprove = async (toolAutoApprove: Record<string, boolean>) => {
     if (!settings) return;
 
-    const newSettings = {
-      ...settings,
-      toolAutoApprove: withSafeCommandAutoApprove(settings.toolAutoApprove, enabled),
-    };
+    const newSettings = { ...settings, toolAutoApprove };
 
     setSettings(newSettings);
 
@@ -566,8 +565,42 @@ export function BuiltinToolsSettings() {
                         type="checkbox"
                         aria-label="Auto-approve safe commands"
                         checked={runCommandAutoApprove}
-                        onChange={(e) => handleRunCommandAutoApprove(e.target.checked)}
+                        onChange={(e) =>
+                          handleToolAutoApprove(
+                            withSafeCommandAutoApprove(settings.toolAutoApprove, e.target.checked),
+                          )
+                        }
                         disabled={!config.enabled}
+                      />
+                      <span className="builtin-tool-toggle-slider"></span>
+                    </label>
+                  </div>
+
+                  <div className="builtin-tool-advanced-row">
+                    <div className="builtin-tool-advanced-text">
+                      <div className="builtin-tool-advanced-label">
+                        Look at pictures and PDF pages without asking
+                      </div>
+                      <div className="builtin-tool-advanced-hint">
+                        Applies in every workspace. Each one is sent to your model provider. Files
+                        outside the workspace can still ask first.
+                      </div>
+                    </div>
+                    <label className="builtin-tool-toggle">
+                      <input
+                        type="checkbox"
+                        aria-label="Look at pictures and PDF pages without asking"
+                        checked={
+                          settings.toolAutoApprove?.[VISUAL_ANALYSIS_AUTO_APPROVE_KEY] === true
+                        }
+                        onChange={(e) =>
+                          handleToolAutoApprove(
+                            withVisualAnalysisAutoApprove(
+                              settings.toolAutoApprove,
+                              e.target.checked,
+                            ),
+                          )
+                        }
                       />
                       <span className="builtin-tool-toggle-slider"></span>
                     </label>

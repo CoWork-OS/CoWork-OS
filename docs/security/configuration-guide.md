@@ -187,7 +187,7 @@ The permission engine now distinguishes ordinary network reads from outbound dat
 This means:
 
 - enabling workspace `Network` does not automatically suppress approval for these export paths
-- `dont_ask` and `bypass_permissions` still pause on `data_export`
+- `dont_ask` and `bypass_permissions` still pause on `data_export`, unless you gave [standing consent for pictures and PDF pages](../permission-system.md#looking-at-pictures-and-pdf-pages)
 - the session-level "Approve all" shortcut does not auto-approve export either
 
 Practical examples:

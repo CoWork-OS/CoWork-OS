@@ -10,6 +10,7 @@ import {
   assertApprovalDraftsCurrent,
   captureApprovalDrafts,
   readApprovalDraftPreviews,
+  readApprovalVisualFile,
   type ApprovalDraftReadContext,
 } from "./approval-drafts";
 import {
@@ -5265,6 +5266,15 @@ export class ApprovalStore {
   }
 
   draftPreviews(approvalId: string, revisionHash: string) {
+    return readApprovalDraftPreviews(this.db, this.pendingRevision(approvalId, revisionHash));
+  }
+
+  /** The picture or PDF a pending visual analysis request would send, in the recorded version. */
+  draftVisualFile(approvalId: string, revisionHash: string) {
+    return readApprovalVisualFile(this.db, this.pendingRevision(approvalId, revisionHash));
+  }
+
+  private pendingRevision(approvalId: string, revisionHash: string): ApprovalRequest {
     const request = this.findById(approvalId);
     if (
       !request ||
@@ -5274,7 +5284,7 @@ export class ApprovalStore {
       approvalRequestRevisionHash(request) !== revisionHash
     )
       throw new Error("Approval request changed or expired");
-    return readApprovalDraftPreviews(this.db, request);
+    return request;
   }
 
   /** Fresh approved-request/file check at grant consumption, never a read-scope grant. */

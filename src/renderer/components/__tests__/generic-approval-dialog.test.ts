@@ -2,7 +2,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ApprovalRequest } from "../../../shared/types";
-import { ApprovalDraftPreviewText, GenericApprovalDialog } from "../GenericApprovalDialog";
+import {
+  ApprovalDraftPreviewText,
+  extractScopePairs,
+  GenericApprovalDialog,
+} from "../GenericApprovalDialog";
 
 function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
   return {
@@ -34,6 +38,19 @@ function makeApproval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest
 }
 
 describe("GenericApprovalDialog", () => {
+  it("carries what a workspace Allow covers to that scope only", () => {
+    const pairs = extractScopePairs([
+      { action: "deny_once", label: "Deny once" },
+      { action: "allow_once", label: "Allow once" },
+      { action: "deny_workspace", label: "Deny for workspace" },
+      { action: "allow_workspace", label: "Allow for workspace", coverage: "all pictures." },
+    ]);
+    expect(pairs?.map((pair) => [pair.scope, pair.coverage])).toEqual([
+      ["once", undefined],
+      ["workspace", "all pictures."],
+    ]);
+  });
+
   it.each(["Described by Jira", "Arguments"])(
     "renders the %s connector preview as bounded literal text",
     (label) => {

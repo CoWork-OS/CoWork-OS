@@ -24,6 +24,8 @@ import {
   readAuthorizedApprovalDraftPreview,
   readAuthorizedInlineApprovalDraftReview,
 } from "./approval-draft-preview";
+import { approvalPicturePreview } from "../agent/approval-picture";
+import { renderPdfPageToPng } from "../utils/pdf-page-image";
 import { BotNotificationService } from "../notifications/BotNotificationService";
 import { BotWorkResultService } from "../agents/BotWorkResultService";
 import { BotOutcomeMetricsService } from "../agents/BotOutcomeMetricsService";
@@ -573,7 +575,7 @@ import { setupPilotReportHandlers } from "./pilot-report-handlers";
 import { setupConnectorPauseHandlers } from "./connector-pause-handlers";
 import { MCPSettingsManager, maskSalesforceEnv, restoreSalesforceEnv } from "../mcp/settings";
 import { authorizeSalesforce } from "../mcp/oauth/salesforce-setup";
-import { SalesforceSetupSchema } from "../utils/validation";
+import { BuiltinToolsSettingsSaveSchema, SalesforceSetupSchema } from "../utils/validation";
 import { mcpReadReviewRoute } from "../mcp/configuration-authority";
 import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { MCPRegistryManager } from "../mcp/registry/MCPRegistryManager";
@@ -585,7 +587,10 @@ import { MCPHostServer } from "../mcp/host/MCPHostServer";
 import { CoWorkHostProvider } from "../mcp/host/CoWorkHostProvider";
 import { SecureMcpTunnelSettingsManager } from "../tunnels/settings";
 import { SecureMcpTunnelSupervisor } from "../tunnels/TunnelSupervisor";
-import { BuiltinToolsSettingsManager } from "../agent/tools/builtin-settings";
+import {
+  BuiltinToolsSettingsManager,
+  type BuiltinToolsSettings,
+} from "../agent/tools/builtin-settings";
 import { ComputerUseAppAllowlist, isValidBundleId } from "../computer-use/always-allowed-apps";
 import {
   ChronicleCaptureService,
@@ -2566,39 +2571,8 @@ export async function setupIpcHandlers(
   };
 
   const renderPdfFirstPageThumbnail = async (pdfPath: string): Promise<string | undefined> => {
-    let tempDir: string | undefined;
-    try {
-      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-pdf-thumb-"));
-      const outputPrefix = path.join(tempDir, "page-1");
-      await execFileAsync(
-        "pdftoppm",
-        [
-          "-f",
-          "1",
-          "-singlefile",
-          "-png",
-          "-scale-to-x",
-          "960",
-          "-scale-to-y",
-          "-1",
-          pdfPath,
-          outputPrefix,
-        ],
-        { timeout: 15_000 },
-      );
-
-      const pngPath = `${outputPrefix}.png`;
-      const pngBytes = await fs.readFile(pngPath);
-      return `data:image/png;base64,${pngBytes.toString("base64")}`;
-    } catch {
-      return undefined;
-    } finally {
-      if (tempDir) {
-        await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {
-          // Best-effort temp cleanup.
-        });
-      }
-    }
+    const page = await renderPdfPageToPng(pdfPath, 1);
+    return page && `data:image/png;base64,${page.toString("base64")}`;
   };
 
   const MANAGED_IMAGE_TEMP_PREFIX = "cowork-image-";
@@ -6599,11 +6573,16 @@ export async function setupIpcHandlers(
   });
 
   // Approval handlers
+  const draftPicture = async (id: string, revision: string) => {
+    const file = await approvalRepo.draftVisualFile(id, revision);
+    return file && approvalPicturePreview(file);
+  };
   ipcMain.handle(IPC_CHANNELS.APPROVAL_DRAFT_PREVIEW, async (event, data) =>
     readAuthorizedApprovalDraftPreview(data, {
       findById: (id) => approvalRepo.findById(id),
       authorize: (taskId) => authorizeTaskForEvent(event, taskId, "approve"),
       draftPreviews: (id, revision) => approvalRepo.draftPreviews(id, revision),
+      draftPicture,
     }),
   );
   ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_DRAFT_REVIEW, async (event, data) =>
@@ -6613,6 +6592,7 @@ export async function setupIpcHandlers(
       findApproval: (id) => approvalRepo.findById(id),
       authorize: (taskId) => authorizeTaskForEvent(event, taskId, "approve"),
       draftPreviews: (id, revision) => approvalRepo.draftPreviews(id, revision),
+      draftPicture,
       responsibilityActionAuthorityCurrent: (approval) =>
         agentDaemon.isResponsibilityActionReviewAuthorityCurrent(approval),
     }),
@@ -12528,8 +12508,9 @@ function setupMCPHandlers(): void {
     return BuiltinToolsSettingsManager.loadSettings();
   });
 
-  ipcMain.handle(IPC_CHANNELS.BUILTIN_TOOLS_SAVE_SETTINGS, async (_, settings) => {
-    BuiltinToolsSettingsManager.saveSettings(settings);
+  ipcMain.handle(IPC_CHANNELS.BUILTIN_TOOLS_SAVE_SETTINGS, async (_, data) => {
+    const settings = validateInput(BuiltinToolsSettingsSaveSchema, data, "built-in tools settings");
+    BuiltinToolsSettingsManager.saveSettings(settings as unknown as BuiltinToolsSettings);
     BuiltinToolsSettingsManager.clearCache(); // Clear cache to force reload
     return { success: true };
   });

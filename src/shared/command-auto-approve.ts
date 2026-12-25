@@ -9,10 +9,11 @@ export const RUN_COMMAND_AUTO_APPROVE_KEY = "run_command";
 export const RUN_COMMAND_RM_AUTO_APPROVE_KEY = "run_command:rm";
 
 /**
- * Key for `analyze_image`, which sends the image to the model provider. Only
- * `cowork tools auto-approve analyze_image on` saves it; the desktop app has no switch for it.
+ * Key for looking at pictures and PDF pages, which sends them to the model provider. It covers
+ * `analyze_image` and `read_pdf_visual`. The desktop switch "Look at pictures and PDF pages
+ * without asking" and `cowork tools auto-approve analyze_image on` both save it.
  */
-export const ANALYZE_IMAGE_AUTO_APPROVE_KEY = "analyze_image";
+export const VISUAL_ANALYSIS_AUTO_APPROVE_KEY = "analyze_image";
 
 /** The map after the desktop switch changes. It never grants `rm`, and off withdraws it too. */
 export function withSafeCommandAutoApprove(
@@ -23,5 +24,16 @@ export function withSafeCommandAutoApprove(
   delete next[RUN_COMMAND_RM_AUTO_APPROVE_KEY];
   if (enabled) next[RUN_COMMAND_AUTO_APPROVE_KEY] = true;
   else delete next[RUN_COMMAND_AUTO_APPROVE_KEY];
+  return next;
+}
+
+/** The map after the switch for pictures and PDF pages changes. */
+export function withVisualAnalysisAutoApprove(
+  current: Record<string, boolean> | undefined,
+  enabled: boolean,
+): Record<string, boolean> {
+  const next = { ...current };
+  if (enabled) next[VISUAL_ANALYSIS_AUTO_APPROVE_KEY] = true;
+  else delete next[VISUAL_ANALYSIS_AUTO_APPROVE_KEY];
   return next;
 }

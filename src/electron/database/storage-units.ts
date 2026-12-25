@@ -464,6 +464,11 @@ export const STORAGE_UNITS = {
     "draftPreviews",
     { readonly: true },
   ),
+  approval_draftVisualFile: storeUnit(
+    (db: Database.Database) => new ApprovalStore(db),
+    "draftVisualFile",
+    { readonly: true },
+  ),
   approval_approvedRevisionCurrent: storeUnit(
     (db: Database.Database) => new ApprovalStore(db),
     "approvedRevisionCurrent",

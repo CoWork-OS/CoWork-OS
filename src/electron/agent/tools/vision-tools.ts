@@ -7,6 +7,7 @@ import { promisify } from "util";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BedrockRuntimeClientConfig } from "@aws-sdk/client-bedrock-runtime";
 import { SensitiveSourceRef, Workspace } from "../../../shared/types";
+import { visualPdfPageRange } from "../../../shared/visual-consent";
 import { AgentDaemon } from "../daemon";
 import { LLMTool, MODELS } from "../llm/types";
 import { LLMProviderFactory, type LLMSettings } from "../llm/provider-factory";
@@ -864,7 +865,7 @@ export class VisionTools {
     const provenance = buildSensitiveSourceRefForPath(this.workspace, absPath);
 
     // Parse and canonicalize page range up front so equivalent specs share cache entries.
-    const { firstPage, lastPage } = this.parsePageRange(pagesSpec);
+    const { firstPage, lastPage } = visualPdfPageRange(pagesSpec);
     const normalizedPages = `${firstPage}-${lastPage}`;
 
     // Check vision cache with request-specific key so different page-ranges/prompts don't collide.
@@ -1039,34 +1040,6 @@ export class VisionTools {
         // Ignore cleanup errors
       }
     }
-  }
-
-  private parsePageRange(spec: string): {
-    firstPage: number;
-    lastPage: number;
-  } {
-    const maxPages = 5;
-    const cleaned = spec.trim().toLowerCase();
-
-    if (cleaned === "all") {
-      return { firstPage: 1, lastPage: maxPages };
-    }
-
-    if (cleaned.includes("-")) {
-      const [startStr, endStr] = cleaned.split("-");
-      let start = Math.max(1, parseInt(startStr, 10) || 1);
-      let end = Math.max(1, parseInt(endStr, 10) || start);
-      if (end < start) {
-        const tmp = start;
-        start = end;
-        end = tmp;
-      }
-      end = Math.min(start + maxPages - 1, end);
-      return { firstPage: start, lastPage: end };
-    }
-
-    const page = Math.max(1, parseInt(cleaned, 10) || 1);
-    return { firstPage: page, lastPage: page };
   }
 
   private async analyzeWithOpenAI(args: {

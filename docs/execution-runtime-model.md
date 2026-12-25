@@ -109,7 +109,7 @@ Execution is now provenance-aware as well as tool-aware.
 That provenance is then reused by the approval layer:
 
 - `http_request` can resolve to either `network_access` or `data_export` depending on request shape
-- `analyze_image` and `read_pdf_visual` are modeled as `data_export`
+- `analyze_image` and `read_pdf_visual` are modeled as `data_export`; [standing consent](permission-system.md#looking-at-pictures-and-pdf-pages) for a workspace, or for all of them, covers both
 - export-sensitive approval prompts can include the destination plus the direct source and recent-read security context
 
 This preserves the existing rich read/search workflow while making outbound transfer decisions aware

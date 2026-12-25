@@ -3530,6 +3530,16 @@ a,
   color: var(--color-text-muted);
 }
 
+/* Never cut short: the person reads it before choosing "Always allow". */
+.input-request-approval-coverage {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
 .input-request-approval-summary {
   min-width: 0;
   overflow: hidden;

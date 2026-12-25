@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BuiltinToolsSettingsSaveSchema,
   AgentRoleDesktopGroupSchema,
   AgentRoleDesktopHostSchema,
   AgentRoleWorksOnSchema,
@@ -103,6 +104,32 @@ describe("validateInput", () => {
     } catch (e: Any) {
       expect(e.message).toContain("age");
     }
+  });
+});
+
+describe("BuiltinToolsSettingsSaveSchema", () => {
+  const save = (settings: unknown) => validateInput(BuiltinToolsSettingsSaveSchema, settings);
+
+  it("keeps the other fields and the switches that let tools run without asking", () => {
+    const settings = { version: "1", toolAutoApprove: { analyze_image: true, run_command: false } };
+    expect(save(settings)).toEqual(settings);
+    expect(save({ version: "1" })).toEqual({ version: "1" });
+  });
+
+  it.each([
+    null,
+    "settings",
+    { toolAutoApprove: { analyze_image: "true" } },
+    { toolAutoApprove: { analyze_image: 1 } },
+    { toolAutoApprove: ["analyze_image"] },
+    { toolAutoApprove: { ["x".repeat(201)]: true } },
+    {
+      toolAutoApprove: Object.fromEntries(
+        Array.from({ length: 501 }, (_, index) => [`tool_${index}`, true]),
+      ),
+    },
+  ])("refuses a malformed value (case %#)", (settings) => {
+    expect(() => save(settings)).toThrow();
   });
 });
 

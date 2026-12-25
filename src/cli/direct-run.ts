@@ -2116,7 +2116,7 @@ function toolsAutoApproveCommand(args: DirectRunArgs): number {
   writeEvent(
     args,
     { type: "tool_updated", target: tool, autoApprove: enabled },
-    describeCommandAutoApprove(tool, enabled),
+    describeCommandAutoApprove(tool, enabled, getUserDataDir()),
   );
   return 0;
 }

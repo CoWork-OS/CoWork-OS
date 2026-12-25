@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](cli.md#task-results-and-exit-codes).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](cli.md).
-- `cowork tools auto-approve analyze_image on|off` lets a task open images with `analyze_image` without asking, so an unattended run can read one. Each image is sent to your model provider. It is off by default. See [CLI](cli.md).
+- **Always allow** on a request to look at a picture or PDF pages now covers all of them in that workspace, for later tasks and sub-agents too, instead of one file, and the card shows the picture. A new switch, **Look at pictures and PDF pages without asking** in **Settings > Built-in Tools > Shell Commands**, or `cowork tools auto-approve analyze_image on|off`, covers every workspace, so an unattended run can use them. It is off by default. Each picture or page is sent to your model provider, and files outside the workspace can still ask first. See [Looking at pictures and PDF pages](permission-system.md#looking-at-pictures-and-pdf-pages) and [CLI](cli.md).
 
 ### Fixed
 

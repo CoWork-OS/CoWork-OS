@@ -263,6 +263,60 @@ CREATE TABLE channel_users (channel_id TEXT, channel_user_id TEXT, allowed_dm IN
     const request = pending({ reviewFiles: ["draft.pdf"] });
     expect(request.details.draftRevision.entries[0]).not.toHaveProperty("preview");
   });
+  describe("the file a visual analysis request would send", () => {
+    const visual = (file: string, tool = "analyze_image", params: Record<string, unknown> = {}) => {
+      const request = pending({ tool, params: { path: file, ...params } });
+      return { request, revision: approvalRequestRevisionHash(request) };
+    };
+    const read = ({ request, revision }: ReturnType<typeof visual>) =>
+      approvals.draftVisualFile(request.id, revision);
+
+    it("returns the recorded bytes, and the first requested page of a PDF", () => {
+      fs.writeFileSync(path.join(dir, "a.png"), "PICTURE BYTES");
+      const picture = visual("a.png");
+      expect(read(picture)).toEqual({
+        reference: "a.png",
+        sha256: createHash("sha256").update("PICTURE BYTES").digest("hex"),
+        base64: Buffer.from("PICTURE BYTES").toString("base64"),
+      });
+      expect(JSON.stringify(picture.request)).not.toContain("PICTURE BYTES");
+      fs.writeFileSync(path.join(dir, "a.pdf"), "PDF BYTES");
+      expect(read(visual("a.pdf", "read_pdf_visual", { pages: "3-4" }))).toMatchObject({
+        reference: "a.pdf",
+        pdfPage: 3,
+      });
+    });
+    it("refuses a picture that changed after the request, and one that was replaced by a link", () => {
+      const file = path.join(dir, "a.png");
+      fs.writeFileSync(file, "before");
+      const picture = visual("a.png");
+      fs.writeFileSync(file, "after!");
+      expect(() => read(picture)).toThrow(/revision changed/);
+      fs.unlinkSync(file);
+      fs.symlinkSync("draft.md", file);
+      expect(() => read(picture)).toThrow();
+    });
+    it("reads pictures up to the tool's own limit and nothing outside the workspace", () => {
+      fs.writeFileSync(path.join(dir, "large.png"), Buffer.alloc(5 * 1024 * 1024));
+      expect(read(visual("large.png"))?.reference).toBe("large.png");
+      fs.writeFileSync(path.join(dir, "huge.png"), Buffer.alloc(20 * 1024 * 1024 + 1));
+      for (const file of ["huge.png", "../outside.png"]) {
+        const picture = visual(file);
+        expect(picture.request.details.draftRevision.state).toBe("unavailable");
+        expect(() => read(picture)).toThrow();
+      }
+    });
+    it("has nothing for a missing picture or another tool", () => {
+      expect(read(visual("missing.png"))).toBeUndefined();
+      expect(read(visual("draft.md", "http_request"))).toBeUndefined();
+    });
+    it("refuses another revision of the request", () => {
+      fs.writeFileSync(path.join(dir, "a.png"), "x");
+      expect(() => approvals.draftVisualFile(visual("a.png").request.id, "f".repeat(64))).toThrow(
+        "changed or expired",
+      );
+    });
+  });
   it("refuses stale request identity, expired decisions and revoked read permission", () => {
     const request = pending();
     const revision = approvalRequestRevisionHash(request);

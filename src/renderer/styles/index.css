@@ -20001,6 +20001,8 @@ a,
 
 .model-label-text {
   min-width: 0;
+  /* A long name must not push the send button out of the message box. */
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

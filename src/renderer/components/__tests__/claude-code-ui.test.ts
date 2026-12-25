@@ -17,6 +17,8 @@ import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/
 import { ClaudeCodeOption, ClaudeCodeOptionsPicker } from "../ClaudeCodeComposer";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
+import { ClaudeCodeSource } from "../MainContent/ClaudeCodeSource";
+import { ClaudeCodeQuickPanel } from "../MainContent/ModelDropdown";
 import {
   ClaudeCodeAccountHelp,
   ClaudeCodeSettings,
@@ -280,5 +282,49 @@ describe("Claude Code in the composer", () => {
     expect(fill(reached)).toBeCloseTo(circle, 3);
     expect(ring(state({ limits: { state: "not_applicable", windows: [] } }))).toBe("");
     expect(ring(null)).toBe("");
+  });
+
+  it("offers the model again while Claude Code is picked for a new session only", () => {
+    const panel = (session?: { error: string }) =>
+      renderToStaticMarkup(
+        createElement(ClaudeCodeQuickPanel, {
+          claudeCode: {
+            chosen: true,
+            problem: null,
+            onChoose: () => {},
+            options: {},
+            onOptionsChange: () => {},
+            session,
+          },
+          modelLabel: "Model A",
+          onUseModel: () => {},
+          onOpenAdvanced: () => {},
+        }),
+      );
+    expect(panel()).toContain("Use Model A instead of Claude Code");
+    expect(panel({ error: "" })).not.toContain("Model A");
+  });
+
+  it("shows Claude Code beside the other providers, and why it can't be used", () => {
+    const list = (more: { problem?: string | null; chosen?: boolean } = {}) =>
+      renderToStaticMarkup(
+        createElement(ClaudeCodeSource, {
+          choice: {
+            chosen: false,
+            problem: null,
+            onChoose: () => {},
+            options: { model: "opus" },
+            onOptionsChange: () => {},
+            session: { error: "" },
+            ...more,
+          },
+          onPicked: () => {},
+        }),
+      );
+    expect(list()).toContain("Your next message sends this conversation");
+    expect(list()).not.toContain('aria-selected="true"');
+    expect(list({ chosen: true })).toMatch(/aria-selected="true"[^]*?Opus 5\.6/);
+    expect(list({ problem: "Sign in first." })).toContain("Sign in first.");
+    expect(list({ problem: "Sign in first." })).not.toContain("Opus");
   });
 });

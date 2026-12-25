@@ -12,7 +12,7 @@ import {
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
-import { ChevronRight, Sparkles } from "lucide-react";
+import { Check, ChevronRight, Sparkles } from "lucide-react";
 import { getLLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
 import {
@@ -25,6 +25,10 @@ import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 
 type ModelPickerView = "quick" | "advanced";
+/** Room above the trigger that fits the quick controls; with less, the menu may open downward. */
+const MENU_COMFORTABLE_ROOM = 300;
+/** Space kept between the menu and the trigger, and between the menu and the edge of the view. */
+const MENU_GAPS = 8 + 12;
 type ReasoningEffortOption = ReturnType<typeof getLlmReasoningEffortOptions>[number];
 
 const REASONING_EFFORT_DESCRIPTIONS: Partial<Record<LLMReasoningEffort, string>> = {
@@ -47,7 +51,8 @@ interface QuickModelPickerProps {
   reasoningEffortOptions: ReasoningEffortOption[];
   onReasoningEffortChange: (reasoningEffort: LLMReasoningEffort) => void;
   onOpenAdvanced: () => void;
-  children?: React.ReactNode;
+  /** Set while Claude Code can be picked in place of the model. */
+  claudeCode?: ClaudeCodeChoice;
 }
 
 function QuickModelPicker({
@@ -60,7 +65,7 @@ function QuickModelPicker({
   reasoningEffortOptions,
   onReasoningEffortChange,
   onOpenAdvanced,
-  children,
+  claudeCode,
 }: QuickModelPickerProps) {
   const isCalm = useIsCalmTheme();
   const effortRef = useRef<HTMLInputElement>(null);
@@ -82,14 +87,31 @@ function QuickModelPicker({
   const lastIndex = Math.max(reasoningEffortOptions.length - 1, 0);
   const progress = lastIndex > 0 ? (sliderIndex / lastIndex) * 100 : 100;
   const isEffortLocked = reasoningEffortOptions.length < 2;
-  const modelDescription =
-    selectedModelInfo?.description?.trim() ||
+  const effortDescription =
     REASONING_EFFORT_DESCRIPTIONS[selectedOption?.value || "medium"] ||
     "Choose how much reasoning to use for the next response.";
+  // Calm says this under the slider already.
+  const fallbackDetail = isCalm && selectedOption ? "" : effortDescription;
+  const modelDescription = selectedModelInfo?.description?.trim() || "";
   const modelDetail =
     (modelDescription.toLowerCase().startsWith(selectedModelLabel.toLowerCase())
       ? modelDescription.slice(selectedModelLabel.length).trim()
-      : modelDescription) || "Choose how much reasoning to use for the next response.";
+      : modelDescription) || fallbackDetail;
+  const modelCopy = (
+    <>
+      <span className="model-quick-model-icon" aria-hidden="true">
+        {getLLMProviderIcon(providerType)}
+      </span>
+      <span className="model-quick-model-text">
+        <strong title={selectedModelLabel}>{selectedModelLabel}</strong>
+        {modelDetail && (
+          <span className="model-quick-model-detail" title={modelDetail}>
+            {modelDetail}
+          </span>
+        )}
+      </span>
+    </>
+  );
 
   return (
     <div
@@ -97,13 +119,10 @@ function QuickModelPicker({
       role="dialog"
       aria-label={`${providerLabel} model and reasoning controls (${accessLabel})`}
     >
-      <p className="model-quick-model-copy">
-        <span className="model-quick-model-icon" aria-hidden="true">
-          {getLLMProviderIcon(providerType)}
-        </span>
-        <strong>{selectedModelLabel}</strong>
-        <span className="model-quick-model-detail">{modelDetail}</span>
-      </p>
+      <div className="model-quick-model-copy">
+        {modelCopy}
+        {claudeCode && <Check size={15} aria-label="In use" />}
+      </div>
 
       {reasoningEffortOptions.length > 0 ? (
         <div className="model-quick-effort-control" aria-label="Reasoning effort">
@@ -173,7 +192,71 @@ function QuickModelPicker({
         <strong>Custom</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
-      {children}
+      {claudeCode && <ClaudeCodeOption choice={claudeCode} />}
+    </div>
+  );
+}
+
+/** The quick controls while Claude Code is picked: its own model and reasoning. */
+export function ClaudeCodeQuickPanel({
+  claudeCode,
+  modelLabel,
+  onUseModel,
+  onOpenAdvanced,
+}: {
+  claudeCode: ClaudeCodeChoice;
+  /** The CoWork model a new session goes back to. */
+  modelLabel: string;
+  onUseModel: () => void;
+  onOpenAdvanced: () => void;
+}) {
+  return (
+    <div
+      className="model-dropdown-panel model-quick-panel claude-code-quick"
+      role="dialog"
+      aria-label="Claude Code model and reasoning"
+    >
+      <div className="model-quick-model-copy">
+        <span className="model-quick-model-text">
+          <strong>Claude Code</strong>
+          <span className="model-quick-model-detail">
+            {claudeCode.session
+              ? "Changes apply from your next message"
+              : "Runs this session with its own sign-in"}
+          </span>
+        </span>
+      </div>
+      <ClaudeCodeOptionsPicker
+        options={claudeCode.options}
+        onChange={(options) => {
+          // A failed save is shown below, by the session that owns it.
+          void Promise.resolve(claudeCode.onOptionsChange(options)).catch(() => {});
+        }}
+      />
+      {claudeCode.session?.error && (
+        <p className="claude-code-warning" role="alert">
+          {claudeCode.session.error}
+        </p>
+      )}
+      {claudeCode.session ? (
+        <p className="claude-code-switch-note">
+          Another provider gets this conversation with your next message and works in CoWork, with
+          the access set here.
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="model-quick-custom"
+          aria-label={`Use ${modelLabel} instead of Claude Code`}
+          onClick={onUseModel}
+        >
+          <strong>Use {modelLabel} instead</strong>
+        </button>
+      )}
+      <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
+        <strong>Use another provider</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -210,6 +293,7 @@ export function ModelDropdown({
   claudeCode,
 }: ModelDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [opensDown, setOpensDown] = useState(false);
   const [pickerView, setPickerView] = useState<ModelPickerView>("quick");
   const [providerModelCache, setProviderModelCache] = useState<Record<string, LLMModelInfo[]>>({});
   const [providerLoads, setProviderLoads] = useState<
@@ -245,24 +329,34 @@ export function ModelDropdown({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [closeDropdown]);
 
-  // The panel opens upward from the trigger, so cap its height to the room above the
-  // trigger; otherwise a short window pushes the top of the panel off-screen.
+  // The menu opens upward and is capped to the room there, so a short window can't push it
+  // off-screen. On Home the composer sits high up, so it opens downward when that has more room.
   usePositionUpdates(
     isOpen,
     () => {
       const container = containerRef.current;
       if (!container) return;
-      // Top of the visible area: the app header, or the nearest clipping ancestor if lower.
-      let limit =
+      // The visible area: below the app header, inside every clipping ancestor.
+      let top =
         parseFloat(
           getComputedStyle(document.documentElement).getPropertyValue("--header-height"),
         ) || 0;
+      let bottom = window.innerHeight;
       for (let el = container.parentElement; el; el = el.parentElement) {
-        const { overflowY } = getComputedStyle(el);
-        if (overflowY !== "visible") limit = Math.max(limit, el.getBoundingClientRect().top);
+        if (getComputedStyle(el).overflowY === "visible") continue;
+        const rect = el.getBoundingClientRect();
+        top = Math.max(top, rect.top);
+        bottom = Math.min(bottom, rect.bottom);
       }
-      const room = Math.floor(container.getBoundingClientRect().top - limit - 8 - 12);
-      container.style.setProperty("--model-dropdown-room", `${Math.max(room, 160)}px`);
+      const trigger = container.getBoundingClientRect();
+      const above = Math.floor(trigger.top - top - MENU_GAPS);
+      const below = Math.floor(bottom - trigger.bottom - MENU_GAPS);
+      const down = above < MENU_COMFORTABLE_ROOM && below > above;
+      setOpensDown(down);
+      container.style.setProperty(
+        "--model-dropdown-room",
+        `${Math.max(down ? below : above, 160)}px`,
+      );
     },
     containerRef,
   );
@@ -467,49 +561,18 @@ export function ModelDropdown({
       </button>
       {isOpen && (
         <div
-          className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}`}
+          className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}${opensDown ? " opens-down" : ""}`}
         >
           {pickerView === "quick" && claudeCodeChosen ? (
-            <div
-              className="model-dropdown-panel model-quick-panel claude-code-quick"
-              role="dialog"
-              aria-label="Claude Code model and reasoning"
-            >
-              <p className="model-quick-model-copy">
-                <strong>Claude Code</strong>
-                <span className="model-quick-model-detail">
-                  {claudeCode.session
-                    ? "Changes apply from your next message"
-                    : "Runs this session with its own sign-in"}
-                </span>
-              </p>
-              <ClaudeCodeOptionsPicker
-                options={claudeCode.options}
-                onChange={(options) => {
-                  // A failed save is shown below, by the session that owns it.
-                  void Promise.resolve(claudeCode.onOptionsChange(options)).catch(() => {});
-                }}
-              />
-              {claudeCode.session?.error && (
-                <p className="claude-code-warning" role="alert">
-                  {claudeCode.session.error}
-                </p>
-              )}
-              {claudeCode.session && (
-                <p className="claude-code-switch-note">
-                  Another provider gets this conversation with your next message and works in
-                  CoWork, with the access set here.
-                </p>
-              )}
-              <button
-                type="button"
-                className="model-quick-custom"
-                onClick={() => setPickerView("advanced")}
-              >
-                <strong>Use another provider</strong>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </div>
+            <ClaudeCodeQuickPanel
+              claudeCode={claudeCode}
+              modelLabel={selectedModelLabel}
+              onUseModel={() => {
+                claudeCode.onChoose(false);
+                closeAndRestoreFocus();
+              }}
+              onOpenAdvanced={() => setPickerView("advanced")}
+            />
           ) : pickerView === "quick" ? (
             <QuickModelPicker
               providerType={selectedProvider}
@@ -527,15 +590,14 @@ export function ModelDropdown({
                 })
               }
               onOpenAdvanced={() => setPickerView("advanced")}
-            >
-              {claudeCode && !claudeCode.session && <ClaudeCodeOption choice={claudeCode} />}
-            </QuickModelPicker>
+              claudeCode={claudeCode?.session ? undefined : claudeCode}
+            />
           ) : (
             <ModelSourcePicker
               providers={configuredProviders}
               selectedProvider={selectedProvider}
-              // Nothing in this list is in use while Claude Code is.
-              selectedModel={claudeCodeChosen ? "" : selectedModel}
+              selectedModel={selectedModel}
+              modelInUse={!claudeCodeChosen}
               selectedReasoningEffort={effectiveReasoningEffort}
               reasoningOptions={
                 claudeCodeChosen

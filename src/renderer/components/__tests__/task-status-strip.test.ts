@@ -56,6 +56,30 @@ describe("TaskStatusStrip", () => {
     expect(recovered).not.toContain("Old failure");
   });
 
+  it("tells a failure once, as a card in plain words, with one way into the details", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TaskStatusStrip, {
+        model: model({
+          state: "failed",
+          tone: "danger",
+          primaryLabel: "Failed",
+          phaseLabel: "Check the target before retrying.",
+          failureLabel: "Task failed: mutation-required contract unmet - Generate the image.",
+        }),
+        activityGroups: [],
+        outcomeMetrics: [],
+        actions: createElement("button", { type: "button" }, "Changes"),
+      }),
+    );
+    expect(markup).toContain("task-failure-card");
+    expect(markup.match(/role="alert"/g)).toHaveLength(1);
+    expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
+    expect(markup).toContain("Not finished: Generate the image.");
+    expect(markup).not.toContain("contract unmet");
+    expect(markup).toContain("Changes");
+    expect(markup).not.toContain('class="task-status-strip"');
+  });
+
   it("says only that it needs the person while a question or approval is open", () => {
     const render = (overrides: Partial<TaskStatusStripViewModel>, asking = false) =>
       renderToStaticMarkup(

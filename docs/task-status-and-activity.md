@@ -16,6 +16,15 @@ setting its `localStorage` value to `false`. When renderer performance logging i
 open/close telemetry records categorical counters only. It never includes labels, paths, arguments,
 filenames, or task content.
 
+### Failed tasks
+
+When a task fails, one card replaces the strip. It stands clear of the composer, at the composer's
+width, and says once what happened, what to do and which steps are unfinished, with the next steps
+as buttons. **Details** opens the original error message, plan and latest activity.
+`src/shared/error-diagnosis.ts` picks the wording. A provider's own message stays visible on the
+card; the agent's internal wording, such as "mutation-required contract unmet", appears only under
+**Details**.
+
 ## Live plan
 
 While a task runs, the status strip's shell also lists the plan above the strip, so the plan, the

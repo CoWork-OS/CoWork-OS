@@ -22,6 +22,8 @@ import type {
   TaskImpactMetric,
   TaskStatusStripViewModel,
 } from "../../shared/types";
+import { failureReasonForDisplay } from "../../shared/error-diagnosis";
+import { FailureMessage } from "./ErrorDiagnosis/FailureMessage";
 import { LivePlan } from "./LivePlan";
 import { NEEDS_INPUT_LABEL, NeedsInputStatus } from "./NeedsInputStatus";
 import { TaskStatusPlanStepDescription } from "./TaskStatusPlanStepDescription";
@@ -49,7 +51,7 @@ interface TaskStatusStripProps {
   leading?: ReactNode;
   /** Controls shown at the strip's right edge; kept outside the toggle button. */
   actions?: ReactNode;
-  /** Shown under a failure: what happened in plain words and the next steps. */
+  /** The failure card's message: what happened in plain words and the next steps. */
   failureDiagnosis?: ReactNode;
   /** The running task's plan, listed above the strip until the task ends. */
   livePlan?: LivePlanModel | null;
@@ -75,13 +77,14 @@ function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
   return <AlertCircle className="task-status-strip-icon" aria-hidden="true" />;
 }
 
+// A failure is left out: its card is an alert, which screen readers announce themselves.
 function shouldAnnounce(model: TaskStatusStripViewModel): boolean {
   return (
-    model.state === "waiting_for_approval" ||
-    model.state === "waiting_for_input" ||
-    model.state === "failed" ||
-    model.state === "completed" ||
-    model.activeStepOrdinal !== undefined
+    model.state !== "failed" &&
+    (model.state === "waiting_for_approval" ||
+      model.state === "waiting_for_input" ||
+      model.state === "completed" ||
+      model.activeStepOrdinal !== undefined)
   );
 }
 
@@ -132,10 +135,7 @@ export function TaskStatusStrip({
   // Phase labels can change on every tool event. Keep the live region scoped to
   // step/state transitions and actionable blocking details.
   const announcementDetail =
-    model.failureLabel ||
-    model.blockingLabel ||
-    (model.tone === "warning" ? model.phaseLabel : "") ||
-    "";
+    model.blockingLabel || (model.tone === "warning" ? model.phaseLabel : "") || "";
   const announceable = shouldAnnounce(model);
 
   useEffect(() => {
@@ -197,9 +197,20 @@ export function TaskStatusStrip({
   if (!model.visible) return null;
   const needsInput =
     asking || model.state === "waiting_for_input" || model.state === "waiting_for_approval";
+  const failed = model.state === "failed";
+  const toggleDrawer = () => {
+    const next = !open;
+    incrementRendererPerfCounter(
+      `task-status-strip.drawer_${next ? "opened" : "closed"}`,
+      telemetryEnabled,
+    );
+    setOpen(next);
+  };
   return (
     <div
-      className={`task-status-strip-shell tone-${model.tone}${actions ? " has-actions" : ""}`}
+      className={`task-status-strip-shell tone-${model.tone}${failed ? " task-failure-card" : ""}${
+        actions ? " has-actions" : ""
+      }`}
       onKeyDown={handleDrawerKeyDown}
     >
       <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -215,24 +226,55 @@ export function TaskStatusStrip({
         workingSubAgents={workingSubAgents}
         onViewSubAgents={onViewSubAgents}
       />
-      {model.state === "failed" && model.failureLabel && (
-        <div className="task-status-blocking task-status-failure" role="alert">
-          <AlertCircle size={15} aria-hidden="true" />
-          <span>{model.failureLabel}</span>
+      {failed && (
+        <div className="task-failure-main">
+          <AlertCircle className="task-failure-icon" size={18} aria-hidden="true" />
+          {failureDiagnosis ?? (
+            <FailureMessage
+              title={model.primaryLabel}
+              detail={model.phaseLabel}
+              reason={failureReasonForDisplay(model.failureLabel ?? "")}
+              alert
+            />
+          )}
+          <div className="task-failure-side">
+            {leading}
+            {actions}
+            <button
+              ref={stripRef}
+              type="button"
+              className="task-failure-toggle"
+              aria-expanded={open}
+              aria-controls="task-status-drawer"
+              onClick={toggleDrawer}
+            >
+              Details
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
-      {model.state === "failed" && failureDiagnosis}
       {open && (
         <div id="task-status-drawer" className="task-status-drawer">
-          <div className="task-status-drawer-header">
-            <div>
-              <strong>{model.primaryLabel}</strong>
-              {model.phaseLabel && <span>{model.phaseLabel}</span>}
+          {failed && model.failureLabel && (
+            <section className="task-status-drawer-section" aria-labelledby="task-status-error">
+              <h3 id="task-status-error">Error message</h3>
+              <p className="task-failure-raw">{model.failureLabel}</p>
+            </section>
+          )}
+          {(!failed || model.verificationLabel) && (
+            <div className="task-status-drawer-header">
+              {!failed && (
+                <div>
+                  <strong>{model.primaryLabel}</strong>
+                  {model.phaseLabel && <span>{model.phaseLabel}</span>}
+                </div>
+              )}
+              {model.verificationLabel && (
+                <span className="task-status-verification">{model.verificationLabel}</span>
+              )}
             </div>
-            {model.verificationLabel && (
-              <span className="task-status-verification">{model.verificationLabel}</span>
-            )}
-          </div>
+          )}
 
           {model.blockingLabel && (
             <div className="task-status-blocking" role="status">
@@ -321,61 +363,60 @@ export function TaskStatusStrip({
         </div>
       )}
 
-      <button
-        ref={stripRef}
-        type="button"
-        className="task-status-strip"
-        aria-expanded={open}
-        aria-controls="task-status-drawer"
-        onClick={() =>
-          setOpen((value) => {
-            const next = !value;
-            incrementRendererPerfCounter(
-              `task-status-strip.drawer_${next ? "opened" : "closed"}`,
-              telemetryEnabled,
-            );
-            return next;
-          })
-        }
-      >
-        {leading}
-        {needsInput ? (
-          <NeedsInputStatus
-            label={model.state === "waiting_for_approval" ? model.primaryLabel : NEEDS_INPUT_LABEL}
-          />
-        ) : (
-          <>
-            <StatusIcon model={model} />
-            <strong
-              className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
-            >
-              {model.primaryLabel}
-            </strong>
-          </>
-        )}
-        {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
-          <span
-            className="task-status-strip-unread"
-            aria-label={`${model.newActivityCount} new activities`}
+      {!failed && (
+        <>
+          <button
+            ref={stripRef}
+            type="button"
+            className="task-status-strip"
+            aria-expanded={open}
+            aria-controls="task-status-drawer"
+            onClick={toggleDrawer}
           >
-            {model.newActivityCount} new
-          </span>
-        )}
-        {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
-        {!needsInput &&
-          model.compactMetricSlots.map((slot, index) => (
-            <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
-              {slot.label}
-            </span>
-          ))}
-        {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && (
-          <span className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}>
-            {model.phaseLabel}
-          </span>
-        )}
-        <ChevronDown className="task-status-strip-chevron" aria-hidden="true" />
-      </button>
-      {actions && <div className="task-status-strip-actions">{actions}</div>}
+            {leading}
+            {needsInput ? (
+              <NeedsInputStatus
+                label={
+                  model.state === "waiting_for_approval" ? model.primaryLabel : NEEDS_INPUT_LABEL
+                }
+              />
+            ) : (
+              <>
+                <StatusIcon model={model} />
+                <strong
+                  className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
+                >
+                  {model.primaryLabel}
+                </strong>
+              </>
+            )}
+            {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
+              <span
+                className="task-status-strip-unread"
+                aria-label={`${model.newActivityCount} new activities`}
+              >
+                {model.newActivityCount} new
+              </span>
+            )}
+            {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
+            {!needsInput &&
+              model.compactMetricSlots.map((slot, index) => (
+                <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
+                  {slot.label}
+                </span>
+              ))}
+            {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && (
+              <span
+                className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}
+              >
+                {model.phaseLabel}
+              </span>
+            )}
+            <ChevronDown className="task-status-strip-chevron" aria-hidden="true" />
+          </button>
+          {actions && <div className="task-status-strip-actions">{actions}</div>}
+        </>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { GoalEvidencePanel } from "./GoalEvidencePanel";
@@ -10497,7 +10498,11 @@ function MainContentComponent({
         {showTaskStrip && (
           <div
             className={`composer-status-strip${
-              hasActiveStructuredInputRequest ? " composer-status-strip-asking" : ""
+              taskStatusStripModel.state === "failed"
+                ? " composer-status-strip-failed"
+                : hasActiveStructuredInputRequest
+                  ? " composer-status-strip-asking"
+                  : ""
             }`}
           >
             <TaskStatusStrip
@@ -10507,6 +10512,16 @@ function MainContentComponent({
                   <ErrorDiagnosisStrip
                     facts={latestErrorFacts}
                     taskId={task.id}
+                    // Checking first matters more than the general advice in these two cases.
+                    guidance={
+                      ["reconcile", "retry_verification"].includes(
+                        classifyRunOutcome(task).nextAction,
+                      )
+                        ? taskStatusStripModel.phaseLabel
+                        : undefined
+                    }
+                    reason={failureReasonForDisplay(taskStatusStripModel.failureLabel ?? "")}
+                    alert
                     canRetry={
                       !remoteSession &&
                       !canRetryVerification(task) &&

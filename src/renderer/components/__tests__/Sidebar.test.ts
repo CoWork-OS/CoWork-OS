@@ -121,7 +121,7 @@ describe("Sidebar top-level destinations", () => {
         React.createElement(Sidebar, {
           workspace: null,
           tasks: [
-            ...Array.from({ length: 7 }, (_, index) => session(index + 1)),
+            ...Array.from({ length: 10 }, (_, index) => session(index + 1)),
             {
               id: "cron-approval",
               title: "Scheduled approval",
@@ -142,8 +142,8 @@ describe("Sidebar top-level destinations", () => {
         }),
       );
       expect(markup).toContain(">Recent</div>");
-      expect(markup).toContain("Session number 5");
-      expect(markup).not.toContain("Session number 6");
+      expect(markup).toContain("Session number 8");
+      expect(markup).not.toContain("Session number 9");
       expect(markup).toContain('class="sidebar-work-link"');
       // The scheduled session waiting on an approval rises to the top instead of hiding in Work.
       expect(markup).toContain(
@@ -156,6 +156,39 @@ describe("Sidebar top-level destinations", () => {
       expect(markup).toContain('aria-label="All work, 2 more sessions"');
       // The automated drawer lives in Work in Calm.
       expect(markup).not.toContain("automated-folder-header");
+    });
+
+    it("keeps five recent sessions once a project is in the sidebar", () => {
+      vi.stubGlobal("document", {
+        documentElement: { classList: { contains: (name: string) => name === "visual-calm" } },
+      });
+      vi.stubGlobal("window", {
+        electronAPI: {},
+        localStorage: { getItem: () => JSON.stringify({ visibleWorkspaceIds: ["ws-project"] }) },
+      });
+      const now = Date.now();
+      const markup = renderToStaticMarkup(
+        React.createElement(Sidebar, {
+          workspace: { id: "ws-project", name: "Project", path: "/workspace/project" } as Any,
+          tasks: Array.from({ length: 10 }, (_, index) => ({
+            id: `s${index + 1}`,
+            title: `Session number ${index + 1}`,
+            prompt: "Work",
+            status: "completed",
+            workspaceId: "ws-1",
+            createdAt: now - index * 60_000,
+            updatedAt: now - index * 60_000,
+          })) as Any,
+          selectedTaskId: null,
+          activeDestinationId: "home",
+          onNavigate: () => {},
+          onSelectTask: () => {},
+          onTasksChanged: () => {},
+        }),
+      );
+      expect(markup).toContain("Session number 5");
+      expect(markup).not.toContain("Session number 6");
+      expect(markup).toContain(">5 more sessions<");
     });
 
     describe("All work open", () => {
@@ -180,7 +213,7 @@ describe("Sidebar top-level destinations", () => {
           React.createElement(Sidebar, {
             workspace: null,
             tasks: [
-              ...Array.from({ length: 7 }, (_, index) => session(index + 1)),
+              ...Array.from({ length: 10 }, (_, index) => session(index + 1)),
               {
                 id: "cron-1",
                 title: "Scheduled digest",
@@ -205,23 +238,23 @@ describe("Sidebar top-level destinations", () => {
         const markup = renderAllWork({ activeDestinationId: "work" });
         expect(markup).toContain('class="sidebar-work-link active"');
         expect(markup).toContain('aria-current="page"');
-        expect(markup).toContain("Session number 7");
+        expect(markup).toContain("Session number 10");
         expect(markup.indexOf("sidebar-work-link")).toBeLessThan(
-          markup.indexOf("Session number 6"),
+          markup.indexOf("Session number 9"),
         );
         expect(markup).toContain("automated-folder-header");
       });
 
       it("stays open while one of the listed sessions is the open one", () => {
-        const markup = renderAllWork({ activeDestinationId: "home", selectedTaskId: "s7" });
+        const markup = renderAllWork({ activeDestinationId: "home", selectedTaskId: "s10" });
         expect(markup).toContain('class="sidebar-work-link"');
         expect(markup).not.toContain('aria-current="page"');
-        expect(markup).toContain("Session number 7");
+        expect(markup).toContain("Session number 10");
       });
 
       it("folds back once the open session is in the short Recent list", () => {
         const markup = renderAllWork({ activeDestinationId: "home", selectedTaskId: "s2" });
-        expect(markup).not.toContain("Session number 6");
+        expect(markup).not.toContain("Session number 9");
         expect(markup).not.toContain("automated-folder-header");
       });
     });
@@ -398,7 +431,10 @@ describe("Sidebar top-level destinations", () => {
       );
 
       expect(markup).toContain("Recently stopped session");
-      expect(markup).toContain('class="cli-task-status failed" aria-hidden="true"></span>');
+      const label = status === "failed" ? "Failed" : "Cancelled";
+      expect(markup).toContain(
+        `class="cli-task-status failed" title="${label}" aria-hidden="true"></span>`,
+      );
       expect(markup).toContain('type="search" aria-label="Search sessions"');
       expect(markup).toContain('title="Filter sessions"');
     },

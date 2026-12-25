@@ -5,6 +5,7 @@ import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import type { Components } from "react-markdown";
 import { buildApprovalCommandPreview } from "../../../shared/approval-command-preview";
 import { approvalReplyDisplayText } from "../../../shared/approval-reply-message";
+import { isEventWaitMessage } from "../../../shared/event-wait-message";
 import type { ApprovalReceipt } from "../../utils/approval-receipts";
 import { isVerificationStepDescription } from "../../../shared/plan-utils";
 import { formatProviderErrorForDisplay } from "../../../shared/provider-error-format";
@@ -769,6 +770,7 @@ export function renderEventTitle(
         typeof event.payload?.followUpMessage === "string"
           ? event.payload.followUpMessage.trim()
           : "";
+      if (isEventWaitMessage(followUpMessage)) return "Continued after the wait";
       // A code block run's output reads as the command it came from, not the whole output.
       const codeBlockRun = parseCodeBlockRunMessage(followUpMessage);
       if (codeBlockRun) {
@@ -915,6 +917,8 @@ export function renderEventTitle(
     }
     case "assistant_message":
       return msgCtx.agentName;
+    case "gpu_preview_shown":
+      return `Preview from ${String(event.payload?.machine || "the GPU machine")}`;
     case "file_created": {
       const fcp = event.payload;
       let fcSuffix = "";
@@ -1390,6 +1394,7 @@ export function renderEventDetails(
         typeof event.payload?.followUpMessage === "string"
           ? event.payload.followUpMessage.trim()
           : "";
+      if (isEventWaitMessage(followUpMessage)) return null;
       return (
         <div className="event-details follow-up-completed-details">
           <div className="follow-up-completed-title">Follow-up received</div>

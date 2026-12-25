@@ -39,6 +39,7 @@ import {
 import type { OrchestrationGraphSnapshot } from "./orchestration/OrchestrationGraphRepository";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { buildApprovalReplyMessage } from "../../shared/approval-reply-message";
+import { eventMissedText } from "../../shared/event-wait-message";
 import { describeToolApprovalRequest } from "./tool-approval-description";
 import { narrowestBotWorksOn } from "../../shared/bot-computer";
 import { isIrreversibleShellCommand } from "../../shared/irreversible-commands";
@@ -124,7 +125,11 @@ import {
   UnresolvedEffectsError,
 } from "../database/tool-attempt-sql";
 import { sameRunState } from "../database/run-state-sql";
-import { classifyRunOutcome, decideRunOutcome } from "../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  decideRunOutcome,
+} from "../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import {
   FOLLOW_UP_RECOVERY_TASK_STATUSES,
@@ -205,6 +210,8 @@ import {
   EVENT_WAIT_PREFIX,
   type EventWaitRegistry,
 } from "./event-wait";
+import { findRootTaskId } from "../gpu-machines/consent";
+import { checkWaitedGpuJobs } from "../gpu-machines/job-watcher";
 import type { ApplicationToolGateway } from "../applications/ApplicationAdapterCatalog";
 import { APPLICATION_DECISION_PREFIX, resolveApplicationInput } from "./tools/application-tools";
 import { AnnotationResultService } from "../annotations/AnnotationResultService";
@@ -1363,6 +1370,7 @@ export class AgentDaemon extends EventEmitter {
       this.cleanupOldExecutors();
       // Event waits past their timeout resume here, so a timeout lands within two minutes.
       void this.sweepEventWaits();
+      void checkWaitedGpuJobs(this.eventWaitRegistry);
     }, 120_000); // Run every 2 minutes
 
     // Deferred database maintenance: prune old events and vacuum
@@ -1451,8 +1459,8 @@ export class AgentDaemon extends EventEmitter {
       .filter((wait) => wait.kind === "external" && wait.requestId?.startsWith(EVENT_WAIT_PREFIX));
   }
 
-  /** A task that asked to wait for an event pauses instead of completing. */
-  private parkForEventWait(taskId: string): boolean {
+  /** A task that asked to wait for an event pauses, at the end of a plan step or of its turn. */
+  parkForEventWait(taskId: string): boolean {
     let waits: WaitState[];
     try {
       waits = this.pendingEventWaits(taskId);
@@ -1460,7 +1468,8 @@ export class AgentDaemon extends EventEmitter {
       return false;
     }
     if (waits.length === 0) return false;
-    this.updateTask(taskId, { status: "paused" });
+    // The reason keeps lists from showing it as paused by, or waiting for, the person.
+    this.updateTask(taskId, { status: "paused", outcomeReason: AWAITING_EVENT_REASON });
     this.logEvent(taskId, "event_wait_parked", {
       message: "Waiting for an event before continuing.",
       waits: waits.map((wait) => ({
@@ -1492,7 +1501,16 @@ export class AgentDaemon extends EventEmitter {
       source: params.event.source,
       outcome: "event",
     });
-    await this.resumeTaskAfterDurableWait(params.taskId, describeArrivedEvent(params.event));
+    // The machine said how the job ended: show that at once, before the agent looks itself.
+    if (params.event.source === "gpu_job" && params.event.fields.state !== "unreachable") {
+      const rootTaskId = await findRootTaskId(this, params.taskId);
+      for (const taskId of new Set([params.taskId, rootTaskId])) {
+        this.logEvent(taskId, "gpu_job_updated", params.event.fields);
+      }
+    }
+    await this.resumeTaskAfterDurableWait(params.taskId, describeArrivedEvent(params.event), {
+      hidden: true,
+    });
   }
 
   /**
@@ -1529,8 +1547,9 @@ export class AgentDaemon extends EventEmitter {
         });
         await this.resumeTaskAfterDurableWait(
           wait.taskId,
-          `No matching ${trigger.source} event arrived before the wait timed out` +
+          eventMissedText(trigger.source) +
             `${wait.reason ? ` (${wait.reason})` : ""}. Decide how to continue without it.`,
+          { hidden: true },
         );
       }
     } catch (error) {
@@ -4748,7 +4767,11 @@ export class AgentDaemon extends EventEmitter {
    * Resume a single interrupted task by reconstructing the executor from saved
    * conversation snapshots and plan events, then continuing execution.
    */
-  private async resumeInterruptedTask(task: Task, resumeMessage?: string): Promise<void> {
+  private async resumeInterruptedTask(
+    task: Task,
+    resumeMessage?: string,
+    options?: { hidden?: boolean },
+  ): Promise<void> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(task.id)) return;
     // Guard against double-resume (e.g. rapid restarts)
     const currentTask = this.taskRepo.findById(task.id);
@@ -4936,13 +4959,16 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
     const queuedResumeMessage = String(resumeMessage || "").trim();
-    if (queuedResumeMessage) {
-      if (this.shutdownRequested) return;
-      executor.queueFollowUp(queuedResumeMessage);
+    const logResumeMessage = () =>
       this.logEvent(effectiveTask.id, "user_message", {
         message: queuedResumeMessage,
         durableWaitResponse: true,
+        ...(options?.hidden ? { hidden: true } : {}),
       });
+    if (queuedResumeMessage) {
+      if (this.shutdownRequested) return;
+      executor.queueFollowUp(queuedResumeMessage);
+      if (!options?.hidden) logResumeMessage();
     }
 
     if (restored.plan) executor.setPlan(restored.plan);
@@ -4971,6 +4997,8 @@ export class AgentDaemon extends EventEmitter {
       // Clean up the executor we just created — it will be rebuilt when the
       // task is dequeued via the normal startTaskImmediate path.
       this.activeTasks.delete(effectiveTask.id);
+      // The next executor is rebuilt from the task's events, so a hidden message has to be one.
+      if (queuedResumeMessage && options?.hidden) logResumeMessage();
       this.commitRunTransition(currentTask, { status: "queued" }, "task_queued", {
         reason: "concurrency",
         message:
@@ -12653,10 +12681,12 @@ export class AgentDaemon extends EventEmitter {
    * daemon restart.  The durable event/checkpoint is the source of truth; a
    * follow-up message is used only when an executor is still alive (for
    * example, during a renderer reload) and can consume it directly.
+   * `hidden` keeps the message out of the conversation the person sees: they did not write it.
    */
   private async resumeTaskAfterDurableWait(
     taskId: string,
     responseMessage?: string,
+    options?: { hidden?: boolean },
   ): Promise<void> {
     const task = this.taskRepo.findById(taskId);
     if (!task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) return;
@@ -12665,7 +12695,15 @@ export class AgentDaemon extends EventEmitter {
 
     if (this.activeTasks.has(taskId)) {
       if (responseMessage) {
-        await this.sendMessage(taskId, responseMessage).catch((error) => {
+        await (
+          options?.hidden
+            ? this.sendMessage(taskId, responseMessage, undefined, undefined, {
+                suppressUserMessageEvent: true,
+                // Event waits resume one after another: do not hold the others up for a turn.
+                returnOnAccepted: true,
+              })
+            : this.sendMessage(taskId, responseMessage)
+        ).catch((error) => {
           console.warn(
             `[AgentDaemon] Failed to deliver durable wait response for ${taskId}:`,
             error,
@@ -12698,7 +12736,7 @@ export class AgentDaemon extends EventEmitter {
     const interrupted = this.taskRepo.findById(taskId);
     if (interrupted?.status !== "interrupted") return;
     try {
-      await this.resumeInterruptedTask(interrupted, responseMessage);
+      await this.resumeInterruptedTask(interrupted, responseMessage, options);
     } catch (error: Any) {
       if (!sameRunState(this.taskRepo.findById(taskId), interrupted)) return;
       this.failTask(

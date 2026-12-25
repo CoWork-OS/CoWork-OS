@@ -11,16 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Claude Opus 5.6 and Claude Sonnet 5.6 can be selected on the Claude API, Azure Anthropic, Amazon Bedrock, OpenRouter, OpenCode Zen, Vercel AI Gateway and NanoGPT. Existing model choices and defaults do not change. See [Models and Access](docs/providers.md#claude-opus-56-and-sonnet-56).
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](docs/cli.md#task-results-and-exit-codes).
+- Tasks can use a GPU machine you rent, such as a Lambda instance, or your own Linux workstation, over SSH. Add it in **Settings > Integrations > GPU Machines**; the agent asks before a task uses it, runs long renders, simulations and training as jobs that survive closing the app, waits for them without using the model, shows you frames or a short clip in the chat when you ask or when it is worth a look, and brings the files back. The task shows each job's time, progress and state, with a stop button. See [Cloud GPU machines](docs/cloud-gpu.md).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](docs/cli.md).
 - `cowork tools auto-approve analyze_image on|off` lets a task open images with `analyze_image` without asking, so an unattended run can read one. Each image is sent to your model provider. It is off by default. See [CLI](docs/cli.md).
 
 ### Changed
 
+- Videos in the chat are shown as the picture itself, with rounded corners and a play button. The controls appear over its lower edge when the pointer is on it, in place of a boxed card with a file header.
 - Plans now state each step's type, the files it changes and the tools it needs. Before, the app guessed the tools from the wording of the step, which depended on English phrasing.
 - Diagrams now use Mermaid 13. It draws them faster and checks every diagram the agent makes for mistakes before showing it; before, most kinds were shown unchecked. Diagrams that ask for the ELK layout or the hand-drawn look now use the standard ones. A diagram keeps the colours of the app's light or dark theme even when it names another Mermaid theme.
 
 ### Fixed
 
+- A video or picture the agent made stays in view when its turn ends. It was folded away behind "Worked for ...", so only its file name was left.
+- Videos in the chat play the original file, with its sharpness and sound, and open faster. When FFmpeg was installed, every MP4 was first turned into a small, silent, blocky copy; that now happens only for a file the app can't play itself.
 - A step no longer fails because a look-up the plan named beside the real work was not used, once the step has made the change it was for: reading a file, listing a folder, or a command the step did try. A task whose work was finished and correct could be reported as failed because the plan listed a command beside the edit that did the work. A step still has to do everything else it was given, so one that was meant to send mail, drive an app or run the tests is still reported as failed when it did not.
 - A coding step that mentions a word like "calculator" or "notes", as in "using the calculator example" or "fix `calculator.py`", is no longer taken for work in the Mac app of that name, which blocked shell commands for the step. A run with no tools to control the desktop, such as one in a container, now always keeps its shell commands.
 - A check at the end of a task now accepts files that shell commands wrote, also when no file tool was used at all or the request named only the file type. Finished work was reported as "Partly done" with "missing required artifact types" or "expected artifact file evidence was not detected".

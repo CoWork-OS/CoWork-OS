@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import { fixUnclosedBold } from "../utils/markdown-inline-lists";
 import { buildPauseBannerPreview } from "../utils/pause-banner-summary";
 
@@ -70,6 +71,12 @@ function getPauseBannerCopy(
       title: "This task needs command tools to continue.",
       instruction:
         "Choose an access profile that permits command tools, or continue without commands using a limited path.",
+    };
+  }
+  if (reasonCode === AWAITING_EVENT_REASON) {
+    return {
+      title: "This task goes on by itself.",
+      instruction: "You can close it, reply with a new instruction, or stop it here.",
     };
   }
   if (reasonCode === "crashed_before_progress") {

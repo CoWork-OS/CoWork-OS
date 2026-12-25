@@ -313,6 +313,15 @@ describe("shouldSuppressInitialPromptUserEvent", () => {
     ).toBe(true);
   });
 
+  it("suppresses a message the app wrote to wake the task", () => {
+    const event = makeEvent("wake", 90_000, "user_message", {
+      message: "The gpu_job event you were waiting for arrived.",
+      hidden: true,
+    });
+    const params = { event, initialPromptEventId: null, trimmedPrompt: initialPrompt };
+    expect(shouldSuppressInitialPromptUserEvent(params)).toBe(true);
+  });
+
   it("keeps later follow-up messages even when they happen to repeat the original prompt", () => {
     const event = makeEvent("follow-up", 90_000, "timeline_step_updated", {
       legacyType: "user_message",

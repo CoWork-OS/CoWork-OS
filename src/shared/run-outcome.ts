@@ -23,6 +23,9 @@ export type RunOutcomeKind =
   | "failed"
   | "cancelled"
   | "interrupted";
+/** `outcomeReason` of a paused task that continues by itself when an event arrives. */
+export const AWAITING_EVENT_REASON = "awaiting_event";
+
 export type RunNextAction =
   | "wait"
   | "respond"

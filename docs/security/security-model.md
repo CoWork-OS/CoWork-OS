@@ -140,6 +140,19 @@ CoWork now models outbound transfer separately from generic network reads.
 - a profile `domainRules` allowlist/deny list is evaluated deny-first and cannot be widened by a
   later permission rule or approval
 
+### GPU Machines
+
+The `gpu_*` tools run commands on, and copy files to and from, a machine outside this computer:
+
+- only machines the person added in Settings can be reached, and the agent sees their names, not their addresses, users or key paths;
+- the first use in a task asks the person, whatever the permission mode; the answer covers that task, its sub-agents and that machine;
+- the connection accepts only a host key the person trusted, in Settings or in their own `known_hosts`. A changed key stops it until they trust the new one;
+- CoWork stores the path of the private key, never the key, and never asks for a password;
+- uploads pass the workspace read rules and downloads its write rules, so protected files stay out of reach;
+- commands there are not sandboxed: they run with the rights of the machine's user. Do not add a machine that holds data the agent must not see.
+
+See [Cloud GPU machines](../cloud-gpu.md).
+
 ### Approval Context
 
 When CoWork asks for approval on export-sensitive actions, the prompt can include:

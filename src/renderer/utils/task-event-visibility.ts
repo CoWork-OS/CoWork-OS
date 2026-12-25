@@ -35,6 +35,7 @@ export const IMPORTANT_EVENT_TYPES: EventType[] = [
   "file_created",
   "file_modified",
   "file_deleted",
+  "gpu_preview_shown",
   // What the agent did at a place the user pointed to, with Undo when it changed a file.
   "annotation_addressed",
   "annotation_change_undone",

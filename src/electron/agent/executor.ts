@@ -606,6 +606,8 @@ import {
 } from "./tool-policy-engine";
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
+import { gpuToolTimeoutMs } from "./gpu-tool-intent";
+import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
@@ -1255,6 +1257,8 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "run_applescript",
   "schedule_task",
   "wait_for_event",
+  // Each builds on what the one before it did on the machine.
+  ...GPU_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",
@@ -12541,6 +12545,13 @@ ${transcript}
       return normalizedSettingsTimeout ?? 45 * 60 * 1000;
     }
 
+    if (isGpuToolName(toolName)) {
+      return (
+        normalizedSettingsTimeout ??
+        gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
+      );
+    }
+
     // Private input and approvals wait for a human; cancellation is forwarded to the credential service.
     if (toolName === "browser_vault") return normalizedSettingsTimeout ?? 20 * 60 * 1000;
 
@@ -22892,6 +22903,9 @@ ${transcript}
       // admitted them; the PACT runtime admits and approves every call itself. Step prose
       // rarely names a file write, so step scoping would otherwise hide them from every step.
       if (tool.runtime?.capabilityTags?.[0] === "business") return true;
+      // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
+      // "Compile the renderer" does not say where it runs.
+      if (isGpuToolName(name)) return true;
       return allowlist.has(name);
     });
 
@@ -35779,6 +35793,7 @@ Return ONLY a JSON object:
       while (this.paused && !this.cancelled) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
+      if (this.pausePlanForEventWait(step)) return;
 
       const completedSteps = this.plan.steps.filter(
         (s) => s.status === "completed" || s.status === "skipped",
@@ -35854,6 +35869,7 @@ Return ONLY a JSON object:
         if (this.cancelled && this.cancelReason !== "timeout") {
           return;
         }
+        if (this.pausePlanForEventWait(step)) return;
         const unfinishedLaterSteps = this.plan.steps
           .slice(index + 1)
           .some((later) => later.status === "pending" || later.status === "in_progress");
@@ -35924,6 +35940,8 @@ Return ONLY a JSON object:
           });
           return;
         }
+
+        if (this.pausePlanForEventWait(step)) return;
 
         // If step was aborted due to timeout or cancellation
         if (this.isAbortLikeError(error)) {
@@ -42271,6 +42289,36 @@ Return ONLY a JSON object:
     }
   }
 
+  /**
+   * A step that began to wait for an event (wait_for_event, gpu_job_wait) ends this pass over the
+   * plan: the later steps need what the event brings. The task pauses, and the message about the
+   * event resumes the plan as an answer from the person does.
+   */
+  private pausePlanForEventWait(step: PlanStep): boolean {
+    if (this.cancelled || this.daemon.parkForEventWait?.(this.task.id) !== true) return false;
+    // A step that was judged without the awaited result runs again once it is there.
+    if (step.status !== "completed" && step.status !== "skipped") {
+      step.status = "pending";
+      step.error = undefined;
+      step.completedAt = undefined;
+    }
+    this.waitingForUserInput = true;
+    this.saveConversationSnapshot();
+    return true;
+  }
+
+  /**
+   * A message to a paused task is worked on before its plan goes on. With no step left to run,
+   * the reply is the task's answer: without this the task would end with what it said before it
+   * paused.
+   */
+  private recordAnswerOfResumedPlan(messages: LLMMessage[]): void {
+    const steps = this.plan?.steps ?? [];
+    const done = steps.every((step) => step.status === "completed" || step.status === "skipped");
+    const answered = steps.filter((step) => !this.isVerificationStep(step)).at(-1);
+    if (done && answered) this.recordAssistantOutput(messages, answered);
+  }
+
   private async resumeAfterPause(): Promise<void> {
     if (this.cancelled || this.taskCompleted) return;
     if (!this.plan) {
@@ -47456,6 +47504,12 @@ Return ONLY a JSON object:
       }
 
       if (shouldResumeAfterFollowup && this.plan) {
+        // It began to wait for another event: the plan goes on when that one arrives.
+        if (this.daemon.parkForEventWait?.(this.task.id) === true) {
+          this.waitingForUserInput = true;
+          return;
+        }
+        if (hasProvidedTextResponse) this.recordAnswerOfResumedPlan(messages);
         resumeAttempted = true;
         await this.resumeAfterPause();
         return;

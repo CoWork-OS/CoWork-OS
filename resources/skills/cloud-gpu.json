@@ -1,0 +1,59 @@
+{
+  "id": "cloud-gpu",
+  "name": "Cloud GPU Work",
+  "description": "Run renders, physics simulations, training and other GPU work on a machine the user rents or owns, over SSH, and bring the result back to the workspace.",
+  "icon": "🖥️",
+  "category": "Engineering",
+  "prompt": "# Cloud GPU Work\n\nRun heavy work on a GPU machine the user added, spend as little as possible, and bring the result back.\n\n## 1. Look at the machine\n- Call `gpu_machines`, then again with `machine` set, to see GPUs, driver, OptiX runtime, free disk and tools.\n- If the gpu_* tools are not available, no machine is set up. Ask the user to rent or choose one, add it in Settings > Integrations > GPU Machines, and trust its key there. Never ask for a private key or password, and never try `ssh` through `run_command`: the shell cannot reach the user's keys.\n- CoWork cannot rent, start or shut down a machine.\n\n## 2. Prepare\n- Write code and scenes in the workspace, then `gpu_upload` them. Upload again after each change, so the workspace stays the source of truth.\n- Install what is missing with `gpu_run_command`. If `sudo -n true` fails, install into the task's folder.\n- Pick the lightest renderer that gives the look: ffmpeg or Python for 2D, Blender with Cycles for modelled scenes, a custom CUDA or OptiX path tracer only when the look needs it or the user asks. See `{baseDir}/references/rendering.md`.\n\n## 3. Prove it small\n- Render one small frame and look at it with `gpu_preview`, which also shows it to the user. Then time one frame at full quality.\n- Estimate the hours: frame time x frames / GPUs. Add the cost only when `gpu_machines` shows `usd_per_hour`, the price the user entered; otherwise give the time and never guess a price. Tell the user before a job that will take more than an hour, or when it exceeds a budget they gave.\n\n## 4. Run it as a job\n- Use `gpu_job_start` for anything longer than a few minutes, with `max_hours` close to the estimate.\n- Write each frame to its own file and skip finished ones, so a stopped job continues. Print progress.\n- Read the first log lines with `gpu_job_status` to catch early mistakes, then call `gpu_job_wait`. For a render of an hour or more set `timeout_minutes`, so that you can show a preview partway. When it reports waiting, end the turn with a short note; the task continues by itself.\n- If a job fails, read its log, fix one cause and resume. Do not start it again unchanged.\n\n## 5. Show the work\n- `gpu_preview` puts frames or a short clip in the chat, also while a job runs. Use it when the user asks how it looks, after the first good test frame, and once or twice during a long render; not for every frame.\n- Judge the frames yourself first. If something is wrong, stop the job, fix it and show the new frame.\n- When the look is a matter of taste and the full render takes hours, show a frame and ask before you start it. Otherwise carry on without waiting for an answer.\n- After answering a question about a running job, call `gpu_job_wait` again if the task still needs its result.\n\n## 6. Several agents\nFor a film with several shots, give each sub-agent one shot, its own folder and its own GPU numbers. Sub-agents start jobs and report the job ids; the main task waits. See `{baseDir}/references/agent-team.md`.\n\n## 7. Finish\n- Encode on the machine, `gpu_download` the video, not the frames, and check its length and size.\n- Look at frames from the start, middle and end with `gpu_preview` before calling it done.\n- In the reply give the file, what was rendered (size, length, frame rate), how long the machine worked and, only if its price is known, the estimated cost. Remind the user that the machine keeps costing money until they shut it down with their provider, and that its disk is usually lost then.\n",
+  "parameters": [],
+  "enabled": true,
+  "metadata": {
+    "version": "1.0.0",
+    "author": "CoWork OS Contributors",
+    "tags": [
+      "gpu",
+      "rendering",
+      "simulation",
+      "ssh"
+    ],
+    "routing": {
+      "keywords": [
+        "gpu machine",
+        "cloud gpu",
+        "rented gpu",
+        "lambda gpu",
+        "runpod",
+        "vast.ai",
+        "cuda",
+        "optix",
+        "path tracer",
+        "path tracing",
+        "render farm",
+        "gpu render",
+        "gpu instance"
+      ],
+      "useWhen": "Use when the user wants work done on a GPU machine over SSH: rendering an animation or film with a path tracer, CUDA, OptiX or Blender, running a physics simulation, or training or fine-tuning a model on a rented or own GPU (Lambda, RunPod, Vast.ai, a workstation).",
+      "dontUseWhen": "Do not use for hosted video or image generation models, for deploying or managing web servers and cloud infrastructure, for buying or comparing graphics cards, for AWS Lambda functions, or for work this computer finishes in a few minutes.",
+      "outputs": "The requested files in the workspace (a video, frames, a trained model), with what was run, how long the machine worked and, only if its price is known, the estimated cost.",
+      "successCriteria": "A small test was checked before the long run, the long run was a job with a time limit, the result was downloaded and looked at, and the user was told the machine is still running.",
+      "examples": {
+        "positive": [
+          "Render a ten second macro shot of a coffee drop on my Lambda GPU",
+          "Write a small OptiX path tracer and render the scene on my rented GPU machine",
+          "Run this fluid simulation on the cloud GPU and send me the video",
+          "Fine-tune this model on my RunPod A100 over SSH"
+        ],
+        "negative": [
+          "Deploy this function to AWS Lambda.",
+          "Which graphics card should I buy for gaming?",
+          "Set up nginx on my web server.",
+          "Generate a short video of a cat with an AI video model.",
+          "Why does my React component render twice?"
+        ]
+      }
+    },
+    "authoring": {
+      "complexity": "medium"
+    }
+  }
+}

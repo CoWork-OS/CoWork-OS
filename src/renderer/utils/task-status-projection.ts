@@ -1,4 +1,4 @@
-import { classifyRunOutcome } from "../../shared/run-outcome";
+import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../shared/run-outcome";
 import {
   canRespondToTaskRequest,
   describeOutcomeFollowUp,
@@ -628,6 +628,20 @@ function taskProviderRetryLabel(
   return `Model provider error. Trying again in ${match[3]}s (retry ${match[1]} of ${match[2]})`;
 }
 
+/** What a task that paused until an event arrives is waiting for. */
+function eventWaitLabel(events: TaskEvent[]): string | undefined {
+  const parked = events
+    .filter((event) => getEffectiveTaskEventType(event) === "event_wait_parked")
+    .at(-1);
+  const waits = asObject(parked?.payload).waits;
+  if (!Array.isArray(waits)) return undefined;
+  const reasons = waits
+    .map((wait) => asObject(wait).reason)
+    .filter((reason): reason is string => typeof reason === "string" && reason.trim().length > 0);
+  if (reasons.length === 0) return undefined;
+  return reasons.length === 1 ? reasons[0] : `${reasons[0]} and ${reasons.length - 1} more`;
+}
+
 export function deriveTaskStatusStrip(args: {
   task?: Task | null;
   events: TaskEvent[];
@@ -680,6 +694,10 @@ export function deriveTaskStatusStrip(args: {
   if (taskRetryLabel) state = "working";
   if (blocking?.state === "approval") state = "waiting_for_approval";
   if (blocking?.state === "input") state = "waiting_for_input";
+  const waitedFor =
+    automaticWait && args.task?.outcomeReason === AWAITING_EVENT_REASON
+      ? eventWaitLabel(args.retryEvents ?? args.events)
+      : undefined;
   const failureLabel =
     state === "failed" && typeof args.task?.error === "string"
       ? args.task.error.trim().slice(0, 2_000)
@@ -730,24 +748,30 @@ export function deriveTaskStatusStrip(args: {
     // group whose latest event resolves to "Working") would print the state twice.
     ...(guidance
       ? { phaseLabel: guidance }
-      : failureLabel || automaticWait
-        ? {}
-        : retryLabel
-          ? { phaseLabel: retryLabel }
-          : currentGroup?.latestActivityLabel &&
-              !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-              (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
-            ? { phaseLabel: currentGroup.latestActivityLabel }
-            : activeStep?.description && !labelsAreEquivalent(activeStep.description, primaryLabel)
-              ? {
-                  phaseLabel:
-                    state === "working"
-                      ? planStepLabel(activeStep.description)
-                      : // "Running …" would read as still running next to "Paused".
-                        plainStepDescription(activeStep.description),
-                }
-              : {}),
-    compactMetricSlots: selectTaskStatusMetricSlots(args.outcomeMetrics, guidance ? 1 : 2),
+      : waitedFor
+        ? { phaseLabel: waitedFor }
+        : failureLabel || automaticWait
+          ? {}
+          : retryLabel
+            ? { phaseLabel: retryLabel }
+            : currentGroup?.latestActivityLabel &&
+                !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
+                (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
+              ? { phaseLabel: currentGroup.latestActivityLabel }
+              : activeStep?.description &&
+                  !labelsAreEquivalent(activeStep.description, primaryLabel)
+                ? {
+                    phaseLabel:
+                      state === "working"
+                        ? planStepLabel(activeStep.description)
+                        : // "Running …" would read as still running next to "Paused".
+                          plainStepDescription(activeStep.description),
+                  }
+                : {}),
+    compactMetricSlots: selectTaskStatusMetricSlots(
+      args.outcomeMetrics,
+      guidance || waitedFor ? 1 : 2,
+    ),
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),
     ...(ordinalIndex >= 0 ? { activeStepOrdinal: ordinalIndex + 1 } : {}),

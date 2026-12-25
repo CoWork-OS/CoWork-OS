@@ -3314,6 +3314,30 @@ relationship_memory:
     );
   });
 
+  it("pauses the plan after the step that began to wait for an event", async () => {
+    executor = createExecutorWithStubs([textResponse("done")], {});
+    const steps: Any[] = [
+      { id: "wait-1", description: "Start the render and wait for it", status: "pending" },
+      { id: "wait-2", description: "Download the video", status: "pending" },
+    ];
+    let waiting = false;
+    Object.assign((executor as Any).daemon, { parkForEventWait: vi.fn(() => waiting) });
+    (executor as Any).plan = { description: "Plan", steps };
+    (executor as Any).executeStep = vi.fn(async (target: Any) => {
+      target.status = "completed";
+      waiting = target.id === "wait-1";
+    });
+
+    await expect((executor as Any).executePlan()).resolves.toBeUndefined();
+    expect((executor as Any).executeStep).toHaveBeenCalledTimes(1);
+    expect(steps.map((step) => step.status)).toEqual(["completed", "pending"]);
+
+    // The event arrived: the plan goes on with the step that needed it.
+    waiting = false;
+    await expect((executor as Any).executePlan()).resolves.toBeUndefined();
+    expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+  });
+
   it("does not convert an in-flight cancellation into an incomplete-step failure", async () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
     const step: Any = { id: "plan-cancel-2", description: "Run the command", status: "pending" };
@@ -9621,6 +9645,54 @@ describe("TaskExecutor step loop control", () => {
         expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
       },
     );
+
+    function createParkedExecutor(answer: string) {
+      const executor = createFollowUpExecutor([textResponse(answer)]);
+      executor.task.status = "paused";
+      executor.plan = {
+        description: "Render",
+        steps: [{ id: "render", description: "Render the film", status: "completed" }],
+      };
+      executor.lastNonVerificationOutput =
+        "Both halves of the film are rendering. I continue when the first one ends.";
+      executor.lastAssistantText = executor.lastNonVerificationOutput;
+      executor.lastAssistantOutput = executor.lastNonVerificationOutput;
+      executor.resumeAfterPause = vi.fn();
+      return executor;
+    }
+
+    it("ends a resumed task with its new answer, not with what it said before it waited", async () => {
+      const answer = "The film is ready: video/dew-drop.mp4, a drop landing on a leaf.";
+      const executor = createParkedExecutor(answer);
+
+      await sendFollowUp(executor, "The gpu_job event you were waiting for arrived.");
+
+      expect(executor.resumeAfterPause).toHaveBeenCalledOnce();
+      expect(executor.buildResultSummary()).toBe(answer);
+    });
+
+    it("keeps the plan's own last answer while it still has steps to run", async () => {
+      const executor = createParkedExecutor(
+        "The first half is done, so I go on with the next step.",
+      );
+      executor.plan.steps.push({ id: "copy", description: "Copy the film", status: "pending" });
+
+      await sendFollowUp(executor, "The gpu_job event you were waiting for arrived.");
+
+      expect(executor.resumeAfterPause).toHaveBeenCalledOnce();
+      expect(executor.buildResultSummary()).toContain("Both halves of the film are rendering");
+    });
+
+    it("pauses again when the resumed task begins to wait for another event", async () => {
+      const executor = createParkedExecutor("The first half is done. I wait for the second one.");
+      executor.daemon.parkForEventWait = vi.fn(() => true);
+
+      await sendFollowUp(executor, "The gpu_job event you were waiting for arrived.");
+
+      expect(executor.resumeAfterPause).not.toHaveBeenCalled();
+      expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
+      expect(executor.waitingForUserInput).toBe(true);
+    });
 
     it.each(["User denied command execution", "Approval request timed out"])(
       "does not complete a follow-up whose shell approval failed: %s",

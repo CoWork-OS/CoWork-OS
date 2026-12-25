@@ -12,7 +12,7 @@ import type { CalendarProposal } from "./calendar-proposals";
 import type { MailReplyDraftCard } from "./mail-reply-drafts";
 import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
-import { classifyRunOutcome } from "./run-outcome";
+import { AWAITING_EVENT_REASON, classifyRunOutcome } from "./run-outcome";
 import { describeOutcomeFollowUp } from "./run-outcome-presentation";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
@@ -196,6 +196,9 @@ export function classifyTaskActivity(task: Task): TaskActivity | null {
   }
   if (status === "blocked") return { category: "needs-you", label: "Action needed" };
   if (status === "paused") {
+    if (task.outcomeReason === AWAITING_EVENT_REASON) {
+      return { category: "running", label: "Waiting" };
+    }
     const waitingForInput =
       task.stopReasons?.includes("awaiting_user_input") || task.awaitingUserInputReasonCode;
     return { category: "needs-you", label: waitingForInput ? "Response needed" : "Paused" };

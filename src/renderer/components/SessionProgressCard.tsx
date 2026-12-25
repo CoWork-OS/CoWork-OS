@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, RotateCw } from "lucide-react";
+import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import type { SessionProgressState, Task } from "../../shared/types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { TruncatedText } from "./TruncatedText";
@@ -107,6 +108,8 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
   // The composer status strip owns routine live progress. This card is reserved
   // for the exceptional state where the user can actually recover a session.
   if (!task || !progress || !canResume) return null;
+  // It goes on by itself once the event arrives, so there is nothing to recover.
+  if (task.status === "paused" && task.outcomeReason === AWAITING_EVENT_REASON) return null;
   if (task.status === "interrupted" && discardedRevision === task.updatedAt) return null;
   const detail = sessionRecoveryDetail(progress);
 

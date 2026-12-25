@@ -100,6 +100,20 @@ describe("evaluateNetworkPolicy", () => {
     expect(decision.reason).toBe("admin_allowlist_match");
   });
 
+  it("lets a person's own machine have a private address, under every other rule", () => {
+    const request = { url: "ssh://10.0.0.7", toolName: "gpu_run_command", networkEnabled: true };
+    expect(evaluateNetworkPolicy(request).action).toBe("deny");
+    const own = { ...request, hostChosenByPerson: true };
+    expect(evaluateNetworkPolicy(own).action).toBe("allow");
+    expect(evaluateNetworkPolicy({ ...own, networkEnabled: false }).action).toBe("deny");
+    expect(
+      evaluateNetworkPolicy({
+        ...own,
+        profileDomainRules: [{ pattern: "10.0.0.7", access: "deny" }] as Any,
+      }).action,
+    ).toBe("deny");
+  });
+
   it("falls back to legacy guardrail domain decisions", () => {
     vi.spyOn(GuardrailManager, "isDomainAllowed").mockReturnValueOnce(false);
 

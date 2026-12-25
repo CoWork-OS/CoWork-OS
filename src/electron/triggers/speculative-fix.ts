@@ -42,6 +42,8 @@ export const SPECULATIVE_TOOL_RESTRICTIONS: readonly string[] = [
   "request_user_input",
   "schedule_task",
   "wait_for_event",
+  "gpu_job_start",
+  "gpu_job_wait",
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",

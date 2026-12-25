@@ -22,6 +22,7 @@ import {
   SessionChecklistState,
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
+import { GpuJobsSection } from "./GpuJobsSection";
 import { InFlightSection } from "./InFlightSection";
 import { EMPTY_IN_FLIGHT, type InFlightModel } from "../utils/in-flight";
 import { useAgentContext } from "../hooks/useAgentContext";
@@ -1953,6 +1954,7 @@ function RightPanelComponent({
     progress: true,
     checklist: true,
     collaborativeAgents: true,
+    gpuJobs: true,
     cost: true,
     folder: true,
     workspace: true,
@@ -2761,6 +2763,13 @@ function RightPanelComponent({
         statsEnabled={subAgentStatsEnabled}
         sectionRef={collaborativeAgentsSectionRef}
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+      />
+
+      <GpuJobsSection
+        taskId={task?.id}
+        events={events}
+        expanded={expandedSections.gpuJobs}
+        toggleSection={() => toggleSection("gpuJobs")}
       />
 
       <CostSection

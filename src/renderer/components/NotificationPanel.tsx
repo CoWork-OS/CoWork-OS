@@ -18,6 +18,7 @@ import {
 import type { AppNotification } from "../../shared/types";
 import type { AttentionItem } from "../../shared/attention";
 import { normalizeMarkdownForCollab } from "../utils/markdown-inline-lists";
+import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import { hasHostMethods, isBrowserHost } from "../host/browser-capabilities";
 import { useBrowserNotificationPreference } from "../hooks/useBrowserNotifications";
 import {
@@ -91,7 +92,7 @@ const TONE_ICONS: Record<NotificationTone, LucideIcon> = {
   info: Info,
 };
 
-const notificationMarkdownPlugins = [remarkGfm, remarkBreaks];
+const notificationMarkdownPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
 const notificationInlineMarkdownComponents: Components = {
   p: ({ children }) => <span>{children}</span>,
   h1: ({ children }) => <strong>{children}</strong>,

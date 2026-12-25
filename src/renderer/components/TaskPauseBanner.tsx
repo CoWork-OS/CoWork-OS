@@ -7,7 +7,10 @@ import remarkGfm from "remark-gfm";
 
 import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import { fixUnclosedBold } from "../utils/markdown-inline-lists";
+import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import { buildPauseBannerPreview } from "../utils/pause-banner-summary";
+
+const messageMarkdownPlugins = [remarkGfm, remarkOrdinalSentences];
 
 type TaskPauseBannerProps = {
   message?: string | null;
@@ -152,7 +155,7 @@ export function TaskPauseBannerDetailsContent({
 }) {
   return (
     <div className="task-pause-details-text markdown-content">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+      <ReactMarkdown remarkPlugins={messageMarkdownPlugins} components={markdownComponents}>
         {message}
       </ReactMarkdown>
     </div>
@@ -220,7 +223,10 @@ export function TaskPauseBanner({
           <>
             {displayMessage && !messageInConversation && (
               <div>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={inlineMarkdownComponents}>
+                <ReactMarkdown
+                  remarkPlugins={messageMarkdownPlugins}
+                  components={inlineMarkdownComponents}
+                >
                   {fixUnclosedBold(preview.summary)}
                 </ReactMarkdown>
               </div>

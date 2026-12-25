@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A task that shows how to run its deliverable, such as "run it with `node extract.js a.out > out.json`", no longer counts the file in that example as something CoWork must save. Before, the task was reported as failed for a missing output file even when the requested program was written and worked.
 
+- An `edit_file` call that misspells one of its parameters now gets a message naming what is missing and the keys the call carried. Before, the agent got an internal error about an undefined value and had nothing to go on.
 - A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
 
 - New Groq setups start on `openai/gpt-oss-20b`. The old default, `llama-3.1-8b-instant`, and `llama-3.3-70b-versatile` were shut down for free and developer accounts on 2026-08-16. If you saved a model Groq shut down, it stays selected, because enterprise accounts can still use some of them; **Settings > AI & Models** explains this and offers the replacement, and a refused request now names it.

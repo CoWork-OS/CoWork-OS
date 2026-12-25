@@ -163,7 +163,7 @@ The following command patterns are blocked by default:
 | `sudo` | Elevated privileges |
 | `rm -rf /` or `rm -rf ~` | Mass deletion |
 | `mkfs` | Filesystem formatting |
-| `dd if=` | Direct disk writes |
+| `dd if=` (unless it only reads, with no `of=` or output file) | Direct disk writes |
 | Fork bombs | Process exhaustion |
 | `curl\|bash`, `wget\|sh` | Remote code execution |
 | `chmod 777` | Overly permissive |

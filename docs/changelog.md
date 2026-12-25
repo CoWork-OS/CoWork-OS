@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A command that only names `dd`, as in `for x in ls dd od; do command -v "$x"; done`, or only reads with it, as in `dd if=archive bs=1 count=160 | od -c`, is no longer blocked or held for consent. A `dd` that writes a file or a device, or that could, is handled as before.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
 - A deliverable of a less common type, such as `merged_users.parquet`, now counts as saved output when a command wrote it. Tasks that produced one were reported with "I could not verify a saved output from this turn".
 

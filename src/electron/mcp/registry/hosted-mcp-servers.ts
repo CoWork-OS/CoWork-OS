@@ -579,6 +579,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "roam-virtual-office",
+    name: "Roam Virtual Office",
+    description:
+      "Chat, meetings, transcripts, recordings, and calendar from your virtual office. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Roam",
+    homepage: "https://developer.ro.am/docs/integrations/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://api.ro.am/mcp",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["roam", "meetings", "chat", "oauth", "streamable-http"],
+    category: "communication",
+    verified: true,
+  },
+  {
     id: "semgrep",
     name: "Semgrep",
     description: "Scan code for security vulnerabilities with Semgrep. Sign in with OAuth.",

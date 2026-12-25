@@ -3425,6 +3425,42 @@ relationship_memory:
       expect(logged).not.toContain("step_contract_escalated");
     });
 
+    it("does not miss a remote frame in the workspace before a check that renders it", async () => {
+      const { executor: gpuExecutor, calls } = createGpuExecutor([
+        toolUseResponse("gpu_run_command", { command: "./marble_preview --frame 1" }),
+        textResponse("OK"),
+      ]);
+      const step: Any = {
+        id: "compare",
+        description:
+          "Run marble_preview on the GPU machine to render frames/test-01.png and compare it with the reference",
+        kind: "verification",
+        outputs: [],
+        requiredTools: [],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(String(step.error ?? "")).not.toContain("missing_required_workspace_artifact");
+      expect(calls).toEqual(["gpu_run_command"]);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it("still misses a downloaded file that is not in the workspace", async () => {
+      const { executor: gpuExecutor } = createGpuExecutor([textResponse("The film looks fine.")]);
+      const step: Any = {
+        id: "check-film",
+        description: "Verify the file out/marble.mp4 downloaded from the GPU machine",
+        kind: "verification",
+        outputs: [],
+        requiredTools: [],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(step.status).toBe("failed");
+    });
+
     it("is not pushed or failed while its job is waited for", async () => {
       const { executor: gpuExecutor } = createGpuExecutor([
         toolUseResponse("gpu_job_start", { command: "./render" }),

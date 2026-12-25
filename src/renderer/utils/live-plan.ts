@@ -7,8 +7,7 @@ import type {
   TaskStatusStripViewModel,
 } from "../../shared/types";
 import { generatedPlanStepLabel } from "../../shared/generated-plan-steps";
-import { getEffectiveTaskEventType } from "./task-event-compat";
-import { eventPlanStepId, findRunningPlanStepIndex } from "./task-status-projection";
+import { eventPlanStepId, findRunningPlanStepIndex, planEventType } from "./task-status-projection";
 
 /**
  * The live plan is the ordered list a running task works through, shown above the
@@ -95,7 +94,7 @@ function sourceFreshness(
   let latestChecklistAt = -Infinity;
   let latestPlanAt = -Infinity;
   for (const event of events) {
-    const type = getEffectiveTaskEventType(event);
+    const type = planEventType(event);
     const at = event.timestamp || 0;
     if (type === "user_message") {
       if (runningStepIds.size === 0) latestUserAt = Math.max(latestUserAt, at);
@@ -211,7 +210,7 @@ export const LIVE_PLAN_MAX_ROWS = 5;
 
 export type LivePlanRow =
   | { kind: "item"; item: LivePlanItem; index: number }
-  | { kind: "more-before"; count: number }
+  | { kind: "more-before"; count: number; failedCount: number }
   | { kind: "more-after"; count: number };
 
 /**
@@ -237,7 +236,12 @@ export function windowLivePlanRows(
   const end = total - start <= itemSlots ? total : start + itemSlots - 1;
 
   const rows: LivePlanRow[] = [];
-  if (start > 0) rows.push({ kind: "more-before", count: start });
+  if (start > 0) {
+    const failedCount = plan.items
+      .slice(0, start)
+      .filter((item) => item.status === "failed").length;
+    rows.push({ kind: "more-before", count: start, failedCount });
+  }
   rows.push(...all.slice(start, end));
   if (end < total) rows.push({ kind: "more-after", count: total - end });
   return rows;

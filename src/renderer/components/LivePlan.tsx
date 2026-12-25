@@ -68,6 +68,14 @@ function DoneGlyph() {
   );
 }
 
+/** "3 done", "1 done, 2 failed" or "2 failed", so a failed step is never counted as done. */
+function earlierStepsLabel({ count, failedCount }: { count: number; failedCount: number }): string {
+  const done = count - failedCount;
+  return [done > 0 ? `${done} done` : "", failedCount > 0 ? `${failedCount} failed` : ""]
+    .filter(Boolean)
+    .join(", ");
+}
+
 function LivePlanGlyph({ status }: { status: LivePlanItemStatus }) {
   return (
     <svg className="live-plan-glyph" viewBox="0 0 16 16" aria-hidden="true">
@@ -236,7 +244,8 @@ export const LivePlan = memo(function LivePlan({
         >
           {rows.map((row) => {
             if (row.kind !== "item") {
-              const label = row.kind === "more-before" ? `${row.count} done` : `${row.count} more`;
+              const label =
+                row.kind === "more-before" ? earlierStepsLabel(row) : `${row.count} more`;
               return (
                 <li key={row.kind} className="live-plan-fold">
                   <button

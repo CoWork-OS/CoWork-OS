@@ -17,6 +17,7 @@ import {
   windowLivePlanRows,
   type LivePlanModel,
 } from "../live-plan";
+import { getEffectiveTaskEventType } from "../task-event-compat";
 import { deriveSharedTaskEventUiState } from "../task-event-derived";
 
 function event(type: string, timestamp: number): TaskEvent {
@@ -190,7 +191,21 @@ describe("deriveLivePlan", () => {
 });
 
 /** Folds a task's events the way the app does and reads what the card says. */
-describe("current step from task events", () => {
+// App.tsx gives an event that arrives live its older type name; events from history keep theirs.
+describe.each([
+  ["loaded from history", (event: TaskEvent) => event],
+  [
+    "as they arrive",
+    (event: TaskEvent) =>
+      ({
+        ...event,
+        legacyType: event.payload.legacyType,
+        status: event.payload.status,
+        stepId: event.payload.stepId,
+        type: getEffectiveTaskEventType(event),
+      }) as TaskEvent,
+  ],
+])("current step from task events %s", (_form, received) => {
   type Entry = [type: string, payload?: Record<string, unknown>];
   const planSteps = (...steps: Array<[id: string, status?: string, kind?: string]>) => ({
     plan: {
@@ -223,16 +238,15 @@ describe("current step from task events", () => {
     stepEvent("step_failed", "failed", `tool_lane:step:${callId}`, { id: callId });
 
   function project(entries: Entry[], status: Task["status"] = "executing") {
-    const rawEvents = entries.map(
-      ([type, payload = {}], index) =>
-        ({
-          id: `e${index}`,
-          taskId: "task-1",
-          type,
-          timestamp: 1_000 + index,
-          seq: index + 1,
-          payload,
-        }) as TaskEvent,
+    const rawEvents = entries.map(([type, payload = {}], index) =>
+      received({
+        id: `e${index}`,
+        taskId: "task-1",
+        type,
+        timestamp: 1_000 + index,
+        seq: index + 1,
+        payload,
+      } as TaskEvent),
     );
     const ui = deriveSharedTaskEventUiState({
       rawEvents,
@@ -441,6 +455,16 @@ describe("windowLivePlanRows", () => {
 
   it("fills the window near the end instead of leaving rows empty", () => {
     expect(describeRows(planOf(10, 9))).toEqual(["more-before:6", "6", "7", "8", "9"]);
+  });
+
+  it("tells failed steps apart from finished ones above the current one", () => {
+    const plan = planOf(10, 5);
+    plan.items[1] = { ...plan.items[1], status: "failed" };
+    expect(windowLivePlanRows(plan, false)[0]).toEqual({
+      kind: "more-before",
+      count: 4,
+      failedCount: 1,
+    });
   });
 
   it("never exceeds the row budget", () => {

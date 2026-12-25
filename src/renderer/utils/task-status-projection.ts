@@ -144,6 +144,15 @@ export function eventPlanStepId(event: TaskEvent): string {
   return typeof event.stepId === "string" ? event.stepId : "";
 }
 
+/**
+ * An event's type for following the plan. While a task runs, the app turns a step's failure into
+ * a `timeline_error`; loaded from history, the same event is a `step_failed`.
+ */
+export function planEventType(event: TaskEvent): string {
+  const type = getEffectiveTaskEventType(event);
+  return type === "timeline_error" && event.legacyType === "step_failed" ? "step_failed" : type;
+}
+
 /** The step running now: the one started last, if an earlier one never logged its end. */
 export function findRunningPlanStepIndex(steps: PlanStep[]): number {
   let running = -1;
@@ -163,7 +172,7 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
   const ordered: Array<{ event: TaskEvent; index: number; type: string }> = [];
   for (let index = 0; index < events.length; index++) {
     const event = events[index];
-    const type = getEffectiveTaskEventType(event);
+    const type = planEventType(event);
     if (
       type === "plan_created" ||
       type === "plan_updated" ||

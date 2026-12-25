@@ -385,6 +385,15 @@ Autonomous task, a live session, a channel chat, or a task that may not ask for 
 without a saved answer is not offered the tools and a call is refused. The same holds for a file the
 sub-agent may not read. The rule is in `src/electron/agent/sub-agent-picture-question.ts`.
 
+While a picture card of its own main task (or of another sub-agent of that task) is open in the same
+workspace and its **Always allow** would cover the workspace, a sub-agent that could use the answer is
+offered the tools, and waits for the answer when it calls one. Then the saved rules are read again:
+after **Always allow** the call goes on, and after **Allow once**, **Deny**, or a card that lapsed or
+was cancelled the sub-agent continues without the tool. Waiting never gives consent, and it does not count against the sub-agent's time limits. It ends
+when the card closes or the sub-agent is stopped. A card of an unrelated task, in another workspace, or
+about something else is not waited for. **Always allow** on an unrelated task's card is still saved for
+the workspace, so it also lets a waiting sub-agent go on.
+
 Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts`,
 `src/electron/agent/__tests__/visual-consent-workspace.test.ts`,
 `src/electron/agent/__tests__/verifier-visual-tools.test.ts` and

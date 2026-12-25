@@ -556,29 +556,23 @@ describe("buildSavedLLMSettings", () => {
     ).toBe(true);
   });
 
-  it("persists Claude subscription auth settings", () => {
-    const existingSettings: LLMSettingsData = {
-      providerType: "anthropic",
-      modelKey: "sonnet-4-5",
-    };
-
-    const validated: LLMSettingsData = {
-      providerType: "anthropic",
-      modelKey: "sonnet-4-5",
+  it("drops the retired subscription sign-in fields at the IPC boundary", () => {
+    const base = { providerType: "anthropic", modelKey: "sonnet-4-5" } as const;
+    const validated = LLMSettingsSchema.parse({
+      ...base,
       anthropic: {
         authMethod: "subscription",
-        subscriptionToken: "sk-ant-oat01-subscription-token",
+        subscriptionToken: "sk-ant-oat01-fixture",
         apiKey: "sk-ant-api-key",
       },
-    };
-
-    const saved = buildSavedLLMSettings(validated, existingSettings);
-
-    expect(saved.anthropic).toMatchObject({
-      authMethod: "subscription",
-      subscriptionToken: "sk-ant-oat01-subscription-token",
-      apiKey: "sk-ant-api-key",
     });
+
+    const saved = buildSavedLLMSettings(validated, {
+      ...base,
+      anthropic: { legacySignInRemoved: true },
+    });
+
+    expect(saved.anthropic).toEqual({ apiKey: "sk-ant-api-key", legacySignInRemoved: true });
   });
 });
 

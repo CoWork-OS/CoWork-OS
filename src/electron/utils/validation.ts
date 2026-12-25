@@ -949,8 +949,6 @@ const ProviderRoutingSettingsSchema = {
 export const AnthropicSettingsSchema = z
   .object({
     apiKey: z.string().max(500).optional(),
-    subscriptionToken: z.string().max(2000).optional(),
-    authMethod: z.enum(["api_key", "subscription"]).optional(),
     ...ProviderRoutingSettingsSchema,
   })
   .optional();

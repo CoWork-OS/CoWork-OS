@@ -66,6 +66,10 @@ import type { AgentConfig, CliTaskOwnership, LLMProviderType, Task } from "../sh
 import { DEFAULT_WORKSPACE_PERMISSIONS } from "../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "../shared/access-profiles";
 import { secretReferenceSourceLabel } from "../shared/secret-references";
+import {
+  assertNotAnthropicSubscriptionToken,
+  removeAnthropicSubscriptionTokens,
+} from "../shared/anthropic-subscription-token";
 import { buildTaskTitle, CliAnswerDisplay } from "./format";
 import { runAgentImportCommand } from "./agent-import-command";
 import { API_KEY_STDIN_FLAG, receiveApiKey } from "./api-key-handoff";
@@ -2475,10 +2479,10 @@ async function restoreBackup(args: DirectRunArgs): Promise<number> {
     return args.dryRun ? 0 : 1;
   }
   if (parsed.providers) {
-    const restoredProviders = preserveRedactedSecrets(
-      parsed.providers,
-      LLMProviderFactory.loadSettings(),
-    );
+    // A backup made before subscription tokens were refused may still hold one.
+    const restoredProviders = removeAnthropicSubscriptionTokens(
+      preserveRedactedSecrets(parsed.providers, LLMProviderFactory.loadSettings()) as Payload,
+    ).settings;
     LLMProviderFactory.saveSettings(
       LLMSettingsSchema.parse(restoredProviders) as ReturnType<
         typeof LLMProviderFactory.loadSettings
@@ -2815,6 +2819,7 @@ function configureLocalProvider(args: DirectRunArgs): {
   > &
     Payload;
   const apiKey = args.apiKey?.trim();
+  assertNotAnthropicSubscriptionToken(apiKey);
   const model = args.model?.trim();
   const baseUrl = args.baseUrl?.trim();
   const status = LLMProviderFactory.getConfigStatus();
@@ -2842,10 +2847,7 @@ function configureLocalProvider(args: DirectRunArgs): {
   switch (providerType) {
     case "anthropic": {
       const node = ensureNode("anthropic");
-      if (apiKey) {
-        node.apiKey = apiKey;
-        node.authMethod = "api_key";
-      }
+      if (apiKey) node.apiKey = apiKey;
       break;
     }
     case "openai": {
@@ -2925,7 +2927,7 @@ function providerKeySource(settings: unknown, providerType: string): string | nu
   const section = payloadRecord(
     record[sectionName] ?? payloadRecord(record.customProviders)[providerType],
   );
-  for (const field of ["apiKey", "subscriptionToken", "secretAccessKey", "accessKeyId"]) {
+  for (const field of ["apiKey", "secretAccessKey", "accessKeyId"]) {
     const label = secretReferenceSourceLabel(section[field]);
     if (label) return label;
   }

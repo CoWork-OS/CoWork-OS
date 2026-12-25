@@ -373,7 +373,6 @@ async function main(): Promise<void> {
       const llmSettings = LLMProviderFactory.loadSettings();
       const hasAnyLlmCreds = !!(
         llmSettings?.anthropic?.apiKey ||
-        llmSettings?.anthropic?.subscriptionToken ||
         llmSettings?.openai?.apiKey ||
         llmSettings?.openai?.accessToken ||
         llmSettings?.gemini?.apiKey ||

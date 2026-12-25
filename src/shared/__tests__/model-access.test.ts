@@ -8,6 +8,8 @@ import {
 describe("model access taxonomy", () => {
   it("distinguishes account, gateway, local, and orchestration routes", () => {
     expect(getModelAccessDescriptor("openai").kind).toBe("mixed");
+    // Anthropic takes an API key only; subscription tokens are refused.
+    expect(getModelAccessDescriptor("anthropic").group).toBe("apis");
     expect(getModelAccessDescriptor("vercel-ai-gateway").group).toBe("gateways");
     expect(getModelAccessDescriptor("ollama").group).toBe("local");
     expect(getModelAccessDescriptor("mlx").group).toBe("local");

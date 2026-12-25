@@ -3471,11 +3471,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(IPC_CHANNELS.LLM_SET_MODEL, selection),
   getProviderModels: (providerType: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_PROVIDER_MODELS, providerType),
-  getAnthropicModels: (credentials?: {
-    apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
-  }) => ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS, credentials),
+  getAnthropicModels: (credentials?: { apiKey?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS, credentials),
   refreshCustomProviderModels: (
     providerType: string,
     overrides?: { apiKey?: string; baseUrl?: string },
@@ -7138,8 +7135,6 @@ export interface ElectronAPI {
   >;
   getAnthropicModels: (credentials?: {
     apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
   }) => Promise<Array<{ id: string; displayName: string; description: string }>>;
   refreshCustomProviderModels: (
     providerType: string,

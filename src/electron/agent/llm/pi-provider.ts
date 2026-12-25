@@ -29,6 +29,7 @@ import { loadPiAiModule } from "./pi-ai-loader";
 import { GPT_6_3_ASTRA_MODEL } from "../../../shared/llm-provider-catalog";
 import { parseOpenAICompatibleToolArguments } from "./openai-compatible";
 import { throwIfProviderBlocked } from "./provider-error-classifier";
+import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 import {
   buildOpenAIPromptCacheFields,
   applyExplicitSystemBlockMarker,
@@ -97,6 +98,12 @@ export class PiProvider implements LLMProvider {
       throw new Error(
         `Pi provider requires an API key for the ${this.piProvider} backend. Configure it in Settings.`,
       );
+    }
+
+    // pi-ai would switch to subscription sign-in headers for such a token.
+    assertNotAnthropicSubscriptionToken(this.apiKey);
+    if (this.piProvider === "anthropic") {
+      assertNotAnthropicSubscriptionToken(process.env.ANTHROPIC_CUSTOM_HEADERS);
     }
 
     console.log(`[Pi] Initialized with provider: ${this.piProvider}, model: ${this.modelId}`);

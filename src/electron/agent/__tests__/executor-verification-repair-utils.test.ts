@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   answerLinksOutput,
   buildUnlinkedSourceCellsFinding,
+  buildRepairProgressPrompt,
   buildVerificationRepairStepContext,
+  parseRepairProgressReply,
   buildVerificationSeverityGuidance,
   decideVerificationRepair,
   extractVerificationFindings,
@@ -21,8 +23,6 @@ import {
 const base = {
   failureReason: "",
   isFinalVerification: true,
-  isRecheckStep: false,
-  repairPassesUsed: 0,
   priorRepairAttemptInStep: false,
   budgetAvailable: true,
 };
@@ -69,18 +69,6 @@ describe("decideVerificationRepair", () => {
     ["FAIL_BLOCKING — Sign-in required to open the shared drive.", "needs_user_or_external_access"],
   ])("does not repair %j", (verdictText, reason) => {
     expect(decideVerificationRepair({ ...base, verdictText })).toEqual({ repair: false, reason });
-  });
-
-  it("allows one repair pass per task and none from the re-check step", () => {
-    const verdictText = "FAIL_BLOCKING — The PDF has 3 pages.";
-    expect(decideVerificationRepair({ ...base, verdictText, repairPassesUsed: 1 })).toEqual({
-      repair: false,
-      reason: "repair_already_used",
-    });
-    expect(decideVerificationRepair({ ...base, verdictText, isRecheckStep: true })).toEqual({
-      repair: false,
-      reason: "recheck_step",
-    });
   });
 
   it("does not repair mid-plan checks, out-of-budget tasks, or empty findings", () => {
@@ -338,6 +326,37 @@ describe("verification repair step guidance", () => {
     expect(context).toContain("Link every file the user asked for");
     expect(context).toContain("Never invent, guess, or construct URLs");
     expect(context).toContain("reword it as not documented");
+  });
+});
+
+describe("the judgement on another repair", () => {
+  it("stops only when the reply states STOP", () => {
+    for (const reply of ["STOP", "**STOP**", "stop\nThe same fix failed twice."]) {
+      expect(parseRepairProgressReply(reply)).toBe(false);
+    }
+    for (const reply of ["CONTINUE", "", "Unstoppable", "CONTINUE — do not stop"]) {
+      expect(parseRepairProgressReply(reply)).toBe(true);
+    }
+  });
+
+  it("shows the model every repair so far and the latest findings", () => {
+    const prompt = buildRepairProgressPrompt({
+      request: "Write eval.scm.",
+      attempts: [
+        { findings: "Output is 14 bytes.", report: "Narrowed it to let bindings." },
+        { findings: "Output is 15 bytes." },
+      ],
+      findings: "11 of 32 programs match.",
+    });
+    for (const part of [
+      "Write eval.scm.",
+      "Repair 1 was given these issues:\nOutput is 14 bytes.",
+      "Repair 1 reported:\nNarrowed it to let bindings.",
+      "Repair 2 was given these issues:\nOutput is 15 bytes.",
+      "THE LATEST CHECK FOUND:\n11 of 32 programs match.",
+    ]) {
+      expect(prompt).toContain(part);
+    }
   });
 });
 

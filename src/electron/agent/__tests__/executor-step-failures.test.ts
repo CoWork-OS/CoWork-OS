@@ -10073,7 +10073,7 @@ describe("TaskExecutor step loop control", () => {
       // The repair step got the findings and the write tools; the re-check got the findings.
       expect(stepContexts.get(steps[2].id)).toContain("VERIFICATION REPAIR PASS");
       expect(stepContexts.get(steps[2].id)).toContain("The PDF has 3 pages, not 2");
-      expect(stepContexts.get(steps[3].id)).toContain("ISSUES REPORTED BY THE FIRST CHECK");
+      expect(stepContexts.get(steps[3].id)).toContain("ISSUES REPORTED BY THE PREVIOUS CHECK");
       executor.currentStepId = steps[2].id;
       const repairTools = executor
         .applyStepScopedToolPolicy(executor.getAvailableTools())
@@ -10126,12 +10126,18 @@ describe("TaskExecutor step loop control", () => {
         textResponse(pdfFinding),
         textResponse("Shortened the risks section and regenerated Northstar-brief.pdf."),
         textResponse("FAIL_BLOCKING — The PDF still has 3 pages."),
+        textResponse("STOP"),
       ]);
 
       await runPendingSteps(executor);
 
-      // No second repair pass: the plan ends with the failed re-check.
+      // The model saw no point in a second repair: the plan ends with the failed re-check,
+      // and the repair it refuted is not shown as done.
       expect(executor.plan.steps).toHaveLength(4);
+      expect(executor.plan.steps[2]).toMatchObject({
+        status: "failed",
+        error: "The re-check still found: The PDF still has 3 pages.",
+      });
       expect(executor.plan.steps[3].status).toBe("failed");
       expect(executor.verificationRepairPassesUsed).toBe(1);
       expect(executor.daemon.logEvent).toHaveBeenCalledWith(
@@ -10139,7 +10145,7 @@ describe("TaskExecutor step loop control", () => {
         "log",
         expect.objectContaining({
           metric: "verification_repair_skipped",
-          reason: "recheck_step",
+          reason: "no_progress",
         }),
       );
 
@@ -10168,6 +10174,69 @@ describe("TaskExecutor step loop control", () => {
         notes,
       );
       expect(summary).toMatch(/^The PDF still has 3 pages\.\n\nCreated both files/);
+    });
+
+    it("repairs again while the re-check still fails, and finishes clean once it passes", async () => {
+      const executor = createBriefPlanExecutor([
+        textResponse(pdfFinding),
+        textResponse("Shortened the risks section; the page margins are what pushes text over."),
+        textResponse("FAIL_BLOCKING — The PDF still has 3 pages."),
+        textResponse("CONTINUE"),
+        textResponse("Narrowed the margins and regenerated both files; the PDF now has two pages."),
+        textResponse("OK"),
+      ]);
+
+      const stepContexts = await runPendingSteps(executor);
+
+      const steps = executor.plan.steps;
+      expect(steps.map((step: Any) => [step.kind, step.status])).toEqual([
+        ["primary", "completed"],
+        ["verification", "failed"],
+        ["recovery", "failed"],
+        ["verification", "failed"],
+        ["recovery", "completed"],
+        ["verification", "completed"],
+      ]);
+      expect(executor.daemon.logEvent).toHaveBeenCalledWith(
+        "task-1",
+        "step_failed",
+        expect.objectContaining({ step: expect.objectContaining({ id: steps[2].id }) }),
+      );
+
+      // The second repair starts from the latest findings and what the first one learned.
+      const secondRepair = stepContexts.get(steps[4].id);
+      expect(secondRepair).toContain(
+        "reported these blocking issues:\\nThe PDF still has 3 pages.",
+      );
+      expect(secondRepair).toContain("the page margins are what pushes text over");
+
+      // Every failure is made up for, so the task completes.
+      expect(executor.getResolvedRecoveredFailureStepIds().sort()).toEqual(
+        [steps[1].id, steps[2].id, steps[3].id].sort(),
+      );
+      expect(executor.getUnmetVerificationRequirements()).toEqual([]);
+      executor.executeStep = vi.fn();
+      await expect(executor.executePlan()).resolves.toBeUndefined();
+    });
+
+    it("stops repairing at the plan revision limit and reports only the last check", async () => {
+      const executor = createBriefPlanExecutor([]);
+      let checks = 0;
+      executor.callLLMWithRetry = vi.fn(async (_call: unknown, operation: string) => {
+        if (operation === "Review the repair progress") return textResponse("CONTINUE");
+        const step = executor.plan.steps.find((item: Any) => item.id === executor.currentStepId);
+        if (step.kind === "recovery") return textResponse("Changed the layout again.");
+        checks += 1;
+        return textResponse(`FAIL_BLOCKING — Check ${checks} found the PDF has 3 pages.`);
+      });
+
+      await runPendingSteps(executor);
+
+      expect(executor.verificationRepairPassesUsed).toBe(executor.maxPlanRevisions);
+      expect(executor.plan.steps).toHaveLength(2 + 2 * executor.maxPlanRevisions);
+      expect(
+        executor.getUnmetVerificationRequirements().map((unmet: Any) => unmet.finding),
+      ).toEqual([`Check ${checks} found the PDF has 3 pages.`]);
     });
 
     it("recovers the findings from the failed verification step after a resume", () => {
@@ -10617,6 +10686,33 @@ describe("TaskExecutor step loop control", () => {
         }),
       );
       expect(repeatHits).toEqual([false, false, false, false, true]);
+    });
+
+    it("tells different tests written to one scratch file from the same command repeated", () => {
+      const executor = Object.create(TaskExecutor.prototype) as Any;
+      const probe = (expression: string) => ({
+        command:
+          `cat > .cowork/tmp/quote-debug.scm <<'EOF'\n${expression}\nEOF\n` +
+          `printf '.cowork/tmp/quote-debug.scm\\n' | python3 interp.py eval.scm > /tmp/debug.out\n` +
+          "cat /tmp/debug.out",
+      });
+      const run = (expressions: string[]) => {
+        const calls: Any[] = [];
+        return expressions.map((expression) =>
+          executor.detectToolLoop(calls, "run_command", probe(expression)),
+        );
+      };
+
+      expect(
+        run([
+          "(display (eq? (car (read)) '+))",
+          "(display (= (car (read)) '+))",
+          "(let ((line (read))) (cond ((= (car line) '+) (display line))))",
+          '(cond (#t (display "ok")))',
+          "(let ((line (read))) (display (= (car line) '+)))",
+        ]),
+      ).toEqual([false, false, false, false, false]);
+      expect(run(Array(5).fill("(display 1)"))).toEqual([false, false, false, false, true]);
     });
 
     it("does not send the repeated-failure stop nudge during a red-green fix loop", async () => {

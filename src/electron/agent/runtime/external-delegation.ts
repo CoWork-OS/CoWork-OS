@@ -115,7 +115,10 @@ export async function approveExternalDelegation(
       return null;
     assertAcpxExecutionAuthority(workspace.permissions, loadPolicies().runtime);
     const runId = task.runId;
-    const fingerprint = await daemon.getTaskConsentAuthority(taskId, details, "data_export");
+    // This answer starts one external agent with this brief, so any rule change voids it.
+    const fingerprint = await daemon.getTaskConsentAuthority(taskId, details, "data_export", {
+      everyRule: true,
+    });
     return fingerprint ? JSON.stringify([runId, task.workerRole, fingerprint]) : null;
   };
 

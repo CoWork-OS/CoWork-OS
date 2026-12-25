@@ -2047,7 +2047,7 @@ describe("task consent authority snapshots", () => {
       getTaskWithTransientAgentConfig: (task: Any) => task,
       evaluatePermissionRequest: vi.fn(async () => ({
         evaluation: { decision: "ask" },
-        authorizationKey: "policy-1",
+        taskConsentKey: "policy-1",
       })),
       getEffectiveAccessProfile: vi.fn(() => ({
         id: "ask",
@@ -2061,7 +2061,7 @@ describe("task consent authority snapshots", () => {
     expect(await snapshot()).toBe(first);
     fixture.evaluatePermissionRequest.mockResolvedValue({
       evaluation: { decision: "ask" },
-      authorizationKey: "policy-2",
+      taskConsentKey: "policy-2",
     });
     expect(await snapshot()).not.toBe(first);
     fixture.getEffectiveAccessProfile.mockReturnValue({
@@ -2081,7 +2081,7 @@ describe("task consent authority snapshots", () => {
     expect(await snapshot()).toBe(changed);
     fixture.evaluatePermissionRequest.mockResolvedValue({
       evaluation: { decision: "deny" },
-      authorizationKey: "policy-2",
+      taskConsentKey: "policy-2",
     });
     expect(await snapshot()).toBeNull();
     fixture.taskRepo.findById.mockReturnValue({ id: "task", status: "completed" });
@@ -2094,7 +2094,7 @@ describe("task consent authority snapshots", () => {
       getTaskWithTransientAgentConfig: (task: Any) => task,
       evaluatePermissionRequest: vi.fn(async () => ({
         evaluation: { decision: "ask" },
-        authorizationKey: "policy-1",
+        taskConsentKey: "policy-1",
       })),
       getEffectiveAccessProfile: vi.fn(() => ({
         id: "full_access",

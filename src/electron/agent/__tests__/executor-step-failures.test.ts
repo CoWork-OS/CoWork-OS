@@ -2366,6 +2366,29 @@ describe("TaskExecutor executeStep failure handling", () => {
       expect(step.status).toBe("completed");
     });
 
+    const verifyProgram = (files: string[]) =>
+      runVerification({
+        createdFiles: [],
+        files,
+        description: `Verify: confirm ${workspaceDir}/build/sqlite3 exists, reports a version, and is discoverable by a fresh shell through PATH.`,
+        calls: [["run_command", { command: "stat build/sqlite3 && build/sqlite3 --version" }]],
+        results: () => ({ success: true, stdout: "3.50.4\n", stderr: "", exitCode: 0 }),
+      });
+
+    it("accepts a check of a program that has no file extension", async () => {
+      const step = await verifyProgram(["build/sqlite3"]);
+
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("fails a check of a program that was never built", async () => {
+      const step = await verifyProgram(["build/README"]);
+
+      expect(step.status).toBe("failed");
+      expect(String(step.error || "")).toContain("expected artifact file evidence");
+    });
+
     it("does not accept a generic successful command that never names the artifact", async () => {
       const step = await runVerification({
         createdFiles: ["brief.pdf"],

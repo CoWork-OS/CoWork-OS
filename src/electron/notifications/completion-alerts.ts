@@ -121,7 +121,8 @@ interface CompletionAlertDeps {
   reportError?: (error: unknown) => void;
 }
 
-function eventFields(event: unknown): { taskId: string; payload: Record<string, unknown> } {
+/** The task id and payload of a daemon event, whichever of its two shapes it arrives in. */
+export function eventFields(event: unknown): { taskId: string; payload: Record<string, unknown> } {
   const record = event && typeof event === "object" ? (event as Record<string, unknown>) : {};
   const nested =
     record.payload && typeof record.payload === "object"

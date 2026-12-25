@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type NotificationEventName = "click" | "close" | "failed";
 type NotificationHandler = () => void;
@@ -6,9 +6,11 @@ type NotificationHandler = () => void;
 const mockState = vi.hoisted(() => ({
   isSupported: true,
   shouldThrow: false,
+  removed: [] as string[][],
   instances: [] as Array<{
     options: Record<string, unknown>;
     show: ReturnType<typeof vi.fn>;
+    close: ReturnType<typeof vi.fn>;
     handlers: Partial<Record<NotificationEventName, NotificationHandler>>;
     emit: (event: NotificationEventName) => void;
   }>,
@@ -19,6 +21,7 @@ vi.mock("electron", () => {
 
   class MockNotification {
     static isSupported = vi.fn(() => mockState.isSupported);
+    static remove = vi.fn((ids: string[]) => mockState.removed.push(ids));
     private readonly instance: (typeof mockState.instances)[number];
 
     constructor(options: Record<string, unknown>) {
@@ -29,6 +32,7 @@ vi.mock("electron", () => {
       this.instance = {
         options,
         show: vi.fn(),
+        close: vi.fn(),
         handlers,
         emit: (event: NotificationEventName) => handlers[event]?.(),
       };
@@ -42,6 +46,10 @@ vi.mock("electron", () => {
 
     show(): void {
       this.instance.show();
+    }
+
+    close(): void {
+      this.instance.close();
     }
   }
   return {
@@ -85,6 +93,12 @@ describe("NativeNotificationCenter", () => {
     mockState.isSupported = true;
     mockState.shouldThrow = false;
     mockState.instances = [];
+    mockState.removed = [];
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("shows a silent notification when the sound is set to none", async () => {
@@ -175,5 +189,59 @@ describe("NativeNotificationCenter", () => {
       undefined,
     );
     warn.mockRestore();
+  });
+
+  it("withdraws a notification whose banner already left the screen", async () => {
+    const center = await loadNotificationCenter();
+    center.show({ id: "n1", title: "Input needed", message: "Which one?" });
+    center.show({ id: "n2", title: "Finished", message: "Done" });
+    mockState.instances[0]?.emit("close");
+
+    center.withdraw(["n1"]);
+    expect(mockState.instances[0]?.close).toHaveBeenCalledOnce();
+    expect(mockState.instances[1]?.close).not.toHaveBeenCalled();
+
+    center.withdraw(["n1"]);
+    expect(mockState.instances[0]?.close).toHaveBeenCalledOnce();
+  });
+
+  it("replaces the earlier notification when the same entry is shown again", async () => {
+    const center = await loadNotificationCenter();
+    center.show({ id: "n1", title: "Input needed", message: "First" });
+    center.show({ id: "n1", title: "Input needed", message: "Second" });
+    expect(mockState.instances[0]?.close).toHaveBeenCalledOnce();
+
+    center.withdraw(["n1"]);
+    expect(mockState.instances[1]?.close).toHaveBeenCalledOnce();
+  });
+
+  it("removes a notification that a crashed run left behind, by its id, on macOS only", async () => {
+    vi.stubGlobal("process", { ...process, env: process.env, platform: "darwin" });
+    let center = await loadNotificationCenter();
+    center.show({ id: "n1", title: "Input needed", message: "Which one?" });
+    expect(mockState.instances[0]?.options).toMatchObject({ id: "n1" });
+    center.withdraw(["left-behind"]);
+    expect(mockState.removed).toEqual([["left-behind"]]);
+
+    vi.resetModules();
+    vi.stubGlobal("process", { ...process, env: process.env, platform: "win32" });
+    center = await loadNotificationCenter();
+    // Windows limits this field to 64 characters, and a bot notification's id is longer.
+    center.show({ id: "n2", title: "Input needed", message: "Which one?" });
+    expect(mockState.instances[1]?.options).not.toHaveProperty("id");
+    center.withdraw(["n2"]);
+    expect(mockState.instances[1]?.close).toHaveBeenCalledOnce();
+    expect(mockState.removed).toHaveLength(1);
+  });
+
+  it("stays silent in a hidden test copy unless the check asks for notifications", async () => {
+    const center = await loadNotificationCenter();
+    vi.stubEnv("COWORK_TEST_HIDE_MAIN_WINDOW", "1");
+    expect(center.show({ id: "n1", title: "Title", message: "Message" })).toBe(false);
+    expect(mockState.instances).toHaveLength(0);
+
+    vi.stubEnv("COWORK_TEST_NATIVE_NOTIFICATIONS", "1");
+    expect(center.show({ id: "n1", title: "Title", message: "Message" })).toBe(true);
+    expect(mockState.instances).toHaveLength(1);
   });
 });

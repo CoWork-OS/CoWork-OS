@@ -153,4 +153,20 @@ describe("canonical notification inbox", () => {
     expect(events).toEqual([]);
     expect(fs.readFileSync(storePath, "utf8")).toBe(source);
   });
+  it("names what it removed when a task's request is settled and when the inbox is cleared", async () => {
+    const events: NotificationEvent[] = [];
+    const service = new NotificationService({
+      db: first,
+      storePath: path.join(directory, "empty.json"),
+      onEvent: (event) => events.push(event),
+    });
+    await service.add({ ...notice("ask"), type: "input_required" });
+    await service.add(notice("result"));
+    await service.inputSettled("task");
+    expect(service.list().map((row) => row.id)).toEqual(["result"]);
+    expect(events.at(-1)).toMatchObject({ type: "removed", notification: { id: "ask" } });
+
+    await service.deleteAll();
+    expect(events.at(-1)).toMatchObject({ type: "cleared", notifications: [{ id: "result" }] });
+  });
 });

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { AlertTriangle, Check, Circle, Loader2 } from "lucide-react";
+import { isToolBatchLabel } from "../../../shared/timeline-v2";
 import type { TimelineEventStatus } from "../../../shared/types";
 import { isBrowserToolName } from "../../utils/timeline-tool-labels";
 import { StepFeed } from "./StepFeed";
@@ -105,12 +106,7 @@ function buildParallelGroupTitle(group: ParallelGroupProjection, isActive: boole
     return singleLaneTitle;
   }
   const label = typeof group.label === "string" ? group.label.trim() : "";
-  if (
-    label &&
-    !/^tool batch(?: \(\d+\))?$/i.test(label) &&
-    !/^follow-up tool batch(?: \(\d+\))?$/i.test(label) &&
-    !/^tools:/i.test(label)
-  ) {
+  if (label && !isToolBatchLabel(label) && !/^tools:/i.test(label)) {
     return label;
   }
   const toolNames = Array.from(
@@ -136,7 +132,7 @@ function buildParallelGroupTitle(group: ParallelGroupProjection, isActive: boole
 
   return isActive
     ? `Running ${count} task${count === 1 ? "" : "s"} in parallel`
-    : `${count} parallel task${count === 1 ? "" : "s"} completed`;
+    : `Ran ${count} task${count === 1 ? "" : "s"} in parallel`;
 }
 
 export function ParallelGroupFeed({

@@ -7,6 +7,7 @@ import {
   filterBotConversationTranscriptEvents,
   filterResolvedApprovalNarration,
   filterVerboseTimelineNoise,
+  findLatestActivityEvent,
   IMPORTANT_EVENT_TYPES,
   isImportantTaskEvent,
   isLlmRequestCancelledEvent,
@@ -250,7 +251,7 @@ describe("task event visibility helpers", () => {
     );
 
     expect(isImportantTaskEvent(browserAction)).toBe(false);
-    expect(shouldShowTaskEventInStepFeed(browserAction, { verboseSteps: true })).toBe(false);
+    expect(shouldShowTaskEventInStepFeed(browserAction)).toBe(false);
   });
 
   it("keeps canonical browser tool calls visible in the verbose step feed", () => {
@@ -259,7 +260,7 @@ describe("task event visibility helpers", () => {
       input: { session_id: "default" },
     });
 
-    expect(shouldShowTaskEventInStepFeed(browserToolCall, { verboseSteps: true })).toBe(true);
+    expect(shouldShowTaskEventInStepFeed(browserToolCall)).toBe(true);
   });
 
   it("keeps timeline assistant messages visible in summary mode", () => {
@@ -436,19 +437,6 @@ describe("task event visibility helpers", () => {
     expect(
       shouldShowTaskEventInStepFeed(makeEvent("timeline_group_finished", { stage: "BUILD" })),
     ).toBe(false);
-  });
-
-  it("keeps generic stage-start cards in the verbose step feed", () => {
-    expect(
-      shouldShowTaskEventInStepFeed(makeEvent("timeline_group_started", { stage: "DISCOVER" }), {
-        verboseSteps: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowTaskEventInStepFeed(makeEvent("timeline_group_started", { stage: "BUILD" }), {
-        verboseSteps: true,
-      }),
-    ).toBe(true);
   });
 
   it("keeps sub-stage and custom group cards in the step feed", () => {
@@ -1116,5 +1104,18 @@ describe("business-agent (PACT) timeline rows", () => {
     const admitted = pactRow("pact_operation_admitted", { effectClass: "change" });
     expect(isImportantTaskEvent(admitted)).toBe(false);
     expect(filterVerboseTimelineNoise([admitted])).toEqual([]);
+  });
+});
+
+describe("findLatestActivityEvent", () => {
+  it("skips the markers around tool batches and phases", () => {
+    const call = makeEvent("tool_call", { tool: "read_file" });
+    const batch = makeEvent("timeline_group_finished", {
+      groupId: "tools:step:batch",
+      groupLabel: "Tool batch (1)",
+    });
+    const phase = makeEvent("timeline_group_started", { stage: "BUILD", groupLabel: "BUILD" });
+    expect(findLatestActivityEvent([call, batch, phase])).toBe(call);
+    expect(findLatestActivityEvent([batch, phase])).toBeUndefined();
   });
 });

@@ -13,8 +13,9 @@ import {
 } from "./activity-icons";
 
 function formatDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  const seconds = Math.max(0, Math.floor(ms / 1000));
+  // "0s" says nothing, so work under a second shows no time.
+  if (!Number.isFinite(ms) || ms < 1000) return "";
+  const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   const remainingSeconds = seconds % 60;
@@ -227,10 +228,9 @@ export function ActionBlock({
             </>
           )}
           <span className="action-block-chevron" aria-hidden="true">
-            <ChevronDown size={14} strokeWidth={2.5} />
+            <ChevronDown size={12} strokeWidth={2} />
           </span>
         </button>
-        {!minimal && <span className="action-block-rule" aria-hidden="true" />}
         <div ref={contentRef}>
           <AnimatedDisclosure
             id={`action-block-content-${blockId}`}

@@ -519,7 +519,7 @@ function detailSuffix(res: Record<string, unknown>, tool: string): string {
   }
   if (res.content && typeof res.content === "string") {
     const lines = res.content.split("\n").length;
-    return ` — ${lines} lines`;
+    return ` — ${lines} line${lines === 1 ? "" : "s"}`;
   }
   if (tool === "run_command" && typeof res.exitCode === "number") {
     return res.exitCode === 0 ? "" : ` (exit ${res.exitCode})`;

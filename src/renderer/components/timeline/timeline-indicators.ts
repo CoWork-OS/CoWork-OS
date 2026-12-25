@@ -11,7 +11,6 @@ import {
   ListTree,
   Loader2,
   Package,
-  Play,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -95,6 +94,10 @@ export function shouldShowTimelineBranchStub(event: TaskEvent): boolean {
 export interface ResolveTimelineIndicatorOptions {
   /** When true, past progress events show as completed (no spinner) instead of in-progress */
   isTaskCompleted?: boolean;
+  /** When true, later activity follows the event, so a stage it started is no longer running. */
+  isPast?: boolean;
+  /** When true, the plan step that the event started has finished. */
+  isStepDone?: boolean;
 }
 
 export function resolveTimelineIndicator(
@@ -105,7 +108,7 @@ export function resolveTimelineIndicator(
   const isTaskCompleted = options?.isTaskCompleted ?? false;
 
   if (event.type === "timeline_group_started") {
-    if (isTaskCompleted) {
+    if (isTaskCompleted || options?.isPast) {
       return { icon: Check, tone: "success", label: "Stage completed" };
     }
     const stage = resolveStage(event.payload);
@@ -132,7 +135,12 @@ export function resolveTimelineIndicator(
       case "DELIVER":
         return { icon: Package, tone: "active", label: subStageLabel ?? "Deliver stage started" };
       default:
-        return { icon: Play, tone: "active", label: subStageLabel ?? "Group started" };
+        return {
+          icon: Loader2,
+          tone: "active",
+          spin: true,
+          label: subStageLabel ?? "Group started",
+        };
     }
   }
 
@@ -262,10 +270,12 @@ export function resolveTimelineIndicator(
   }
 
   if (event.type === "timeline_step_started" || effectiveType === "step_started") {
-    if (isTaskCompleted) {
+    if (isTaskCompleted || options?.isStepDone) {
       return { icon: Check, tone: "success", label: "Step completed" };
     }
-    return { icon: Play, tone: "active", label: "Step started" };
+    return options?.isPast
+      ? { icon: Circle, tone: "neutral", label: "Step started" }
+      : { icon: Loader2, tone: "active", spin: true, label: "Step started" };
   }
 
   if (event.type === "timeline_evidence_attached" || effectiveType === "citations_collected") {

@@ -1336,13 +1336,66 @@ const AGENT_ACTIVITY_ITEM_KINDS = new Set([
 export function getStepMessageEventIds(
   timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
   isTaskWorking: boolean,
+  approvals?: {
+    /** Rows an answered approval folds away. */
+    foldedEventIds: ReadonlySet<string>;
+    /** Answers drawn as a one-line receipt, which is a step and not a reply. */
+    receiptEventIds: ReadonlyMap<string, unknown>;
+  },
 ): Set<string> {
   const ids = new Set<string>();
-  timelineItems.forEach((item, index) => {
+  const shownItems = approvals
+    ? timelineItems.filter((item) => !item.event || !approvals.foldedEventIds.has(item.event.id))
+    : timelineItems;
+  shownItems.forEach((item, index) => {
     if (item.kind !== "event" || !item.event?.id) return;
     if (getEffectiveTaskEventType(item.event) !== "assistant_message") return;
-    const next = timelineItems[index + 1];
-    if (next ? AGENT_ACTIVITY_ITEM_KINDS.has(next.kind) : isTaskWorking) ids.add(item.event.id);
+    const next = shownItems[index + 1];
+    const isStep = next
+      ? AGENT_ACTIVITY_ITEM_KINDS.has(next.kind) ||
+        Boolean(next.event && approvals?.receiptEventIds.has(next.event.id))
+      : isTaskWorking;
+    if (isStep) ids.add(item.event.id);
   });
   return ids;
+}
+
+/** Space above a row that starts a new section: prose, a card, or the first step after either. */
+const FEED_SECTION_SPACING = 16;
+/** Space above a step that follows another step, so a run of steps reads as one list. */
+const FEED_STEP_SPACING = 4;
+
+function isStepFeedRow(row: TaskFeedRow, receiptEventIds: ReadonlyMap<string, unknown>): boolean {
+  if (row.kind === "leading-command-outputs") return true;
+  if (row.kind !== "timeline") return false;
+  if (row.item.kind === "action_block") return true;
+  if (row.item.kind !== "event") return false;
+  const event = row.item.event as TaskEvent;
+  if (receiptEventIds.has(event.id)) return true;
+  const type = getEffectiveTaskEventType(event);
+  return (
+    type !== "user_message" && type !== "assistant_message" && !getCompletionSummaryText(event)
+  );
+}
+
+/** The space above each feed row, by row key. */
+export function getTaskFeedRowSpacing(
+  rows: readonly TaskFeedRow[],
+  receiptEventIds: ReadonlyMap<string, unknown>,
+): Map<string, number> {
+  const spacing = new Map<string, number>();
+  let previousIsStep: boolean | null = null;
+  for (const row of rows) {
+    const isStep = isStepFeedRow(row, receiptEventIds);
+    spacing.set(
+      row.key,
+      previousIsStep === null
+        ? 0
+        : isStep && previousIsStep
+          ? FEED_STEP_SPACING
+          : FEED_SECTION_SPACING,
+    );
+    previousIsStep = isStep;
+  }
+  return spacing;
 }

@@ -43,6 +43,18 @@ appears only under **Details**.
 their size and line weight. A row's tools pick its icon; a plan step without tools is matched on its
 leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
 
+## Spacing and repeated rows
+
+`getTaskFeedRowSpacing` sets the space above every feed row: 16px where a section starts (a reply, a
+card, or the first step after one) and 4px between steps that follow each other. The space belongs to
+the row, because feeds of 18 rows or more are virtualized and place each row by its measured height.
+Don't add margins between rows in CSS.
+
+An answered approval leaves one line. `deriveApprovalReceipts` folds the prompt, the card, the outcome
+and the call that asked, also in the verbose view; replay still shows everything. When the command's
+own row comes next, the line says only "Approved". Names the executor gives its own groups, such as
+"Tool batch (2)" and "Building", are never shown.
+
 ## Live plan
 
 While a task runs, the status strip's shell also lists the plan above the strip, so the plan and the

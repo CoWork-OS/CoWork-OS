@@ -20,12 +20,20 @@ describe("ApprovalReceiptLine", () => {
     const html = renderToStaticMarkup(createElement(ApprovalReceiptLine, { receipt: approved }));
     expect(html).toContain('data-outcome="approved"');
     expect(html).toContain("Approved");
-    expect(html).toContain("<code");
+    expect(html).not.toContain("<code");
     expect(html).toContain("git push origin main");
     // The request stays behind the line until it is opened.
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("approval-receipt-detail");
     expect(html).not.toContain("CoWork wants to run a shell command.");
+  });
+
+  it("leaves the command to its own row when that row comes next", () => {
+    const html = renderToStaticMarkup(
+      createElement(ApprovalReceiptLine, { receipt: approved, subjectShownBelow: true }),
+    );
+    expect(html).toContain("Approved");
+    expect(html).not.toContain("git push origin main");
   });
 
   it("is plain text, not a control, when there is nothing to open", () => {

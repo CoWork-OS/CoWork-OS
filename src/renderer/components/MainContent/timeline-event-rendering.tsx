@@ -586,6 +586,11 @@ export function getAgentLifecycleRecapLine(event: TaskEvent): string | null {
   return withRecapDetail(lead, message);
 }
 
+/** "1 line", "3 lines", "-1 line". */
+function countLines(count: number): string {
+  return `${count} line${Math.abs(count) === 1 ? "" : "s"}`;
+}
+
 export function renderEventTitle(
   event: TaskEvent,
   workspacePath?: string,
@@ -927,7 +932,7 @@ export function renderEventTitle(
       } else if (fcp.copiedFrom) {
         fcSuffix = " (copy)";
       } else if (fcp.lineCount && fcp.size) {
-        fcSuffix = ` (${fcp.lineCount} lines, ${formatFileSize(fcp.size)})`;
+        fcSuffix = ` (${countLines(fcp.lineCount)}, ${formatFileSize(fcp.size)})`;
       } else if (fcp.size) {
         fcSuffix = ` (${formatFileSize(fcp.size)})`;
       }
@@ -954,9 +959,9 @@ export function renderEventTitle(
         const netStr =
           fmp.netLines != null
             ? fmp.netLines > 0
-              ? `, +${fmp.netLines} lines`
+              ? `, +${countLines(fmp.netLines)}`
               : fmp.netLines < 0
-                ? `, ${fmp.netLines} lines`
+                ? `, ${countLines(fmp.netLines)}`
                 : ""
             : "";
         fmSuffix = ` (${fmp.replacements} edit${fmp.replacements > 1 ? "s" : ""}${netStr})`;

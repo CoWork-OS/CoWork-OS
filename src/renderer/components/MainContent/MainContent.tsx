@@ -3648,13 +3648,14 @@ function MainContentComponent({
           isRunning={session.isRunning}
           exitCode={session.exitCode}
           cwd={session.cwd}
+          workspacePath={workspace?.path}
           taskId={task?.id}
           variant={commandOutputStyle}
           onClose={() => handleDismissCommandOutput(session.id)}
         />
       ));
     },
-    [commandOutputStyle, handleDismissCommandOutput, task?.id],
+    [commandOutputStyle, handleDismissCommandOutput, task?.id, workspace?.path],
   );
 
   // Filter skills based on search query
@@ -4180,7 +4181,7 @@ function MainContentComponent({
       if (effectiveType === "tool_result" && toolCallPairing.claimedResultIds.has(event.id)) {
         return false;
       }
-      if (!shouldShowTaskEventInStepFeed(event, { verboseSteps })) {
+      if (!shouldShowTaskEventInStepFeed(event)) {
         return false;
       }
       // Compact rows list each file change once, on its write/edit/delete call. The separate

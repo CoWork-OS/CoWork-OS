@@ -14,6 +14,7 @@ import {
   ChevronDown,
   CirclePause,
   FileText,
+  ListChecks,
   Loader2,
 } from "lucide-react";
 
@@ -70,7 +71,11 @@ interface TaskStatusStripProps {
   asking?: boolean;
 }
 
-function StatusIcon({ model }: { model: TaskStatusStripViewModel }) {
+function StatusIcon({ model, still }: { model: TaskStatusStripViewModel; still: boolean }) {
+  // The plan's current step already turns; a second spinner under it would only add motion.
+  if (model.state === "working" && still) {
+    return <ListChecks className="task-status-strip-icon is-still" aria-hidden="true" />;
+  }
   if (model.state === "working") {
     return <Loader2 className="task-status-strip-icon spinning" aria-hidden="true" />;
   }
@@ -256,12 +261,8 @@ export function TaskStatusStrip({
         />
       ) : (
         <>
-          <StatusIcon model={model} />
-          <strong
-            className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
-          >
-            {model.primaryLabel}
-          </strong>
+          <StatusIcon model={model} still={Boolean(currentPlanItem)} />
+          <strong className="task-status-strip-primary">{model.primaryLabel}</strong>
         </>
       )}
       {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (

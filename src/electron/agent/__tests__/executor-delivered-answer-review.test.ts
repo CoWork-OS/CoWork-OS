@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+
+import { TaskExecutor } from "../executor";
+
+interface ReviewStub {
+  replies: string[];
+  calls: number;
+  lastPrompt: string;
+  events: Array<Record<string, unknown>>;
+}
+
+function executorForReview(
+  overrides: Record<string, unknown> = {},
+  reply = "MET",
+): { executor: Any; stub: ReviewStub } {
+  const stub: ReviewStub = { replies: [], calls: 0, lastPrompt: "", events: [] };
+  const executor: Any = Object.create(TaskExecutor.prototype);
+  Object.assign(executor, {
+    cancelled: false,
+    softDeadlineTriggered: false,
+    wrapUpRequested: false,
+    task: { id: "task-1", agentConfig: {} },
+    plan: { steps: [{ id: "1", status: "completed", description: "Do the work" }] },
+    modelId: "test-model",
+    logTag: "[test]",
+    getEffectiveExecutionMode: () => "execute",
+    getUnmetVerificationRequirements: () => [],
+    buildResultSummary: () => "Saved one candidate value.",
+    getContractPrompt: () => "Recover the password and save it.",
+    collectRunToolFailures: () => [],
+    buildTaskOutputSummary: () => ({ created: ["recovered_passwords.txt"], outputCount: 1 }),
+    extractTextFromLLMContent: () => stub.replies.shift() ?? reply,
+    updateTracking: () => {},
+    emitEvent: (type: string, payload: Record<string, unknown>) => {
+      stub.events.push({ type, ...payload });
+    },
+    createMessageWithTimeout: async (request: Any) => {
+      stub.lastPrompt = String(request.messages[0].content);
+      return { content: [{ type: "text", text: reply }] };
+    },
+    callLLMWithRetry: async (requestFn: () => Promise<Any>) => {
+      stub.calls += 1;
+      return requestFn();
+    },
+    ...overrides,
+  });
+  return { executor, stub };
+}
+
+describe("reviewing the answer before a task completes", () => {
+  it("records what the answer does not do", async () => {
+    const { executor, stub } = executorForReview(
+      {},
+      "NOT_MET\nThe password was not recovered; the saved value was made up.",
+    );
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(1);
+    expect(executor.deliveredAnswerShortfall).toBe(
+      "The password was not recovered; the saved value was made up.",
+    );
+    expect(stub.lastPrompt).toContain("Recover the password and save it.");
+    expect(stub.events).toContainEqual(
+      expect.objectContaining({ metric: "final_answer_review", verdict: "not_met" }),
+    );
+  });
+
+  it("records nothing when the answer does what was asked", async () => {
+    const { executor } = executorForReview({}, "MET");
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(executor.deliveredAnswerShortfall).toBe("");
+  });
+
+  it("runs once per run", async () => {
+    const { executor, stub } = executorForReview({}, "MET");
+
+    await executor.reviewDeliveredAnswer();
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(1);
+  });
+
+  it("leaves a run that already reports failed work alone", async () => {
+    const { executor, stub } = executorForReview({
+      plan: { steps: [{ id: "1", status: "failed", description: "Do the work" }] },
+    });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(0);
+    expect(executor.deliveredAnswerShortfall).toBeUndefined();
+  });
+
+  it("leaves a run whose final check already reported a problem alone", async () => {
+    const { executor, stub } = executorForReview({
+      getUnmetVerificationRequirements: () => [{ stepId: "2", finding: "The totals disagree" }],
+    });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(0);
+  });
+
+  it("does not review a sub-agent's work", async () => {
+    const { executor, stub } = executorForReview({
+      task: { id: "task-1", agentConfig: { temporary: true } },
+    });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(0);
+  });
+
+  it("does not review a run that is finishing early", async () => {
+    const { executor, stub } = executorForReview({ wrapUpRequested: true });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(stub.calls).toBe(0);
+  });
+
+  it("finishes the run as before when the review itself fails", async () => {
+    const { executor } = executorForReview({
+      callLLMWithRetry: async () => {
+        throw new Error("provider is down");
+      },
+    });
+
+    await executor.reviewDeliveredAnswer();
+
+    expect(executor.deliveredAnswerShortfall).toBe("");
+  });
+});
+
+describe("what the user is told about a shortfall", () => {
+  function notesFor(shortfall: string): string {
+    const executor: Any = Object.create(TaskExecutor.prototype);
+    Object.assign(executor, {
+      deliveredAnswerShortfall: shortfall,
+      completionVerificationMetadata: undefined,
+      plan: { steps: [{ id: "1", status: "completed", description: "Do the work" }] },
+      getUnmetVerificationRequirements: () => [],
+      getResolvedRecoveredFailureStepIds: () => [],
+    });
+    return executor.buildCompletionNotes({
+      terminalStatus: "partial_success",
+      waivedStepIds: [],
+    });
+  }
+
+  it("opens the notes with what the delivered work does not do", () => {
+    expect(notesFor("The saved password was made up.")).toContain(
+      "- The saved password was made up.",
+    );
+  });
+
+  it("adds nothing when the review found nothing", () => {
+    expect(notesFor("")).toBe("");
+  });
+});

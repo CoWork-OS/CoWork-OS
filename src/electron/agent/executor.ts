@@ -747,6 +747,11 @@ import {
   hasUnrecoveredToolFailureForAssistantOutput as hasUnrecoveredToolFailureForAssistantOutputUtil,
 } from "./executor-completion-utils";
 import {
+  buildFinalAnswerReviewPrompt,
+  FINAL_ANSWER_REVIEW_SYSTEM_PROMPT,
+  parseFinalAnswerReview,
+} from "./final-answer-review";
+import {
   GENERATED_HANDOFF_STEP_DESCRIPTION,
   FINISH_HOOK_STEP_DESCRIPTION,
   isGeneratedHandoffStep,
@@ -1435,6 +1440,11 @@ export class TaskExecutor {
   private readonly finishHookGate = new FinishHookGate();
   /** The step working on what the finish hooks reported, with their report. */
   private finishHookFix?: { stepId: string; feedback: string };
+  /**
+   * What the final review found the delivered answer does not do, once the review has run:
+   * an empty string when it found nothing. Undefined until then.
+   */
+  private deliveredAnswerShortfall?: string;
   private failedFinishHookStepIds: string[] = [];
   private modelId!: string;
   private modelKey!: string;
@@ -8173,7 +8183,7 @@ ${transcript}
       executePlan: () => this.executePlan(),
       verifySuccessCriteria: () => this.verifySuccessCriteria(),
       finalizeTaskWithFallback: async () => {
-        if (!(await this.passFinishHooks())) return;
+        if (!(await this.passCompletionGates())) return;
         // The hooks can have led to a new final answer.
         this.finalizeTaskWithFallback(this.buildResultSummary());
       },
@@ -18526,6 +18536,11 @@ ${transcript}
       return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
     };
     const lines: string[] = [];
+    // What the review of the answer found, in its words: the user is told what the delivered
+    // work does not do, not only that the task finished with warnings.
+    if (this.deliveredAnswerShortfall) {
+      lines.push(`- ${compact(this.deliveredAnswerShortfall, 300)}`);
+    }
     // What the final check found wrong opens the message in the check's own words,
     // so the result does not read as a full success.
     const unmetRequirements = this.getUnmetVerificationRequirements();
@@ -18589,7 +18604,9 @@ ${transcript}
    */
   private appendCompletionFooters(summary: string, completionNotes: string): string {
     const notesFirst =
-      Boolean(completionNotes.trim()) && this.getUnmetVerificationRequirements().length > 0;
+      Boolean(completionNotes.trim()) &&
+      (this.getUnmetVerificationRequirements().length > 0 ||
+        Boolean(this.deliveredAnswerShortfall));
     return [
       notesFirst ? completionNotes : summary,
       notesFirst ? summary : completionNotes,
@@ -18840,6 +18857,11 @@ ${transcript}
     if (this.finishHookGate?.note() && terminalStatus === "ok") {
       terminalStatus = "partial_success";
       failureClass = "required_verification";
+    }
+    // The answer says, or the run's evidence shows, that part of the request is not done.
+    if (this.deliveredAnswerShortfall && terminalStatus === "ok") {
+      terminalStatus = "partial_success";
+      failureClass = "contract_error";
     }
     const answer = this.prepareAnswerCitations(this.selectFinalTaskSummary(resultSummary));
     const checked = this.checkNativeOutput(
@@ -30886,6 +30908,114 @@ You are continuing a previous conversation. The context from the previous conver
     }
   }
 
+  /**
+   * The gates a normal completion passes: the workspace's finish hooks, then the review of
+   * the answer about to be delivered. False when the run must not finish now.
+   */
+  private async passCompletionGates(): Promise<boolean> {
+    if (!(await this.passFinishHooks())) return false;
+    await this.reviewDeliveredAnswer();
+    return !this.cancelled;
+  }
+
+  /**
+   * Asks the model once whether the answer about to be delivered does what the user asked.
+   * What it finds is carried into the terminal status at completion, so a made-up value or a
+   * requirement the run could not meet is not reported as a completed task.
+   *
+   * Skipped where it would add nothing: a run that is already finishing early or with failed
+   * steps reports that itself, and a sub-agent's work is reviewed by the parent that uses it.
+   */
+  private async reviewDeliveredAnswer(): Promise<void> {
+    if (this.deliveredAnswerShortfall !== undefined) return;
+    if (this.cancelled || this.softDeadlineTriggered || this.wrapUpRequested) return;
+    if (this.task.agentConfig?.temporary === true || isSubAgentTaskShape(this.task)) return;
+    if (this.getEffectiveExecutionMode() === "chat") return;
+    if (this.getUnmetVerificationRequirements().length > 0) return;
+    if ((this.plan?.steps || []).some((step) => step.status === "failed")) return;
+    const answer = String(this.buildResultSummary() || "").trim();
+    const request = String(this.getContractPrompt() || "").trim();
+    if (!answer || !request) return;
+
+    this.deliveredAnswerShortfall = "";
+    const operation = "Review the delivered answer";
+    try {
+      const response: LLMResponse = await this.callLLMWithRetry(
+        () =>
+          this.createMessageWithTimeout(
+            {
+              model: this.modelId,
+              maxTokens: 512,
+              system: FINAL_ANSWER_REVIEW_SYSTEM_PROMPT,
+              messages: [
+                {
+                  role: "user",
+                  content: buildFinalAnswerReviewPrompt({
+                    request,
+                    answer,
+                    toolFailures: this.collectRunToolFailures(),
+                    files: (() => {
+                      const outputs = this.buildTaskOutputSummary();
+                      return [...(outputs?.created || []), ...(outputs?.modifiedFallback || [])];
+                    })(),
+                  }),
+                },
+              ],
+            },
+            LLM_TIMEOUT_MS,
+            operation,
+          ),
+        operation,
+        0,
+      );
+      if (response.usage) {
+        this.updateTracking(
+          response.usage.inputTokens,
+          response.usage.outputTokens,
+          response.usage.cachedTokens,
+        );
+      }
+      const review = parseFinalAnswerReview(this.extractTextFromLLMContent(response.content));
+      if (!review.met) this.deliveredAnswerShortfall = review.shortfall;
+      this.emitEvent("log", {
+        metric: "final_answer_review",
+        verdict: review.met ? "met" : "not_met",
+        ...(review.met ? {} : { shortfall: review.shortfall }),
+      });
+    } catch (error: unknown) {
+      // A review that could not run says nothing about the work: the run finishes as it would
+      // have without it.
+      logger.warn(`${this.logTag} Final answer review did not run:`, error);
+    }
+  }
+
+  /** Distinct tool failures and refusals recorded in this run, newest last. */
+  private collectRunToolFailures(maxEntries = 6): string[] {
+    const getTaskEvents = (this.daemon as Any)?.getTaskEvents;
+    if (typeof getTaskEvents !== "function") return [];
+    let events: TaskEvent[] = [];
+    try {
+      const result = getTaskEvents.call(this.daemon, this.task.id, {
+        types: ["tool_error", "tool_warning"],
+      });
+      if (Array.isArray(result)) events = result;
+    } catch {
+      return [];
+    }
+    const failures = new Set<string>();
+    for (const event of events) {
+      if (!belongsToTaskRun(this.task, event)) continue;
+      const payload = event?.payload || {};
+      const tool = String(payload.tool || "").trim();
+      const error = String(payload.error || payload.warning || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!tool || !error) continue;
+      failures.add(`${tool}: ${error}`);
+    }
+    return Array.from(failures).slice(-maxEntries);
+  }
+
   private applyGoalTerminalState(
     summary: string,
     terminalStatus?: Task["terminalStatus"],
@@ -34118,7 +34248,7 @@ ${this.formatGoalStatusMessage()}`;
           this.pauseForOutstandingRequiredDecision();
           return;
         }
-        if (!(await this.passFinishHooks())) return;
+        if (!(await this.passCompletionGates())) return;
       }
 
       // Phase 3: Completion (single guarded finalizer path)
@@ -42326,7 +42456,7 @@ Return ONLY a JSON object:
         this.pauseForOutstandingRequiredDecision();
         return;
       }
-      if (!(await this.passFinishHooks())) return;
+      if (!(await this.passCompletionGates())) return;
       this.finalizeTaskWithFallback(this.buildResultSummary());
     } catch (error: Any) {
       // A resumed run ends like a first run: failed steps finalize the task (often as a
@@ -42464,7 +42594,7 @@ Return ONLY a JSON object:
         }
         // All steps were already completed before interruption — just finalize
         logger.info(`${this.logTag} All plan steps already completed, finalizing`);
-        if (!(await this.passFinishHooks())) return;
+        if (!(await this.passCompletionGates())) return;
         this.finalizeTaskWithFallback(this.buildResultSummary());
         return;
       }
@@ -42543,7 +42673,7 @@ Return ONLY a JSON object:
         return;
       }
 
-      if (!(await this.passFinishHooks())) return;
+      if (!(await this.passCompletionGates())) return;
       this.finalizeTaskWithFallback(this.buildResultSummary());
     } catch (error: Any) {
       if (this.cancelled) {

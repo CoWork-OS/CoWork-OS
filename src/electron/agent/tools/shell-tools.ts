@@ -108,6 +108,8 @@ type RunCommandResult = {
   truncated?: boolean;
   terminationReason?: CommandTerminationReason;
   hint?: string;
+  /** The limit the command hit. Unset when an aborted call stopped it instead. */
+  timedOutAfterMs?: number;
   /** Formula results restored in workbooks the command saved without them (see runCommand). */
   workbookNotes?: string[];
 };
@@ -543,11 +545,30 @@ export function looksLikeLongRunningCommand(command: string): boolean {
   return LONG_RUNNING_COMMAND_PATTERN.test(String(command || ""));
 }
 
-function withLongRunningCommandHint(command: string, result: RunCommandResult): RunCommandResult {
-  if (result.terminationReason !== "timeout" || !looksLikeLongRunningCommand(command)) {
-    return result;
+/**
+ * Tells the agent which limit stopped its command and how to give it more time.
+ * A bare "timed out" reads as "the work is too big", and it shrinks the work instead.
+ */
+function withTimeoutHint(command: string, result: RunCommandResult): RunCommandResult {
+  if (result.terminationReason !== "timeout" || result.hint) return result;
+  const limitMs = result.timedOutAfterMs;
+  const limit = limitMs === undefined ? "" : `It hit its ${limitMs / 1000}s limit. `;
+  if (looksLikeLongRunningCommand(command)) {
+    return { ...result, hint: `${limit}${LONG_RUNNING_COMMAND_HINT}` };
   }
-  return { ...result, hint: LONG_RUNNING_COMMAND_HINT };
+  if (limitMs === undefined) return result;
+  const longerTimeout =
+    limitMs < MAX_TIMEOUT
+      ? `set timeout higher (up to ${MAX_TIMEOUT} ms, ${MAX_TIMEOUT / 60_000} minutes, but just ` +
+        "under 15 minutes outside deep work), or "
+      : "";
+  return {
+    ...result,
+    hint:
+      `${limit}This does not mean the work is too big. If the command needs more time, ` +
+      `${longerTimeout}start it with background: true, which has no such limit, and follow it ` +
+      "with process_output.",
+  };
 }
 
 export const SHELL_APPLESCRIPT_HINT =
@@ -1199,6 +1220,9 @@ export class ShellTools {
               ? "error"
               : "normal";
       const success = terminationReason === "normal" && result.exitCode === 0;
+      // The SPACE sandbox has a shorter limit of its own and no background runs.
+      const timedOutAfterMs =
+        terminationReason === "timeout" && sandbox.type !== "space" ? options.timeout : undefined;
       const errorMessage =
         listenerViolationMessage ||
         result.error ||
@@ -1206,7 +1230,9 @@ export class ShellTools {
           ? `Shell sandbox failed before command completion: sandbox-exec aborted${result.exitCode !== null ? ` (exit ${result.exitCode})` : ""}. If this command was creating or editing files, use write_file or edit_file instead of shell heredocs/redirection.`
           : undefined) ||
         (terminationReason === "timeout"
-          ? "Command timed out"
+          ? timedOutAfterMs === undefined
+            ? "Command timed out"
+            : `Command timed out after ${timedOutAfterMs / 1000}s`
           : terminationReason === "user_stopped"
             ? "Command stopped by user"
             : !success
@@ -1242,6 +1268,7 @@ export class ShellTools {
           (result.stdout.includes(OUTPUT_TRUNCATED_MARKER) ||
             result.stderr.includes(OUTPUT_TRUNCATED_MARKER)),
         terminationReason,
+        ...(timedOutAfterMs === undefined ? {} : { timedOutAfterMs }),
       };
     } finally {
       this.activeRemoteController = null;
@@ -1828,9 +1855,9 @@ export class ShellTools {
         networkApproved,
         options,
       );
-      const hinted = withShellAppleScriptHint(
+      const hinted = withTimeoutHint(
         command,
-        withLongRunningCommandHint(
+        withShellAppleScriptHint(
           command,
           await this.restoreWorkbookFormulaResults(workbooks, result),
         ),
@@ -2377,6 +2404,9 @@ export class ShellTools {
             exitCode: persistentResult.exitCode,
             truncated: persistentResult.truncated || stdout.truncated || stderr.truncated,
             terminationReason,
+            ...(persistentResult.terminationReason === "timeout"
+              ? { timedOutAfterMs: timeout }
+              : {}),
           });
         }
       } catch (error) {
@@ -2544,7 +2574,9 @@ export class ShellTools {
         const exitCodeLabel = code === null ? "unknown" : String(code);
         const errorMessage =
           terminationReason === "timeout"
-            ? "Command timed out"
+            ? killed
+              ? `Command timed out after ${timeout / 1000}s`
+              : "Command stopped because the tool call was aborted"
             : terminationReason === "user_stopped"
               ? "Command stopped by user"
               : !success
@@ -2576,6 +2608,7 @@ export class ShellTools {
             exitCode: code,
             truncated: stdout.length > MAX_OUTPUT_SIZE || stderr.length > MAX_OUTPUT_SIZE,
             terminationReason,
+            ...(terminationReason === "timeout" && killed ? { timedOutAfterMs: timeout } : {}),
           }),
         );
       });

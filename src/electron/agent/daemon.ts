@@ -7639,7 +7639,10 @@ export class AgentDaemon extends EventEmitter {
       const parentWorkspace = this.workspaceRepo?.findById(parent.workspaceId);
       // A turn can run with its own access, such as a scheduled message with a profile. The
       // verifier carries the stored profile, so a turn with another one passes nothing on.
-      const parentThisTurn = this.getTaskWithTransientAgentConfig(parent) ?? parent;
+      const parentThisTurn =
+        typeof (this as Any).getTaskWithTransientAgentConfig === "function"
+          ? (this.getTaskWithTransientAgentConfig(parent) ?? parent)
+          : parent;
       if (
         parentWorkspace &&
         parentThisTurn.agentConfig?.accessProfileId === parent.agentConfig?.accessProfileId &&

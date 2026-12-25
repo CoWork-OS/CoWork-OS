@@ -53,7 +53,7 @@ export function resetRuntimeModelMetadata(): void {
 }
 
 // Bedrock cross-region inference prefixes, e.g. "us.anthropic.claude-opus-4-6-v1".
-const BEDROCK_REGION_PREFIX = /^(?:us|eu|apac|au|jp|ca|global|us-gov)\./;
+const BEDROCK_REGION_PREFIX = /^(?:us|eu|apac|au|jp|ca|in|global|us-gov)\./;
 // Route variants such as OpenRouter's ":free" / ":thinking" (not Bedrock's "-v1:0").
 const ROUTE_VARIANT_SUFFIX = /:(?:[a-z][a-z-]*)$/;
 const DATE_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;

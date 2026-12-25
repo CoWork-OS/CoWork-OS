@@ -2583,7 +2583,7 @@ function usage(): void {
       "  cowork drill interrupt <fixture> [--live [--workspace <id>] [--check]] [--json]",
       "  cowork logs latest|tail|grep",
       "  cowork tools list|info|enable|disable",
-      "  cowork tools auto-approve run_command on|off",
+      "  cowork tools auto-approve run_command|analyze_image on|off",
       "  cowork mcp list|add|remove|enable|disable|test",
       "  cowork mcp serve --memory [--workspace <id|name>] [--history]   Read-only CoWork memory for other agents (MCP over stdio)",
       '  cowork memory search "<text>" [--workspace <id|name>] [--limit <n>] [--json]',

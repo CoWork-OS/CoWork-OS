@@ -23,6 +23,16 @@ describe("a file named only as input", () => {
     ).toContain(".csv");
   });
 
+  it.each([
+    ["Turn the existing notes into a PDF", ".pdf"],
+    ["Convert the provided data.csv to report.pdf", ".pdf"],
+    ["Build an Excel spreadsheet from the input data", ".xlsx"],
+    ["Prepare a Word document (docx) based on the existing draft", ".docx"],
+    ["- `summary.pdf` - Summary of the original report", ".pdf"],
+  ])("keeps the output of a request that mentions its input: %s", (text, extension) => {
+    expect(extractArtifactExtensionsFromText(text)).toContain(extension);
+  });
+
   it("leaves an ordinary request alone", () => {
     expect(extractArtifactExtensionsFromText("Save the table as `/app/out.csv`.")).toContain(
       ".csv",

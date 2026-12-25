@@ -321,6 +321,10 @@ This is separate from the coarse workspace `network` capability:
 The session-level "Approve all" convenience toggle also stays narrow. It can auto-approve
 `run_command` and `network_access`, but not `data_export`.
 
+`cowork tools auto-approve analyze_image on` is standing consent for that one tool. It works like a
+saved allow rule for `analyze_image`, so an unattended run can read images; every other export
+still asks.
+
 ## Denial Fallback
 
 Soft denials are not always the end of the story.

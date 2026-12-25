@@ -124,27 +124,73 @@ export function hasArtifactExtensionMention(text: string): boolean {
   return CANONICAL_ARTIFACT_EXTENSION_REGEX.test(String(text || ""));
 }
 
+// A listed file with a description: "- `/app/data.csv` - Input data with two stations".
+const FILE_LISTING_LINE_REGEX =
+  /^\s*(?:(?:[-*•]|\d+[.)])\s+)?(?:`[^`]*\.[a-z0-9]{1,8}`|\*\*[^*]*\.[a-z0-9]{1,8}\*\*|[\w./~-]*\.[a-z0-9]{1,8})\s*(?:[-–—:]+|\()\s*(\S.*)$/i;
+const INPUT_DESCRIPTION_REGEX =
+  /^(?:the\s+|an?\s+)?(?:inputs?|original|existing|legacy|provided|given|sample|source)\b|\b(?:do not modify|don't modify|read-?only)\b/i;
+const CREATION_DESCRIPTION_REGEX =
+  /\b(?:create|creates|write|writes|save|saves|produce|produces|generate|generates|output|outputs|export|exports|new|modernized|updated)\b/i;
+
+/**
+ * Drops the lines that list a file as something to work from, such as
+ * "`climate_data.csv` - Input data" or "`legacy.py` - Original script (DO NOT MODIFY)". Such a
+ * file is the material of the task. Only a listing is dropped, never a sentence: "Turn the
+ * existing notes into a PDF" mentions its input and still asks for a PDF.
+ */
+function dropInputOnlyLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => {
+      const description = line.match(FILE_LISTING_LINE_REGEX)?.[1];
+      return !(
+        description &&
+        INPUT_DESCRIPTION_REGEX.test(description) &&
+        !CREATION_DESCRIPTION_REGEX.test(description)
+      );
+    })
+    .join("\n");
+}
+
+// A sample command shows how the reader will run the work: in "when run with
+// `node extract.js a.out > out.json`" the file after the redirect is the reader's. An order such as
+// "Run `sort a.csv > b.csv`" is not a sample, so its file stays.
+const SAMPLE_COMMAND_REDIRECT_REGEX =
+  /(\b(?:(?:when|if|is|be|can)\s+(?:run|invoked|called|executed)|(?:run|invoked|called|executed|tested)\s+(?:with|as|like|using)|usage|example|e\.g\.)[^`.!?\n]{0,20}`[^`\n>]*)>>?[^`\n]*`/gi;
+
+/**
+ * Whether this mention of a format is data the work shows, not a file it saves: "print the table
+ * as CSV", "a JSON object", "CSV to stdout". "Produce a CSV" and "output the results as JSON" do
+ * not say that the data is only shown, so they still ask for a file.
+ */
+function isPrintedMention(normalized: string, mention: RegExpMatchArray): boolean {
+  const start = mention.index ?? 0;
+  const before = normalized.slice(0, start);
+  const after = normalized.slice(start + mention[0].length);
+  if (
+    /^(?:(?!\band\b)[^,;.!?\n]){0,40}\b(?:to|on)\s+(?:the\s+)?(?:stdout|standard output|console|terminal)\b/.test(
+      after,
+    )
+  ) {
+    return true;
+  }
+  if (/^\s+files?\b/.test(after)) return false;
+  const savingCue =
+    /\b(?:file|save|saves|write|writes|create|creates|store|stores|export|exports|produce|produces|generate|generates|render|renders|build|make)\b[^.!?\n]{0,40}$/;
+  if (savingCue.test(before)) return false;
+  return (
+    /^\s+(?:objects?|arrays?|strings?|responses?|payloads?)\b/.test(after) ||
+    /\b(?:print|prints|printed|printing|echo|echoes|return|returns|stdout|standard output|console)\b[^.!?\n]{0,40}$/.test(
+      before,
+    )
+  );
+}
+
 /**
  * Whether a bare format word ("csv", "markdown") asks for a file of that type rather than naming
  * one to read. "Read the CSV file using pandas" names the input of the work, not its output, so a
  * mention that every time follows a reading cue does not make the type a required artifact.
  */
-/**
- * Drops the lines of a request that only point at something to work from, such as
- * "`climate_data.csv` - Input data" or "`legacy.py` - Original script (DO NOT MODIFY)". A file
- * named there is the material of the task, not a file the task has to produce.
- */
-function dropInputOnlyLines(text: string): string {
-  const inputMarker =
-    /\b(?:input|inputs|input data|original|existing|legacy|source file|source data|provided|given|sample data|do not modify|don't modify|read-only|readonly)\b/i;
-  const creationMarker =
-    /\b(?:create|creates|write|writes|save|saves|produce|produces|generate|generates|output|outputs|export|exports|new|modernized|updated)\b/i;
-  return text
-    .split("\n")
-    .filter((line) => !(inputMarker.test(line) && !creationMarker.test(line)))
-    .join("\n");
-}
-
 function namesOutputFormat(normalized: string, word: string): boolean {
   const mentions = [...normalized.matchAll(new RegExp(String.raw`\b(?:${word})\b`, "g"))];
   if (mentions.length === 0) return false;
@@ -154,6 +200,7 @@ function namesOutputFormat(normalized: string, word: string): boolean {
     /\b(?:write|writes|writing|save|saves|saving|create|creates|creating|export|exports|exporting|produce|produces|producing|generate|generates|generating|output|outputs|emit|emits|emitting|render|renders|rendering)\b[^.!?\n]{0,40}$/;
   return mentions.some((mention) => {
     const before = normalized.slice(0, mention.index);
+    if (isPrintedMention(normalized, mention)) return false;
     return creationCue.test(before) || !readingCue.test(before);
   });
 }
@@ -162,7 +209,9 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
   // An extension shorthand names alternative files, not two required output
   // formats. Concrete paths selected by the caller contribute their extension.
   const normalized = dropInputOnlyLines(
-    String(text || "").replace(ALTERNATE_EXTENSION_PATH_REGEX, " "),
+    String(text || "")
+      .replace(SAMPLE_COMMAND_REDIRECT_REGEX, "$1`")
+      .replace(ALTERNATE_EXTENSION_PATH_REGEX, " "),
   ).toLowerCase();
   if (!normalized.trim()) return [];
 
@@ -198,7 +247,9 @@ export function extractArtifactExtensionsFromText(text: string): string[] {
       /\b(?:exported|imported|valid|invalid|malformed|parsed|serialized|corrupt|stored)\s+(?:[\w-]+\s+)?json\b/g,
       " ",
     );
-  if (/\bjson\b/.test(jsonOutputText)) extensions.add(".json");
+  const jsonMentions = [...jsonOutputText.matchAll(/\bjson\b/g)];
+  if (jsonMentions.some((mention) => !isPrintedMention(jsonOutputText, mention)))
+    extensions.add(".json");
   if (/\bxlsx\b|\bexcel\b|\bspreadsheet\b/.test(normalized)) extensions.add(".xlsx");
   if (/\bpptx\b|\bslides?\b|\bpowerpoint\b/.test(normalized)) extensions.add(".pptx");
   if (/\bpdf\b/.test(normalized)) extensions.add(".pdf");
@@ -229,6 +280,16 @@ export function isArtifactPathLikeToken(text: string): boolean {
   const hasSeparator = value.includes("/") || value.includes("\\");
   const hasWhitespace = /\s/.test(value);
   return hasSeparator && !hasWhitespace;
+}
+
+/**
+ * Absolute paths written without a file extension, such as a compiled program
+ * ("/app/sqlite/sqlite3"). Relative ones are left out: "read/write" is not a path.
+ */
+export function extractExtensionlessAbsolutePaths(text: string): string[] {
+  const matches = String(text || "").matchAll(/(?:^|[\s"'`(])(\/[\w@%+.~/-]*[\w-])/g);
+  const paths = new Set(Array.from(matches, (match) => match[1]));
+  return Array.from(paths).filter((candidate) => path.posix.extname(candidate) === "");
 }
 
 export function extractArtifactPathCandidates(text: string): string[] {

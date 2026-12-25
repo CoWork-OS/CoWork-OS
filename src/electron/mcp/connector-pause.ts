@@ -35,6 +35,8 @@ const requestTimeout = 5000;
 // worker after each short attempt. A long wait there would make a handoff time out.
 const attemptWait = 100;
 const retryDelay = 50;
+// How many times a closed journal may be reopened for a later call before giving up.
+const maxRestarts = 3;
 
 const clock = () => Number(process.hrtime.bigint() / 1_000_000n);
 
@@ -44,24 +46,40 @@ function unpack<T>(reply: Reply): T {
   return reply.value as T;
 }
 
+/** The journal gave no answer in time, so the caller cannot tell whether the request was handled. */
+export class PauseJournalTimeoutError extends Error {
+  constructor() {
+    super("Pause journal timed out. Check outstanding calls before retrying.");
+    this.name = "PauseJournalTimeoutError";
+  }
+}
+
 export class ConnectorPauseStore {
-  private readonly worker: Worker;
+  private worker!: Worker;
   private closed = false;
+  private shutDown = false;
+  private restarts = 0;
   private timer?: ReturnType<typeof setInterval>;
   private pauseServers: () => MCPServerConfig[] = () => [];
-  constructor(file: string) {
+  constructor(private readonly file: string) {
+    this.open();
+  }
+
+  private open() {
     const extension = __filename.endsWith(".ts") ? "ts" : "js";
-    this.worker = new Worker(join(__dirname, "connector-pause-worker." + extension), {
-      workerData: { kind: "connector-pause", file, changed },
+    const worker = new Worker(join(__dirname, "connector-pause-worker." + extension), {
+      workerData: { kind: "connector-pause", file: this.file, changed },
       execArgv: [],
     });
-    this.worker.on("error", () => {
-      this.closed = true;
-    });
-    this.worker.on("exit", () => {
-      this.closed = true;
-    });
-    this.worker.unref();
+    this.worker = worker;
+    // A replaced worker reports its exit later. That must not close the journal that took over.
+    const ended = () => {
+      if (this.worker === worker) this.closed = true;
+    };
+    worker.on("error", ended);
+    worker.on("exit", ended);
+    worker.unref();
+    this.closed = false;
     try {
       this.sync({ op: "open" }, requestTimeout);
     } catch (error) {
@@ -70,8 +88,24 @@ export class ConnectorPauseStore {
     }
   }
 
+  /**
+   * A busy machine can make one handoff miss its deadline, which closes the journal. The call that
+   * missed stays unknown and is never retried, but later calls get a fresh worker instead of the
+   * task losing every tool that records an intent.
+   */
+  private ensureOpen() {
+    if (!this.closed) return;
+    if (this.shutDown || this.restarts >= maxRestarts) throw new Error("Pause journal closed.");
+    this.restarts += 1;
+    createLogger("ConnectorPause").warn("Reopening the pause journal after it closed", {
+      attempt: this.restarts,
+    });
+    this.open();
+  }
+
   private stop() {
     if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
     this.closed = true;
     void this.worker.terminate();
   }
@@ -80,6 +114,7 @@ export class ConnectorPauseStore {
   // reply port per request prevents a stale response from authorizing another call.
   // Never run SQL locally or retry when the journal cannot confirm the handoff.
   private sync<T = void>(request: JournalRequest, timeout = handoffTimeout): T {
+    if (request.op !== "open") this.ensureOpen();
     if (this.closed) throw new Error("Pause journal closed.");
     const { port1, port2 } = new MessageChannel();
     const signal = new Int32Array(new SharedArrayBuffer(4));
@@ -90,7 +125,7 @@ export class ConnectorPauseStore {
       const reply = receiveMessageOnPort(port1);
       if (!reply) {
         this.stop();
-        throw new Error("Pause journal timed out. Check outstanding calls before retrying.");
+        throw new PauseJournalTimeoutError();
       }
       return unpack<T>(reply.message);
     } finally {
@@ -112,7 +147,7 @@ export class ConnectorPauseStore {
   }
 
   private async attempt(request: JournalRequest, timeout: number): Promise<Reply> {
-    if (this.closed) throw new Error("Pause journal closed.");
+    this.ensureOpen();
     const { port1, port2 } = new MessageChannel();
     return new Promise<Reply>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -134,6 +169,7 @@ export class ConnectorPauseStore {
   }
 
   close() {
+    this.shutDown = true;
     if (!this.closed) {
       try {
         this.sync({ op: "close" });
@@ -332,10 +368,26 @@ export class ConnectorPauseStore {
     let sent = false;
     let dispatchedAt: number | undefined;
     let closed = false;
-    const assertCurrent = () => this.check(call, revision, review());
+    let missed: PauseJournalTimeoutError | undefined;
+    // The journal reopens for later calls. This call may already have been sent, so a fallback
+    // inside its tool must not send it a second time.
+    const once = <T>(run: () => T): T => {
+      if (missed) throw missed;
+      try {
+        return run();
+      } catch (error) {
+        if (error instanceof PauseJournalTimeoutError) missed = error;
+        throw error;
+      }
+    };
+    const assertCurrent = () => once(() => this.check(call, revision, review()));
     assertCurrent();
     return {
       assertCurrent,
+      /** Stops this call after a call nested in it missed its deadline. */
+      block: (error: PauseJournalTimeoutError) => {
+        missed ??= error;
+      },
       get dispatchedAt() {
         return dispatchedAt;
       },
@@ -343,18 +395,20 @@ export class ConnectorPauseStore {
         if (closed) throw new Error("Connector call has ended.");
         const route = review();
 
-        return this.handoff(
-          call,
-          revision,
-          () => {
-            if (!route) {
-              sent = true;
-              dispatchedAt ??= Date.now();
-            }
-            return send();
-          },
-          route,
-          !sent && !route ? id : undefined,
+        return once(() =>
+          this.handoff(
+            call,
+            revision,
+            () => {
+              if (!route) {
+                sent = true;
+                dispatchedAt ??= Date.now();
+              }
+              return send();
+            },
+            route,
+            !sent && !route ? id : undefined,
+          ),
         );
       },
       finish: (

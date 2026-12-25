@@ -1,7 +1,7 @@
 import { recordBinding, type RecordBinding } from "../../mcp/affected-records";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { toolBoundaryClass } from "../../../shared/tool-boundaries";
-import { connectorPauseStore } from "../../mcp/connector-pause";
+import { connectorPauseStore, PauseJournalTimeoutError } from "../../mcp/connector-pause";
 import {
   httpPermissionContext,
   isReadOnlyHttpRequestInput,
@@ -129,6 +129,9 @@ type Context = {
   scope: Scope;
   guard: Guard;
   revision: number;
+  parent?: Context;
+  /** Whether this action, or one nested in it, has handed anything over. */
+  progress: { sent: boolean };
   background?: boolean;
 };
 let handingOff: Context | undefined;
@@ -148,6 +151,38 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
     parent.guard.assertCurrent();
     return run();
   }
+  const progress = { sent: false };
+  try {
+    return await runExternalAction(scope, parent, progress, run);
+  } catch (error) {
+    if (!(error instanceof PauseJournalTimeoutError)) throw error;
+    parent?.guard.block(error);
+    // Every effect of a command goes through the handoff, so without one nothing ran. Other
+    // tools can change something before their first handoff, and their outcome stays unknown.
+    if (parent || progress.sent || scope.tool !== "run_command") throw error;
+    throw new CommandNotStartedError(error);
+  }
+}
+
+/** The host refused the handoff before any part of the command was sent. */
+class CommandNotStartedError extends Error {
+  readonly dispatched = false;
+  constructor(cause: unknown) {
+    super(
+      "The command was not started because the pause journal did not answer in time. " +
+        "Nothing ran, so it can be run again.",
+      { cause },
+    );
+    this.name = "CommandNotStartedError";
+  }
+}
+
+async function runExternalAction<T>(
+  scope: Scope,
+  parent: Context | undefined,
+  progress: { sent: boolean },
+  run: () => Promise<T>,
+): Promise<T> {
   const store = connectorPauseStore();
   const revision = parent?.revision ?? store.revision();
   const audit = scope.workspaceId ? recordBinding(scope.workspaceId, scope.route) : undefined;
@@ -156,7 +191,7 @@ export async function withExternalAction<T>(scope: Scope, run: () => Promise<T>)
     revision,
     () => undefined,
   );
-  const context: Context = { scope, guard, revision, audit };
+  const context: Context = { scope, guard, revision, audit, parent, progress };
   return active.run(context, async () => {
     let returned = false;
     try {
@@ -231,7 +266,11 @@ export function dispatchExternal<T>(submit: () => T): T {
   const prior = handingOff;
   handingOff = context;
   try {
-    return context.guard.dispatch(submit);
+    return context.guard.dispatch(() => {
+      for (let owner: Context | undefined = context; owner; owner = owner.parent)
+        owner.progress.sent = true;
+      return submit();
+    });
   } finally {
     handingOff = prior;
   }

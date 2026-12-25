@@ -8,7 +8,7 @@
 }
 
 .model-dropdown-panel.msp {
-  --msp-surface: var(--color-bg-elevated);
+  --msp-surface: rgb(from var(--color-bg-elevated) r g b / 1);
   --msp-border: var(--color-border-subtle);
   --msp-text: var(--color-text-primary, var(--color-text));
   --msp-text-secondary: var(--color-text-secondary);

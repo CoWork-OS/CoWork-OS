@@ -9608,6 +9608,11 @@ button.collab-timeline-thought-agent:hover {
   overflow: visible;
 }
 
+.model-dropdown.opens-down {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
 .model-dropdown-quick {
   width: min(360px, calc(100vw - 24px));
   min-width: min(300px, calc(100vw - 24px));
@@ -9618,9 +9623,8 @@ button.collab-timeline-thought-agent:hover {
   max-height: inherit;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-elevated);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  /* Opaque: blur does not work inside the glass composer, so the text behind showed through. */
+  background: rgb(from var(--color-bg-elevated) r g b / 1);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
@@ -9635,6 +9639,8 @@ button.collab-timeline-thought-agent:hover {
   isolation: isolate;
   gap: 15px;
   padding: 16px 16px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-color: var(--color-border);
   border-radius: 18px;
   box-shadow:
@@ -9653,40 +9659,84 @@ button.collab-timeline-thought-agent:hover {
   --quick-track: color-mix(in srgb, var(--color-text) 6%, transparent);
 }
 
+.model-dropdown.opens-down,
+.model-dropdown.opens-down .model-quick-panel {
+  transform-origin: top left;
+}
+
+.model-dropdown.opens-down.align-right,
+.model-dropdown.opens-down.align-right .model-quick-panel {
+  transform-origin: top right;
+}
+
+/* In a short window the panel scrolls; its sections never shrink, which would cut their text. */
 .model-quick-panel > * {
   position: relative;
+  flex-shrink: 0;
   z-index: 1;
 }
 
 .model-quick-model-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   margin: 0;
-  overflow: hidden;
-  min-width: 0;
-  color: var(--color-text-secondary);
+  color: var(--color-text);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.4;
+}
+
+.model-quick-model-copy > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.model-quick-use-model {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-quick-use-model:hover strong {
+  text-decoration: underline;
 }
 
 .model-quick-model-icon {
   display: inline-flex;
+  flex: 0 0 16px;
   align-items: center;
   justify-content: center;
-  margin-right: 7px;
-  color: var(--color-text);
-  vertical-align: -3px;
+  height: 18px;
+}
+
+.model-quick-model-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .model-quick-model-copy strong {
-  color: var(--color-text);
-  font-size: 13px;
+  overflow: hidden;
   font-weight: 680;
   letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-quick-model-detail {
-  display: inline;
-  margin-left: 5px;
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--color-text-secondary);
+  font-size: 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .model-quick-effort-control {
@@ -9874,6 +9924,7 @@ button.collab-timeline-thought-agent:hover {
   padding: 14px 0;
   border: 0;
   border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
   background: transparent;
   color: var(--color-text-secondary);
   text-align: left;
@@ -9959,7 +10010,7 @@ button.collab-timeline-thought-agent:hover {
 }
 
 @media (max-width: 720px) {
-  .model-dropdown {
+  .model-dropdown:not(.model-dropdown-quick) {
     width: min(520px, calc(100vw - 24px));
     min-width: 0;
   }

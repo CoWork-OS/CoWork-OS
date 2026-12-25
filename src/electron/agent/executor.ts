@@ -13676,15 +13676,15 @@ ${transcript}
    * Workspace look-ups a plan lists beside the real work: they read, they change nothing, and
    * the step's own change already shows the work was done. Everything else stays required, so a
    * step that was meant to send mail, drive an app or run the tests still has to do it.
+   * `analyze_image` and `parse_document` stay required too: they bring in the content a step
+   * writes, so a file written without them may hold made-up values.
    */
   private static readonly WAIVABLE_LOOKUP_TOOLS: ReadonlySet<string> = new Set([
-    "analyze_image",
     "get_file_info",
     "glob",
     "grep",
     "list_directory",
     "list_directory_with_sizes",
-    "parse_document",
     "read_file",
     "read_files",
     "search_files",

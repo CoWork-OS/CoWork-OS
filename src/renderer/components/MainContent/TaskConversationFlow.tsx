@@ -1289,7 +1289,7 @@ interface TaskConversationFlowProps {
   setRejectMenuOpenFor: React.Dispatch<React.SetStateAction<string | null>>;
   setStepFeedbackOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setStepFeedbackText: React.Dispatch<React.SetStateAction<string>>;
-  setViewerFilePath: React.Dispatch<React.SetStateAction<string | null>>;
+  openGeneratedOutput: (path: string, galleryPaths?: string[]) => void;
   formatTime: (timestamp: number) => string;
   shouldRenderTimelineEventInStepFeed: (event: TaskEvent) => boolean;
   toolCallPairing: {
@@ -1405,7 +1405,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const setRejectMenuOpenFor = props.setRejectMenuOpenFor;
   const setStepFeedbackOpen = props.setStepFeedbackOpen;
   const setStepFeedbackText = props.setStepFeedbackText;
-  const setViewerFilePath = props.setViewerFilePath;
+  const openGeneratedOutput = props.openGeneratedOutput;
   const formatTime = props.formatTime;
   const shouldRenderTimelineEventInStepFeedProp = props.shouldRenderTimelineEventInStepFeed;
   const toolCallPairing = props.toolCallPairing;
@@ -2303,7 +2303,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     workspacePath={workspace.path}
                     expanded={expandedArtifactStacks.has(row.key)}
                     onExpand={() => expandArtifactStack(row.key)}
-                    onOpenViewer={setViewerFilePath}
+                    onOpenViewer={openGeneratedOutput}
                   />
                 );
               }
@@ -3980,7 +3980,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       renderCommandOutputs,
       setStepFeedbackOpen,
       setStepFeedbackText,
-      setViewerFilePath,
+      openGeneratedOutput,
       openFileInPanel,
       stepFeedbackOpen,
       stepFeedbackSending,

@@ -50,6 +50,17 @@ export function getVisibleOutputStripItems<T>(
   return { visible: items.slice(0, shown), hiddenCount: items.length - shown };
 }
 
+/**
+ * The images the viewer steps through when one of a strip's tiles opens, in strip order and
+ * including those folded behind "+N more". Videos are left out: their player uses the arrow
+ * keys to seek.
+ */
+export function getOutputGalleryPaths(
+  items: readonly { path: string; kind?: "image" | "video" }[],
+): string[] {
+  return items.filter((item) => item.kind !== "video").map((item) => item.path);
+}
+
 /** Tiles that fit on one line of a strip `availableWidth` px wide (at least one). */
 export function getOutputStripColumns(availableWidth = OUTPUT_STRIP_ASSUMED_WIDTH): number {
   const width = Number.isFinite(availableWidth) ? Math.max(0, availableWidth) : 0;

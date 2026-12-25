@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A check that looks at pictures or video frames and answers with a text report no longer fails with "no canvas session interaction evidence was found". Words such as "rendering" were enough to ask for canvas work. That evidence is now asked for only when the check is about a canvas, going by the tools the plan names and the canvas the task made.
 - A repair after a failed final check is no longer shown as done while the re-check still finds the fault, and the task no longer stops after one repair. CoWork repairs again, starting from what the last repair learned, while the model judges that another try is worthwhile and the task has turns and plan changes left (at most five plan changes per run). When the fault stays, the task still finishes as partly done and says what is wrong.
 - Running several different tests through the same scratch or output file no longer counts as repeating one command. The agent was told to stop using the terminal after five of them, which could end a repair halfway.
 - A sub-agent that researches or checks something now opens files and pages before it answers. A researcher, web researcher or verifier gave its answer at once, without any tools, so it could report something it had never looked at and the task passed that on as a finding.

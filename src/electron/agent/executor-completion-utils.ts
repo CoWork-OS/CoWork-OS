@@ -104,6 +104,9 @@ const READ_GROUP_TOOLS = new Set<string>(TOOL_GROUPS["group:read"]);
 // execution report claims (exit codes, HTTP statuses, pass/fail results).
 const COMMAND_OR_API_EVIDENCE_TOOLS = new Set([
   "run_command",
+  "gpu_run_command",
+  "gpu_job_status",
+  "gpu_job_wait",
   "execute_code",
   "http_request",
   "web_fetch",

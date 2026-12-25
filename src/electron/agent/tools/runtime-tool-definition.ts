@@ -8,6 +8,7 @@ import type {
   RuntimeToolSideEffectLevel,
 } from "../../../shared/types";
 import { isComputerUseToolName } from "../../../shared/computer-use-contract";
+import { isGpuToolName } from "../../../shared/gpu-machines";
 import type { LLMTool } from "../llm/types";
 import { getToolExposureMetadata } from "../tool-policy-engine";
 import {
@@ -26,6 +27,9 @@ const READ_PARALLEL_TOOLS = new Set([
   "native_application_inspect",
   "pact_discover",
   "pact_get_conversation",
+  // Look at a GPU machine or a job on it.
+  "gpu_machines",
+  "gpu_job_status",
   "read_file",
   "read_files",
   "list_directory",
@@ -245,7 +249,9 @@ function inferCapabilityTags(toolName: string): RuntimeToolCapabilityTag[] {
     toolName === "process_output" ||
     toolName === "stop_process" ||
     toolName === "list_terminal_tabs" ||
-    toolName === "read_terminal"
+    toolName === "read_terminal" ||
+    toolName === "gpu_run_command" ||
+    toolName === "gpu_job_start"
   ) {
     tags.add("shell");
   }
@@ -308,7 +314,7 @@ function inferReadOnly(toolName: string, concurrencyClass: RuntimeToolConcurrenc
 }
 
 function inferInterruptBehavior(toolName: string, readOnly: boolean): RuntimeToolInterruptBehavior {
-  if (toolName === "run_command") return "cancel";
+  if (toolName === "run_command" || isGpuToolName(toolName)) return "cancel";
   if (toolName.startsWith("browser_") || isComputerUseToolName(toolName)) return "cancel";
   return readOnly ? "cancel" : "block";
 }
@@ -344,6 +350,7 @@ function inferSideEffectLevel(toolName: string, readOnly: boolean): RuntimeToolS
   if (
     toolName === "run_command" ||
     toolName.startsWith("browser_") ||
+    isGpuToolName(toolName) ||
     isComputerUseToolName(toolName)
   ) {
     return "medium";
@@ -352,7 +359,12 @@ function inferSideEffectLevel(toolName: string, readOnly: boolean): RuntimeToolS
 }
 
 function inferResultKind(toolName: string): RuntimeToolResultKind {
-  if (toolName === "run_command" || toolName === "process_output" || toolName === "stop_process") {
+  if (
+    toolName === "run_command" ||
+    toolName === "process_output" ||
+    toolName === "stop_process" ||
+    isGpuToolName(toolName)
+  ) {
     return "command";
   }
   if (toolName.startsWith("browser_")) return "browser";

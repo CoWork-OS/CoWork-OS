@@ -35,6 +35,7 @@ export const IMPORTANT_EVENT_TYPES: EventType[] = [
   "file_created",
   "file_modified",
   "file_deleted",
+  "gpu_preview_shown",
   // What the agent did at a place the user pointed to, with Undo when it changed a file.
   "annotation_addressed",
   "annotation_change_undone",
@@ -355,13 +356,28 @@ function isToolBatchTimelineGroupEvent(event: TaskEvent): boolean {
 }
 
 /**
+ * The executor's own notes on which tools a step needs. They are logged at the start of nearly
+ * every step, so "Adjusting the plan" would show where no plan changed.
+ */
+function isPlanBookkeepingEvent(event: TaskEvent): boolean {
+  const type = getEffectiveTaskEventType(event);
+  if (type === "execution_mode_auto_promoted" || type === "required_tool_inference_decision") {
+    return true;
+  }
+  return (
+    isStageBoundaryTimelineGroupEvent(event) &&
+    getTimelineGroupLabel(event) === inferTimelineSubStageLabel("execution_mode_auto_promoted")
+  );
+}
+
+/**
  * The newest event a row can be named after. The markers around tool batches and phases are
- * skipped: they say nothing that the calls inside them don't.
+ * skipped, and so is bookkeeping: they say nothing that the calls inside them don't.
  */
 export function findLatestActivityEvent(events: readonly TaskEvent[]): TaskEvent | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (isToolBatchTimelineGroupEvent(event)) continue;
+    if (isToolBatchTimelineGroupEvent(event) || isPlanBookkeepingEvent(event)) continue;
     if (isStageBoundaryTimelineGroupEvent(event) && !isSubStageTimelineGroupEvent(event)) continue;
     return event;
   }
@@ -887,7 +903,12 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
   // Preserve user-visible chat messages, which are persisted as
   // timeline_step_updated + legacyType=user_message/assistant_message in timeline v2.
   if (event.type === "timeline_step_updated") {
-    if (effectiveType === "user_message" || PACT_TIMELINE_EVENT_TYPES.has(effectiveType)) {
+    if (
+      effectiveType === "user_message" ||
+      // The chat draws the pictures next to this event, so without it they would not show.
+      effectiveType === "gpu_preview_shown" ||
+      PACT_TIMELINE_EVENT_TYPES.has(effectiveType)
+    ) {
       return false;
     }
     if (effectiveType === "assistant_message") {
@@ -1042,6 +1063,7 @@ export function shouldShowTaskEventInStepFeed(event: TaskEvent): boolean {
   if (isTaskProposalEvent(event)) return false;
   if (isToolBatchTimelineGroupEvent(event)) return false;
   if (isToolBatchLaneEvent(event)) return false;
+  if (isPlanBookkeepingEvent(event)) return false;
 
   // The run's own phases ("Building") head every kind of work, so they tell the reader nothing.
   if (isStageBoundaryTimelineGroupEvent(event)) return isSubStageTimelineGroupEvent(event);

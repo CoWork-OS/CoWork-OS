@@ -21,7 +21,9 @@ export type TriggerSource =
   | "mcp_event"
   | "github_event"
   | "file_change"
-  | "cron_event";
+  | "cron_event"
+  /** A job on a GPU machine ended. Made by CoWork itself for gpu_job_wait, never by a rule. */
+  | "gpu_job";
 
 export type ConditionOperator =
   | "equals"

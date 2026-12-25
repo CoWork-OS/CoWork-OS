@@ -19,6 +19,12 @@ export interface NetworkPolicyRequest {
   networkEnabled?: boolean;
   accessNetworkMode?: "disabled" | "on-request" | "enabled";
   profileDomainRules?: AccessDomainRule[];
+  /**
+   * The person typed this address in Settings and the agent cannot change it (GPU machines). The
+   * internal-address rule exists for addresses an agent supplies, so it does not apply: a
+   * workstation or a machine on a VPN has a private address. Every other rule still does.
+   */
+  hostChosenByPerson?: boolean;
 }
 
 function normalizeDomainPattern(pattern: string): string {
@@ -94,7 +100,7 @@ export function evaluateNetworkPolicy(request: NetworkPolicyRequest): NetworkPol
   // available fix. It is admin-policy-only (never agent- or renderer-writable)
   // and rejects `*`/`**.` wildcards, so re-opening one host does not re-open
   // the metadata endpoint.
-  if (isBlockedInternalHost(domain, true)) {
+  if (!request.hostChosenByPerson && isBlockedInternalHost(domain, true)) {
     // `?? []` keeps this fail-closed against a policy object written before
     // the field existed (or a partial one supplied by a caller/test).
     const internalAllowMatch = (loadPolicies().runtime.network.allowedInternalHosts ?? []).find(

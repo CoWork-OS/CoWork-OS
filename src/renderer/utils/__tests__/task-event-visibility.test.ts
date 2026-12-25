@@ -32,6 +32,15 @@ function makeEvent(
 }
 
 describe("task event visibility helpers", () => {
+  it("leaves the executor's notes on a step's tools out of the feed and the row names", () => {
+    const started = makeEvent("step_started", { step: { id: "s1", description: "Render" } });
+    const note = makeEvent("required_tool_inference_decision");
+    const promoted = makeEvent("execution_mode_auto_promoted");
+    expect(shouldShowTaskEventInStepFeed(note)).toBe(false);
+    expect(shouldShowTaskEventInStepFeed(promoted)).toBe(false);
+    expect(findLatestActivityEvent([started, note, promoted])).toBe(started);
+  });
+
   it("keeps bot transcripts message-first and removes duplicate lifecycle receipts", () => {
     const events = [
       makeEvent(
@@ -506,6 +515,16 @@ describe("task event visibility helpers", () => {
     });
     expect(shouldShowTaskEventInSummaryMode(laneCall, "executing")).toBe(true);
     expect(shouldShowTaskEventInStepFeed(laneCall)).toBe(true);
+  });
+
+  // Live 2026-12-25: with Verbose steps on, the test frame a task showed never reached the chat.
+  it("keeps frames shown from a GPU machine in verbose mode", () => {
+    const shown = makeEvent("timeline_step_updated", {
+      legacyType: "gpu_preview_shown",
+      machine: "Test box",
+      files: [{ path: ".cowork/tmp/gpu-previews/frame.png", kind: "image" }],
+    });
+    expect(filterVerboseTimelineNoise([shown])).toEqual([shown]);
   });
 
   it("keeps non-internal assistant timeline_step_updated events in verbose mode", () => {

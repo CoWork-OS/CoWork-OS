@@ -54,6 +54,21 @@ describe("ApprovalReceiptLine", () => {
   });
 });
 
+describe("renderEventTitle for a follow-up", () => {
+  it("does not print the event that woke a waiting task", () => {
+    const woken = {
+      id: "woken",
+      taskId: "t",
+      timestamp: 1,
+      type: "follow_up_completed",
+      payload: {
+        followUpMessage: 'The gpu_job event you were waiting for arrived.\n{"job_id":"j"}',
+      },
+    } as unknown as Parameters<typeof renderEventTitle>[0];
+    expect(renderEventTitle(woken)).toBe("Continued after the wait");
+  });
+});
+
 describe("renderEventTitle for approval outcomes", () => {
   const granted = {
     id: "granted",

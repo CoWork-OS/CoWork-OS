@@ -165,6 +165,42 @@
   overflow: hidden;
 }
 
+.image-lightbox-stage[data-gallery="true"] {
+  padding-inline: 80px;
+}
+
+.image-lightbox-step {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  background: rgba(32, 32, 36, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.image-lightbox-step:hover:not(:disabled),
+.image-lightbox-step:focus-visible {
+  background: rgba(64, 64, 70, 0.85);
+}
+
+.image-lightbox-step.is-previous {
+  left: 18px;
+}
+
+.image-lightbox-step.is-next {
+  right: 18px;
+}
+
+.image-lightbox-load-error {
+  max-width: 480px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .image-lightbox-img {
   display: block;
   max-width: 100%;
@@ -244,7 +280,16 @@
 }
 
 @media (max-width: 640px) {
-  .image-lightbox-stage {
+  .image-lightbox-stage,
+  .image-lightbox-stage[data-gallery="true"] {
     padding: 64px 12px 76px;
+  }
+
+  .image-lightbox-step.is-previous {
+    left: 8px;
+  }
+
+  .image-lightbox-step.is-next {
+    right: 8px;
   }
 }

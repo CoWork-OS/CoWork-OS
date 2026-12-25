@@ -66,6 +66,7 @@ import type {
   StorageClearCacheResult,
   StorageTrashResult,
 } from "../shared/storage-usage";
+import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -4568,6 +4569,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     taskId: string;
     sources: import("../shared/answer-surfaces/data").AnswerSurfaceData;
   }) => ipcRenderer.invoke(IPC_CHANNELS.ANSWER_SURFACE_LOAD_DATA, data),
+  // GPU machines reached over SSH (Settings > Integrations > GPU Machines)
+  listGpuMachines: () => ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.LIST),
+  saveGpuMachine: (machine: import("../shared/gpu-machines").GpuMachineInput) =>
+    ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.SAVE, machine),
+  removeGpuMachine: (id: string) => ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.REMOVE, id),
+  checkGpuMachine: (id: string) => ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.CHECK, id),
+  trustGpuMachineHostKey: (data: { id: string; fingerprint: string }) =>
+    ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.TRUST_HOST_KEY, data),
+  listTaskGpuJobEvents: (taskId: string) =>
+    ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.TASK_JOB_EVENTS, taskId),
+  getGpuJobStatus: (data: { taskId: string; jobId: string }) =>
+    ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STATUS, data),
+  stopGpuJob: (data: { taskId: string; jobId: string }) =>
+    ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
   // 3D model cards (::model{}) and the Meshy connector's cards and gallery
   readModel3d: (data: { filePath: string; workspacePath?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL3D_READ, data),
@@ -8680,6 +8695,27 @@ export interface ElectronAPI {
     taskId: string;
     sources: import("../shared/answer-surfaces/data").AnswerSurfaceData;
   }) => Promise<Record<string, import("../shared/answer-surfaces/data").AnswerDataResult>>;
+  /** Desktop only: computers with GPUs that the agent may use over SSH. */
+  listGpuMachines: () => Promise<import("../shared/gpu-machines").GpuMachine[]>;
+  saveGpuMachine: (
+    machine: import("../shared/gpu-machines").GpuMachineInput,
+  ) => Promise<import("../shared/gpu-machines").GpuMachine[]>;
+  removeGpuMachine: (id: string) => Promise<import("../shared/gpu-machines").GpuMachine[]>;
+  checkGpuMachine: (id: string) => Promise<import("../shared/gpu-machines").GpuMachineCheckResult>;
+  /** Trusts the key the last check read, named by its fingerprint, then checks again. */
+  trustGpuMachineHostKey: (data: {
+    id: string;
+    fingerprint: string;
+  }) => Promise<import("../shared/gpu-machines").GpuMachineCheckResult>;
+  listTaskGpuJobEvents: (taskId: string) => Promise<import("../shared/types").TaskEvent[]>;
+  getGpuJobStatus: (data: {
+    taskId: string;
+    jobId: string;
+  }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
+  stopGpuJob: (data: {
+    taskId: string;
+    jobId: string;
+  }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
   /** Desktop only: a .glb/.gltf from the workspace or one Meshy saved, for the 3D viewer. */
   readModel3d?: (data: {
     filePath: string;

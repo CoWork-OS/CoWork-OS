@@ -1,7 +1,8 @@
-import type { HTMLAttributes } from "react";
+import type { HTMLAttributes, Ref } from "react";
 
 type ResizableDividerHandleProps = HTMLAttributes<HTMLDivElement> & {
   orientation?: "vertical" | "horizontal";
+  ref?: Ref<HTMLDivElement>;
 };
 
 export function ResizableDividerHandle({

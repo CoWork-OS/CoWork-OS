@@ -10,6 +10,7 @@ import {
   normalizeTaskEventToTimelineV2,
   projectTimelineEventToLegacy,
 } from "../timeline-v2";
+import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../generated-plan-steps";
 
 describe("timeline v2 helpers", () => {
   it("formats internal activity labels for user-facing progress", () => {
@@ -18,6 +19,12 @@ describe("timeline v2 helpers", () => {
     expect(formatTimelineActivityLabel("FIX")).toBe("Fixing issues");
     expect(formatTimelineActivityLabel("Inspect repository")).toBe("Inspecting repository");
     expect(formatTimelineActivityLabel("Working on: BUILD")).toBe("Building");
+  });
+
+  it("names a step the executor wrote by its short label", () => {
+    expect(formatTimelineActivityLabel(AGENT_DISPATCH_STEP_DESCRIPTION)).toBe(
+      "Hand the separate parts to sub-agents",
+    );
   });
 
   it("keeps stage identifiers out of completed and running status labels", () => {

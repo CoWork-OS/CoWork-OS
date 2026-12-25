@@ -1,0 +1,113 @@
+.gpu-jobs-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gpu-job {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.gpu-job-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.gpu-job-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.gpu-job[data-tone="running"] .gpu-job-dot {
+  background: var(--color-accent);
+}
+
+.gpu-job[data-tone="finished"] .gpu-job-dot {
+  background: var(--color-success);
+}
+
+.gpu-job[data-tone="failed"] .gpu-job-dot {
+  background: var(--color-error);
+}
+
+.gpu-job-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--right-panel-text-primary, var(--color-text-primary));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpu-job-time {
+  flex-shrink: 0;
+  color: var(--right-panel-text-secondary, var(--color-text-secondary));
+  font-variant-numeric: tabular-nums;
+}
+
+.gpu-job-stop {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.gpu-job-stop:hover,
+.gpu-job-stop:focus-visible {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
+.gpu-job-detail,
+.gpu-job-line,
+.gpu-job-confirm {
+  margin-left: 15px;
+  color: var(--right-panel-text-muted, var(--color-text-muted));
+  font-size: 12px;
+}
+
+.gpu-job-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpu-job-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpu-job-confirm > span {
+  flex-basis: 100%;
+}
+
+.gpu-jobs-note {
+  /* The panel sets the side margins of a section's paragraphs. */
+  margin-block: 0;
+  padding: 4px 0;
+  color: var(--right-panel-text-muted, var(--color-text-muted));
+  font-size: 12px;
+  line-height: 18px;
+}

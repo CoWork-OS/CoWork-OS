@@ -187,6 +187,16 @@ Desktop automation for **native apps** on macOS and Windows when MCP, browser au
 - **Tools**: `screenshot`, `click`, `double_click`, `move_mouse`, `drag`, `scroll`, `type_text`, `keypress`, `wait` (with blocklisted dangerous key chords).
 - **Background app control (macOS)**: `native_app` operates one exact window of an installed app without activating it, moving the pointer or using the clipboard, and pauses while you use that app. Mutations are journaled and never resent; success is judged from a fresh observation. See [Background App Control](local-background-app-control.md), and [Working with apps in the background](background-app-work.md) for how this fits with application operations, local Photoshop scripting and remote MCP.
 
+### Cloud GPU machines
+
+Renders, simulations and training on a Linux machine you rent or own, over SSH. **Full guide:** [Cloud GPU machines](cloud-gpu.md).
+
+- **Any provider**: Lambda, another GPU cloud or your own workstation; CoWork uses your SSH key and stores only its path.
+- **Consent per task and machine**: one question covers the task and its sub-agents.
+- **Long jobs**: a job keeps running when the app closes, ends at its own time limit, and wakes the task when it is over.
+- **In the task**: each job shows its state, elapsed time and last log line, with a stop button; videos and pictures appear among the task's files.
+- **Previews**: frames or a short clip in the chat while a job runs, when you ask or when the agent finds it worth a look.
+
 ### Chronicle (Desktop Research Preview)
 
 Chronicle is the desktop-only recent-screen context lane for underspecified on-screen references.

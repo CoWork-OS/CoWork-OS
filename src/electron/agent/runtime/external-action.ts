@@ -78,6 +78,10 @@ const observations = new Set([
   "x_search",
   "scraping_status",
   "get_video_generation_job",
+  "gpu_machines",
+  "gpu_preview",
+  "gpu_job_status",
+  "gpu_job_wait",
 ]);
 
 export function externalRoute(name: string, input: unknown): ExternalRoute | undefined {
@@ -105,6 +109,7 @@ export function externalRoute(name: string, input: unknown): ExternalRoute | und
     case "handoff":
       return;
     case "host_shell":
+    case "remote_machine":
       return "shell";
     case "browser":
     case "local_web":

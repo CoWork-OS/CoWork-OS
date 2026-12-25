@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, RotateCw } from "lucide-react";
+import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import type { SessionProgressState, Task } from "../../shared/types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { NoticeActions, NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
@@ -115,7 +116,9 @@ export function SessionProgressCard({
   // The composer status strip owns routine live progress. This card is reserved
   // for the exceptional state where the user can actually recover a session.
   if (!task || !progress) return null;
-  if (!canResume)
+  // It goes on by itself once the event arrives, so there is nothing to recover.
+  const goesOnByItself = task.status === "paused" && task.outcomeReason === AWAITING_EVENT_REASON;
+  if (!canResume || goesOnByItself)
     return messageOnly ? (
       <NoticeMessage title={statusLabel(progress)} detail={progress.headline} />
     ) : null;

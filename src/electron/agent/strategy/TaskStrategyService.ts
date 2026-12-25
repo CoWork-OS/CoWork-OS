@@ -6,6 +6,7 @@ import {
   TaskDomain,
 } from "../../../shared/types";
 import { requestsCliAnythingApp } from "../../applications/application-task-intent";
+import { requestsGpuMachine } from "../../gpu-machines/request";
 import { IntentRoute } from "./IntentRouter";
 import { hasAffirmativeDelegationAction } from "../../../shared/delegation-intent";
 import { userTypedWords } from "../user-typed-words";
@@ -42,10 +43,11 @@ const IMAGE_TOOL_CALL_ONCE =
   "call a connected MCP image tool (e.g. mcp_*_generate_image — it runs locally without extra approval; if it reports the image is still generating, call the matching *_get_image_result) — or generate_image if no MCP image tool is connected — once";
 
 export class TaskStrategyService {
-  static hasExplicitDelegationRequest(text: string): boolean {
-    return hasAffirmativeDelegationAction(
-      userTypedWords(text).replace(STRATEGY_CONTEXT_BLOCK_REGEX, " "),
-    );
+  static hasExplicitDelegationRequest(
+    text: string,
+    asks: (typedText: string) => boolean = hasAffirmativeDelegationAction,
+  ): boolean {
+    return asks(userTypedWords(text).replace(STRATEGY_CONTEXT_BLOCK_REGEX, " "));
   }
   private static hasTextToImageGenerationIntent(lower: string): boolean {
     return (
@@ -75,7 +77,7 @@ export class TaskStrategyService {
       .toLowerCase();
     if (!lower.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(lower)) return false;
-    if (requestsCliAnythingApp(lower)) return false;
+    if (requestsCliAnythingApp(lower) || requestsGpuMachine(lower)) return false;
     return !/\b(edit|modify|change|update|retouch|inpaint|remove|replace|analy[sz]e|describe|review|compare|inspect|website|webapp|code|component|page|ui|screenshot)\b/.test(
       lower,
     );
@@ -96,6 +98,7 @@ export class TaskStrategyService {
     const hasAppWorkIntent = /\b(?:app|application)\b/.test(lower) && !hasAppAssetIntent;
     const hasNonImageWorkIntent =
       requestsCliAnythingApp(lower) ||
+      requestsGpuMachine(lower) ||
       /\b(edit|modify|change|update|retouch|inpaint|remove|replace|analy[sz]e|describe|review|compare|inspect|website|webapp|code|component|page|ui|screenshot)\b/.test(
         lower,
       );

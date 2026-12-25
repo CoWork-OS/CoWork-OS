@@ -1,3 +1,4 @@
+import type { GpuPreviewShown } from "../../../shared/gpu-machines";
 import type { TaskEvent } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import {
@@ -207,6 +208,16 @@ export function getGeneratedVisualForTaskEvent(
   return kind === "video" ? { path: filePath, kind: "video" } : null;
 }
 
+/** Everything one event adds to the chat's pictures and videos. */
+function getShownVisuals(event: TaskEvent): { path: string; kind: GeneratedVisualKind }[] {
+  if (getEffectiveTaskEventType(event) === "gpu_preview_shown") {
+    const files = (event.payload as Partial<GpuPreviewShown> | undefined)?.files;
+    return Array.isArray(files) ? files.filter((file) => typeof file?.path === "string") : [];
+  }
+  const visual = getGeneratedVisualForTaskEvent(event);
+  return visual ? [visual] : [];
+}
+
 function getFileBaseNameKey(filePath: string): string {
   let value = filePath.trim().replace(/^<|>$/g, "");
   try {
@@ -227,7 +238,7 @@ const VIDEO_DIRECTIVE_PATH_RE = /::video\{[^}\n]*\bpath\s*=\s*"((?:[^"\\\n]|\\.)
  * Basenames of images and videos an assistant answer already shows inline via ![alt](path),
  * a link, or a ::video directive.
  */
-function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set<string> {
+export function collectMarkdownEmbeddedImageNames(eventStream: TaskEvent[]): Set<string> {
   const names = new Set<string>();
   for (const event of eventStream) {
     const effectiveType = getEffectiveTaskEventType(event);
@@ -271,7 +282,7 @@ const GENERATED_STACK_BREAK_EVENT_TYPES = new Set([
   "follow_up_completed",
 ]);
 
-function isReadableAssistantMessage(event: TaskEvent): boolean {
+export function isReadableAssistantMessage(event: TaskEvent): boolean {
   const payload = event.payload;
   if (!payload || typeof payload !== "object" || payload.internal === true) return false;
   return typeof payload.message === "string" && payload.message.trim().length > 0;
@@ -298,15 +309,15 @@ export function collectGeneratedImageStacks(
       if (eventType !== "assistant_message" || isReadableAssistantMessage(event)) group += 1;
       return;
     }
-    const visual = getGeneratedVisualForTaskEvent(event);
-    if (!visual) return;
-    const name = getFileBaseNameKey(visual.path);
-    // A regenerated output moves to its latest creation.
-    byName.delete(name);
-    byName.set(name, {
-      card: { path: visual.path, eventId: event.id, eventIndex: index, kind: visual.kind },
-      group,
-    });
+    for (const visual of getShownVisuals(event)) {
+      const name = getFileBaseNameKey(visual.path);
+      // A regenerated output moves to its latest creation.
+      byName.delete(name);
+      byName.set(name, {
+        card: { path: visual.path, eventId: event.id, eventIndex: index, kind: visual.kind },
+        group,
+      });
+    }
   });
   if (byName.size === 0) return [];
 

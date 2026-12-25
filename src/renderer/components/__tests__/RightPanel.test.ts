@@ -448,7 +448,7 @@ describe("RightPanel checklist rendering", () => {
 
     expect(markup).toContain("Files");
     expect(markup).toContain('aria-label="1 file"');
-    expect(markup).toContain('class="cli-file-count-number">1</span>');
+    expect(markup).toMatch(/aria-label="1 file"[^>]*>1<\/span>/);
     expect(markup).not.toContain(">file</span>");
     expect(markup).toContain('aria-label="Text file"');
     expect(markup).toContain("ch_01.md");
@@ -635,7 +635,7 @@ describe("RightPanel checklist rendering", () => {
     expect(signatureC).not.toBe(signatureA);
   });
 
-  it("keeps the context and workspace sections visible during live execution", () => {
+  it("sums up skills, tools and files read in one Context section during live execution", () => {
     const markup = renderToStaticMarkup(
       React.createElement(RightPanel, {
         task: {
@@ -671,17 +671,16 @@ describe("RightPanel checklist rendering", () => {
       }),
     );
 
-    expect(markup).toContain("Context");
-    // Skills now sit in the Workspace section, marked as used.
-    expect(markup).toContain("workspace-scope-section");
-    expect(markup).not.toContain("Skills used");
+    expect(markup).toContain("context-section");
     expect(markup).toContain("Novelist");
-    expect(markup).toContain("Tools used");
-    expect(markup).toContain("read_file");
+    expect(markup).toMatch(/Tools used<\/span>.*?>1 call</);
+    expect(markup).toMatch(/Files read<\/span>.*?>1</);
+    // Details, such as raw tool names, stay folded until asked for.
+    expect(markup).not.toContain("read_file");
   });
 });
 
-describe("RightPanel workspace section", () => {
+describe("RightPanel context section", () => {
   const task = { id: "task-ws", status: "executing", title: "Task", prompt: "Prompt" } as Any;
 
   it("shows the conversation's folder from the start", () => {
@@ -692,7 +691,7 @@ describe("RightPanel workspace section", () => {
         events: [] as Any,
       }),
     );
-    expect(markup).toContain("workspace-scope-section");
+    expect(markup).toContain("context-section");
     expect(markup).toContain("Q4 deals");
   });
 
@@ -704,7 +703,7 @@ describe("RightPanel workspace section", () => {
         events: [] as Any,
       }),
     );
-    expect(markup).toMatch(/<button[^>]*workspace-scope-folder[^>]*Show in Finder/);
+    expect(markup).toMatch(/<button[^>]*context-folder[^>]*Show in Finder/);
   });
 
   it("stays hidden with nothing to show", () => {
@@ -715,6 +714,54 @@ describe("RightPanel workspace section", () => {
         events: [] as Any,
       }),
     );
-    expect(markup).not.toContain("workspace-scope-section");
+    expect(markup).not.toContain("context-section");
+  });
+
+  it("lists the five newest files and offers the rest", () => {
+    const events = Array.from({ length: 7 }, (_, index) => ({
+      id: `evt-${index}`,
+      taskId: "task-ws",
+      timestamp: 100 + index,
+      schemaVersion: 2,
+      type: "file_created",
+      payload: { path: `file-${index}.md` },
+    }));
+    const markup = renderToStaticMarkup(
+      React.createElement(RightPanel, { task, workspace: null, events: events as Any }),
+    );
+    expect(markup).toContain("file-6.md");
+    expect(markup).toContain("file-2.md");
+    expect(markup).not.toContain("file-1.md");
+    expect(markup).toContain("Show 2 more");
+  });
+
+  it("leaves the open task out of the other tasks", () => {
+    const item = (taskId: string, needsYou: boolean) => ({
+      taskId,
+      title: taskId,
+      state: needsYou ? "needs-you" : "running",
+      children: [],
+      needsYou,
+      at: 1,
+    });
+    const inFlight = (items: unknown[]) =>
+      ({
+        total: items.length,
+        groups: [{ id: "you", kind: "you", name: "You", items, count: items.length, needsYou: 0 }],
+      }) as Any;
+    const render = (items: unknown[]) =>
+      renderToStaticMarkup(
+        React.createElement(RightPanel, {
+          task,
+          workspace: null,
+          events: [] as Any,
+          onSelectTask: () => {},
+          inFlight: inFlight(items),
+        }),
+      );
+    expect(render([item("task-ws", true)])).not.toContain("Other tasks");
+    const markup = render([item("task-ws", true), item("a", true), item("b", false)]);
+    expect(markup).toContain("Other tasks");
+    expect(markup).toContain("1 needs you");
   });
 });

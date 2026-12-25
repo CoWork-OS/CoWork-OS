@@ -338,6 +338,15 @@ describe("TaskExecutor completion contract integration", () => {
 
     it("requires a command or API tool before reported command results count", () => {
       const steps = [{ status: "completed", description: "Check build health" }];
+      for (const tool of ["gpu_run_command", "gpu_job_status", "gpu_job_wait"]) {
+        expect(
+          hasVerificationEvidence({
+            bestCandidate: fabricatedReport,
+            planSteps: steps,
+            successfulTools: [tool],
+          }),
+        ).toBe(true);
+      }
       expect(
         hasVerificationEvidence({
           bestCandidate: fabricatedReport,

@@ -5,6 +5,19 @@
 
 const TRUNC = 72;
 
+/** GPU machine tools: while running, and once done. */
+const GPU_TOOL_LABELS: Record<string, readonly [running: string, done: string]> = {
+  gpu_machines: ["Looking at GPU machines", "Looked at GPU machines"],
+  gpu_run_command: ["Running a command on a GPU machine", "Ran a command on a GPU machine"],
+  gpu_upload: ["Sending files to a GPU machine", "Sent files to a GPU machine"],
+  gpu_download: ["Copying files from a GPU machine", "Copied files from a GPU machine"],
+  gpu_preview: ["Getting a preview from a GPU machine", "Got a preview from a GPU machine"],
+  gpu_job_start: ["Starting a GPU job", "Started a GPU job"],
+  gpu_job_status: ["Checking a GPU job", "Checked a GPU job"],
+  gpu_job_wait: ["Waiting for a GPU job", "Waited for a GPU job"],
+  gpu_job_stop: ["Stopping a GPU job", "Stopped a GPU job"],
+};
+
 export function truncateLabel(s: string, max = TRUNC): string {
   const t = s.trim();
   if (t.length <= max) return t;
@@ -186,12 +199,19 @@ function friendlyBrowserCompletedLabel(toolName: string): string {
   return browserToolDisplayName(toolName);
 }
 
+/** A tool's name in plain words, for a list of tools: `run_command` is "Run command". */
+export function toolDisplayName(toolName: string): string {
+  const words = toolName.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : toolName;
+}
+
 /** Short label for parallel lane "running" state */
 export function friendlyToolRunningLabel(toolName: string | undefined): string {
   const t = (toolName || "").trim();
   if (!t) return "Running tool";
   if (isBrowserToolName(t)) return friendlyBrowserRunningLabel(t);
   if (isSkillToolName(t)) return "Reading a skill";
+  if (GPU_TOOL_LABELS[t]) return GPU_TOOL_LABELS[t][0];
   if (/(?:^|_)send_draft$/.test(t)) return "Saving an email draft";
   if (/(?:^|_)send_(?:email|mail)$/.test(t)) return "Sending an email";
   if (/(?:^|_)send_(?:message|dm)$/.test(t)) return "Sending a message";
@@ -319,6 +339,10 @@ export function friendlyToolCallTitle(tool: string | undefined, input: ToolInput
   if (tc === "run_command") {
     const cmd = typeof ins.command === "string" ? ins.command.trim() : "";
     return cmd ? `Run: ${truncateLabel(cmd, 56)}` : "Run command";
+  }
+  if (tc === "gpu_run_command") {
+    const cmd = asTrimmedString(ins.command);
+    return cmd ? `Run on GPU machine: ${truncateLabel(cmd, 44)}` : friendlyToolRunningLabel(tc);
   }
   if (tc === "write_file") {
     const path = typeof ins.path === "string" ? ins.path.trim() : "";
@@ -467,6 +491,7 @@ export function friendlyToolLaneCompletedLabel(
 function friendlyPastVerb(tool: string): string {
   if (isBrowserToolName(tool)) return friendlyBrowserCompletedLabel(tool);
   if (isSkillToolName(tool)) return "Read skill";
+  if (GPU_TOOL_LABELS[tool]) return GPU_TOOL_LABELS[tool][1];
   if (/(?:^|_)send_draft$/.test(tool)) return "Saved email draft";
   if (/(?:^|_)send_(?:email|mail)$/.test(tool)) return "Sent email";
   if (/(?:^|_)send_(?:message|dm)$/.test(tool)) return "Sent message";
@@ -521,7 +546,7 @@ function detailSuffix(res: Record<string, unknown>, tool: string): string {
     const lines = res.content.split("\n").length;
     return ` — ${lines} line${lines === 1 ? "" : "s"}`;
   }
-  if (tool === "run_command" && typeof res.exitCode === "number") {
+  if ((tool === "run_command" || tool === "gpu_run_command") && typeof res.exitCode === "number") {
     return res.exitCode === 0 ? "" : ` (exit ${res.exitCode})`;
   }
   return "";

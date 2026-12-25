@@ -1,3 +1,7 @@
+import {
+  hasAffirmativeDelegationAction,
+  hasEnglishDelegationAction,
+} from "../../shared/delegation-intent";
 import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../shared/generated-plan-steps";
 import type { Task } from "../../shared/types";
 import { TaskStrategyService } from "./strategy/TaskStrategyService";
@@ -9,6 +13,26 @@ export const SUB_AGENT_TOOLS: ReadonlySet<string> = new Set([
   "wait_for_agent",
   "get_agent_status",
 ]);
+
+/**
+ * Whether the person asked this task to use sub-agents. `request` is their own words for this turn.
+ *
+ * A bot has no sub-agent tools: a request limits it to messaging its team, or makes it report that
+ * it can't delegate. Only the English wording does that. Asked for an "alt ajan", a bot keeps its
+ * tools and does the work itself.
+ */
+export function requestsSubAgents(
+  task: Pick<Task, "parentTaskId" | "agentConfig">,
+  request: string,
+): boolean {
+  if (task.parentTaskId) return false;
+  return TaskStrategyService.hasExplicitDelegationRequest(
+    request,
+    task.agentConfig?.botConversation === true
+      ? hasEnglishDelegationAction
+      : hasAffirmativeDelegationAction,
+  );
+}
 
 /**
  * Whether the filters that match tools to a step's wording must leave the sub-agent tools in,
@@ -27,8 +51,7 @@ export function keepsSubAgentTools(
 ): boolean {
   if (task.parentTaskId || task.agentConfig?.botConversation === true) return false;
   return (
-    currentStepDescription === AGENT_DISPATCH_STEP_DESCRIPTION ||
-    TaskStrategyService.hasExplicitDelegationRequest(request)
+    currentStepDescription === AGENT_DISPATCH_STEP_DESCRIPTION || requestsSubAgents(task, request)
   );
 }
 

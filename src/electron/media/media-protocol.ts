@@ -2,11 +2,11 @@ import { createRequire } from "node:module";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { MEDIA_URL_TTL_MS } from "../../shared/media-url";
 import { isPathInside } from "../utils/path-containment";
 import { Readable } from "stream";
 
 const MEDIA_SCHEME = "media";
-const TOKEN_TTL_MS = 60 * 60 * 1000;
 const ALLOWED_MIME_TYPES = new Set([
   "video/mp4",
   "video/webm",
@@ -160,7 +160,7 @@ function createTokenizedMediaUrl(params: {
     resolvedPath,
     workspaceRoot,
     mimeType,
-    expiresAt: Date.now() + TOKEN_TTL_MS,
+    expiresAt: Date.now() + MEDIA_URL_TTL_MS,
   });
 
   return `${MEDIA_SCHEME}://local/${token}`;

@@ -14,6 +14,7 @@
 
 import { createHash } from "crypto";
 import * as path from "path";
+import { isGpuJobId, isGpuToolName } from "../../shared/gpu-machines";
 import { classifyProviderError } from "./llm/provider-error-classifier";
 import { httpPermissionContext } from "./security/http-permission-context";
 import {
@@ -959,6 +960,11 @@ export class ToolCallDeduplicator {
       // The user's terminal tabs change as they work; the same call returns their new state.
       "list_terminal_tabs",
       "read_terminal",
+      // A GPU machine and its jobs change by themselves; the same call returns their new state.
+      "gpu_machines",
+      "gpu_preview",
+      "gpu_job_status",
+      "gpu_job_wait",
     ];
     if (statefulTools.includes(canonicalToolName)) {
       return { isDuplicate: false };
@@ -1344,6 +1350,13 @@ export class ToolFailureTracker {
       toolName === "run_command" &&
       failure?.terminationReason === "normal" &&
       typeof failure.exitCode === "number"
+    ) {
+      return false;
+    }
+    // The machine answered: a failed command or job there is a result, not a broken tool.
+    if (
+      isGpuToolName(toolName) &&
+      (typeof failure?.exitCode === "number" || isGpuJobId(failure?.job_id))
     ) {
       return false;
     }

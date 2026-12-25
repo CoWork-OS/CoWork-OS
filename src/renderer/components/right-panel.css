@@ -43,23 +43,6 @@
   background: transparent;
 }
 
-.session-members-card-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: calc(100% - 20px);
-  margin: 8px 10px 2px;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 10px;
-  text-align: left;
-  cursor: pointer;
-}
-
 .session-dashboard-preview-trigger {
   display: flex;
   align-items: center;
@@ -75,7 +58,6 @@
   cursor: pointer;
 }
 
-.session-members-card-trigger:hover,
 .session-members-card-toggle:hover,
 .session-dashboard-preview-trigger:hover {
   color: var(--color-accent);
@@ -403,136 +385,11 @@
   cursor: pointer;
 }
 
-/* CLI Section Styles */
-.cli-section {
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.cli-section-header {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.cli-section-header:hover {
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.cli-section-header:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
-  outline-offset: -2px;
-}
+/* Section headers and rows are in right-panel-sections.css. */
 
 .cli-section-prompt {
   color: var(--color-accent);
   font-weight: 600;
-}
-
-.cli-section-title {
-  flex: 1;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  letter-spacing: 0.5px;
-}
-
-.cli-section-toggle {
-  font-size: 11px;
-  color: var(--color-text-muted);
-}
-
-.cli-section-content {
-  padding: 0 16px 16px;
-  max-height: 400px;
-  overflow-y: auto;
-  scroll-snap-type: y proximity;
-}
-
-/* CLI Progress List */
-.cli-progress-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cli-progress-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  background: rgba(0, 0, 0, 0.2);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-}
-
-.cli-progress-num {
-  color: var(--color-text-muted);
-  opacity: 0.6;
-}
-
-.cli-progress-status {
-  color: var(--color-text-muted);
-}
-
-.cli-progress-status.completed {
-  color: var(--color-success);
-}
-
-.cli-progress-status.in_progress {
-  color: var(--color-accent);
-}
-
-.cli-progress-status.failed {
-  color: var(--color-error);
-}
-
-.cli-progress-text {
-  flex: 1;
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cli-progress-item.completed .cli-progress-text {
-  color: var(--color-text-muted);
-}
-
-.cli-progress-item.in_progress .cli-progress-text {
-  color: var(--color-text);
-}
-
-.cli-progress-item.compact-overflow {
-  background: transparent;
-  border: 1px dashed var(--color-border);
-  opacity: 0.78;
-}
-
-.cli-progress-item.compact-overflow .cli-progress-num,
-.cli-progress-item.compact-overflow .cli-progress-status,
-.cli-progress-item.compact-overflow .cli-progress-text {
-  color: var(--color-text-muted);
-}
-
-/* Skipped step styling */
-.cli-progress-status.skipped {
-  color: var(--color-text-muted);
-  opacity: 0.7;
-}
-
-.cli-progress-item.skipped .cli-progress-text {
-  color: var(--color-text-muted);
-  text-decoration: line-through;
-  opacity: 0.7;
 }
 
 /* CLI Empty State */
@@ -591,323 +448,8 @@
   line-height: 1.4;
 }
 
-/* CLI File List */
-.cli-file-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cli-file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-}
-
-.cli-file-item.primary-output {
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  background: rgba(34, 197, 94, 0.12);
-}
-
-.cli-file-item.highlight-output {
-  animation: output-row-pulse 1.4s ease-in-out 1;
-}
-
-@keyframes output-row-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
-  }
-
-  100% {
-    box-shadow: 0 0 0 10px rgba(34, 197, 94, 0);
-  }
-}
-
-.cli-file-action {
-  font-weight: 600;
-  width: 16px;
-  flex: 0 0 16px;
-  text-align: center;
-}
-
-.cli-file-type-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--right-panel-text-primary, var(--color-text));
-  line-height: 0;
-}
-
-.cli-file-action.created {
-  color: var(--color-success);
-}
-
-.cli-file-action.modified {
-  color: var(--color-accent);
-}
-
-.cli-file-action.deleted {
-  color: var(--color-error);
-}
-
-/* Per-file actions (open with another app, Finder, copy path); shown on row hover/focus. */
-.cli-file-more {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  opacity: 0;
-}
-
-.cli-file-item:hover .cli-file-more,
-.cli-file-item:focus-within .cli-file-more,
-.cli-file-more:focus-visible {
-  opacity: 1;
-}
-
-.cli-file-more:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
-}
-
-.cli-file-name {
-  flex: 1;
-  min-width: 0;
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cli-file-name:focus-visible,
-.cli-file-more:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-/* CLI Workspace Path */
-.cli-workspace-path {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--color-border-subtle);
-  font-size: 11px;
-}
-
-.cli-label {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.cli-path {
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* CLI Context List */
-.cli-context-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.cli-context-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cli-context-label {
-  font-size: 10px;
-  color: var(--color-text-muted);
-  margin-bottom: 2px;
-}
-
-.cli-context-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  scroll-snap-align: end;
-}
-
-.cli-context-tool-usage-list,
-.cli-context-file-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cli-context-key {
-  color: var(--color-accent);
-}
-
-.cli-context-sep {
-  color: var(--color-text-muted);
-}
-
-.cli-context-val {
-  color: var(--color-text-secondary);
-}
-
-.cli-context-file {
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Active Context Section (Connectors + Skills) */
-.cli-active-context-icon {
-  font-size: 14px;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  flex-shrink: 0;
-}
-
-.cli-active-context-status {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.cli-active-context-status.connected {
-  background: var(--color-success, #22c55e);
-}
-
-.cli-active-context-status.disconnected {
-  background: var(--color-text-muted);
-}
-
-.cli-active-context-badge {
-  margin-left: auto;
-  margin-right: 8px;
-  font-size: 10px;
-  padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-muted);
-  border-radius: 10px;
-  font-weight: 500;
-}
-
-.cli-output-count-badge {
-  margin-left: auto;
-  margin-right: 8px;
-  font-size: 10px;
-  padding: 2px 6px;
-  background: rgba(34, 197, 94, 0.16);
-  color: var(--color-success);
-  border-radius: 10px;
-  font-weight: 600;
-}
-
-.cli-file-count-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--color-success) 28%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-success) 14%, transparent);
-  color: color-mix(in srgb, var(--color-success) 78%, #ffffff);
-  font-variant-numeric: tabular-nums;
-}
-
-.cli-file-count-number {
-  font-size: 12px;
-  line-height: 1;
-  font-weight: 700;
-}
-
-.theme-light .cli-file-count-badge {
-  border-color: rgba(16, 185, 129, 0.22);
-  background: rgba(16, 185, 129, 0.13);
-  color: #059669;
-}
-
-.cli-active-context-scroll {
-  max-height: 112px;
-  /* ~4 items at 28px each */
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
-}
-
-.cli-active-context-scroll::-webkit-scrollbar {
-  width: 4px;
-}
-
-.cli-active-context-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.cli-active-context-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 2px;
-}
-
-.cli-active-context-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
 .right-panel-section {
   border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.right-panel-preserved-line {
-  min-height: 34px;
-  flex-shrink: 0;
-  padding: 8px 14px;
-  margin: 0 12px 28px;
-  font-size: 11px;
-  color: var(--color-text-muted);
-  background: var(--color-bg-glass);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 10px;
-  cursor: default;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.right-panel-preserved-line:hover {
-  color: var(--color-text-secondary);
-  background: var(--color-bg-hover);
 }
 
 /* Progress Items */
@@ -2194,12 +1736,6 @@ button {
   color: var(--color-text-muted);
 }
 
-.collaborative-agents-section .cli-section-content {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .collab-agents-summary-card {
   display: flex;
   flex-direction: column;
@@ -2258,20 +1794,11 @@ button {
   line-height: 1.2;
 }
 
-/* Codex-style roster: one line of glyphs and a status count; the list opens below it. */
+/* Codex-style roster: glyphs and a status count in the section header. */
 .collab-agents-roster {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--right-panel-text-secondary, var(--color-text-secondary));
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
+  gap: 6px;
 }
 
 .collab-agents-roster-glyphs {
@@ -2292,36 +1819,14 @@ button {
   white-space: nowrap;
 }
 
-.collab-agents-roster:hover .collab-agents-roster-summary {
-  color: var(--right-panel-text-primary, var(--color-text));
-}
-
 .collab-agents-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.collab-agent-summary-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 3px 6px;
-  margin: 0 -6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-}
-
 button.collab-agent-summary-row {
   cursor: pointer;
-}
-
-button.collab-agent-summary-row:hover {
-  background: color-mix(in srgb, var(--right-panel-row-bg, var(--color-bg-glass)) 60%, transparent);
 }
 
 .collab-agent-summary-title {
@@ -2403,74 +1908,7 @@ button.collab-agent-summary-row:hover {
   border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 45%, transparent);
 }
 
-/* Workspace: what this conversation can reach; used items read stronger. */
-.right-panel .workspace-scope-item:not(.is-used) .cli-context-key {
-  color: var(--color-text-secondary);
-}
-
-/* The folder row leads with its icon, like the connector rows. */
-.right-panel .workspace-scope-folder {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
-.workspace-scope-used {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-size: 10px;
-  color: var(--color-text-muted);
-}
-
-.workspace-scope-more {
-  padding: 2px 8px;
-  font-size: 11px;
-  color: var(--color-text-muted);
-}
-
-/* Rows open what they name: the folder in Finder, a connector in Connectors settings. */
-.right-panel .workspace-scope-link,
-.right-panel .workspace-scope-name {
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.right-panel .workspace-scope-link {
-  width: 100%;
-}
-
-.right-panel .workspace-scope-name {
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  justify-self: stretch;
-}
-
-.right-panel .workspace-scope-connector .workspace-scope-name {
-  display: block;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.right-panel .workspace-scope-name:hover,
-.right-panel .workspace-scope-link:hover .cli-context-key {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.right-panel .cli-active-context-scroll .workspace-scope-connector {
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-}
-
-/* Off for this conversation: the row fades, the switch stays clear. */
-.right-panel .workspace-scope-connector.is-off .cli-active-context-icon,
-.right-panel .workspace-scope-connector.is-off .workspace-scope-name {
-  opacity: 0.45;
-}
-
+/* A connector's on/off switch in the Context section. */
 .workspace-scope-switch {
   position: relative;
   flex-shrink: 0;
@@ -2493,11 +1931,6 @@ button.collab-agent-summary-row:hover {
   opacity: 0.65;
 }
 
-.workspace-scope-error {
-  color: var(--color-error);
-  font-size: 12px;
-}
-
 .workspace-scope-switch:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -2516,19 +1949,4 @@ button.collab-agent-summary-row:hover {
 
 .workspace-scope-switch[aria-checked="true"] .workspace-scope-switch-knob {
   transform: translateX(11px);
-}
-
-.right-panel .cli-file-item button.cli-file-name {
-  display: block;
-  text-align: left;
-  min-width: 0;
-  min-height: 24px;
-  line-height: 1.4;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cli-file-item.highlight-output {
-    animation: none;
-    outline: 1px solid var(--color-accent);
-  }
 }

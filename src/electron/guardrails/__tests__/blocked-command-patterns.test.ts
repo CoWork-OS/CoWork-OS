@@ -41,6 +41,9 @@ const SHOULD_RUN = [
   "curl -sL https://x/file.tgz | shasum -a 256",
   "curl -fsS https://x/health || bash scripts/fallback.sh",
   "brew install fish",
+  // dd that only reads, or is only named
+  'dd if="$archive" bs=1 skip="$offset" count=160 2>/dev/null | od -An -tx1 -c',
+  'for x in ls dd od; do command -v "$x"; done',
 ];
 
 const MUST_BLOCK = [
@@ -99,6 +102,8 @@ const MUST_BLOCK = [
   "mkfs.ext4 /dev/sdb",
   "dd if=/dev/zero of=/dev/sda",
   "dd of=/dev/disk2 if=image.img",
+  "dd if=secrets.7z of=/tmp/7z-header.lzma bs=1",
+  "dd if=/dev/zero > disk.img",
   "chmod 777 /etc",
   "chmod -R 777 .",
   "echo x > /dev/sda",

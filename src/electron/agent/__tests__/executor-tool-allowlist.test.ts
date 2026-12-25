@@ -79,6 +79,43 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(result.blockedResult.error).toMatch(/Native GUI step detected/);
   });
 
+  it.each([
+    { tools: [{ name: "run_command" }, { name: "read_file" }], blocked: false },
+    { tools: [{ name: "run_command" }, { name: "screenshot" }], blocked: true },
+    {
+      tools: [{ name: "mcp_desk_click", runtime: { capabilityTags: ["system", "mcp"] } }],
+      blocked: true,
+    },
+  ])("takes the shell away only when computer-use tools exist: %o", ({ tools, blocked }) => {
+    const executor = nativeGuiPreflight(false);
+    executor.toolRegistry.getTools = () => tools;
+    const result = executor.applyPreToolUsePolicyHook({
+      toolName: "run_command",
+      input: { command: "python3 interp.py eval.scm" },
+    });
+    expect(Boolean(result.blockedResult)).toBe(blocked);
+  });
+
+  it("offers run_command on a desktop step in a run with no computer-use tools", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { title: "Check the result", prompt: "Check the result", agentConfig: {} };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+    const offered = (tools: Any[]) => {
+      executor.toolRegistry = { isTaskComputerSelected: () => false, getTools: () => tools };
+      return executor
+        .buildStepToolAllowlist(
+          { requiredTools: new Set() },
+          "verification",
+          "code",
+          "Work it out in Calculator",
+          "Work it out in Calculator",
+        )
+        .has("run_command");
+    };
+    expect(offered([{ name: "run_command" }])).toBe(true);
+    expect(offered([{ name: "run_command" }, { name: "click" }])).toBe(false);
+  });
+
   it("still applies explicit pre-tool policy denials to guest commands", () => {
     const executor = nativeGuiPreflight(true);
     executor.agentPolicyConfig = {

@@ -294,13 +294,23 @@ const COMPUTER_USE_INTENT_PATTERN =
  */
 const AMBIGUOUS_APP_NAMES =
   "calculator|notes|preview|simulator|mail|photos|music|terminal|cursor|explorer";
-/** Words after the name that make it a thing, not the app: "open the preview pane". */
-const AMBIGUOUS_APP_FOLLOWERS =
-  "mode|pane|panel|window|build|environment|deployment|url|link|server|image|text|section|field|column|tab|file|emulator|program|script|interface|commands?|output|box|dialog";
+/**
+ * What may follow the name when it stands alone and so can mean the app: the end of the clause, or
+ * a word that starts the next part of the sentence ("open Notes and ...", "use Calculator to ...").
+ * Anything else makes the name part of something longer: "the calculator example", "the preview
+ * pane", "calculator.py", "music/", "mail-parser". This lists the few words that continue a
+ * sentence because the nouns that can follow a name have no end.
+ */
+const AMBIGUOUS_APP_STANDS_ALONE =
+  "(?=[\"'”’)\\]]*(?:\\s*$|\\s*\\n|\\s*[,;:!?]|\\.(?:\\s|$)|\\s+[(&–—]|\\s+(?:and|or|then|to|for|from|with|without|on|in|at|by|as|so|if|when|while|until|before|after|via|using|but|is|now|again|first|instead|please|only|called|named|titled|click|press|tap)\\b))";
+/** "Build a calculator app" asks for a new program; "open the Calculator app" names the real one. */
+const NEW_APP_PREFIX =
+  "(?<!\\b(?:an?|new)\\s+(?:(?!(?:the|in|into|inside|on|to|from|with|using|via|through)\\b)[\\w-]+\\s+){0,3})";
 const AMBIGUOUS_APP_REFERENCE_PATTERN = new RegExp(
   [
-    `\\b(?:${AMBIGUOUS_APP_NAMES})(?:\\.app|\\s+app(?:lication)?)\\b`,
-    `\\b(?:open|launch|activate|focus|switch to|operate|use|in|into|via|inside|through|using)\\s+(?:the\\s+)?(?:${AMBIGUOUS_APP_NAMES})\\b(?!\\s+(?:${AMBIGUOUS_APP_FOLLOWERS})\\b)`,
+    `\\b(?:${AMBIGUOUS_APP_NAMES})\\.app\\b`,
+    `\\b(?=(?:${AMBIGUOUS_APP_NAMES})\\s+app(?:lication)?\\b)${NEW_APP_PREFIX}`,
+    `\\b(?:open|launch|activate|focus|switch to|operate|use|in|into|via|inside|through|using)\\s+(?:the\\s+)?(?:${AMBIGUOUS_APP_NAMES})\\b${AMBIGUOUS_APP_STANDS_ALONE}`,
     `\\b(?:macos|mac|apple|windows)\\s+(?:${AMBIGUOUS_APP_NAMES})\\b`,
   ].join("|"),
   "i",
@@ -321,6 +331,11 @@ const MESSAGES_APP_REFERENCE_PATTERN =
   /\b(?:open|launch|activate|focus|use|using|in|via|inside|through|switch to)\s+(?:(?:the|apple)\s+)?messages\b|\bmessages(?:\.app|\s+app(?:lication)?)\b/i;
 const NATIVE_GUI_ACTION_PATTERN =
   /\b(click|tap|press|type|enter|select|choose|toggle|drag|drop|scroll|hover|move (?:the )?mouse|cursor|navigate|create|rename|delete|compose|reply|submit)\b/i;
+// With only "the app" or "this application" to go on, the action has to be one done on a screen.
+// "Create", "type", "select", "enter" and "delete" are as likely to be about the app's code:
+// "write tests for the app and delete the old ones".
+const SCREEN_ONLY_ACTION_PATTERN =
+  /\b(click|tap|press|toggle|drag|drop|scroll|hover|move (?:the )?mouse)\b/i;
 // "launch" is an open verb only before an app ("launch the app", "launch Xcode"),
 // not as a noun ("for our launch").
 const NATIVE_APP_OPEN_PATTERN =
@@ -365,16 +380,15 @@ export function hasNativeDesktopGuiIntent(taskText: string): boolean {
   if (!taskText) return false;
   if (COMPUTER_USE_INTENT_PATTERN.test(taskText)) return true;
   if (AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText)) return true;
-  const hasNativeAppReference =
-    NATIVE_APP_REFERENCE_PATTERN.test(taskText) ||
-    AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText) ||
-    MESSAGES_APP_REFERENCE_PATTERN.test(taskText) ||
-    GENERIC_NATIVE_SURFACE_PATTERN.test(taskText);
-  const hasGuiAction = NATIVE_GUI_ACTION_PATTERN.test(taskText);
   const hasOpenOrFocusAction = NATIVE_APP_OPEN_PATTERN.test(taskText);
-
-  if (hasNativeAppReference && (hasGuiAction || hasOpenOrFocusAction)) {
-    return true;
+  if (
+    NATIVE_APP_REFERENCE_PATTERN.test(taskText) ||
+    MESSAGES_APP_REFERENCE_PATTERN.test(taskText)
+  ) {
+    if (hasOpenOrFocusAction || NATIVE_GUI_ACTION_PATTERN.test(taskText)) return true;
+  }
+  if (GENERIC_NATIVE_SURFACE_PATTERN.test(taskText)) {
+    if (hasOpenOrFocusAction || SCREEN_ONLY_ACTION_PATTERN.test(taskText)) return true;
   }
 
   if (hasBrowserSurfaceIntent(taskText)) return false;

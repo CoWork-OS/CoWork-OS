@@ -1123,16 +1123,32 @@ export function buildDuplicateCallSuggestion(duplicateCheck: {
   return "Use the result of the earlier identical call, or change the inputs if you need something different.";
 }
 
+/** The `tool_blocked` reason for a call the deduplicator refused. */
+export function getBlockedCallReason(duplicateCheck: {
+  kind?: "exact" | "semantic" | "rate_limit";
+}): "rate_limit_exceeded" | "duplicate_call" {
+  return duplicateCheck.kind === "rate_limit" ? "rate_limit_exceeded" : "duplicate_call";
+}
+
 export function buildDuplicateToolResult(opts: {
   toolName: string;
   toolUseId: string;
-  duplicateCheck: { reason?: string; cachedResult?: string };
+  duplicateCheck: {
+    reason?: string;
+    cachedResult?: string;
+    kind?: "exact" | "semantic" | "rate_limit";
+  };
   isIdempotentTool: (toolName: string) => boolean;
   suggestion: string;
   sanitizeToolResult?: (toolName: string, resultText: string) => string;
   /** Keeps what truncation omits from a served cached result (tool_result_read). */
   spill?: ToolResultSpillSink;
-}): { toolResult: LLMToolResult; hasDuplicateAttempt: boolean } {
+}): {
+  toolResult: LLMToolResult;
+  hasDuplicateAttempt: boolean;
+  hasRateLimitedAttempt: boolean;
+} {
+  const rateLimited = opts.duplicateCheck.kind === "rate_limit";
   const reason =
     typeof opts.duplicateCheck.reason === "string" && opts.duplicateCheck.reason.trim()
       ? opts.duplicateCheck.reason
@@ -1157,6 +1173,7 @@ export function buildDuplicateToolResult(opts: {
         ),
       },
       hasDuplicateAttempt: false,
+      hasRateLimitedAttempt: false,
     };
   }
 
@@ -1167,11 +1184,12 @@ export function buildDuplicateToolResult(opts: {
       content: JSON.stringify({
         error: reason,
         suggestion: opts.suggestion,
-        duplicate: true,
+        ...(rateLimited ? { rate_limited: true } : { duplicate: true }),
       }),
       is_error: true,
     },
-    hasDuplicateAttempt: true,
+    hasDuplicateAttempt: !rateLimited,
+    hasRateLimitedAttempt: rateLimited,
   };
 }
 
@@ -1364,12 +1382,19 @@ export function getToolInputValidationError(toolName: string, input: Any): strin
   if (toolName === "write_file") {
     if (typeof input?.path !== "string" || input.path.trim().length === 0)
       return "write_file requires a path";
-    if (typeof input?.content !== "string" || input.content.length === 0)
+    // An explicit "" is a request for an empty file; only a missing or non-text value is a mistake.
+    if (typeof input?.content !== "string") {
+      const received =
+        input?.content === undefined || input?.content === null
+          ? "this call did not include it"
+          : `this call passed ${Array.isArray(input.content) ? "an array" : `a value of type ${typeof input.content}`}`;
       return (
-        "write_file requires a non-empty 'content' parameter (string). " +
-        "If the content is very long, split it: write the first half with write_file, " +
-        "then append the rest with edit_file."
+        `write_file requires a 'content' parameter (string), but ${received}. ` +
+        'To create an empty file, pass content: "". ' +
+        "If the content was left out because it is very long, split it: write the first part with " +
+        "write_file, then add the rest with edit_file."
       );
+    }
   }
   if (toolName === "read_file") {
     if (typeof input?.path !== "string" || input.path.trim().length === 0) {

@@ -9883,7 +9883,7 @@ ${skillDescriptions}`;
             },
             content: {
               type: "string",
-              description: "Content to write to the file",
+              description: 'Content to write to the file. Pass "" to create an empty file.',
             },
           },
           required: ["path", "content"],

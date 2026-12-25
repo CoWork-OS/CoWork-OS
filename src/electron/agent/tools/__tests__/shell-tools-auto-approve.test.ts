@@ -122,6 +122,14 @@ describe("run_command auto-approve setting", () => {
     expect(await runsUnattended(command, "cli")).toBe(false);
   });
 
+  it.each([
+    'for x in ls cat dd od; do command -v "$x"; done',
+    "dd if=a.bin bs=1 count=160 2>/dev/null | od -c",
+  ])("does not hold %s, where dd writes nothing", async (command) => {
+    expect(await runsUnattended(command, "off")).toBe(true);
+    expect(await runsUnattended(command, "cli")).toBe(true);
+  });
+
   it("leaves an ordinary command auto-approvable either way", async () => {
     expect(await runsUnattended("ls -la", "off")).toBe(true);
     expect(await runsUnattended("ls -la", "cli")).toBe(true);

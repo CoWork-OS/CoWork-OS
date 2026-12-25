@@ -433,10 +433,10 @@ import {
 import { reconcileAnswerCitations, type AnswerCitationSource } from "../../shared/answer-citations";
 import { WorkflowDecomposer } from "./strategy/WorkflowDecomposer";
 import {
-  scorePlanStepIntentAlignment,
-  scoreStepIntentContainment,
-  scoreStepIntentOverlap,
-  STEP_INTENT_MIN_CONTAINMENT,
+  buildStepAlignmentPrompt,
+  type MisalignedStep,
+  parseMisalignedSteps,
+  STEP_ALIGNMENT_SYSTEM_PROMPT,
 } from "./step-intent-alignment";
 import {
   buildProjectGuidanceContext,
@@ -554,6 +554,7 @@ import {
   getCurrentDateTimeContext,
   isAskingQuestion,
   ToolCallDeduplicator,
+  type DuplicateCheckResult,
   ToolFailureTracker,
   FileOperationTracker,
   collectMutationTargetPaths as collectMutationTargetPathsUtil,
@@ -572,6 +573,7 @@ import {
   requestsMatchingDocumentFormats,
   type MatchingDocumentDecision,
 } from "./executor-matching-documents-guard";
+import { runsPdfExtractorOnFile } from "./executor-pdf-extractor-utils";
 import { CsvArithmeticVerifier } from "./csv-arithmetic-verifier";
 import { CsvReportEvidenceVerifier } from "./data-evidence-verifier";
 import { ExecutorEventEmitter } from "./executor-event-emitter";
@@ -790,6 +792,7 @@ import {
   descriptionNamesCodeSourceFile,
   extractArtifactExtensionsFromText,
   extractArtifactPathCandidates,
+  extractExtensionlessAbsolutePaths,
   extractArtifactPathAlternativeGroups,
   hasArtifactExtensionMention,
   isReadOnlyConstraintOnlyStep,
@@ -800,6 +803,7 @@ import {
   type StepContractEnforcementLevel,
   type StepContractMode,
 } from "./step-contract";
+import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
   getEquivalentRequiredToolsForCall,
@@ -841,6 +845,7 @@ import {
   buildCancellationToolResult as buildCancellationToolResultUtil,
   buildDisabledToolResult as buildDisabledToolResultUtil,
   buildDuplicateToolResult as buildDuplicateToolResultUtil,
+  getBlockedCallReason as getBlockedCallReasonUtil,
   buildInvalidInputToolResult as buildInvalidInputToolResultUtil,
   buildNormalizedToolResult as buildNormalizedToolResultUtil,
   buildRedundantFileOperationToolResult as buildRedundantFileOperationToolResultUtil,
@@ -1809,12 +1814,17 @@ export class TaskExecutor {
       const reconciledPosthoc = Boolean(this.stepContractReconciliationLedger?.[stepId]);
       if (reconciledPosthoc) return true;
 
-      return steps
-        .slice(failedStepIndex + 1)
-        .some(
-          (candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
-        );
+      return (
+        this.hasCompletedRecoveryStepAfter(failedStepIndex) ||
+        this.isFailedLookupStepSupersededByVerification(steps[failedStepIndex])
+      );
     });
+  }
+
+  private hasCompletedRecoveryStepAfter(failedStepIndex: number): boolean {
+    return (this.plan?.steps || [])
+      .slice(failedStepIndex + 1)
+      .some((candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate));
   }
 
   /**
@@ -7446,6 +7456,7 @@ ${transcript}
 
   // Plan revision tracking to prevent infinite revision loops
   private planRevisionCount: number = 0;
+  private planAlignmentReview?: { plan: Plan; misaligned: MisalignedStep[] };
   private planRevisionLimitLogged = false;
   private readonly maxPlanRevisions: number = 5;
   private planScaffoldRoot: string | null = null;
@@ -7480,6 +7491,7 @@ ${transcript}
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
   private duplicatesBlockedCount = 0;
+  private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
   private readonly webSearchMaxUsesPerTask: number;
   private readonly webSearchMaxUsesPerStep: number;
@@ -11351,6 +11363,22 @@ ${transcript}
     return Math.max(2000, (this.maxGlobalTurns ?? 80) * 20);
   }
 
+  /** Logs and counts a call the deduplicator refused, and returns the reason to report. */
+  private recordBlockedCall(
+    toolName: string,
+    duplicateCheck: DuplicateCheckResult,
+  ): ReturnType<typeof getBlockedCallReasonUtil> {
+    const reason = getBlockedCallReasonUtil(duplicateCheck);
+    if (reason === "rate_limit_exceeded") {
+      logger.info(`${this.logTag} Blocking rate-limited tool call: ${toolName}`);
+      this.rateLimitBlockedCount += 1;
+    } else {
+      logger.info(`${this.logTag} Blocking duplicate tool call: ${toolName}`);
+      this.duplicatesBlockedCount += 1;
+    }
+    return reason;
+  }
+
   private getBudgetUsage(): NonNullable<Task["budgetUsage"]> {
     return {
       turns: this.globalTurnCount,
@@ -11358,6 +11386,7 @@ ${transcript}
       toolCalls: this.totalToolCallCount,
       webSearchCalls: this.webSearchToolCallCount,
       duplicatesBlocked: this.duplicatesBlockedCount,
+      rateLimitBlocked: this.rateLimitBlockedCount,
     };
   }
 
@@ -13605,6 +13634,74 @@ ${transcript}
     return availableToolNames;
   }
 
+  /**
+   * Required tools of the step that no successful call covered. The plan's tool list is a guess
+   * at how the step will be done, so a look-up beside the real work is waived once the step has
+   * made the change it was for: a finished task must not be reported as failed for taking another
+   * route, such as editing a file where the plan also named a command.
+   */
+  private getMissingRequiredTools(
+    stepContract: StepExecutionContract,
+    requiredToolsSucceeded: Set<string>,
+    satisfiedByPriorMutation: boolean,
+    mutationSatisfiedForFinal: boolean,
+    requiredToolsAttempted: Set<string> = new Set<string>(),
+  ): string[] {
+    return Array.from(stepContract.requiredTools.values()).filter((toolName) => {
+      if (requiredToolsSucceeded.has(toolName)) return false;
+      if (
+        mutationSatisfiedForFinal &&
+        this.isWaivableLookupTool(toolName, requiredToolsAttempted)
+      ) {
+        return false;
+      }
+      if (!satisfiedByPriorMutation) return true;
+      return !(
+        toolName === "write_file" ||
+        toolName === "edit_file" ||
+        toolName === "create_document" ||
+        toolName === "generate_document" ||
+        toolName === "compile_latex" ||
+        toolName === "create_spreadsheet" ||
+        toolName === "generate_spreadsheet" ||
+        toolName === "create_presentation" ||
+        toolName === "generate_presentation" ||
+        toolName === "canvas_create" ||
+        toolName === "canvas_push"
+      );
+    });
+  }
+
+  /**
+   * Workspace look-ups a plan lists beside the real work: they read, they change nothing, and
+   * the step's own change already shows the work was done. Everything else stays required, so a
+   * step that was meant to send mail, drive an app or run the tests still has to do it.
+   * `analyze_image` and `parse_document` stay required too: they bring in the content a step
+   * writes, so a file written without them may hold made-up values.
+   */
+  private static readonly WAIVABLE_LOOKUP_TOOLS: ReadonlySet<string> = new Set([
+    "get_file_info",
+    "glob",
+    "grep",
+    "list_directory",
+    "list_directory_with_sizes",
+    "read_file",
+    "read_files",
+    "search_files",
+  ]);
+
+  /**
+   * Whether a required tool the step never completed can be waived once the step made its
+   * change. Read-only look-ups always can. `run_command` can only when the step actually tried
+   * it: a command that failed or was held is a route the step took and dropped, while a command
+   * it never reached may have been the work itself (running the tests, say).
+   */
+  private isWaivableLookupTool(toolName: string, requiredToolsAttempted: Set<string>): boolean {
+    const canonical = canonicalizeToolNameUtil(toolName);
+    if (TaskExecutor.WAIVABLE_LOOKUP_TOOLS.has(canonical)) return true;
+    return canonical === "run_command" && requiredToolsAttempted.has(canonical);
+  }
+
   private hasRequiredMutationToolContract(stepContract: StepExecutionContract): boolean {
     for (const toolName of stepContract.requiredTools.values()) {
       if (this.isMutationSatisfyingTool(toolName)) return true;
@@ -14941,6 +15038,9 @@ ${transcript}
       required.delete("canvas_create");
       required.add("canvas_push");
     }
+    // read_file refuses an image, so a plan that asks for it there asks for a call that
+    // cannot succeed. How the image is opened is left to the step.
+    if (required.has("read_file") && stepReadsOnlyImages(step)) required.delete("read_file");
     return required;
   }
 
@@ -17628,10 +17728,7 @@ ${transcript}
     // down as a placeholder, is not a finished deliverable.
     if (trackedWrites === 0) return false;
     if (contract.requiredArtifactExtensions.length === 0) return false;
-    const requestedPaths = extractExplicitOutputRequirementsUtil(
-      this.task.title || "",
-      this.getContractPrompt(),
-    ).paths;
+    const requestedPaths = this.getRequestedFilePaths();
     if (requestedPaths.length === 0) return false;
 
     const since = this.getRunStartedAtForOutputs();
@@ -17645,29 +17742,71 @@ ${transcript}
   }
 
   /**
-   * Requested files of these types that this run wrote and that are on disk now. A command such as
-   * `openssl ... > ssl/verification.txt` leaves no tracked write, so without this the step check
-   * calls a file missing that the run has just made.
+   * Files the request names, by the paths written in it. extractExplicitOutputRequirements knows
+   * only a handful of document types, so a deliverable such as `merged_users.parquet` is not among
+   * its paths; the on-disk check still has to be able to find it.
    */
-  private getRequestedArtifactExtensionsOnDisk(
+  private getRequestedFilePaths(): string[] {
+    const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`;
+    const explicit = extractExplicitOutputRequirementsUtil(this.task.title || "", prompt).paths.map(
+      (file) => String(file),
+    );
+    const written = [...prompt.matchAll(/[\w.~-]*(?:\/[\w.~-]+)*[\w~-]\.[a-z0-9]{1,8}\b/gi)].map(
+      (match) => match[0],
+    );
+    return [...new Set([...explicit, ...written])];
+  }
+
+  /** Paths of files that this run's commands wrote, as `run_command` evidence recorded them. */
+  private getCommandWrittenPaths(): string[] {
+    return Object.values(this.ensureArtifactMutationLedger())
+      .filter(
+        (entry) =>
+          canonicalizeToolNameUtil(entry.evidence.canonical_tool) === "run_command" &&
+          this.mutationEvidenceSatisfiesWriteContract(entry.evidence),
+      )
+      .map((entry) => String(entry.evidence.reported_path || ""))
+      .filter((file) => file.length > 0);
+  }
+
+  /**
+   * Files a step check can inspect besides those the file tools created: requested files on disk
+   * that this run wrote, and files its commands wrote. When the request names its output, another
+   * file of that type (a build log, say) does not stand in for it.
+   */
+  private getCommandWrittenArtifacts(
     requiredExtensions: string[],
     trackedWrites: number,
   ): string[] {
-    if (trackedWrites === 0 || requiredExtensions.length === 0) return [];
-    const requestedPaths = extractExplicitOutputRequirementsUtil(
-      this.task.title || "",
-      this.getContractPrompt(),
-    ).paths;
-    if (requestedPaths.length === 0) return [];
+    if (requiredExtensions.length === 0) return [];
+    const commandWritten = this.getCommandWrittenPaths();
+    if (trackedWrites + commandWritten.length === 0) return [];
 
     const since = this.getRunStartedAtForOutputs();
-    return requiredExtensions.filter((extension) =>
-      requestedPaths.some(
-        (candidate) =>
-          candidate.toLowerCase().endsWith(extension) &&
-          this.isFileWrittenDuringRun(candidate, since),
-      ),
+    const hasRequiredType = (file: string) =>
+      requiredExtensions.includes(path.extname(file).toLowerCase());
+    const requested = this.getRequestedFilePaths().filter(
+      (file) => hasRequiredType(file) && this.isFileWrittenDuringRun(file, since),
     );
+    const namedTypes = new Set(
+      extractExplicitOutputRequirementsUtil(
+        this.task.title || "",
+        this.getContractPrompt(),
+      ).paths.map((file) => path.extname(String(file)).toLowerCase()),
+    );
+    const unnamed = commandWritten.filter(
+      (file) =>
+        hasRequiredType(file) &&
+        !namedTypes.has(path.extname(file).toLowerCase()) &&
+        this.isFileWrittenDuringRun(file, since),
+    );
+    const byPath = new Map(
+      [...requested, ...unnamed].map((file) => [
+        this.normalizeArtifactPathForComparison(file),
+        file,
+      ]),
+    );
+    return [...byPath.values()];
   }
 
   private isFileWrittenDuringRun(candidatePath: string, since: number): boolean {
@@ -18061,9 +18200,10 @@ ${transcript}
   /**
    * A step that only looks something up ("read the image and extract the pseudocode") can fail
    * while the work it was for still gets done another way. It stops counting against the task
-   * once every later step finished and one of them was a check that passed: the deliverable was
-   * confirmed after the failure, so the lookup no longer decides the outcome. A step that had to
-   * change a file, or the check itself, is never treated this way.
+   * once a later check passed with nothing left undone: the deliverable was confirmed after the
+   * failure, so the lookup no longer decides the outcome. Another step may have failed in between
+   * only if it was made good before that check (a first check that led to a repair and a passing
+   * recheck). A step that had to change a file, or the check itself, is never treated this way.
    */
   private isFailedLookupStepSupersededByVerification(step: PlanStep): boolean {
     const steps = this.plan?.steps || [];
@@ -18073,9 +18213,23 @@ ${transcript}
     if (this.resolveStepExecutionContract(step).mode === "mutation_required") return false;
 
     const laterSteps = steps.slice(failedStepIndex + 1);
-    if (laterSteps.length === 0) return false;
-    if (laterSteps.some((candidate) => candidate.status !== "completed")) return false;
-    return laterSteps.some((candidate) => this.isVerificationStep(candidate));
+    const lastFailureIndex = laterSteps.findLastIndex((candidate) => candidate.status === "failed");
+    const confirmed = laterSteps
+      .slice(lastFailureIndex + 1)
+      .some((candidate) => candidate.status === "completed" && this.isVerificationStep(candidate));
+    if (!confirmed) return false;
+
+    const recovered = this.getRecoveredFailureStepIdSet();
+    return laterSteps.every((candidate, index) => {
+      if (candidate.status === "completed") return true;
+      if (candidate.status !== "failed") return false;
+      return (
+        Boolean(this.stepContractReconciliationLedger?.[candidate.id]) ||
+        (recovered.has(candidate.id) &&
+          this.hasCompletedRecoveryStepAfter(failedStepIndex + 1 + index)) ||
+        this.isFailedLookupStepSupersededByVerification(candidate)
+      );
+    });
   }
 
   private getFailedMutationRequiredStepIdsAtCompletion(): string[] {
@@ -19751,10 +19905,7 @@ ${transcript}
       return false;
     }
 
-    const command = String(opts.input?.command || "").toLowerCase();
-    if (!command) return false;
-
-    return /\b(pdftotext|pdfinfo|mutool|qpdf|ocrmypdf|tesseract|pdftoppm)\b/.test(command);
+    return runsPdfExtractorOnFile(String(opts.input?.command || ""));
   }
 
   private buildPdfExtractionProbeBlockedPayload(): {
@@ -20558,7 +20709,8 @@ ${transcript}
       nativeGuiStepGuard.nativeGuiIntent &&
       opts.toolName === "run_command" &&
       !nativeGuiStepGuard.explicitShellIntent &&
-      this.toolRegistry?.isTaskComputerSelected?.() !== true
+      this.toolRegistry?.isTaskComputerSelected?.() !== true &&
+      this.hasComputerUseTools()
     ) {
       return {
         blockedResult: {
@@ -22157,7 +22309,7 @@ ${transcript}
 
     const nativeGuiGuard = this.getNativeGuiGuardForStepText(nativeGuiText);
     if (nativeGuiGuard.nativeGuiIntent && this.toolRegistry?.isTaskComputerSelected?.() !== true) {
-      if (!nativeGuiGuard.explicitShellIntent) {
+      if (!nativeGuiGuard.explicitShellIntent && this.hasComputerUseTools()) {
         analysis.delete("run_command");
         mutation.delete("run_command");
         verification.delete("run_command");
@@ -22199,7 +22351,10 @@ ${transcript}
       base.add(mentionedIntegrationTool);
     }
 
-    if (taskDomain === "operations" && !nativeGuiGuard.nativeGuiIntent) {
+    if (
+      taskDomain === "operations" &&
+      (!nativeGuiGuard.nativeGuiIntent || !this.hasComputerUseTools())
+    ) {
       base.add("run_command");
     }
     if (taskDomain === "writing") {
@@ -22413,6 +22568,18 @@ ${transcript}
     return [this.task?.title, stepDescription, this.getContractPrompt(), this.lastUserMessage]
       .filter((part) => typeof part === "string" && part.trim().length > 0)
       .join("\n");
+  }
+
+  /**
+   * Whether this run has any tool that can drive a desktop app. A headless run or a Linux
+   * container has none, so taking run_command away there would leave the step with nothing.
+   */
+  private hasComputerUseTools(): boolean {
+    const tools = this.toolRegistry?.getTools?.();
+    if (!Array.isArray(tools)) return true;
+    return tools.some(
+      (tool) => isComputerUseToolName(tool.name) || isMcpComputerUseRuntime(tool.runtime),
+    );
   }
 
   /** Built-in or MCP computer-use tools that drive desktop apps (browser tools excluded). */
@@ -24835,6 +25002,7 @@ You are continuing a previous conversation. The context from the previous conver
   private buildToolRecoveryInstruction(opts: {
     disabled: boolean;
     duplicate: boolean;
+    rateLimited?: boolean;
     unavailable: boolean;
     hardFailure: boolean;
     errors: string[];
@@ -24856,6 +25024,7 @@ You are continuing a previous conversation. The context from the previous conver
     const blockers: string[] = [];
     if (opts.disabled) blockers.push("disabled tool");
     if (opts.duplicate) blockers.push("duplicate call loop");
+    if (opts.rateLimited) blockers.push("per-minute call limit");
     if (opts.unavailable) blockers.push("tool unavailable in this context");
     if (opts.hardFailure) blockers.push("hard failure");
     const blockerSummary = blockers.length > 0 ? blockers.join(", ") : "tool failure loop";
@@ -24865,6 +25034,9 @@ You are continuing a previous conversation. The context from the previous conver
       "RECOVERY MODE:",
       `The previous tool attempt hit a ${blockerSummary}.`,
       errorPreview ? `Latest errors: ${errorPreview}` : "",
+      opts.rateLimited
+        ? "Do NOT call the rate-limited tool again until about a minute has passed."
+        : "",
       "Do NOT repeat the same tool call with identical inputs.",
       "Choose a different strategy now:",
       "1) Switch tools or adjust inputs materially.",
@@ -25836,8 +26008,12 @@ You are continuing a previous conversation. The context from the previous conver
         const tr = toolResults[j];
         if (tr?.type !== "tool_result" || !tr.is_error) continue;
         const content = typeof tr.content === "string" ? tr.content : "";
-        // Match duplicate and redundant-file-operation errors
-        if (content.includes('"duplicate":true') || content.includes('"blocked":true')) {
+        // Match duplicate, rate-limited and redundant-file-operation errors
+        if (
+          content.includes('"duplicate":true') ||
+          content.includes('"rate_limited":true') ||
+          content.includes('"blocked":true')
+        ) {
           // Replace verbose content with minimal placeholder
           tr.content = '{"error":"pruned"}';
           pruned++;
@@ -28050,6 +28226,22 @@ You are continuing a previous conversation. The context from the previous conver
     return false;
   }
 
+  /**
+   * "Confirm /app/sqlite/sqlite3 exists" names a program, which has no file extension, so the
+   * artifact path patterns never see it. The step is about that file when every path it names
+   * this way exists and at least one is a non-empty file in the workspace.
+   */
+  private stepReferencesExistingExtensionlessFile(step: PlanStep): boolean {
+    let namesWorkspaceFile = false;
+    for (const candidate of extractExtensionlessAbsolutePaths(step.description)) {
+      if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
+      const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (stat.isFile() && stat.size > 0) namesWorkspaceFile = true;
+    }
+    return namesWorkspaceFile;
+  }
+
   private getFreshArtifactReadExtensions(
     step: PlanStep,
     targets: string[],
@@ -29482,6 +29674,32 @@ You are continuing a previous conversation. The context from the previous conver
     }
 
     return fallbackEvidence || scratchEvidence;
+  }
+
+  /** One command can write several files; its evidence names only the first of them. */
+  private recordOtherCommandWrites(opts: {
+    step: PlanStep;
+    toolName: string;
+    input: Any;
+    startedAt: number;
+    stepContract: StepExecutionContract;
+    recordedPath: string | null;
+  }): void {
+    if (canonicalizeToolNameUtil(opts.toolName) !== "run_command") return;
+    for (const reportedPath of this.collectShellMutationTargetPaths(opts.input)) {
+      if (reportedPath === opts.recordedPath) continue;
+      const evidence = this.buildObservedMutationEvidence({
+        canonicalToolName: "run_command",
+        reportedPath,
+        thresholdMs: Math.max(0, opts.startedAt - 1000),
+      });
+      if (!evidence || this.isAnalysisScratchMutation(evidence, opts.stepContract)) continue;
+      this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
+        stepId: opts.step.id,
+        tool: opts.toolName,
+        evidence,
+      });
+    }
   }
 
   private getEquivalentRequiredMutationToolsFromEvidence(
@@ -34602,8 +34820,6 @@ Return ONLY a JSON object:
       });
       this.emitEvent("plan_created", { plan: this.plan });
     }
-
-    this.emitStepIntentAlignmentIfEnabled();
   }
 
   private getStepIntentAlignmentPolicy(): "off" | "balanced" | "strict" {
@@ -34617,51 +34833,6 @@ Return ONLY a JSON object:
     const c = this.task.agentConfig?.stepDecompositionPolicy;
     if (c === "off" || c === "balanced" || c === "strict") return c;
     return this.task.agentConfig?.deepWorkMode ? "balanced" : "off";
-  }
-
-  private emitStepIntentAlignmentIfEnabled(): void {
-    const policy = this.getStepIntentAlignmentPolicy();
-    if (policy === "off" || !this.plan) return;
-    const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
-    const { rows, lowAlignmentStepIds, minScore } = scorePlanStepIntentAlignment(
-      this.plan,
-      taskText,
-    );
-    this.emitEvent("step_intent_scored", { policy, rows, lowAlignmentStepIds, minScore });
-  }
-
-  private emitStepIntentScore(
-    step: PlanStep,
-    phase: "pre_execution" | "post_execution",
-    observedText?: string,
-  ): { lowAlignment: boolean; taskScore: number; observedScore?: number } {
-    const policy = this.getStepIntentAlignmentPolicy();
-    const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
-    const taskScore = scoreStepIntentOverlap(step.description, taskText);
-    const observedScore =
-      typeof observedText === "string" && observedText.trim().length > 0
-        ? scoreStepIntentOverlap(step.description, observedText)
-        : undefined;
-    const threshold = policy === "strict" ? 0.1 : 0.08;
-    // Jaccard alone flags every step of a long task prompt (an orchestration
-    // node prompt runs to thousands of tokens); require low containment too.
-    const taskContainment = scoreStepIntentContainment(step.description, taskText);
-    const lowAlignment =
-      phase === "pre_execution"
-        ? taskScore < threshold && taskContainment < STEP_INTENT_MIN_CONTAINMENT
-        : typeof observedScore === "number" && observedScore < threshold && taskScore < 0.2;
-    this.emitEvent("step_intent_scored", {
-      policy,
-      phase,
-      stepId: step.id,
-      stepKind: step.kind,
-      taskScore,
-      taskContainment,
-      observedScore,
-      lowAlignment,
-      description: step.description.slice(0, 240),
-    });
-    return { lowAlignment, taskScore, observedScore };
   }
 
   private buildObservedStepAlignmentText(stepId: string): string {
@@ -34736,39 +34907,36 @@ Return ONLY a JSON object:
     };
   }
 
-  private async suggestAlignedReplacementSteps(step: PlanStep): Promise<NewPlanStep[] | null> {
+  /** Steps the model judges to be off task. A failed or unreadable reply flags none. */
+  private async findMisalignedSteps(
+    steps: PlanStep[],
+    phase: "pre_execution" | "post_execution",
+    observedText?: string,
+  ): Promise<MisalignedStep[]> {
     try {
+      const taskText = `${this.task.title || ""}\n${this.getContractPrompt()}`;
       const response: LLMResponse = await this.callLLMWithRetry(
         () =>
           this.createMessageWithTimeout(
             {
               model: this.modelId,
-              maxTokens: 1024,
-              system:
-                "You repair a misaligned execution step for a coding agent. " +
-                'Output ONLY a JSON array of 1-3 objects with key "description" (string). ' +
-                "Each replacement step must be concrete, aligned to the original task, and executable.",
+              maxTokens: 2048,
+              system: STEP_ALIGNMENT_SYSTEM_PROMPT,
               messages: [
                 {
                   role: "user",
                   content: [
-                    {
-                      type: "text",
-                      text:
-                        `Original task:\n${this.task.title || ""}\n${this.getContractPrompt()}\n\n` +
-                        `Misaligned step:\n${step.description}\n\n` +
-                        "Return replacement steps only.",
-                    },
+                    { type: "text", text: buildStepAlignmentPrompt(taskText, steps, observedText) },
                   ],
                 },
               ],
             },
             LLM_TIMEOUT_MS,
-            "repair misaligned step",
+            "check step alignment",
             undefined,
             { suppressStreaming: true },
           ),
-        "repair misaligned step",
+        "check step alignment",
         0,
       );
       if (response.usage) {
@@ -34778,26 +34946,24 @@ Return ONLY a JSON object:
           response.usage.cachedTokens,
         );
       }
-      const text = (response.content || [])
+      const reply = (response.content || [])
         .filter(
           (b): b is { type: "text"; text: string } =>
             b.type === "text" && typeof b.text === "string",
         )
         .map((b) => b.text)
         .join("");
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) return null;
-      const parsed = JSON.parse(jsonMatch[0]) as Array<{ description?: string }>;
-      const out = parsed
-        .slice(0, 3)
-        .map((item) => ({
-          description: String(item.description || "").trim(),
-          kind: "primary" as const,
-        }))
-        .filter((item) => item.description.length > 8);
-      return out.length > 0 ? out : null;
-    } catch {
-      return null;
+      const misaligned = parseMisalignedSteps(reply, steps);
+      this.emitEvent("step_intent_scored", {
+        policy: this.getStepIntentAlignmentPolicy(),
+        phase,
+        stepIds: steps.map((step) => step.id),
+        misaligned,
+      });
+      return misaligned;
+    } catch (error) {
+      logger.warn(`${this.logTag} Step alignment check failed; keeping the plan as is.`, error);
+      return [];
     }
   }
 
@@ -34816,12 +34982,28 @@ Return ONLY a JSON object:
     const policy = this.getStepIntentAlignmentPolicy();
     if (policy === "off" || step.kind === "verification" || step.kind === "recovery") return false;
     if (!this.canRewriteStepViaPlanRevision(step)) return false;
-    const assessment = this.emitStepIntentScore(step, "pre_execution");
-    if (!assessment.lowAlignment) return false;
     if (policy === "balanced" && !this.task.agentConfig?.deepWorkMode) return false;
-    const replacements = await this.suggestAlignedReplacementSteps(step);
-    if (!replacements || replacements.length === 0) return false;
-    return this.replaceCurrentStepWithRevision(step, replacements, "step_intent_realignment");
+    if (!this.plan) return false;
+    // One review covers the whole plan, so later steps cost no further call.
+    if (this.planAlignmentReview?.plan !== this.plan) {
+      const plan = this.plan;
+      const steps = plan.steps.filter(
+        (s) =>
+          s === step ||
+          (s.status === "pending" && s.kind !== "verification" && s.kind !== "recovery"),
+      );
+      this.planAlignmentReview = {
+        plan,
+        misaligned: await this.findMisalignedSteps(steps, "pre_execution"),
+      };
+    }
+    const finding = this.planAlignmentReview.misaligned.find((item) => item.stepId === step.id);
+    if (!finding || finding.replacements.length === 0) return false;
+    return this.replaceCurrentStepWithRevision(
+      step,
+      finding.replacements.map((description) => ({ description, kind: "primary" as const })),
+      "step_intent_realignment",
+    );
   }
 
   /**
@@ -35834,13 +36016,16 @@ Return ONLY a JSON object:
 
       const postVerificationStatus = step.status as PlanStep["status"];
       if (postVerificationStatus === "completed" || postVerificationStatus === "failed") {
-        const observedText = this.buildObservedStepAlignmentText(step.id);
-        const postAssessment = this.emitStepIntentScore(step, "post_execution", observedText);
-        if (
-          postAssessment.lowAlignment &&
+        const observedText =
           this.getStepIntentAlignmentPolicy() === "strict" &&
           step.kind !== "verification" &&
-          step.kind !== "recovery"
+          step.kind !== "recovery" &&
+          this.planRevisionCount < this.maxPlanRevisions
+            ? this.buildObservedStepAlignmentText(step.id)
+            : "";
+        if (
+          observedText &&
+          (await this.findMisalignedSteps([step], "post_execution", observedText)).length > 0
         ) {
           const priorStatus = postVerificationStatus;
           step.status = "in_progress";
@@ -36959,7 +37144,10 @@ Return ONLY a JSON object:
       const createdFilesBeforeStep = createdFilesBeforeStepList.length;
       const artifactVerificationTargets = this.getArtifactVerificationTargets(
         step,
-        createdFilesBeforeStepList,
+        [
+          ...createdFilesBeforeStepList,
+          ...this.getCommandWrittenArtifacts(requiredArtifactExtensions, createdFilesBeforeStep),
+        ],
         requiredArtifactExtensions,
       );
       const artifactVerificationTargetTokens = this.buildArtifactTargetTokenSet(
@@ -36984,6 +37172,9 @@ Return ONLY a JSON object:
           artifactVerificationTargets,
           requiredArtifactExtensions,
         );
+        if (this.stepReferencesExistingExtensionlessFile(step)) {
+          foundArtifactVerificationEvidence = true;
+        }
         if (priorReadExtensions.size > 0) {
           foundArtifactVerificationEvidence = true;
           for (const extension of priorReadExtensions) {
@@ -38155,6 +38346,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const toolUseCount = (response.content || []).filter(
@@ -38784,11 +38976,10 @@ Return ONLY a JSON object:
                         reason: duplicateCheck.reason || "duplicate_call",
                       });
                     } else {
-                      logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
-                      this.duplicatesBlockedCount += 1;
+                      const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                       this.emitEvent("tool_blocked", {
                         tool: content.name,
-                        reason: "duplicate_call",
+                        reason: blockedReason,
                         message: duplicateCheck.reason,
                       });
                       const duplicateResult = buildDuplicateToolResultUtil({
@@ -38808,6 +38999,9 @@ Return ONLY a JSON object:
                       });
                       if (duplicateResult.hasDuplicateAttempt) {
                         hasDuplicateToolAttempt = true;
+                      }
+                      if (duplicateResult.hasRateLimitedAttempt) {
+                        hasRateLimitedToolAttempt = true;
                       }
                       if (isExecutionToolCall) {
                         this.executionToolLastError =
@@ -39736,6 +39930,14 @@ Return ONLY a JSON object:
                                   tool: content.name,
                                   evidence,
                                 });
+                                this.recordOtherCommandWrites({
+                                  step,
+                                  toolName: content.name,
+                                  input: content.input,
+                                  startedAt: toolStartedAt ?? stepStartedAt,
+                                  stepContract,
+                                  recordedPath: evidence.reported_path,
+                                });
                                 if (evidence.reported_path) {
                                   this.maybePinTaskRootFromMutationPath(evidence.reported_path, {
                                     stepId: step.id,
@@ -40408,6 +40610,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -40434,6 +40637,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { stepId: step.id },
@@ -41097,11 +41301,11 @@ Return ONLY a JSON object:
       const browserSessionVerificationPassed = browserChecklistResult
         ? browserChecklistResult.passed
         : browserSessionEvidenceSatisfied;
-      for (const extension of this.getRequestedArtifactExtensionsOnDisk(
+      for (const file of this.getCommandWrittenArtifacts(
         requiredArtifactExtensions,
         createdFilesAfterStep + (stepSucceededWithFileMutation ? 1 : 0),
       )) {
-        artifactExtensionsAvailable.add(extension);
+        artifactExtensionsAvailable.add(path.extname(file).toLowerCase());
       }
       const alternativeArtifactExtensionGroups = this.getAlternativeArtifactExtensionGroups();
       const missingRequiredArtifactExtensions = requiredArtifactExtensions.filter(
@@ -41232,24 +41436,12 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
-      const missingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
-        (toolName) => {
-          if (requiredToolsSucceeded.has(toolName)) return false;
-          if (!satisfiedByPriorMutation) return true;
-          return !(
-            toolName === "write_file" ||
-            toolName === "edit_file" ||
-            toolName === "create_document" ||
-            toolName === "generate_document" ||
-            toolName === "compile_latex" ||
-            toolName === "create_spreadsheet" ||
-            toolName === "generate_spreadsheet" ||
-            toolName === "create_presentation" ||
-            toolName === "generate_presentation" ||
-            toolName === "canvas_create" ||
-            toolName === "canvas_push"
-          );
-        },
+      const missingRequiredTools = this.getMissingRequiredTools(
+        stepContract,
+        requiredToolsSucceeded,
+        satisfiedByPriorMutation,
+        mutationSatisfiedForFinal,
+        requiredToolsAttempted,
       );
       // A text-only mutation turn can keep the kernel alive until its loop
       // budget is exhausted (there are no tool results on which to run the
@@ -45415,6 +45607,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const batchCreatedPaths = new Set<string>();
@@ -45864,10 +46057,10 @@ Return ONLY a JSON object:
                     content.input,
                   );
                   if (duplicateCheck.isDuplicate) {
-                    logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
+                    const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                     this.emitEvent("tool_blocked", {
                       tool: content.name,
-                      reason: "duplicate_call",
+                      reason: blockedReason,
                       message: duplicateCheck.reason,
                     });
                     const duplicateResult = buildDuplicateToolResultUtil({
@@ -45887,6 +46080,9 @@ Return ONLY a JSON object:
                     });
                     if (duplicateResult.hasDuplicateAttempt) {
                       hasDuplicateToolAttempt = true;
+                    }
+                    if (duplicateResult.hasRateLimitedAttempt) {
+                      hasRateLimitedToolAttempt = true;
                     }
                     if (isExecutionToolCall) {
                       lastExecutionToolError =
@@ -46739,6 +46935,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -46760,6 +46957,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { followup: true },

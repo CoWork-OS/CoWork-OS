@@ -849,6 +849,54 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(step.error).toBeUndefined();
   });
 
+  it.each([
+    {
+      kind: "rate_limit",
+      reason: "rate_limit_exceeded",
+      usage: { duplicatesBlocked: 0, rateLimitBlocked: 1 },
+      hint: "per-minute call limit",
+    },
+    {
+      kind: "exact",
+      reason: "duplicate_call",
+      usage: { duplicatesBlocked: 1, rateLimitBlocked: 0 },
+      hint: "duplicate call loop",
+    },
+  ])("reports and counts a blocked call as $reason", async (expected) => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("web_fetch", { url: "https://example.com/entry/21" }),
+        textResponse("Summarized the entries already fetched."),
+      ],
+      {},
+    );
+    const runtime = executor as Any;
+    runtime.duplicatesBlockedCount = 0;
+    runtime.rateLimitBlockedCount = 0;
+    runtime.toolCallDeduplicator.checkDuplicate = vi.fn().mockReturnValue({
+      isDuplicate: true,
+      kind: expected.kind,
+      reason: "Blocked for the test.",
+    });
+    const step: Any = { id: "fetch", description: "Look up the entries", status: "pending" };
+
+    await runtime.executeStep(step);
+
+    const blocks = runtime.daemon.logEvent.mock.calls.filter(
+      (call: Any[]) => call[1] === "tool_blocked",
+    );
+    expect(blocks.map((call: Any[]) => call[2])).toEqual([
+      expect.objectContaining({ tool: "web_fetch", reason: expected.reason }),
+    ]);
+    expect(runtime.getBudgetUsage()).toMatchObject(expected.usage);
+
+    const history = JSON.stringify(runtime.conversationHistory);
+    expect(history).toContain(expected.hint);
+    // Once stale, the refusal is dropped from context whichever kind it was.
+    expect(history).not.toContain('"suggestion"');
+    expect(history).toContain("pruned");
+  });
+
   it("suggests write_file as the fallback when create_document is unavailable for html output", () => {
     executor = createExecutorWithStubs([], {});
 
@@ -1894,9 +1942,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     };
     planner.plan = { description: "Plan", steps: [] };
     planner.emitEvent = vi.fn();
-    planner.suggestAlignedReplacementSteps = vi
-      .fn()
-      .mockResolvedValue([{ description: "Replacement step for the workshop plan" }]);
+    planner.findMisalignedSteps = vi.fn().mockResolvedValue([]);
     const longStep: Any = {
       id: "2",
       description: Array.from({ length: 95 }, (_, index) => `word${index}`).join(" "),
@@ -1913,7 +1959,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     const revisedStep = { ...longStep, id: "revised-1791477497086-0" };
     expect(await planner.maybeRealignLowAlignmentStep(revisedStep)).toBe(false);
     expect(await planner.maybeDecomposeComplexStep(0, revisedStep)).toBe(false);
-    expect(planner.suggestAlignedReplacementSteps).not.toHaveBeenCalled();
+    expect(planner.findMisalignedSteps).not.toHaveBeenCalled();
   });
 
   it("gives the last visible step of a chat-only plan every earlier section to assemble", () => {
@@ -2364,6 +2410,159 @@ describe("TaskExecutor executeStep failure handling", () => {
 
       expect(String(step.error || "")).toBe("");
       expect(step.status).toBe("completed");
+    });
+
+    describe("files a shell command wrote", () => {
+      const certificatePrompt =
+        "Create a self-signed certificate with OpenSSL. Combine the key and the certificate in " +
+        "`ssl/server.pem`, create a file called `ssl/verification.txt` with the certificate " +
+        "details, and create a Python script `check_cert.py` that checks it.";
+      const makeCertificate =
+        "set -eu\ncat ssl/server.key ssl/server.crt > ssl/server.pem\n" +
+        "{ openssl x509 -in ssl/server.crt -noout -subject; } > ssl/verification.txt";
+      const checkCertificate =
+        'for f in ssl/server.pem ssl/verification.txt; do test -s "$f" && echo "$f ok"; done';
+
+      /** Runs one step per command; a command writes the given files into the workspace. */
+      const runCommands = async (opts: {
+        prompt: string;
+        steps: Array<{ description: string; command: string; writes?: string[] }>;
+        createdFiles?: string[];
+      }) => {
+        executor = createExecutorWithStubs(
+          opts.steps.flatMap(({ command }) => [
+            toolUseResponse("run_command", { command }),
+            textResponse("OK"),
+          ]),
+          {},
+        );
+        const run = executor as Any;
+        run.workspace.path = workspaceDir;
+        run.task.prompt = opts.prompt;
+        run.fileOperationTracker.getCreatedFiles.mockReturnValue(opts.createdFiles || []);
+        run.toolRegistry.executeTool = vi.fn(async (_name: string, input: Any) => {
+          const writes = opts.steps.find((step) => step.command === input.command)?.writes || [];
+          for (const file of writes) {
+            const target = path.join(workspaceDir, file);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, "line\n");
+          }
+          return { success: true, stdout: "all ok\n", stderr: "", exitCode: 0 };
+        });
+        const steps: Any[] = opts.steps.map(({ description }, index) => ({
+          id: String(index + 1),
+          description,
+          status: "pending",
+        }));
+        run.plan = { description: "Plan", steps };
+        for (const [index, step] of steps.entries()) {
+          await run.executeStep(step);
+          // The check must not pass only because the files are a moment old.
+          if (index === steps.length - 1) break;
+          const earlier = new Date(Date.now() - 5_000);
+          step.startedAt = Date.now() - 10_000;
+          for (const file of opts.steps[index].writes || []) {
+            fs.utimesSync(path.join(workspaceDir, file), earlier, earlier);
+          }
+        }
+        return steps[steps.length - 1];
+      };
+
+      const certificateCheck =
+        "Verify: confirm the key, certificate, PEM bundle, verification report, and Python " +
+        "script exist and are valid.";
+
+      it.each([
+        ["next to a file from a file tool", ["check_cert.py"]],
+        ["when commands wrote everything", []],
+      ])("accepts a requested file %s", async (_name, createdFiles) => {
+        const step = await runCommands({
+          prompt: certificatePrompt,
+          createdFiles,
+          steps: [
+            {
+              description: "Generate the certificate files.",
+              command: makeCertificate,
+              writes: ["ssl/server.pem", "ssl/verification.txt", "check_cert.py"],
+            },
+            { description: certificateCheck, command: checkCertificate },
+          ],
+        });
+        expect(String(step.error || "")).toBe("");
+        expect(step.status).toBe("completed");
+      });
+
+      it("accepts every file of a command when the request names only their types", async () => {
+        const step = await runCommands({
+          prompt: "Create both a CSV and JSON report file from this data.",
+          steps: [
+            {
+              description: "Export the data.",
+              command: "node export.mjs --csv sales.csv --json sales.json",
+              writes: ["sales.csv", "sales.json"],
+            },
+            {
+              description: "Verify completion: ensure all requested artifact files were produced.",
+              command: "head -2 sales.csv sales.json",
+            },
+          ],
+        });
+        expect(String(step.error || "")).toBe("");
+        expect(step.status).toBe("completed");
+      });
+
+      it("still fails when the requested file is missing and only a log was written", async () => {
+        const step = await runCommands({
+          prompt: "Create a file called `ssl/verification.txt` with the certificate details.",
+          steps: [
+            {
+              description: "Generate the certificate details.",
+              command: "openssl version > build-log.txt",
+              writes: ["build-log.txt"],
+            },
+            {
+              description: "Verify: confirm the verification report exists.",
+              command: "cat build-log.txt",
+            },
+          ],
+        });
+        expect(step.status).toBe("failed");
+        expect(String(step.error || "")).toContain("missing required artifact types: .txt");
+      });
+
+      it("still fails when commands wrote nothing", async () => {
+        const step = await runCommands({
+          prompt: certificatePrompt,
+          steps: [
+            { description: "Look at the folder.", command: "ls -la" },
+            { description: certificateCheck, command: checkCertificate },
+          ],
+        });
+        expect(step.status).toBe("failed");
+      });
+    });
+
+    const verifyProgram = (files: string[]) =>
+      runVerification({
+        createdFiles: [],
+        files,
+        description: `Verify: confirm ${workspaceDir}/build/sqlite3 exists, reports a version, and is discoverable by a fresh shell through PATH.`,
+        calls: [["run_command", { command: "stat build/sqlite3 && build/sqlite3 --version" }]],
+        results: () => ({ success: true, stdout: "3.50.4\n", stderr: "", exitCode: 0 }),
+      });
+
+    it("accepts a check of a program that has no file extension", async () => {
+      const step = await verifyProgram(["build/sqlite3"]);
+
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("fails a check of a program that was never built", async () => {
+      const step = await verifyProgram(["build/README"]);
+
+      expect(step.status).toBe("failed");
+      expect(String(step.error || "")).toContain("expected artifact file evidence");
     });
 
     it("does not accept a generic successful command that never names the artifact", async () => {
@@ -3333,6 +3532,42 @@ relationship_memory:
       }),
     );
   });
+
+  it.each([
+    ["strict", [{ stepId: "1", reason: "Left the universe", replacements: [] }], 1],
+    ["strict", [], 0],
+    ["balanced", [{ stepId: "1", reason: "Left the universe", replacements: [] }], 0],
+  ])(
+    "under the %s policy, findings %j after a step add %i recovery steps",
+    async (policy, findings, added) => {
+      executor = createExecutorWithStubs([], {});
+      const step: Any = { id: "1", description: "Draft chapter one", status: "pending" };
+      (executor as Any).task.agentConfig = { stepIntentAlignmentPolicy: policy };
+      (executor as Any).plan = { description: "Plan", steps: [step] };
+      (executor as Any).planRevisionCount = 0;
+      (executor as Any).maxPlanRevisions = 5;
+      (executor as Any).preflightWorkspaceCheck = vi.fn().mockReturnValue(false);
+      (executor as Any).maybeRealignLowAlignmentStep = vi.fn().mockResolvedValue(false);
+      (executor as Any).maybeDecomposeComplexStep = vi.fn().mockResolvedValue(false);
+      (executor as Any).buildObservedStepAlignmentText = vi.fn().mockReturnValue("Wrote a chapter");
+      (executor as Any).findMisalignedSteps = vi.fn().mockResolvedValue(findings);
+      (executor as Any).executeStep = vi.fn(async (current: Any) => {
+        current.status = "completed";
+      });
+      const revise = vi.fn().mockReturnValue(true);
+      (executor as Any).requestPlanRevision = revise;
+
+      await (executor as Any).executePlan();
+
+      const drift = revise.mock.calls.filter(
+        (call) => call[1] === "post_execution_step_intent_drift",
+      );
+      expect(drift).toHaveLength(added);
+      expect((executor as Any).findMisalignedSteps).toHaveBeenCalledTimes(
+        policy === "strict" ? 1 : 0,
+      );
+    },
+  );
 
   it("does not render internal user-action reason codes as pause messages", async () => {
     executor = createExecutorWithStubs([], {});
@@ -6639,11 +6874,11 @@ relationship_memory:
     });
   });
 
-  it("blocks alternate OCR probing after reliable PDF extraction already succeeded", async () => {
+  it("blocks running another extractor after reliable PDF extraction already succeeded", async () => {
     executor = createExecutorWithStubs(
       [
         toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
-        toolUseResponse("run_command", { command: "which pdftotext && which ocrmypdf" }),
+        toolUseResponse("run_command", { command: "pdftotext Sens_et_Dieu_finale.pdf -" }),
         textResponse(
           "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
         ),
@@ -6680,6 +6915,53 @@ relationship_memory:
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("read_file", {
       path: "Sens_et_Dieu_finale.pdf",
+    });
+  });
+
+  it("lets a command look up PDF tools after reliable PDF extraction already succeeded", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
+        toolUseResponse("run_command", {
+          command: "command -v convert || true; tesseract --version | head -1",
+        }),
+        textResponse(
+          "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
+        ),
+      ],
+      {
+        read_file: {
+          success: true,
+          content:
+            "[PDF Metadata: Pages: 66 | Extraction: complete via embedded text layer; OCR not needed]\n\nKitabın metni burada.",
+          format: "pdf",
+          pdf_extraction: {
+            status: "complete",
+            mode: "pdf-parse",
+            used_fallback: false,
+            preview_limited: false,
+            note: "complete via embedded text layer; OCR not needed",
+            page_count: 66,
+          },
+        },
+        run_command: { success: true, stdout: "tesseract 5.3.4", exitCode: 0 },
+      },
+    );
+
+    const step: Any = {
+      id: "pdf-tool-lookup",
+      description: "PDF metnine dayanarak kitabı değerlendir.",
+      status: "pending",
+      kind: "primary",
+    };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+
+    await (executor as Any).executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("run_command", {
+      command: "command -v convert || true; tesseract --version | head -1",
     });
   });
 
@@ -10885,5 +11167,149 @@ describe("TaskExecutor step loop control", () => {
         expect((executor as Any).getResolvedRecoveredFailureStepIds()).not.toContain("4");
       });
     });
+  });
+});
+
+describe("a step's tool list once its change is made", () => {
+  let executor: Any;
+
+  function availableTools(names: string[]) {
+    return names.map((name) => ({
+      name,
+      description: "",
+      input_schema: { type: "object", properties: {} },
+    }));
+  }
+
+  it("fails a step whose mail was never sent, though the draft was written", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", { path: "/tmp/update.md", content: "The weekly update." }),
+        textResponse("Draft written."),
+      ],
+      { write_file: { success: true, path: "/tmp/update.md" } },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "gmail_action"]));
+
+    const step: Any = {
+      id: "send-update",
+      description: "Write the weekly update and email it to the team.",
+      outputs: [],
+      requiredTools: ["write_file", "gmail_action"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gmail_action");
+  });
+
+  it("fails a step whose mail was tried and did not send", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", { path: "/tmp/update.md", content: "The weekly update." }),
+        toolUseResponse("gmail_action", { action: "send", to: "team@example.com" }),
+        textResponse("The draft is saved; sending failed."),
+      ],
+      {
+        write_file: { success: true, path: "/tmp/update.md" },
+        gmail_action: { success: false, error: "Gmail rejected the message" },
+      },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "gmail_action"]));
+
+    const step: Any = {
+      id: "send-update-failed",
+      description: "Write the weekly update and email it to the team.",
+      outputs: [],
+      requiredTools: ["write_file", "gmail_action"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gmail_action");
+  });
+
+  it("fails a step whose tests were never run, though the code was edited", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", {
+          path: "/tmp/parser.py",
+          content: "def parse():\n    pass\n",
+        }),
+        textResponse("The fix is in."),
+      ],
+      { write_file: { success: true, path: "/tmp/parser.py" } },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "run_command"]));
+
+    const step: Any = {
+      id: "fix-and-test",
+      description: "Fix the parser and run the test suite to confirm it passes.",
+      outputs: [],
+      requiredTools: ["write_file", "run_command"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("run_command");
+  });
+
+  it.each([
+    {
+      name: "a scan that was never opened",
+      tool: "analyze_image",
+      description: "Read the totals in the scanned invoice and write them to a file.",
+      attempts: [],
+    },
+    {
+      name: "a scan that could not be analyzed",
+      tool: "analyze_image",
+      description: "Read the totals in the scanned invoice and write them to a file.",
+      attempts: [toolUseResponse("analyze_image", { path: "/tmp/invoice.png" })],
+    },
+    {
+      name: "a PDF that was never opened",
+      tool: "parse_document",
+      description: "Read the contract PDF and write a summary of it.",
+      attempts: [],
+    },
+  ])("fails a step that wrote its file from $name", async ({ tool, description, attempts }) => {
+    executor = createExecutorWithStubs(
+      [
+        ...attempts,
+        toolUseResponse("write_file", { path: "/tmp/result.md", content: "Total: 100" }),
+        textResponse("The file is written."),
+      ],
+      {
+        write_file: { success: true, path: "/tmp/result.md" },
+        analyze_image: { success: false, error: "No vision model is configured" },
+      },
+    );
+    executor.getAvailableTools = vi.fn().mockReturnValue(availableTools(["write_file", tool]));
+
+    const step: Any = {
+      id: "write-from-source",
+      description,
+      outputs: [],
+      requiredTools: ["write_file", tool],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain(tool);
   });
 });

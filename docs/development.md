@@ -196,7 +196,7 @@ history in the database.
 
 Two TypeScript versions are installed side by side. `tsc` is TypeScript 7, from the `@typescript/native` alias in `package.json`; every type check and build uses it. `typescript` is an alias for TypeScript 6, because typescript-eslint and the scripts and tests that import the compiler API need functions that TypeScript 7 does not have. Its command is `tsc6`. The `typescript` alias can go once typescript-eslint supports TypeScript 7 and those imports have moved to the new API.
 
-GitHub cancels a CI job that waits about 15 minutes without getting a runner, which happens mostly to macOS jobs. When that is the only thing wrong with a run, `.github/workflows/rerun-unassigned-jobs.yml` re-runs those jobs, up to three times. It covers CI and the installer builds. It leaves a run alone when any other job failed, when the branch has newer commits, or when the branch is gone.
+GitHub cancels a CI job that waits about 15 minutes without getting a runner, which happens mostly to macOS jobs. When that is the only thing wrong with a run, `.github/workflows/rerun-unassigned-jobs.yml` re-runs those jobs, up to three times. It covers CI, the macOS tests and the installer builds. The macOS tests are in a workflow of their own, `.github/workflows/macos-tests.yml`, so a shortage of Macs does not turn CI red. On main they run for the newest commit only, so some commits get none. The re-run leaves a run alone when any other job failed, when the branch has newer commits, or when the branch is gone.
 
 ## macOS Dev Electron Bundle
 

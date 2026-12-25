@@ -516,6 +516,31 @@ function findMostSimilarLines(
 }
 
 /**
+ * edit_file needs file_path, old_string and new_string as text. A call that misspells one of
+ * those keys (a model once sent "#new_string") otherwise reaches the replacement code with an
+ * undefined value and the model gets a bare TypeError, which says nothing about how to fix the
+ * call. Name the parameters that are missing and the keys the call did carry instead.
+ */
+export function describeMissingEditArguments(input: unknown): string | null {
+  const received =
+    input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const missing = (["file_path", "old_string", "new_string"] as const).filter(
+    (key) => typeof received[key] !== "string",
+  );
+  if (missing.length === 0) {
+    return null;
+  }
+  const keys = Object.keys(received);
+  const carried = keys.length
+    ? `The call carried ${keys.map((key) => JSON.stringify(key)).join(", ")}.`
+    : "The call carried no arguments.";
+  return (
+    `edit_file needs ${missing.join(", ")} as text. ${carried} ` +
+    "Check for a misspelled key and send the edit again."
+  );
+}
+
+/**
  * Explain an old_string miss with the closest region of the file, so the model can copy the
  * current text instead of re-reading the whole file and guessing again.
  */
@@ -647,6 +672,11 @@ export class EditTools {
 
     try {
       // Validate inputs
+      const missingArguments = describeMissingEditArguments(input);
+      if (missingArguments) {
+        throw new Error(missingArguments);
+      }
+
       if (!old_string) {
         throw new Error("old_string cannot be empty");
       }

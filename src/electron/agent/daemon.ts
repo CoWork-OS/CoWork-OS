@@ -367,6 +367,7 @@ import {
   formatApprovalWindow,
 } from "./approval-timeouts";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "./approval-policy";
+import { buildAutoApproveRules } from "./tools/auto-approve-rules";
 import { ruleCouldAllowTool } from "./tools/unreachable-tools";
 import { isExplicitExportConsentRequest } from "./visual-consent-policy";
 import { isHeadlessMode } from "../utils/runtime-mode";
@@ -1137,6 +1138,12 @@ export class AgentDaemon extends EventEmitter {
   private transientAgentConfigOverrides: Map<string, AgentConfig> = new Map();
   /** One-shot grants consumed by external filesystem operations. */
   private externalFileApprovalGrants: Map<string, number> = new Map();
+  // Why the last approval request of a task was refused, so the tool that asked can tell
+  // the model what stood in the way instead of "not approved".
+  private lastApprovalDenial: Map<
+    string,
+    { type: string; summary: string; approvalUnavailable: boolean }
+  > = new Map();
   private pendingInputRequests: Map<
     string,
     {
@@ -9372,20 +9379,9 @@ export class AgentDaemon extends EventEmitter {
           }),
         )
       : [];
-    const builtinRules: PermissionRule[] = BuiltinToolsSettingsManager.getToolAutoApprove(
-      "run_command",
-    )
-      ? [
-          {
-            source: "legacy_builtin_settings",
-            effect: "allow",
-            scope: {
-              kind: "tool",
-              toolName: "run_command",
-            },
-          },
-        ]
-      : [];
+    const builtinRules = buildAutoApproveRules((toolName) =>
+      BuiltinToolsSettingsManager.getToolAutoApprove(toolName),
+    );
     const autonomyRules: PermissionRule[] =
       task?.agentConfig?.autonomousMode === true
         ? (task.agentConfig.autoApproveTypes || []).map((approvalType): PermissionRule => ({
@@ -11478,7 +11474,16 @@ export class AgentDaemon extends EventEmitter {
         decision: "deny",
         reason: "approval_unavailable",
         approvalType: type,
+        permissionReason: permission.evaluation.reason,
       });
+      // Called through the prototype: tests drive requestApproval on a stand-in daemon.
+      AgentDaemon.prototype.recordApprovalDenial.call(
+        this,
+        taskId,
+        type,
+        permission.evaluation.reason?.summary,
+        true,
+      );
       return false;
     }
     // An app the user always allowed is controlled without asking, after every deny rule,
@@ -11616,6 +11621,14 @@ export class AgentDaemon extends EventEmitter {
         reason: permission.evaluation.reason.type,
         permissionReason: permission.evaluation.reason,
       });
+      // Called through the prototype: tests drive requestApproval on a stand-in daemon.
+      AgentDaemon.prototype.recordApprovalDenial.call(
+        this,
+        taskId,
+        type,
+        permission.evaluation.reason.summary,
+        false,
+      );
       return false;
     }
 
@@ -16160,6 +16173,36 @@ export class AgentDaemon extends EventEmitter {
   ): void {
     const key = this.getExternalFileApprovalKey(taskId, rawPath, operation);
     if (key) this.externalFileApprovalGrants.set(key, Date.now() + APPROVAL_GRANT_TTL_MS);
+  }
+
+  private recordApprovalDenial(
+    taskId: string,
+    type: string,
+    summary: string | undefined,
+    approvalUnavailable: boolean,
+  ): void {
+    const trimmed = typeof summary === "string" ? summary.trim() : "";
+    // Callers in tests drive these methods on a stand-in daemon without the field.
+    if (!this.lastApprovalDenial) return;
+    if (!trimmed) {
+      this.lastApprovalDenial.delete(taskId);
+      return;
+    }
+    this.lastApprovalDenial.set(taskId, { type, summary: trimmed, approvalUnavailable });
+  }
+
+  /**
+   * Why the task's last approval request of this kind was refused, removed as it is read so a
+   * later unrelated failure never repeats it.
+   */
+  consumeApprovalDenialReason(
+    taskId: string,
+    type: string,
+  ): { summary: string; approvalUnavailable: boolean } | null {
+    const record = this.lastApprovalDenial?.get(taskId);
+    if (!record || record.type !== type) return null;
+    this.lastApprovalDenial.delete(taskId);
+    return { summary: record.summary, approvalUnavailable: record.approvalUnavailable };
   }
 
   consumeExternalFileApproval(

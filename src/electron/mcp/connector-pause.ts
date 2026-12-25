@@ -46,6 +46,14 @@ function unpack<T>(reply: Reply): T {
   return reply.value as T;
 }
 
+/** The journal gave no answer in time, so the caller cannot tell whether the request was handled. */
+export class PauseJournalTimeoutError extends Error {
+  constructor() {
+    super("Pause journal timed out. Check outstanding calls before retrying.");
+    this.name = "PauseJournalTimeoutError";
+  }
+}
+
 export class ConnectorPauseStore {
   private worker!: Worker;
   private closed = false;
@@ -59,17 +67,18 @@ export class ConnectorPauseStore {
 
   private open() {
     const extension = __filename.endsWith(".ts") ? "ts" : "js";
-    this.worker = new Worker(join(__dirname, "connector-pause-worker." + extension), {
+    const worker = new Worker(join(__dirname, "connector-pause-worker." + extension), {
       workerData: { kind: "connector-pause", file: this.file, changed },
       execArgv: [],
     });
-    this.worker.on("error", () => {
-      this.closed = true;
-    });
-    this.worker.on("exit", () => {
-      this.closed = true;
-    });
-    this.worker.unref();
+    this.worker = worker;
+    // A replaced worker reports its exit later. That must not close the journal that took over.
+    const ended = () => {
+      if (this.worker === worker) this.closed = true;
+    };
+    worker.on("error", ended);
+    worker.on("exit", ended);
+    worker.unref();
     this.closed = false;
     try {
       this.sync({ op: "open" }, requestTimeout);
@@ -116,7 +125,7 @@ export class ConnectorPauseStore {
       const reply = receiveMessageOnPort(port1);
       if (!reply) {
         this.stop();
-        throw new Error("Pause journal timed out. Check outstanding calls before retrying.");
+        throw new PauseJournalTimeoutError();
       }
       return unpack<T>(reply.message);
     } finally {
@@ -359,10 +368,26 @@ export class ConnectorPauseStore {
     let sent = false;
     let dispatchedAt: number | undefined;
     let closed = false;
-    const assertCurrent = () => this.check(call, revision, review());
+    let missed: PauseJournalTimeoutError | undefined;
+    // The journal reopens for later calls. This call may already have been sent, so a fallback
+    // inside its tool must not send it a second time.
+    const once = <T>(run: () => T): T => {
+      if (missed) throw missed;
+      try {
+        return run();
+      } catch (error) {
+        if (error instanceof PauseJournalTimeoutError) missed = error;
+        throw error;
+      }
+    };
+    const assertCurrent = () => once(() => this.check(call, revision, review()));
     assertCurrent();
     return {
       assertCurrent,
+      /** Stops this call after a call nested in it missed its deadline. */
+      block: (error: PauseJournalTimeoutError) => {
+        missed ??= error;
+      },
       get dispatchedAt() {
         return dispatchedAt;
       },
@@ -370,18 +395,20 @@ export class ConnectorPauseStore {
         if (closed) throw new Error("Connector call has ended.");
         const route = review();
 
-        return this.handoff(
-          call,
-          revision,
-          () => {
-            if (!route) {
-              sent = true;
-              dispatchedAt ??= Date.now();
-            }
-            return send();
-          },
-          route,
-          !sent && !route ? id : undefined,
+        return once(() =>
+          this.handoff(
+            call,
+            revision,
+            () => {
+              if (!route) {
+                sent = true;
+                dispatchedAt ??= Date.now();
+              }
+              return send();
+            },
+            route,
+            !sent && !route ? id : undefined,
+          ),
         );
       },
       finish: (

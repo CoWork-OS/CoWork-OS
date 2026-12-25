@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file a request lists only as input, such as "`climate_data.csv` - Input data", is no longer counted as a file the task must produce.
 
-- One slow handoff no longer costs a task every later command. When the pause journal closes itself after a missed deadline, the next call reopens it; the call that missed still fails and is never retried.
+- One slow handoff no longer costs a task every later command. When the pause journal closes itself after a missed deadline, the next call reopens it. The call that missed still fails and is never sent twice, and a command that had not been sent no longer blocks the commands after it.
 
 - A file the task asked for is now accepted when a shell command wrote it, not only when a file tool did. Runs that saved the requested file with `openssl` or a script were reported as failed with "expected an output artifact ... but no matching created file was detected".
 

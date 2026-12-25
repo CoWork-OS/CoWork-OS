@@ -351,10 +351,13 @@ If `worker_role` is omitted or set to `auto`, the runtime infers a role from the
 A researcher cannot look at pictures. When a delegation gets that role, asked for or inferred, but the
 work is a picture check, it runs as a `verifier` instead, and the tool result says so when the role was
 asked for. A picture check is a `vision` capability hint, a prompt that says to use `analyze_image` or
-`read_pdf_visual`, or one that asks to look at a named picture file or at PDF pages. The role stays
-`researcher` when the work also needs the web, when the parent may not use the picture tools itself, and
-for an agent picked with `acp_agent_id` or `runtime`. Choose `implementer` when the work also needs
-commands. Test: `src/electron/agent/__tests__/picture-check-role.test.ts`.
+`read_pdf_visual`, or one that asks to look at a named picture file, at PDF pages, or at frames,
+screenshots or other pictures it only describes.
+The role stays `researcher` when the picture is only mentioned in work on code or text, when a described
+picture may be code or data (a call stack frame, an image component), for text extraction, when the work
+also needs the web, when the parent may not use the picture tools itself, and for an agent picked with
+`acp_agent_id` or `runtime`. Choose `implementer` when the work also needs commands.
+Test: `src/electron/agent/__tests__/picture-check-role.test.ts`.
 
 ### Structured delegation brief
 

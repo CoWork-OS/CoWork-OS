@@ -14182,9 +14182,10 @@ ${skillDescriptions}`;
       requestedRole: worker_role,
       prompt,
     });
-    // An agent picked by the caller (ACP or an external CLI) keeps the role it was given.
+    // An agent picked by the caller (ACP or an external CLI) keeps the role it was given, and an
+    // extraction keeps the small tool set and JSON contract that only a researcher gets.
     const workerRole =
-      runtime === "acpx" || acp_agent_id?.trim()
+      runtime === "acpx" || acp_agent_id?.trim() || isExtractionLikePrompt(prompt, resolvedRole)
         ? resolvedRole
         : resolvePictureCheckRole({
             role: resolvedRole,

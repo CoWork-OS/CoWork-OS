@@ -48,10 +48,32 @@ describe("pictureToolForDelegation", () => {
     ["kare-024.png ve kare-120.png dosyalarına bak, el gerçek mi?", "analyze_image"],
     ["İNCELE: kareler/kare-024.png", "analyze_image"],
     ["Kare-024.png ile kare-120.png'yi karşılaştır, internet kullanma", "analyze_image"],
+    ["Use analyze_image on the renders and report what you see", "analyze_image"],
     ["Kareleri analyze_image ile değerlendir", "analyze_image"],
     ["Look at pages 1-3 of report.pdf", "read_pdf_visual"],
     ["Review the layout of out/report.pdf", "read_pdf_visual"],
     ["rapor.pdf sayfalarına bak", "read_pdf_visual"],
+    ["View pages 2-3 of report.pdf", "read_pdf_visual"],
+    ["Summarize report.pdf and check the layout of report.pdf", "read_pdf_visual"],
+    ["Look at out.png, which render.py wrote, and judge the light", "analyze_image"],
+    ["Inspect these frames:\n\n- shots/a.png\n- shots/b.png", "analyze_image"],
+    ["Compare the lighting in a.png and b.png", "analyze_image"],
+    ["Verify whether a.png looks real", "analyze_image"],
+    ["Look at a.png. Do not run commands, edit files, or search the web.", "analyze_image"],
+    [
+      "Look at a.png. Do not run commands, edit files, or search the web.",
+      "analyze_image",
+      "vision",
+    ],
+    ["Look at a.png without editing files, running commands,\nor using the web", "analyze_image"],
+    ["Do not edit files, but look at a.png", "analyze_image"],
+    [
+      "a.png dosyasına bak. Komut çalıştırma, dosya değiştirme veya web'de arama yapma.",
+      "analyze_image",
+    ],
+    ["a.png dosyasına bak. Web'de arama, komut çalıştırma.", "analyze_image"],
+    ["Look at frame.png. Do not run read_pdf_visual", "analyze_image"],
+    ["frame.png dosyasına bak, read_pdf_visual kullanma", "analyze_image"],
     ["Check the slides in deck.pdf", "read_pdf_visual", "vision"],
   ])("sees a picture check in %j", (prompt, tool, hint) => {
     expect(pictureToolForDelegation(prompt, hint)).toBe(tool);
@@ -68,6 +90,23 @@ describe("pictureToolForDelegation", () => {
     ["Check the file size of frame.png"],
     ["Investigate how analyze_image is implemented in the codebase"],
     ["Find the tests that use analyze_image in the repo"],
+    ["Look at the code that renders logo.png and explain it"],
+    ["Review the function that writes out.png and list its callers"],
+    ["Look at the CSS that loads bg.png and check its quality"],
+    ["Check how the server resizes a.png"],
+    ["Compare the sizes of a.png and b.png"],
+    ["Read README.md and check whether it mentions logo.png"],
+    ["Check whether logo.png is mentioned in README.md"],
+    ["Look at render.py, which writes a.png. Explain it."],
+    ["logo.png kullanan kodu incele"],
+    ["View the text on pages 2-3 of report.pdf and summarize"],
+    ["Extract the totals from invoice.pdf (see page 2)"],
+    ["Read report.pdf and check whether it mentions the layout"],
+    ["Look at a.png. Do not guess, search the web for the original.", "vision"],
+    ["Look at a.png. Do not edit files, but search the web for the original.", "vision"],
+    ["a.png dosyasına bak, web'de ara ve dosya değiştirme", "vision"],
+    ["Look at frame.png. Do not run analyze_image.", "vision"],
+    ["Do not look at a.png."],
     ["Inspect frame.png's file header. Do not use analyze_image."],
     ["Look at frame.png and search the web for similar pictures", "vision"],
     ["Compare frame.png with https://example.com/original", "vision"],
@@ -79,10 +118,81 @@ describe("pictureToolForDelegation", () => {
     expect(pictureToolForDelegation(prompt, hint)).toBeUndefined();
   });
 
-  it("stays fast on a long unbroken prompt", () => {
+  it.each([
+    "Look at the frames in shots/ and say whether the lighting is even.",
+    "look at the frames",
+    "Look closely at both rendered frames from the test render",
+    "Check the rendered frames for artifacts, flicker and clipping.",
+    "Independently judge the visual quality of the two downloaded frames.",
+    "Review the screenshots and tell me if the button is cut off.",
+    "Describe the frames in shots/.",
+    "Look at the\nrendered frames\nReport flicker",
+    "Verify that the final frames look realistic.",
+    "Check the images in out/ for compression artifacts",
+    "Compare the before and after screenshots. Report anything misaligned.",
+    "Look at the photos and list the defects. Do not modify files.",
+    "Kareleri kontrol et ve kusurları bildir.",
+    "İndirilen iki karenin görsel kalitesini değerlendir.",
+    "Ekran görüntülerine bak, taşma var mı söyle.",
+    "shots/ içindeki karelere bak",
+    "EKRAN GÖRÜNTÜLERİNİ İNCELE, renkler bozuk mu?",
+  ])("sees a check of described pictures in %j", (prompt) => {
+    expect(pictureToolForDelegation(prompt)).toBe("analyze_image");
+  });
+
+  it.each([
+    "Check the frames in the call stack",
+    "Look at the frames in the stack trace and explain the crash",
+    "Look at the data frames and check their quality",
+    "Look at the frames of the pandas DataFrame",
+    "Review the iframe handling for layout overflow",
+    "Check the time frame of the project",
+    "Review the key frames in the animation code",
+    "Look at the image component",
+    "Look at the image upload code and judge its quality",
+    "Review the Docker image for quality",
+    "Look at the frame rate settings",
+    "Look at the frames in the websocket protocol",
+    "Find the screenshots in docs/",
+    "How many images are in assets/?",
+    "Look at the screenshots in docs/ and list their file names",
+    "Look at the pictures in assets/ and report their dimensions",
+    "Check that the rendered frames exist",
+    "Check the frames were downloaded",
+    "Summarize how the docs describe the screenshots",
+    "Report how the docs describe the layout of the screenshots",
+    "Look at the screenshots and find similar ones on the web",
+    "Inspect the logs. Do not look at the frames.",
+    "Review the report on image quality research",
+    "Kare fonksiyonunu kontrol et",
+    "Resim yükleme kodunu incele",
+    "Karenin alanını kontrol et",
+    "Klasörde kaç kare var, kareleri kontrol et, kalite önemli değil",
+    "Karelere bakma, günlükleri incele",
+    "Ekran görüntülerini bul",
+  ])("leaves %j to a researcher", (prompt) => {
+    expect(pictureToolForDelegation(prompt)).toBeUndefined();
+  });
+
+  it.each([
+    ["one long token", "a."],
+    ["letters", "a"],
+    ["look at", "look at the "],
+    ["allowed words", "check the two rendered "],
+    ["adverbs", "check closely "],
+    ["picture words", "kareler "],
+    ["web words", "do not search "],
+    ["negated lists", "do not a, b or "],
+    ["Turkish words", "web a b c "],
+    ["file names", "a.png "],
+    ["colons", ": "],
+    ["blank lines", "\n "],
+    ["quotes and dots", "'.png "],
+  ])("stays fast on a 200 KB prompt of %s", (_name, part) => {
+    const prompt = `look at ${part.repeat(Math.ceil(200_000 / part.length))}`;
     const started = performance.now();
-    pictureToolForDelegation(`look at ${"a.".repeat(100_000)} ${"no web ".repeat(20_000)}`);
-    expect(performance.now() - started).toBeLessThan(2000);
+    pictureToolForDelegation(prompt);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 
@@ -217,8 +327,19 @@ describe("spawn_agent for a picture check", () => {
     const { result, role, visual } = await spawn({ prompt: "Inspect frame-012.png" });
     expect(role).toBe("verifier");
     expect(visual).toEqual(VISUAL);
-    // Nothing was asked for, so there is nothing to correct.
+    // No role was asked for, so there is nothing to correct.
     expect(result.message).not.toContain("worker_role");
+  });
+
+  it("starts a verifier for frames that are only described", async () => {
+    rules = alwaysAllow();
+    const { result, role, visual } = await spawn({
+      worker_role: "researcher",
+      prompt: "Look at the frames in shots/ and say whether the lighting is even.",
+    });
+    expect(role).toBe("verifier");
+    expect(visual).toContain("analyze_image");
+    expect(result.message).toContain('worker_role "verifier"');
   });
 
   it("gives no consent", async () => {
@@ -261,15 +382,28 @@ describe("spawn_agent for a picture check", () => {
       { worker_role: "researcher", prompt: "Research image formats" },
       "researcher",
     ],
+    [
+      "extraction",
+      {
+        worker_role: "researcher",
+        capability_hint: "vision",
+        prompt: "Extract the totals from invoice.pdf (see page 2)",
+      },
+      "researcher",
+    ],
     ["an implementer", { ...LIVE_CALL, worker_role: "implementer" }, "implementer"],
     ["a synthesizer", { ...LIVE_CALL, worker_role: "synthesizer" }, "synthesizer"],
     ["a web researcher", { ...LIVE_CALL, worker_role: "web_researcher" }, "web_researcher"],
-  ])("keeps the role for %s", async (_name, input, expected) => {
+  ])("keeps the role for %s", async (name, input, expected) => {
     rules = alwaysAllow();
     const { role, result, visual } = await spawn(input);
     expect(role).toBe(expected);
     expect(result.message).not.toContain("It runs as");
     if (expected === "researcher") expect(visual).toEqual([]);
+    if (name === "extraction") {
+      expect(tasks.child.prompt).toContain("Final response must be strict JSON");
+      expect(tasks.child.agentConfig.allowedTools).toBeDefined();
+    }
   });
 
   it.each<[string, AgentConfig]>([

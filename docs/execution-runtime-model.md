@@ -396,8 +396,9 @@ connector, MCP, and other system actions are denied by the read-only contract. A
 web or external-service research to a separately authorized task.
 
 A verifier is read-only in the same way, with one addition: with
-[standing consent](permission-system.md#looking-at-pictures-and-pdf-pages) it may look at pictures
-and PDF pages with `analyze_image` and `read_pdf_visual`.
+[your consent](permission-system.md#looking-at-pictures-and-pdf-pages) it may look at pictures
+and PDF pages with `analyze_image` and `read_pdf_visual`. Without a saved answer it asks in the chat of
+its main task.
 
 The researcher boundary is re-applied at daemon entrypoints and when the executor
 merges or restores task configuration. Turn-only overrides and recovered queued

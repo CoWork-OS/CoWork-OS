@@ -376,6 +376,7 @@ import { getNumbatService } from "../../security/numbat";
 import { approvalPromptsDisabled, canAnswerInlineApproval } from "../approval-policy";
 import { findUnreachableTools, isUnreachableTool } from "./unreachable-tools";
 import type { PictureConsentCards } from "../picture-consent-cards";
+import { PictureConsentRefusedError } from "../sub-agent-picture-question";
 import { isVisualAnalysisTool } from "../../../shared/visual-consent";
 import {
   getResponsibilityActionReviewContext,
@@ -1781,7 +1782,7 @@ export class ToolRegistry {
 
   /** Tools whose consent nobody can give in this task; see unreachable-tools.ts. */
   private unreachableTools: ReadonlySet<string> = new Set();
-  /** Picture tools offered to this sub-agent only because a card about them is open. */
+  /** Picture tools offered to this sub-agent because a person is, or can be, asked about them. */
   private heldPictureTools: ReadonlySet<string> = new Set();
   /** Picture tools that were held, until every card closed without an answer that covers them. */
   private withheldPictureTools: ReadonlySet<string> = new Set();
@@ -1790,6 +1791,8 @@ export class ToolRegistry {
   private pictureCardRootTaskId: string | undefined;
   private pictureWaitMs = 0;
   private pictureWaitStartedAt: number | undefined;
+  /** Calls of this session that wait now; they can overlap, and the time counts once. */
+  private pictureWaits = 0;
 
   /**
    * Work out again which tools this task could never run. Only the offered list changes: a call
@@ -1821,7 +1824,7 @@ export class ToolRegistry {
           consentMayArrive: (toolName) =>
             isVisualAnalysisTool(toolName) &&
             Boolean(task.parentTaskId) &&
-            this.hasOwnPictureCard(),
+            (this.hasOwnPictureCard() || this.canAskAboutPicture(task, toolName)),
         }));
       }
     } catch {
@@ -1846,8 +1849,96 @@ export class ToolRegistry {
   private hasOwnPictureCard(): boolean {
     const cards = this.pictureConsentCards();
     if (!cards) return false;
-    this.pictureCardRootTaskId ??= this.daemon.getRootTaskId(this.taskId);
-    return cards.hasOpen(this.workspace.id, this.pictureCardRootTaskId);
+    return cards.hasOpen(this.workspace.id, this.pictureRootTaskId());
+  }
+
+  private pictureRootTaskId(): string | undefined {
+    return (this.pictureCardRootTaskId ??= this.daemon.getRootTaskId(this.taskId));
+  }
+
+  /**
+   * Whether this sub-agent's own call may put the question on its main task's card: a person can
+   * answer there, and has not just said no to this sub-agent or one beside it. For a call, its
+   * file must be one the sub-agent may read without a second question, which nobody could answer.
+   */
+  private canAskAboutPicture(
+    task: Task | undefined,
+    toolName: string,
+    call?: { input: unknown },
+  ): boolean {
+    if (call) {
+      const file = (call.input as { path?: unknown } | null | undefined)?.path;
+      if (
+        typeof file !== "string" ||
+        !file.trim() ||
+        evaluateWorkspaceFilesystemAccess(this.workspace, file, "read").decision !== "allow"
+      )
+        return false;
+    }
+    return Boolean(
+      this.pictureConsentCards() &&
+      task?.parentTaskId &&
+      this.pictureRootTaskId() &&
+      !this.wasPictureDeclined(task) &&
+      this.daemon.canPersonAnswerApproval?.(task, toolName, "data_export"),
+    );
+  }
+
+  private wasPictureDeclined(task: Task | undefined): boolean {
+    const rootTaskId = task?.parentTaskId ? this.pictureRootTaskId() : undefined;
+    return Boolean(
+      rootTaskId && this.pictureConsentCards()?.wasDeclined(rootTaskId, task?.createdAt),
+    );
+  }
+
+  /**
+   * Asks this sub-agent's picture question on its main task's card, one question of that task at a
+   * time. `ask` is the ordinary permission request of this call. It reads the rules again, so a
+   * call that waited for its turn goes on without a card when the person chose Always allow.
+   */
+  private async askAboutPictureInTurn(
+    task: Task,
+    toolName: string,
+    signal: AbortSignal | undefined,
+    call: { input: unknown },
+    ask: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const cards = this.pictureConsentCards();
+    const rootTaskId = this.pictureRootTaskId();
+    if (!cards || !rootTaskId) return false;
+    return this.outsideTimeLimits(async () => {
+      for (;;) {
+        if (signal?.aborted) {
+          throw new Error("Approval request cancelled because tool execution ended");
+        }
+        const endTurn = this.hasOwnPictureCard() ? undefined : cards.takeTurn(rootTaskId);
+        if (endTurn) {
+          try {
+            return this.canAskAboutPicture(task, toolName, call) && (await ask());
+          } finally {
+            endTurn();
+          }
+        }
+        await cards.waitForClose(
+          this.workspace.id,
+          this.taskId,
+          signal ?? new AbortController().signal,
+        );
+      }
+    });
+  }
+
+  /** Runs a wait for the person's answer, which counts against no time limit of the step. */
+  private async outsideTimeLimits<T>(wait: () => Promise<T>): Promise<T> {
+    if (this.pictureWaits++ === 0) this.pictureWaitStartedAt = Date.now();
+    try {
+      return await wait();
+    } finally {
+      if (--this.pictureWaits === 0) {
+        this.pictureWaitMs = this.pictureConsentWaitMs();
+        this.pictureWaitStartedAt = undefined;
+      }
+    }
   }
 
   /** Look again when a picture card opened or closed since the offered tools were worked out. */
@@ -1860,7 +1951,7 @@ export class ToolRegistry {
     return this.heldPictureTools.has(toolName);
   }
 
-  /** Offered because of a card, and taken back when no consent came. */
+  /** Offered because of the question, and taken back when no consent came. */
   isPictureToolWithheld(toolName: string): boolean {
     return this.withheldPictureTools.has(toolName);
   }
@@ -1873,8 +1964,9 @@ export class ToolRegistry {
 
   /**
    * Waits while an open card could still give this sub-agent a held picture tool. True when the
-   * call may go on; it is then checked like any other call, so nothing is granted here. The card
-   * itself ends the wait at the latest: every card is answered, cancelled or lapses.
+   * call may go on, also to ask its own question; it is then checked like any other call, so
+   * nothing is granted here. The card itself ends the wait at the latest: every card is answered,
+   * cancelled or lapses.
    */
   async waitForPictureConsent(
     toolName: string,
@@ -1892,15 +1984,14 @@ export class ToolRegistry {
         allowPersistence: false,
       });
       if (decision !== "ask") return decision === "allow";
+      const task = await this.daemon.getTaskById(this.taskId);
       if (this.hasOwnPictureCard()) {
         onWaiting();
-        this.pictureWaitStartedAt = Date.now();
-        try {
-          await cards.waitForClose(this.workspace.id, this.taskId, signal);
-        } finally {
-          this.pictureWaitMs += Date.now() - this.pictureWaitStartedAt;
-          this.pictureWaitStartedAt = undefined;
-        }
+        await this.outsideTimeLimits(() =>
+          cards.waitForClose(this.workspace.id, this.taskId, signal),
+        );
+      } else if (this.canAskAboutPicture(task, toolName)) {
+        return !signal.aborted && this.canAskAboutPicture(task, toolName, { input });
       }
       if (signal.aborted) return false;
       await this.refreshUnreachableTools();
@@ -3447,6 +3538,13 @@ export class ToolRegistry {
         isGpuTool &&
         !personCanAnswer &&
         (await this.gpuMachineTools.hasConsent(context.request.input));
+      // A sub-agent's look at a picture is asked on its main task's card. Only the place of the
+      // question differs: every check here is still about the sub-agent's own call.
+      const asksOnMainTask =
+        !personCanAnswer &&
+        approvalPromptsDisabled() &&
+        isVisualAnalysisTool(context.request.name) &&
+        this.canAskAboutPicture(taskForApproval, context.request.name, context.request);
       const pipeline = await evaluateToolPolicyPipeline({
         workspace: this.workspace,
         toolName: context.request.name,
@@ -3501,7 +3599,7 @@ export class ToolRegistry {
           isHeadlessTask && hasExplicitNonInteractiveAuthority && semanticReview?.mode === "active"
             ? "allow_if_authorized"
             : undefined,
-        inlineApprovalAvailable: personCanAnswer || coveredByGpuConsent,
+        inlineApprovalAvailable: personCanAnswer || coveredByGpuConsent || asksOnMainTask,
       });
 
       if (pipeline.decision === "deny") {
@@ -3521,8 +3619,16 @@ export class ToolRegistry {
             listedPrice: paidListedPrice,
           });
         }
+        // An earlier call of the same turn may have brought the no: tell this one the same.
+        const pictureDeclined =
+          pipeline.trace.entries.at(-1)?.stage === "approval" &&
+          isVisualAnalysisTool(context.request.name) &&
+          !personCanAnswer &&
+          this.wasPictureDeclined(taskForApproval);
         throw Object.assign(
-          new Error(`Tool "${context.request.name}" blocked by policy${reason}`),
+          pictureDeclined
+            ? new PictureConsentRefusedError()
+            : new Error(`Tool "${context.request.name}" blocked by policy${reason}`),
           {
             policyTrace: pipeline.trace,
           },
@@ -3594,7 +3700,10 @@ export class ToolRegistry {
               ? "Allow CoWork OS to access your current location once?"
               : mcpApproval
                 ? mcpApproval.description
-                : describeToolApprovalRequest(context.request.name);
+                : describeToolApprovalRequest(
+                    context.request.name,
+                    asksOnMainTask ? "a sub-agent" : undefined,
+                  );
           // A local connector that can describe its write is asked what it would do, so the
           // approval shows the effect rather than raw arguments (WP13).
           const connectorPreview = mcpApproval
@@ -3673,6 +3782,26 @@ export class ToolRegistry {
             isGpuToolName(context.request.name) &&
             pipeline.approvalSource !== "semantic_review" &&
             pipeline.approvalSource !== "workspace_policy";
+          const askForCall = async (): Promise<boolean> =>
+            typeof authorizer === "function"
+              ? authorizer.call(this.daemon, this.taskId, {
+                  toolName: context.request.name,
+                  approvalType: effectiveApprovalType || "external_service",
+                  description,
+                  details,
+                  ...options,
+                  onPolicyDeny: () => {
+                    refusedByPolicyRule = true;
+                  },
+                })
+              : requester.call(
+                  this.daemon,
+                  this.taskId,
+                  effectiveApprovalType || "external_service",
+                  description,
+                  details,
+                  options,
+                );
           const approved = chatWebConsent
             ? await this.requestChatWebConsent(context.request.name, options.signal)
             : terminalReadConsent
@@ -3699,25 +3828,15 @@ export class ToolRegistry {
                       },
                       options.signal,
                     )
-                  : typeof authorizer === "function"
-                    ? await authorizer.call(this.daemon, this.taskId, {
-                        toolName: context.request.name,
-                        approvalType: effectiveApprovalType || "external_service",
-                        description,
-                        details,
-                        ...options,
-                        onPolicyDeny: () => {
-                          refusedByPolicyRule = true;
-                        },
-                      })
-                    : await requester.call(
-                        this.daemon,
-                        this.taskId,
-                        effectiveApprovalType || "external_service",
-                        description,
-                        details,
-                        options,
-                      );
+                  : asksOnMainTask
+                    ? await this.askAboutPictureInTurn(
+                        taskForApproval,
+                        context.request.name,
+                        options.signal,
+                        context.request,
+                        askForCall,
+                      )
+                    : await askForCall();
           if (approved !== true) {
             releaseMcpCharge();
             if ((gameSpendGate || gameSpendUnattended) && paidKind) {
@@ -3730,9 +3849,12 @@ export class ToolRegistry {
                 { listedPrice: paidListedPrice, unattended: gameSpendUnattended },
               );
             }
-            throw Object.assign(new Error(`Tool "${context.request.name}" approval denied`), {
-              policyTrace: pipeline.trace,
-            });
+            throw Object.assign(
+              asksOnMainTask
+                ? new PictureConsentRefusedError()
+                : new Error(`Tool "${context.request.name}" approval denied`),
+              { policyTrace: pipeline.trace },
+            );
           }
         }
       }

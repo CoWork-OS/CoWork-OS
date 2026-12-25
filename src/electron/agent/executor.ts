@@ -648,6 +648,7 @@ import {
   type StepWorkBeforeWait,
 } from "./step-event-wait";
 import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
+import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
@@ -11177,9 +11178,9 @@ ${transcript}
 
   /**
    * A sub-agent's picture tool whose consent question is open on another task's card: wait for
-   * the answer. Returns what to tell the model when no consent came, or undefined to go on with
-   * the usual checks. It is not counted as a tool failure, because without the card the tool
-   * would not have been offered at all.
+   * the answer. With no card open the call itself asks (ToolRegistry). Returns what to tell the
+   * model when no consent came, or undefined to go on with the usual checks. It is not counted
+   * as a tool failure, because without the question the tool would not have been offered at all.
    */
   private async waitForPictureConsent(
     call: { id: string; name: string; input?: unknown },
@@ -11215,12 +11216,34 @@ ${transcript}
       },
     );
     if (allowed) return;
+    return this.pictureRefusalResult(call.id);
+  }
+
+  private pictureRefusalResult(toolUseId: string): LLMToolResult {
     return {
       type: "tool_result",
-      tool_use_id: call.id,
+      tool_use_id: toolUseId,
       content: JSON.stringify({ error: NO_PICTURE_CONSENT_MESSAGE }),
       is_error: true,
     };
+  }
+
+  /** The same refusal for a call that asked by itself, so it is no tool failure either. */
+  private finalizeRefusedPicture(
+    error: unknown,
+    call: { id: string; name: string },
+    correlation: ToolBatchCorrelationMeta,
+  ): LLMToolResult | undefined {
+    if (!(error instanceof PictureConsentRefusedError)) return;
+    this.emitEvent(
+      "tool_error",
+      this.attachToolCorrelationMetadata(
+        { tool: call.name, error: error.message, blocked: true },
+        correlation,
+      ),
+    );
+    this.emitToolLaneFinished(call.name, correlation, "cancelled", error.message);
+    return this.pictureRefusalResult(call.id);
   }
 
   private async maybeApplyQualityPasses(opts: {
@@ -13073,7 +13096,10 @@ ${transcript}
           // not predict (the permission engine asks for canvas tools, for example).
           // Time a person spends on that prompt does not count against the tool,
           // for as long as the request stays answerable.
-          isPaused: () => this.hasPendingUserDecisionForTask(),
+          isPaused: () =>
+            this.hasPendingUserDecisionForTask() ||
+            // Or on another sub-agent's picture card, before this one's can be shown.
+            this.daemon.pictureConsentCards?.isWaiting(this.task.id) === true,
           maxPauseMs: APPROVAL_WAIT_MAX_PAUSE_MS,
         },
       );
@@ -40049,6 +40075,16 @@ Return ONLY a JSON object:
                           });
                         }
 
+                        const pictureRefusal = this.finalizeRefusedPicture(
+                          rawOutcome.error,
+                          content,
+                          effectiveCorrelation,
+                        );
+                        if (pictureRefusal) {
+                          stepContract.requiredTools.delete(canonicalContentName);
+                          return { toolResult: pictureRefusal };
+                        }
+
                         if (rawOutcome.error) {
                           const failureMessage =
                             (rawOutcome.error as Any)?.message || "Tool execution failed";
@@ -47068,6 +47104,15 @@ Return ONLY a JSON object:
                             toolUseId: String(content.id || ""),
                             correlation: effectiveCorrelation,
                           });
+                        }
+
+                        const pictureRefusal = this.finalizeRefusedPicture(
+                          rawOutcome.error,
+                          content,
+                          effectiveCorrelation,
+                        );
+                        if (pictureRefusal) {
+                          return { toolResult: pictureRefusal };
                         }
 
                         if (rawOutcome.error) {

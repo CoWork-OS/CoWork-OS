@@ -26,6 +26,7 @@ import {
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
 import { PictureConsentCards } from "../picture-consent-cards";
+import { PictureConsentRefusedError } from "../sub-agent-picture-question";
 import { ToolRegistry } from "../tools/registry";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
@@ -448,7 +449,12 @@ function openPictureCard(child: Any) {
     withheldPictureTools: new Set(),
     pictureCardsVersion: 0,
     pictureWaitMs: 0,
+    pictureWaits: 0,
     pictureConsentCards: real.pictureConsentCards,
+    pictureRootTaskId: real.pictureRootTaskId,
+    wasPictureDeclined: real.wasPictureDeclined,
+    canAskAboutPicture: real.canAskAboutPicture,
+    outsideTimeLimits: real.outsideTimeLimits,
     hasOwnPictureCard: real.hasOwnPictureCard,
     refreshUnreachableTools: real.refreshUnreachableTools,
     refreshForPictureCards: real.refreshForPictureCards,
@@ -561,6 +567,22 @@ describe("a sub-agent's step while a picture consent card is open", () => {
     await run;
     expect(requests).toBe(2);
     expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("finishes with an honest answer when the call itself asked and got no consent", async () => {
+    const { child, step } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    // No card is open; the registry's own question (picture-consent-wait.test.ts) was declined.
+    child.toolRegistry.waitForPictureConsent = async () => true;
+    child.toolRegistry.executeTool.mockImplementation(async () => {
+      throw new PictureConsentRefusedError();
+    });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
+    expect(step.status, String(step.error)).toBe("completed");
+    expect(JSON.stringify(child.conversationHistory).match(/could not check/g)).toHaveLength(3);
   });
 
   it("still requires a planned tool that is available and was not used", async () => {

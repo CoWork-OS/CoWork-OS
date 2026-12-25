@@ -3,11 +3,11 @@ import { isVisualAnalysisConsentRequest } from "./visual-consent-policy";
 
 /**
  * The open "send this picture to your model provider?" cards whose "Always allow" would cover a
- * whole workspace. A sub-agent has no card of its own, so one that calls a picture tool while such
- * a card is open waits for the answer (ToolRegistry.waitForPictureConsent). It waits only for cards
- * of its own task tree: an unrelated task's card may stay unanswered for hours. Nothing here gives
- * consent: when a card closes, the sub-agent only asks the permission engine again, which knows
- * what the person saved.
+ * whole workspace, and the sub-agent whose question is being asked on its main task's card. There
+ * is one such question at a time: a sub-agent that calls a picture tool meanwhile waits for the
+ * answer (ToolRegistry.waitForPictureConsent). It waits only for cards of its own task tree: an
+ * unrelated task's card may stay unanswered for hours. Nothing here gives consent: when a card
+ * closes, the sub-agent only asks the permission engine again, which knows what the person saved.
  *
  * In memory on purpose. A restart ends both the cards and the waiting sub-agents.
  */
@@ -17,6 +17,10 @@ export class PictureConsentCards {
   /** Each open card's workspace, and the main task it belongs to when that is known. */
   private readonly cards = new Map<symbol, { workspaceId: string; rootTaskId?: string }>();
   private readonly waits = new Set<{ workspaceId: string; taskId: string; wake: () => void }>();
+  /** Main tasks on whose card a sub-agent's question is, or is about to be, shown. */
+  private readonly asking = new Set<string>();
+  /** When a picture card of a main task's tree was last denied, dismissed or left to lapse. */
+  private readonly declinedAt = new Map<string, number>();
 
   /** Notes a card that is about to be shown. Call the result once its answer has been saved. */
   open(
@@ -37,9 +41,41 @@ export class PictureConsentCards {
     };
   }
 
+  /**
+   * Takes the turn to ask on the main task's card. Undefined while another sub-agent has it;
+   * otherwise call the result when the question is over. Nothing may be awaited between the last
+   * look at hasOpen and this call.
+   */
+  takeTurn(rootTaskId: string): (() => void) | undefined {
+    if (this.asking.has(rootTaskId)) return undefined;
+    this.asking.add(rootTaskId);
+    this.version += 1;
+    return () => {
+      if (!this.asking.delete(rootTaskId)) return;
+      this.version += 1;
+      for (const wait of this.waits) wait.wake();
+    };
+  }
+
+  /**
+   * The person said no. The sub-agents the main task has now ask no further picture question; one
+   * started later, for new work, may.
+   */
+  noteDeclined(rootTaskId: string | undefined): void {
+    if (!rootTaskId) return;
+    this.declinedAt.set(rootTaskId, Date.now());
+    this.version += 1;
+  }
+
+  wasDeclined(rootTaskId: string, subAgentCreatedAt: number | undefined): boolean {
+    const declinedAt = this.declinedAt.get(rootTaskId);
+    return declinedAt !== undefined && (subAgentCreatedAt ?? 0) <= declinedAt;
+  }
+
   /** Whether a card of this task tree is open in the workspace. Never for an unknown tree. */
   hasOpen(workspaceId: string, rootTaskId: string | undefined): boolean {
     if (!rootTaskId) return false;
+    if (this.asking.has(rootTaskId)) return true;
     return [...this.cards.values()].some(
       (card) => card.workspaceId === workspaceId && card.rootTaskId === rootTaskId,
     );

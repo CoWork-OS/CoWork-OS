@@ -1,6 +1,6 @@
 /**
- * Frames a gpu_preview call brought back, for the model to look at in the same step. They wait here
- * under the result's preview_id, not in the result: that is stored with the task's events.
+ * Frames a gpu_preview call brought back, for the model to look at. They wait here under the
+ * result's preview_id, not in the result: that is stored with the task's events.
  */
 import { randomUUID } from "crypto";
 import type { LLMImageContent } from "./llm/types";

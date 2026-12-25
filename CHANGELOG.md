@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The panel beside a task is shorter and calmer. The task's files come first, five at a time, then its sub-agents on one line. The folder, connectors, skills, tools used and files read are one **Context** section with a line each; open a line for its details. "In flight" is now **Other tasks**, a single line that leaves out the task you have open. Lists no longer scroll inside the panel.
 - In the Calm visual style, the top bar no longer has a vertical line between the sidebar and the session title. It stopped just above the rounded corner of the main view.
 - Every notice around a task now has the same look and stands clear of the message box: errors, warnings, questions, approvals, queued messages, and paused, blocked, cancelled, interrupted and partly done tasks. Each state is told once, with the rest under **Details**. The bar that shows the current step is a card of the same width instead of a tab tucked behind the message box. The cards stay small: a long question or queue scrolls inside its card, and the running plan takes one line per step.
 - The view of a running task is tidier. Sections are evenly spaced, also in long tasks, where the space between rows used to disappear. An approved command is listed once instead of three times, and the request for your decision goes away once you answer. Internal names such as "Tool batch (1)" are gone, finished rows no longer say they are running, and all rows use the same arrow.

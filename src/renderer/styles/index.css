@@ -918,39 +918,6 @@ button:focus-visible,
   background: transparent !important;
 }
 
-.theme-light .cli-progress-item {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.theme-light .cli-file-item {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.theme-light .cli-context-item {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.theme-light .cli-active-context-icon {
-  background: rgba(0, 0, 0, 0.06);
-}
-
-.theme-light .cli-active-context-badge {
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--color-text-secondary);
-}
-
-.theme-light .cli-active-context-scroll {
-  scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
-}
-
-.theme-light .cli-active-context-scroll::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.15);
-}
-
-.theme-light .cli-active-context-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.25);
-}
-
 .theme-light .task-item-menu {
   background: #ffffff !important;
   background-color: #ffffff !important;
@@ -19089,49 +19056,8 @@ a,
   font-size: 14px;
 }
 
-.visual-oblivion .cli-section-title {
-  font-family: var(--font-ui);
-  letter-spacing: 0.2px;
-  text-transform: none;
-}
-
-.visual-oblivion .cli-section-toggle .modern-only {
-  font-size: 12px;
-  line-height: 1;
-}
-
-.visual-oblivion .cli-section-header {
-  border-radius: var(--radius-md);
-  margin: 10px 10px 0;
-  padding: 10px 12px;
-}
-
-.visual-oblivion .cli-section-content {
-  padding: 12px 14px 16px;
-}
-
-.visual-oblivion .cli-progress-item,
-.visual-oblivion .cli-file-item,
-.visual-oblivion .cli-context-item,
 .visual-oblivion .cli-task-item {
   border-radius: var(--radius-md);
-}
-
-.visual-oblivion .cli-progress-item,
-.visual-oblivion .cli-file-item,
-.visual-oblivion .cli-context-item {
-  padding: 8px 10px;
-  font-size: 12px;
-  background: var(--color-bg-primary);
-  border: 1px solid var(--color-border);
-}
-
-.visual-oblivion .cli-active-context-icon {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.visual-oblivion .cli-active-context-badge {
-  background: rgba(255, 255, 255, 0.06);
 }
 
 .visual-oblivion .cli-task-item {
@@ -19140,41 +19066,23 @@ a,
   padding: 6px 10px !important;
 }
 
-.visual-oblivion .cli-task-title,
-.visual-oblivion .cli-progress-text,
-.visual-oblivion .cli-file-name,
-.visual-oblivion .cli-context-file {
+.visual-oblivion .cli-task-title {
   font-family: var(--font-ui);
   font-size: 13px;
 }
 
-.visual-oblivion .cli-task-num,
-.visual-oblivion .cli-progress-num {
+.visual-oblivion .cli-task-num {
   font-variant-numeric: tabular-nums;
 }
 
-.visual-oblivion .cli-task-num,
-.visual-oblivion .cli-progress-num {
+.visual-oblivion .cli-task-num {
   display: none;
 }
 
-.visual-oblivion .cli-progress-status,
-.visual-oblivion .cli-file-action {
-  font-family: var(--font-ui);
-}
-
-.visual-oblivion .cli-progress-status,
 .visual-oblivion .cli-task-status {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.visual-oblivion .cli-file-action {
-  width: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .visual-oblivion .queue-status-dot {
@@ -21065,15 +20973,6 @@ a,
   display: block;
 }
 
-/* Hide right panel Context section entirely — noise for most users */
-.density-focused .right-panel .cli-section:last-of-type {
-  display: none;
-}
-
-.density-focused .right-panel .cli-section {
-  border-bottom: 0;
-}
-
 /* Hide right panel footer */
 .density-focused .cli-panel-footer {
   display: none;
@@ -21081,11 +20980,6 @@ a,
 
 /* Hide terminal-style prompt characters in right panel */
 .density-focused .cli-section-prompt {
-  display: none;
-}
-
-/* Hide step numbering in progress list — cleaner */
-.density-focused .cli-progress-num {
   display: none;
 }
 
@@ -21283,43 +21177,6 @@ a,
   scroll-padding-bottom: max(44px, env(safe-area-inset-bottom, 0px));
 }
 
-.density-focused .cli-section-header {
-  padding: 10px 16px;
-}
-
-.density-focused .cli-section-title {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--color-text-secondary);
-}
-
-.density-focused .cli-section-toggle {
-  font-family: var(--font-ui);
-  font-size: 13px;
-  color: var(--color-text-muted);
-}
-
-.density-focused .cli-progress-item {
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-family: var(--font-ui);
-  font-size: 12px;
-  background: rgba(0, 0, 0, 0.12);
-  gap: 8px;
-}
-
-.density-focused .cli-progress-item.in_progress {
-  background: var(--color-accent-subtle);
-}
-
-.density-focused .cli-progress-text {
-  font-family: var(--font-ui);
-  font-size: 12px;
-}
-
 .density-focused .cli-empty-state {
   padding: 12px 0;
 }
@@ -21329,46 +21186,8 @@ a,
   font-family: var(--font-ui);
 }
 
-.density-focused .cli-file-item {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 5px;
-}
-
-.density-focused .cli-context-item {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 5px;
-}
-
-.density-focused .cli-file-item:hover {
-  background: var(--color-bg-hover);
-}
-
 .density-focused .clickable-file-path {
   font-family: var(--font-ui);
-}
-
-.right-panel .cli-progress-item,
-.right-panel .cli-file-item,
-.right-panel .cli-context-item {
-  border: 1px solid color-mix(in srgb, var(--color-border-subtle) 58%, transparent) !important;
-  border-radius: 6px !important;
-  background: color-mix(in srgb, var(--color-bg-primary) 42%, transparent) !important;
-  box-shadow: none !important;
-}
-
-.right-panel .cli-progress-item,
-.right-panel .cli-file-item,
-.right-panel .cli-context-item {
-  padding: 5px 8px !important;
-}
-
-.right-panel .cli-progress-item.in_progress {
-  background: color-mix(in srgb, var(--color-accent-subtle) 48%, transparent) !important;
-  border-color: color-mix(in srgb, var(--color-accent) 18%, transparent) !important;
 }
 
 .right-panel {
@@ -21389,317 +21208,13 @@ a,
   --right-panel-row-border: rgba(56, 63, 75, 0.12);
 }
 
-.right-panel .cli-section-title {
-  color: var(--right-panel-text-primary);
-}
-
-.right-panel .cli-section-toggle,
-.right-panel .cli-progress-num,
-.right-panel .cli-progress-status,
-.right-panel .cli-context-label,
-.right-panel .cli-context-sep,
-.right-panel .cli-footer-text,
-.right-panel .right-panel-preserved-line {
-  color: var(--right-panel-text-muted);
-}
-
-.right-panel .cli-progress-text,
-.right-panel .cli-progress-item.completed .cli-progress-text,
-.right-panel .cli-file-name,
-.right-panel .cli-path,
-.right-panel .cli-context-val,
-.right-panel .cli-context-file,
-.right-panel .right-panel-preserved-line:hover {
-  color: var(--right-panel-text-secondary);
-}
-
-.right-panel .cli-progress-item.in_progress .cli-progress-text {
-  color: var(--right-panel-text-primary);
-}
-
-.right-panel .cli-progress-item.compact-overflow .cli-progress-num,
-.right-panel .cli-progress-item.compact-overflow .cli-progress-status,
-.right-panel .cli-progress-item.compact-overflow .cli-progress-text,
-.right-panel .cli-progress-status.skipped,
-.right-panel .cli-progress-item.skipped .cli-progress-text {
+.right-panel .cli-footer-text {
   color: var(--right-panel-text-muted);
 }
 
 .right-panel .cli-section-prompt,
-.right-panel .cli-label,
-.right-panel .cli-context-key,
 .right-panel .cli-footer-prompt {
   color: var(--right-panel-accent-text);
-}
-
-.right-panel .cli-context-key {
-  font-weight: 400;
-}
-
-.right-panel .cli-progress-item,
-.right-panel .cli-file-item,
-.right-panel .cli-context-item {
-  border-color: var(--right-panel-row-border) !important;
-  background: var(--right-panel-row-bg) !important;
-}
-
-/* Right panel: refined app-sidebar layout */
-.right-panel .cli-section {
-  padding: 22px 22px 0;
-  border-bottom: 0;
-}
-
-.right-panel .cli-section-header {
-  min-height: 30px;
-  padding: 0 0 14px;
-  border-radius: 8px;
-}
-
-.right-panel .cli-section-header:hover {
-  background: transparent;
-}
-
-.right-panel .cli-section-header:active .cli-section-title {
-  transform: translateY(1px);
-}
-
-.right-panel .cli-section-title {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1.2;
-}
-
-.right-panel .cli-section-toggle {
-  width: 26px;
-  display: inline-flex;
-  justify-content: center;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.right-panel .cli-section-content {
-  max-height: none;
-  padding: 0;
-  overflow: visible;
-}
-
-.right-panel .cli-progress-list,
-.right-panel .cli-file-list {
-  gap: 6px;
-}
-
-.right-panel .cli-context-list {
-  gap: 12px;
-}
-
-.right-panel .cli-context-group {
-  gap: 6px;
-}
-
-.right-panel .cli-context-tool-usage-list,
-.right-panel .cli-context-file-list {
-  --right-panel-context-row-height: 34px;
-  --right-panel-context-row-gap: 6px;
-  gap: var(--right-panel-context-row-gap);
-  max-height: calc(
-    (var(--right-panel-context-row-height) * 4) + (var(--right-panel-context-row-gap) * 3)
-  );
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-  scrollbar-gutter: stable;
-}
-
-/* Files list shows a six-row window; the rest scroll. A half row peeks out
-   below the window so it reads as scrollable. */
-.right-panel .cli-file-list {
-  --right-panel-file-row-height: 34px;
-  --right-panel-file-row-gap: 6px;
-  gap: var(--right-panel-file-row-gap);
-  max-height: calc(
-    (var(--right-panel-file-row-height) * 6.5) + (var(--right-panel-file-row-gap) * 6)
-  );
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.right-panel .cli-file-list::-webkit-scrollbar,
-.right-panel .cli-context-tool-usage-list::-webkit-scrollbar,
-.right-panel .cli-context-file-list::-webkit-scrollbar {
-  width: 6px;
-}
-
-.right-panel .cli-file-list::-webkit-scrollbar-track,
-.right-panel .cli-context-tool-usage-list::-webkit-scrollbar-track,
-.right-panel .cli-context-file-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.right-panel .cli-file-list::-webkit-scrollbar-thumb,
-.right-panel .cli-context-tool-usage-list::-webkit-scrollbar-thumb,
-.right-panel .cli-context-file-list::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: transparent;
-}
-
-/* Thumb only shows while the list is hovered; the stable gutter keeps rows
-   from shifting when it appears. */
-.right-panel .cli-file-list:hover::-webkit-scrollbar-thumb,
-.right-panel .cli-context-tool-usage-list:hover::-webkit-scrollbar-thumb,
-.right-panel .cli-context-file-list:hover::-webkit-scrollbar-thumb {
-  background: var(--right-panel-row-border);
-}
-
-.right-panel .cli-context-label {
-  margin-bottom: 4px;
-  font-size: 11px;
-  font-weight: 550;
-  letter-spacing: 0;
-}
-
-.right-panel .cli-progress-item,
-.right-panel .cli-file-item,
-.right-panel .cli-context-item {
-  min-height: 34px;
-  border-radius: 8px !important;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
-}
-
-.right-panel .cli-progress-item {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px !important;
-}
-
-.right-panel .cli-progress-num {
-  display: none;
-}
-
-.right-panel .cli-progress-status {
-  display: inline-flex;
-  width: 16px;
-  align-items: center;
-  justify-content: center;
-}
-
-.right-panel .cli-progress-status svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2.4;
-}
-
-.right-panel .cli-progress-text,
-.right-panel .cli-file-name,
-.right-panel .cli-context-key,
-.right-panel .cli-context-file {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.right-panel .cli-progress-text,
-.right-panel .cli-file-name,
-.right-panel .cli-context-item {
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.right-panel .cli-progress-item.in_progress {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 18%, transparent);
-}
-
-.right-panel .cli-progress-item .cli-context-key {
-  max-width: 78px;
-  justify-self: end;
-  color: var(--right-panel-accent-text);
-  font-size: 11px;
-}
-
-.right-panel .cli-progress-item.completed .cli-progress-text {
-  color: var(--right-panel-text-secondary);
-}
-
-.right-panel .cli-progress-item.compact-overflow {
-  border-style: dashed !important;
-  background: transparent !important;
-}
-
-/* Third column: the hover "More" button. Without it the button wrapped to a second row and
-   every file card doubled in height. */
-.right-panel .cli-file-item {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 10px !important;
-}
-
-.right-panel .cli-file-action {
-  width: 18px;
-  flex-basis: 18px;
-}
-
-.right-panel .cli-file-type-icon svg {
-  width: 15px;
-  height: 15px;
-}
-
-.right-panel .cli-file-item.primary-output {
-  border-color: color-mix(in srgb, var(--color-accent) 24%, transparent) !important;
-  background: color-mix(in srgb, var(--color-accent-subtle) 46%, transparent) !important;
-}
-
-.right-panel .cli-file-item:hover,
-.right-panel .cli-context-item:hover {
-  background: color-mix(in srgb, var(--right-panel-row-bg) 70%, var(--color-bg-hover)) !important;
-  transform: translateY(-1px);
-}
-
-.right-panel .cli-context-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 10px !important;
-}
-
-.right-panel .cli-active-context-scroll .cli-context-item {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-
-.right-panel .cli-context-val {
-  justify-self: end;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.right-panel .cli-workspace-path {
-  margin-top: 14px;
-  padding-top: 0;
-  border-top: 0;
-}
-
-.right-panel .cli-workspace-path {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
-  font-size: 12px;
-}
-
-.right-panel .cli-label {
-  color: var(--right-panel-accent-text);
-}
-
-.right-panel .cli-path {
-  min-width: 0;
 }
 
 /* Hide the ascii-tree empty states in right panel */
@@ -21764,15 +21279,6 @@ a,
 
 .density-focused .task-feed-rows > *:last-child {
   animation: focusedMessageFadeIn 0.22s var(--ease-out) both;
-}
-
-/* ---- Light theme ---- */
-.theme-light.density-focused .cli-progress-item {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-.theme-light.density-focused .cli-progress-item.in_progress {
-  background: var(--color-accent-subtle);
 }
 
 /* ==================== FOCUSED MODE: TITLE BAR ==================== */

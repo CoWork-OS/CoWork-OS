@@ -6,6 +6,7 @@
  */
 import { createHash } from "crypto";
 import { gpuMachineAddress, type GpuMachine } from "../../shared/gpu-machines";
+import { deriveCanonicalTaskStatus, isTerminalTaskStatus } from "../../shared/task-status";
 import type { AgentDaemon } from "../agent/daemon";
 
 export type GpuConsentDaemon = Pick<AgentDaemon, "requestApproval"> &
@@ -14,8 +15,15 @@ export type GpuConsentDaemon = Pick<AgentDaemon, "requestApproval"> &
 const MAX_GRANTS = 500;
 const MAX_ANCESTORS = 10;
 
-/** Per root task and machine: the authority each task had when the answer was used. */
-const grants = new Map<string, Map<string, string>>();
+interface Grant {
+  /** The task the person answered in. */
+  askedBy: string;
+  /** What each task could do when it used the answer. */
+  authorities: Map<string, string>;
+}
+
+/** Per root task and machine. */
+const grants = new Map<string, Grant>();
 const questions = new Map<string, Promise<boolean>>();
 
 /** The task the person started, for a task or any of the sub-agents below it. */
@@ -45,14 +53,33 @@ function remember(key: string, taskId: string, authority: string): void {
   grants.delete(key);
   const oldest = grants.size >= MAX_GRANTS ? grants.keys().next().value : undefined;
   if (oldest !== undefined) grants.delete(oldest);
-  grants.set(key, new Map([[taskId, authority]]));
+  grants.set(key, { askedBy: taskId, authorities: new Map([[taskId, authority]]) });
 }
 
-/** Whether an answer covers this task, so that it can use the machine without a question. */
-function isCovered(key: string, taskId: string, authority: string | null): boolean {
+type ReadAuthority = (taskId: string) => Promise<string | null>;
+
+/**
+ * Whether an answer covers this task, so that it can use the machine without a question. A
+ * sub-agent has rights of its own, so the task the person answered in must be unchanged as well,
+ * for as long as it runs.
+ */
+async function isCovered(
+  daemon: GpuConsentDaemon,
+  key: string,
+  taskId: string,
+  authority: string | null,
+  readAuthority: ReadAuthority,
+): Promise<boolean> {
   const grant = grants.get(key);
-  const known = grant?.get(taskId);
-  return Boolean(grant && authority && (known === undefined || known === authority));
+  if (!grant || !authority) return false;
+  const known = grant.authorities.get(taskId);
+  if (known !== undefined && known !== authority) return false;
+  if (grant.askedBy === taskId) return true;
+  const asker = await daemon.getTaskById?.(grant.askedBy);
+  if (!asker) return false;
+  if (isTerminalTaskStatus(deriveCanonicalTaskStatus(asker))) return true;
+  const current = await readAuthority(grant.askedBy);
+  return current !== null && current === grant.authorities.get(grant.askedBy);
 }
 
 async function consentContext(daemon: GpuConsentDaemon, taskId: string, machine: GpuMachine) {
@@ -66,8 +93,8 @@ async function consentContext(daemon: GpuConsentDaemon, taskId: string, machine:
     taskConsentScope: `running commands on ${machine.name} (${address}${price}) and copying files between it and this workspace, including by sub-agents of this task`,
     taskConsentLabel: "Allow for this task",
   };
-  const readAuthority = async () =>
-    (await daemon.getTaskConsentAuthority?.(taskId, details, "external_service")) ?? null;
+  const readAuthority: ReadAuthority = async (id) =>
+    (await daemon.getTaskConsentAuthority?.(id, details, "external_service")) ?? null;
   return { key, address, price, details, readAuthority };
 }
 
@@ -81,7 +108,10 @@ export async function hasGpuMachineConsent(
   machine: GpuMachine,
 ): Promise<boolean> {
   const { key, readAuthority } = await consentContext(daemon, taskId, machine);
-  return grants.has(key) && isCovered(key, taskId, await readAuthority());
+  return (
+    grants.has(key) &&
+    (await isCovered(daemon, key, taskId, await readAuthority(taskId), readAuthority))
+  );
 }
 
 export async function requestGpuMachineConsent(
@@ -105,15 +135,15 @@ export async function requestGpuMachineConsent(
   }
 
   const decide = async (): Promise<boolean> => {
-    const authority = await readAuthority();
-    if (authority && isCovered(key, taskId, authority)) {
-      grants.get(key)?.set(taskId, authority);
+    const authority = await readAuthority(taskId);
+    if (authority && (await isCovered(daemon, key, taskId, authority, readAuthority))) {
+      grants.get(key)?.authorities.set(taskId, authority);
       return true;
     }
     if (signal?.aborted) throw new Error("Cancelled");
     if (!(await askPerson(daemon, taskId, machine, address, price, details, signal))) return false;
     // An answer given under different rights (the access profile changed meanwhile) is void.
-    const current = await readAuthority();
+    const current = await readAuthority(taskId);
     if (current !== authority) return false;
     if (current) remember(key, taskId, current);
     return true;

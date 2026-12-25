@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FileViewerResult } from "../../electron/preload";
-import { createVideoObjectUrl } from "../utils/videoPlayback";
+import { createVideoObjectUrl, hasMediaUrlExpired } from "../utils/videoPlayback";
 import { InlineVideoPlayer } from "./InlineVideoPlayer";
 
 type InlineVideoPreviewProps = {
@@ -29,6 +29,8 @@ export function InlineVideoPreview({
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const urlReadAtRef = useRef(0);
+  const renewingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,6 +51,7 @@ export function InlineVideoPreview({
           setError("File is not a previewable video.");
           return;
         }
+        urlReadAtRef.current = Date.now();
         setResult(response.data);
       } catch (e: unknown) {
         if (cancelled) return;
@@ -124,6 +127,31 @@ export function InlineVideoPreview({
     };
   }, [result?.playbackUrl]);
 
+  // The address of a larger video stops working after a while. A player that needs more of the
+  // file then only waits, without an error, so it asks here for a new address.
+  const renewUrl = (): boolean => {
+    if (!playbackUrl || !hasMediaUrlExpired(playbackUrl, urlReadAtRef.current)) return false;
+    if (renewingRef.current) return true;
+    renewingRef.current = true;
+    void window.electronAPI
+      .readFileForViewer(filePath, workspacePath)
+      .then((response) => {
+        if (!response.success || !response.data?.playbackUrl) {
+          setError(response.error || "Failed to load video preview");
+          return;
+        }
+        urlReadAtRef.current = Date.now();
+        setResult(response.data);
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Failed to load video preview"),
+      )
+      .finally(() => {
+        renewingRef.current = false;
+      });
+    return true;
+  };
+
   const handleOpen = async () => {
     if (onOpenViewer) {
       onOpenViewer(filePath);
@@ -146,7 +174,7 @@ export function InlineVideoPreview({
 
       {!loading && !error && playbackUrl && (
         <InlineVideoPlayer
-          key={playbackUrl}
+          key={filePath}
           src={playbackUrl}
           label={displayTitle}
           poster={posterUrl || result?.posterDataUrl || undefined}
@@ -158,6 +186,7 @@ export function InlineVideoPreview({
               current === "This video failed to load in the app preview." ? null : current,
             )
           }
+          renewUrl={renewUrl}
           onError={() => setError("This video failed to load in the app preview.")}
         />
       )}

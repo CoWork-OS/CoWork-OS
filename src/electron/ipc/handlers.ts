@@ -3393,7 +3393,8 @@ export async function setupIpcHandlers(
               }
               playbackUrl = createMediaPlaybackUrl({
                 resolvedPath: fileReadPath,
-                workspaceRoot: workspacePath,
+                // The file's own path has its links resolved, so the folder's must as well.
+                workspaceRoot: await fs.realpath(workspacePath),
                 mimeType,
               });
             }
@@ -3430,7 +3431,8 @@ export async function setupIpcHandlers(
               }
               playbackUrl = createMediaPlaybackUrl({
                 resolvedPath: fileReadPath,
-                workspaceRoot: workspacePath,
+                // The file's own path has its links resolved, so the folder's must as well.
+                workspaceRoot: await fs.realpath(workspacePath),
                 mimeType,
               });
             }

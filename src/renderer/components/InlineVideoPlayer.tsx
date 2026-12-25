@@ -12,6 +12,8 @@ type InlineVideoPlayerProps = {
   loop?: boolean;
   onExpand?: () => void;
   onLoaded?: () => void;
+  /** Asks for a new `src` when this one has expired; false when it still works. */
+  renewUrl?: () => boolean;
   onError?: () => void;
 };
 
@@ -30,9 +32,11 @@ export function InlineVideoPlayer({
   loop = false,
   onExpand,
   onLoaded,
+  renewUrl,
   onError,
 }: InlineVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const resumeRef = useRef<{ time: number; play: boolean } | null>(null);
   const idleTimerRef = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
@@ -88,6 +92,13 @@ export function InlineVideoPlayer({
     setEnded(false);
   };
 
+  // Remembers where the picture was, so that the new address goes on from there.
+  const renew = (video: HTMLVideoElement): boolean => {
+    if (!renewUrl?.()) return false;
+    resumeRef.current = { time: video.currentTime, play: !video.paused };
+    return true;
+  };
+
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const playLabel = playing ? "Pause" : ended ? "Replay" : "Play";
   const PlayIcon = playing ? Pause : ended ? RotateCcw : Play;
@@ -132,7 +143,16 @@ export function InlineVideoPlayer({
           setPlaying(false);
           setEnded(true);
         }}
+        onWaiting={(event) => renew(event.currentTarget)}
+        onSeeking={(event) => renew(event.currentTarget)}
         onLoadedMetadata={(event) => {
+          const resume = resumeRef.current;
+          resumeRef.current = null;
+          if (resume) {
+            event.currentTarget.currentTime = resume.time;
+            if (resume.play) void event.currentTarget.play().catch(() => {});
+            else setPlaying(false);
+          }
           const { duration: length, videoWidth, videoHeight } = event.currentTarget;
           if (Number.isFinite(length)) setDuration(length);
           if (videoWidth && videoHeight) setRatio(videoWidth / videoHeight);
@@ -143,7 +163,9 @@ export function InlineVideoPlayer({
           if (Number.isFinite(length)) setDuration(length);
         }}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-        onError={onError}
+        onError={(event) => {
+          if (!renew(event.currentTarget)) onError?.();
+        }}
       />
 
       {!playing && (

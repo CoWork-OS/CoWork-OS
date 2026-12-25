@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearGpuMachineConsentsForTesting, requestGpuMachineConsent } from "../consent";
+import {
+  clearGpuMachineConsentsForTesting,
+  hasGpuMachineConsent,
+  requestGpuMachineConsent,
+} from "../consent";
 
 const machine = {
   id: "m1",
@@ -12,17 +16,26 @@ const machine = {
 function setup(answer: boolean | (() => Promise<boolean>) = true) {
   const parents: Record<string, string | undefined> = { child: "root", grandchild: "child" };
   const authority = { value: "rights-1" as string | null };
+  const rights: Record<string, string | null> = {};
+  const statuses: Record<string, string> = {};
   const requestApproval = vi.fn(async (..._args: Any[]) =>
     typeof answer === "function" ? answer() : answer,
   );
   const daemon = {
     requestApproval,
-    getTaskConsentAuthority: vi.fn(async () => authority.value),
-    getTaskById: vi.fn(async (id: string) => ({ id, parentTaskId: parents[id] })),
+    getTaskConsentAuthority: vi.fn(async (id: string) =>
+      id in rights ? rights[id] : authority.value,
+    ),
+    getTaskById: vi.fn(async (id: string) => ({
+      id,
+      parentTaskId: parents[id],
+      status: statuses[id] ?? "executing",
+    })),
   } as Any;
   const ask = (taskId: string, target = machine, signal?: AbortSignal) =>
     requestGpuMachineConsent(daemon, taskId, target, signal);
-  return { ask, requestApproval, authority };
+  const has = (taskId: string) => hasGpuMachineConsent(daemon, taskId, machine);
+  return { ask, has, requestApproval, authority, rights, statuses };
 }
 
 beforeEach(() => clearGpuMachineConsentsForTesting());
@@ -75,6 +88,30 @@ describe("consent for a GPU machine", () => {
     changed.authority.value = "rights-2";
     await changed.ask("root");
     expect(changed.requestApproval).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["rights-2", null])(
+    "stops covering sub-agents once the main task's rights become %s",
+    async (changed) => {
+      const { ask, has, rights, requestApproval } = setup();
+      await ask("root");
+      expect(await ask("child")).toBe(true);
+      rights.root = changed;
+      // One that used the machine before, and one that did not.
+      expect(await has("child")).toBe(false);
+      expect(await has("grandchild")).toBe(false);
+      await ask("grandchild");
+      expect(requestApproval).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("still covers a sub-agent that works on after its main task ended", async () => {
+    const { ask, has, rights, statuses } = setup();
+    await ask("root");
+    rights.root = null;
+    statuses.root = "completed";
+    expect(await has("child")).toBe(true);
+    expect(await ask("child")).toBe(true);
   });
 
   it("is not given when the rights change while the question is open", async () => {

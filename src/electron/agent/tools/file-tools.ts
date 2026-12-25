@@ -1912,7 +1912,7 @@ export class FileTools {
     relativePath: string,
     content: string,
     options: WriteFileOptions = {},
-  ): Promise<{ success: boolean; path: string }> {
+  ): Promise<{ success: boolean; path: string; note?: string }> {
     // Validate inputs before proceeding
     if (!relativePath || typeof relativePath !== "string") {
       throw new Error("Invalid path: path must be a non-empty string");
@@ -2131,10 +2131,12 @@ export class FileTools {
       // Read what is being replaced so the timeline can say "created" vs "edited" and show
       // line counts. Best effort: a missing, oversized or unreadable file just skips the stats.
       let existed = false;
+      let previousSize = 0;
       let previousContent: string | null = null;
       try {
         const previousStat = await fs.stat(mutationPath.path);
         existed = previousStat.isFile();
+        if (existed) previousSize = previousStat.size;
         if (existed && previousStat.size <= WRITE_FILE_LINE_STATS_MAX_BYTES) {
           previousContent = await fs.readFile(mutationPath.path, "utf-8");
         }
@@ -2216,6 +2218,12 @@ export class FileTools {
       return {
         success: true,
         path: reportedPath,
+        // An empty write is allowed, so say when it cleared a file in case that was not meant.
+        ...(content === "" && previousSize > 0
+          ? {
+              note: `The file is now empty; its previous content (${previousSize} bytes) was removed.`,
+            }
+          : {}),
       };
     } catch (error) {
       throw new Error(`Failed to write file: ${(error as Error).message}`);

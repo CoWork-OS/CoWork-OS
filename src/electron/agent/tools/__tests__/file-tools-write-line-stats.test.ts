@@ -82,6 +82,25 @@ describe("FileTools write_file line stats", () => {
       linesRemoved: 1,
     });
   });
+
+  it("creates an empty file", async () => {
+    const result = await fileTools.writeFile("empty.txt", "");
+
+    expect(result).toEqual({ success: true, path: "empty.txt" });
+    expect(fs.readFileSync(path.join(tmpDir, "empty.txt"), "utf-8")).toBe("");
+    expect(fileCreatedPayload()).toMatchObject({ existed: false, size: 0, linesAdded: 0 });
+  });
+
+  it("empties an existing file and says that its content was removed", async () => {
+    fs.writeFileSync(path.join(tmpDir, "notes.md"), "one\ntwo\n");
+
+    const result = await fileTools.writeFile("notes.md", "");
+
+    expect(result.note).toContain("previous content (8 bytes) was removed");
+    expect(fs.readFileSync(path.join(tmpDir, "notes.md"), "utf-8")).toBe("");
+    expect(fileCreatedPayload()).toMatchObject({ existed: true, linesAdded: 0, linesRemoved: 2 });
+  });
+
   it("keeps existing content when workspace authority changes while opening the file", async () => {
     const target = path.join(tmpDir, "notes.md");
     fs.writeFileSync(target, "original");

@@ -250,6 +250,12 @@
   max-width: calc(100vw - 32px);
 }
 
+/* Wider than the menu around it, so it grows away from the button's side. */
+.model-dropdown.align-right .claude-code-quick {
+  align-self: flex-end;
+  margin-left: calc(100% - min(430px, 100vw - 32px));
+}
+
 /* Claude Code's own model and reasoning, in the model menu and in a running session. */
 .claude-code-options {
   display: flex;

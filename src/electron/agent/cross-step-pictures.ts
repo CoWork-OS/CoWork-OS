@@ -43,8 +43,15 @@ export function keepCrossStepPictures(
 export function attachCrossStepPictures(
   content: string | LLMContent[],
   pictures: LLMImageContent[],
-  route: { providerType: LLMProviderType; model?: string; availableTokens?: number },
+  route: {
+    providerType: LLMProviderType;
+    model?: string;
+    availableTokens?: number;
+    /** The provider answered that this model takes no pictures, whatever the caps say. */
+    refusesPictures?: boolean;
+  },
 ): string | LLMContent[] {
+  if (route.refusesPictures) return content;
   const attached: LLMImageContent[] = [];
   const leftOut: LLMImageContent[] = [];
   let bytes = MAX_TOTAL_BYTES;
@@ -108,16 +115,31 @@ function canSeePictures(
 }
 
 /**
+ * Whether a request failed because the model takes no pictures. The caps are per provider, so for
+ * a text-only model behind OpenRouter this answer is the first sign.
+ */
+export function isPictureRefusal(error: unknown): boolean {
+  const message = String((error as { message?: unknown } | undefined)?.message ?? "");
+  return message.toLowerCase().includes("no endpoints found that support image input");
+}
+
+/**
  * The last check before a request leaves: a kept picture goes only to the provider that was in use
- * when it was opened, also after a failover or a model switch in the middle of a step.
+ * when it was opened, also after a failover or a model switch in the middle of a step, and not to
+ * a model that refused pictures before.
  */
 export function withholdPicturesFromOtherProviders(
   messages: LLMMessage[],
   providerType: LLMProviderType,
+  refusesPictures = false,
 ): LLMMessage[] {
   const withheld = (block: { type: string }) => {
     const { type, onlyForProvider } = block as LLMImageContent;
-    return type === "image" && onlyForProvider !== undefined && onlyForProvider !== providerType;
+    return (
+      type === "image" &&
+      onlyForProvider !== undefined &&
+      (refusesPictures || onlyForProvider !== providerType)
+    );
   };
   return messages.map((message) =>
     Array.isArray(message.content) && message.content.some(withheld)
@@ -127,7 +149,9 @@ export function withholdPicturesFromOtherProviders(
             withheld(block)
               ? {
                   type: "text",
-                  text: "[Picture left out: it was opened with another model provider. Open it again to see it.]",
+                  text: refusesPictures
+                    ? "[Picture left out: this model cannot see pictures.]"
+                    : "[Picture left out: it was opened with another model provider. Open it again to see it.]",
                 }
               : block,
           ),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   attachCrossStepPictures,
+  isPictureRefusal,
   keepCrossStepPictures,
   MAX_CROSS_STEP_PICTURES,
   withholdPicturesFromOtherProviders,
@@ -89,5 +90,25 @@ describe("pictures kept for later steps", () => {
     const sent = JSON.stringify(withholdPicturesFromOtherProviders(messages, "openai"));
     expect(sent).not.toContain("SECRET");
     expect(sent).toContain("own.png");
+  });
+
+  it("sends no kept picture to a model that refused one", () => {
+    const pictures = kept(picture("a.png", "SECRET"));
+    expect(attachCrossStepPictures("Judge it", pictures, { ...route, refusesPictures: true })).toBe(
+      "Judge it",
+    );
+    const messages = [{ role: "user" as const, content: [...pictures] }];
+    const sent = JSON.stringify(withholdPicturesFromOtherProviders(messages, "anthropic", true));
+    expect(sent).not.toContain("SECRET");
+    expect(sent).toContain("cannot see pictures");
+  });
+
+  it("recognizes a refusal of pictures", () => {
+    const refusal = new Error(
+      "OpenRouter API error: 404 No endpoints found that support image input for model qwen/x",
+    );
+    expect(isPictureRefusal(refusal)).toBe(true);
+    expect(isPictureRefusal(new Error("404 model not found"))).toBe(false);
+    expect(isPictureRefusal(undefined)).toBe(false);
   });
 });

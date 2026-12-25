@@ -51,6 +51,7 @@ import { enforceResponsibilityTaskStart } from "../automation/responsibility-tas
 import { collectCrossStepEvidence, formatCrossStepEvidence } from "./cross-step-evidence";
 import {
   attachCrossStepPictures,
+  isPictureRefusal,
   keepCrossStepPictures,
   withholdPicturesFromOtherProviders,
 } from "./cross-step-pictures";
@@ -1561,6 +1562,8 @@ export class TaskExecutor {
   private readonly toolResultMemoryLimit = 8;
   private crossStepEvidence = new Map<string, string>();
   private crossStepPictures: LLMImageContent[] = [];
+  /** Models that answered they take no pictures, as "provider:model". */
+  private modelsRefusingPictures = new Set<string>();
   private readonly webEvidenceMemoryLimit = 200;
   /**
    * Tracks all files read across the entire task (not limited like toolResultMemory).
@@ -11021,7 +11024,11 @@ ${transcript}
           ...request,
           maxTokens: Math.min(request.maxTokens, outputTokenCap ?? Infinity),
           outputTokenCap,
-          messages: withholdPicturesFromOtherProviders(normalizedMessages, effectiveProvider.type),
+          messages: withholdPicturesFromOtherProviders(
+            normalizedMessages,
+            effectiveProvider.type,
+            this.modelsRefusingPictures?.has(`${effectiveProvider.type}:${effectiveModelId}`),
+          ),
           model: effectiveModelId,
           signal: requestAbort.signal,
           ...(onStreamProgress ? { onStreamProgress } : {}),
@@ -11054,6 +11061,9 @@ ${transcript}
       return response;
     } catch (error) {
       if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      if (isPictureRefusal(error)) {
+        this.modelsRefusingPictures?.add(`${effectiveProvider.type}:${effectiveModelId}`);
+      }
       if (error instanceof LLMRefusalError && this.task?.providerStop === "refusal") throw error;
       const classification = classifyProviderError(error);
       if (classification.reason === "refusal") {
@@ -37459,6 +37469,9 @@ Return ONLY a JSON object:
                 providerType: this.provider.type,
                 model: this.modelId,
                 availableTokens: this.contextManager.getAvailableTokens(),
+                refusesPictures: this.modelsRefusingPictures?.has(
+                  `${this.provider.type}:${this.modelId}`,
+                ),
               })
             : stepUserContent,
         },

@@ -1,0 +1,32 @@
+import type { InputRequest, Task } from "../../shared/types";
+
+const MAX_ANCESTORS = 20;
+/**
+ * `ASSISTANT_APPROVAL_QUESTION_ID` in src/shared/approval-draft-presentation.ts, repeated for the
+ * reason given at APPROVAL_CARD_QUESTION_IDS in ./approval-receipts. A test compares the two.
+ */
+const PERMISSION_CARD_QUESTION_ID = "approval_decision";
+
+/**
+ * A permission card. The main process opens one for a helper only when it is to be answered in
+ * the chat of the task the helper works for (a team lane, or a sub-agent's look at a picture).
+ */
+export function isPermissionCard(request: InputRequest): boolean {
+  return Boolean(
+    request.questions?.some((question) => question.id === PERMISSION_CARD_QUESTION_ID),
+  );
+}
+
+/** Whether a task's chat shows this request: its own, a team lane's, or a helper's permission card. */
+export function showsInputRequest(request: InputRequest, taskId: string, tasks: Task[]): boolean {
+  if (request.taskId === taskId) return true;
+  let helper = tasks.find((task) => task.id === request.taskId);
+  if (helper?.parentTaskId === taskId && helper.agentConfig?.teamWorkItemLane === true) return true;
+  if (!isPermissionCard(request)) return false;
+  for (let depth = 0; helper?.parentTaskId && depth < MAX_ANCESTORS; depth += 1) {
+    const parentTaskId: string = helper.parentTaskId;
+    if (parentTaskId === taskId) return true;
+    helper = tasks.find((task) => task.id === parentTaskId);
+  }
+  return false;
+}

@@ -360,6 +360,7 @@ import {
   type PromptComposerInputHandle,
 } from "../PromptComposerInput";
 import { sessionMentionCandidates, sessionMentionWhen } from "../../utils/session-mentions";
+import { isPermissionCard } from "../../utils/input-request-visibility";
 import { SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
 import { ThemeIcon } from "../ThemeIcon";
 import { BotMascot } from "../bot-mascot/BotMascot";
@@ -8097,6 +8098,8 @@ function MainContentComponent({
     task &&
     inputRequest &&
     (inputRequest.taskId === task.id ||
+      // The view that passes the request has checked that it belongs to this task's helpers.
+      isPermissionCard(inputRequest) ||
       childTasks.some(
         (child) =>
           child.id === inputRequest.taskId &&

@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
 
 - New Groq setups start on `openai/gpt-oss-20b`. The old default, `llama-3.1-8b-instant`, and `llama-3.3-70b-versatile` were shut down for free and developer accounts on 2026-08-16. If you saved a model Groq shut down, it stays selected, because enterprise accounts can still use some of them; **Settings > AI & Models** explains this and offers the replacement, and a refused request now names it.
-- Data a program prints, as in "produces valid JSON", and the file in a sample command's redirect, as in `node extract.js a.out > out.json`, are no longer treated as files the task has to save.
+- Data a program only prints, as in "print the table as CSV", and the file in a sample command's redirect, as in "when run with `node extract.js a.out > out.json`", are no longer treated as files the task has to save.
 
 - A task whose first step could not read something, but which then got the work done another way and checked it, is reported as done instead of "Partly done". The failed look-up no longer decides the outcome once every later step finished and a check passed.
 

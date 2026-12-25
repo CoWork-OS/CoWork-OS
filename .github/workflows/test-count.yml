@@ -1,0 +1,93 @@
+name: Test Count
+
+# Weekly refresh of the rounded number of automated tests that the README and docs state.
+# It commits only when the number crosses a thousand; see scripts/update-test-count.mjs.
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: test-count
+  cancel-in-progress: false
+
+jobs:
+  count:
+    # Collecting loads every test file and its dependencies, so this job gets no write access.
+    name: Count the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      count: ${{ steps.count.outputs.count }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # Test files load these two while they are collected; ci.yml prepares them the same way.
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Rebuild node-pty
+        run: |
+          export npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")"
+          npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
+
+      - name: Count
+        id: count
+        run: |
+          set -euo pipefail
+          count="$(node scripts/update-test-count.mjs --print)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+  update:
+    name: Update the stated number
+    needs: count
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Write the number
+        env:
+          COUNT: ${{ needs.count.outputs.count }}
+        run: node scripts/update-test-count.mjs "--count=$COUNT"
+
+      - name: Commit the new number
+        run: |
+          set -euo pipefail
+
+          if git diff --quiet; then
+            echo "The stated test count is still right."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all -m "docs: update the stated test count"
+          git push

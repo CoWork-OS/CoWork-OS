@@ -2414,6 +2414,136 @@ describe("TaskExecutor executeStep failure handling", () => {
       expect(step.status).toBe("completed");
     });
 
+    describe("files a shell command wrote", () => {
+      const certificatePrompt =
+        "Create a self-signed certificate with OpenSSL. Combine the key and the certificate in " +
+        "`ssl/server.pem`, create a file called `ssl/verification.txt` with the certificate " +
+        "details, and create a Python script `check_cert.py` that checks it.";
+      const makeCertificate =
+        "set -eu\ncat ssl/server.key ssl/server.crt > ssl/server.pem\n" +
+        "{ openssl x509 -in ssl/server.crt -noout -subject; } > ssl/verification.txt";
+      const checkCertificate =
+        'for f in ssl/server.pem ssl/verification.txt; do test -s "$f" && echo "$f ok"; done';
+
+      /** Runs one step per command; a command writes the given files into the workspace. */
+      const runCommands = async (opts: {
+        prompt: string;
+        steps: Array<{ description: string; command: string; writes?: string[] }>;
+        createdFiles?: string[];
+      }) => {
+        executor = createExecutorWithStubs(
+          opts.steps.flatMap(({ command }) => [
+            toolUseResponse("run_command", { command }),
+            textResponse("OK"),
+          ]),
+          {},
+        );
+        const run = executor as Any;
+        run.workspace.path = workspaceDir;
+        run.task.prompt = opts.prompt;
+        run.fileOperationTracker.getCreatedFiles.mockReturnValue(opts.createdFiles || []);
+        run.toolRegistry.executeTool = vi.fn(async (_name: string, input: Any) => {
+          const writes = opts.steps.find((step) => step.command === input.command)?.writes || [];
+          for (const file of writes) {
+            const target = path.join(workspaceDir, file);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, "line\n");
+          }
+          return { success: true, stdout: "all ok\n", stderr: "", exitCode: 0 };
+        });
+        const steps: Any[] = opts.steps.map(({ description }, index) => ({
+          id: String(index + 1),
+          description,
+          status: "pending",
+        }));
+        run.plan = { description: "Plan", steps };
+        for (const [index, step] of steps.entries()) {
+          await run.executeStep(step);
+          // The check must not pass only because the files are a moment old.
+          if (index === steps.length - 1) break;
+          const earlier = new Date(Date.now() - 5_000);
+          step.startedAt = Date.now() - 10_000;
+          for (const file of opts.steps[index].writes || []) {
+            fs.utimesSync(path.join(workspaceDir, file), earlier, earlier);
+          }
+        }
+        return steps[steps.length - 1];
+      };
+
+      const certificateCheck =
+        "Verify: confirm the key, certificate, PEM bundle, verification report, and Python " +
+        "script exist and are valid.";
+
+      it.each([
+        ["next to a file from a file tool", ["check_cert.py"]],
+        ["when commands wrote everything", []],
+      ])("accepts a requested file %s", async (_name, createdFiles) => {
+        const step = await runCommands({
+          prompt: certificatePrompt,
+          createdFiles,
+          steps: [
+            {
+              description: "Generate the certificate files.",
+              command: makeCertificate,
+              writes: ["ssl/server.pem", "ssl/verification.txt", "check_cert.py"],
+            },
+            { description: certificateCheck, command: checkCertificate },
+          ],
+        });
+        expect(String(step.error || "")).toBe("");
+        expect(step.status).toBe("completed");
+      });
+
+      it("accepts every file of a command when the request names only their types", async () => {
+        const step = await runCommands({
+          prompt: "Create both a CSV and JSON report file from this data.",
+          steps: [
+            {
+              description: "Export the data.",
+              command: "node export.mjs --csv sales.csv --json sales.json",
+              writes: ["sales.csv", "sales.json"],
+            },
+            {
+              description: "Verify completion: ensure all requested artifact files were produced.",
+              command: "head -2 sales.csv sales.json",
+            },
+          ],
+        });
+        expect(String(step.error || "")).toBe("");
+        expect(step.status).toBe("completed");
+      });
+
+      it("still fails when the requested file is missing and only a log was written", async () => {
+        const step = await runCommands({
+          prompt: "Create a file called `ssl/verification.txt` with the certificate details.",
+          steps: [
+            {
+              description: "Generate the certificate details.",
+              command: "openssl version > build-log.txt",
+              writes: ["build-log.txt"],
+            },
+            {
+              description: "Verify: confirm the verification report exists.",
+              command: "cat build-log.txt",
+            },
+          ],
+        });
+        expect(step.status).toBe("failed");
+        expect(String(step.error || "")).toContain("missing required artifact types: .txt");
+      });
+
+      it("still fails when commands wrote nothing", async () => {
+        const step = await runCommands({
+          prompt: certificatePrompt,
+          steps: [
+            { description: "Look at the folder.", command: "ls -la" },
+            { description: certificateCheck, command: checkCertificate },
+          ],
+        });
+        expect(step.status).toBe("failed");
+      });
+    });
+
     const verifyProgram = (files: string[]) =>
       runVerification({
         createdFiles: [],

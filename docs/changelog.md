@@ -15,7 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A picture the agent opened in one step of a plan, such as a rendered frame from a GPU machine or a preview of a page it built, can now be judged in a later step. The later step no longer had the picture, so checking a render could end with "could not see the picture". The last four are kept while the task runs, only for the model provider they were opened with, and are never saved.
 - A repair after a failed final check is no longer shown as done while the re-check still finds the fault, and the task no longer stops after one repair. CoWork repairs again, starting from what the last repair learned, while the model judges that another try is worthwhile and the task has turns and plan changes left (at most five plan changes per run). When the fault stays, the task still finishes as partly done and says what is wrong.
 - Running several different tests through the same scratch or output file no longer counts as repeating one command. The agent was told to stop using the terminal after five of them, which could end a repair halfway.
 - A sub-agent that researches or checks something now opens files and pages before it answers. A researcher, web researcher or verifier gave its answer at once, without any tools, so it could report something it had never looked at and the task passed that on as a finding.
@@ -30,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A deliverable of a less common type, such as `merged_users.parquet`, now counts as saved output when a command wrote it. Tasks that produced one were reported with "I could not verify a saved output from this turn".
 - A finished task is no longer reported as "Partly done" because an early look-up step failed, for example when it tried a command that isn't installed. Once a later check of the work passes, including a recheck after a repair, the failed look-up no longer counts.
 - A step check now accepts a program or other file without an extension, such as `/app/sqlite/sqlite3`. It was called missing even when the check had just run it.
+- A picture the agent opened in one step of a plan, such as a rendered frame from a GPU machine or a preview of a page it built, can now be judged in a later step. The later step no longer had the picture, so checking a render could end with "could not see the picture". The last four are kept while the task runs, only for the model provider they were opened with, and are never saved.
 
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 

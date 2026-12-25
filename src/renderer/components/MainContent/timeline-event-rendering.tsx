@@ -1,3 +1,4 @@
+import { generatedPlanStepLabel } from "../../../shared/generated-plan-steps";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import React from "react";
@@ -801,7 +802,10 @@ export function renderEventTitle(
         "stepCompleted",
         msgCtx,
         sanitizeToolCallTextFromAssistant(
-          event.payload.step?.description || event.payload.message || "",
+          generatedPlanStepLabel(String(event.payload.step?.description ?? "")) ||
+            event.payload.step?.description ||
+            event.payload.message ||
+            "",
         ).text,
       );
     case "step_failed":

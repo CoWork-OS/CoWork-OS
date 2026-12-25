@@ -1,3 +1,4 @@
+import { generatedPlanStepLabel } from "./generated-plan-steps";
 import type {
   EventType,
   EvidenceRef,
@@ -107,6 +108,10 @@ function stripInlineMarkdown(value: string): string {
 export function formatTimelineActivityLabel(raw: string, maxLength = 72): string {
   let text = stripInlineMarkdown(String(raw || "").trim()).trim();
   if (!text) return "";
+
+  // Steps the executor adds itself are instructions to the model.
+  const generatedLabel = generatedPlanStepLabel(text.replace(/^Working on:\s*/i, ""));
+  if (generatedLabel) return generatedLabel;
 
   text = text.replace(/^["\u201c\u201d'`]+/, "").replace(/["\u201c\u201d'`]+$/, "");
   const quotedLead = text.match(/^["\u201c\u201d'`]([^"\u201c\u201d'`]{3,})["\u201c\u201d'`]/);

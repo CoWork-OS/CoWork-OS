@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../../../shared/types";
-import { getStepMessageEventIds, getTaskFeedRowSpacing } from "../task-feed-logic";
+import {
+  getMidTurnReplyEventIds,
+  getStepMessageEventIds,
+  getTaskFeedRowSpacing,
+} from "../task-feed-logic";
 
 type FeedRow = Parameters<typeof getTaskFeedRowSpacing>[0][number];
 
@@ -27,7 +31,44 @@ describe("getTaskFeedRowSpacing", () => {
       blockRow("block-2"),
     ];
     const spacing = getTaskFeedRowSpacing(rows, new Map([["receipt", {}]]));
-    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 16, 4, 16, 16, 4]);
+    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 8, 0, 8, 8, 0]);
+  });
+
+  it("keeps agent rows with the steps and gives images less room than a card", () => {
+    const rows = [
+      { kind: "turn-header", key: "header" } as FeedRow,
+      blockRow("block-1"),
+      { kind: "timeline", key: "agents", item: { kind: "agent-lifecycle" } } as FeedRow,
+      { kind: "image-stack", key: "images" } as FeedRow,
+      blockRow("block-2"),
+      eventRow(event("user", "user_message", { message: "Next." })),
+      eventRow(event("prose", "assistant_message", { message: "Sure." })),
+    ];
+    const spacing = getTaskFeedRowSpacing(rows, new Map());
+    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 0, 0, 8, 8, 16, 16]);
+  });
+
+  it("leaves no space for a message with nothing to read", () => {
+    const rows = [
+      eventRow(event("file-1", "file_created", { path: "a.png" })),
+      eventRow(event("empty", "assistant_message", { message: "" })),
+      eventRow(event("file-2", "file_created", { path: "b.png" })),
+    ];
+    const spacing = getTaskFeedRowSpacing(rows, new Map());
+    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 0, 0]);
+  });
+});
+
+describe("getMidTurnReplyEventIds", () => {
+  it("picks the replies that another reply follows in the same turn", () => {
+    const items = [
+      event("a1", "assistant_message", { message: "Looking." }),
+      event("a2", "assistant_message", { message: "Done." }),
+      event("empty", "assistant_message", { message: "" }),
+      event("u1", "user_message", { message: "Thanks." }),
+      event("a3", "assistant_message", { message: "Any time." }),
+    ].map((value) => ({ kind: "event", event: value }));
+    expect([...getMidTurnReplyEventIds(items)]).toEqual(["a1"]);
   });
 });
 

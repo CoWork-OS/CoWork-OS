@@ -143,6 +143,7 @@ import {
   getAutoScrollTargetTop,
   getBootstrapProgressTitle,
   getCommandOutputSessionsRevision,
+  getMidTurnReplyEventIds,
   getStepMessageEventIds,
   getTaskFeedReadingAnchorDrift,
   getTaskFeedRowVisiblePerfEventId,
@@ -1463,6 +1464,22 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       ),
     [events],
   );
+  // The plan step under way. Its row keeps its running mark while its own work is listed below.
+  const runningStepId = useMemo<string | undefined>(() => {
+    if (!isTaskWorking) return undefined;
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index] as TaskEvent;
+      if (getEffectiveTaskEventType(event) !== "step_started") continue;
+      if (!isPlanStepLifecycleEvent(event)) continue;
+      const stepId = getTimelineEventStepId(event);
+      return stepId && !finishedStepIds.has(stepId) ? stepId : undefined;
+    }
+    return undefined;
+  }, [events, finishedStepIds, isTaskWorking]);
+  const isRunningStepEvent = (event: TaskEvent) =>
+    runningStepId !== undefined &&
+    isPlanStepLifecycleEvent(event) &&
+    getTimelineEventStepId(event) === runningStepId;
   const shouldRenderTimelineEventInStepFeed = useCallback(
     (event: TaskEvent) =>
       !foldedAnsweredEventIds.has(event.id) && shouldRenderTimelineEventInStepFeedProp(event),
@@ -2092,6 +2109,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     [approvalReceipts, foldedAnsweredEventIds, timelineItems, isTaskWorking],
   );
 
+  const midTurnReplyEventIds = useMemo(
+    () => getMidTurnReplyEventIds(timelineItems),
+    [timelineItems],
+  );
+
   const conversationFlow = useMemo(
     () => (
       <>
@@ -2173,8 +2195,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     const stepDone = finishedStepIds.has(getTimelineEventStepId(event) ?? "")
                       ? 1
                       : 0;
+                    const running = isRunningStepEvent(event) ? 1 : 0;
                     const folded = foldedAnsweredEventIds.has(event.id) ? 1 : 0;
-                    return `${event.id}:${getTaskEventPayloadRenderSignature(event)}:${disclosure}:${parallel}:${suppressed}:${isLastAssistant}:${stepDone}:${folded}`;
+                    return `${event.id}:${getTaskEventPayloadRenderSignature(event)}:${disclosure}:${parallel}:${suppressed}:${isLastAssistant}:${stepDone}:${running}:${folded}`;
                   })
                   .join("|");
                 return [
@@ -2202,6 +2225,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 messageFeedbackMap.get(event.id) ?? "none",
                 lastAssistantMessage?.id === event.id ? 1 : 0,
                 stepMessageEventIds.has(event.id) ? 1 : 0,
+                midTurnReplyEventIds.has(event.id) ? 1 : 0,
                 stepFeedbackOpen ? 1 : 0,
                 stepFeedbackSending ? 1 : 0,
                 stepFeedbackText,
@@ -2224,6 +2248,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 suppressedParallelEventIds.has(event.id) ? 1 : 0,
                 timelineIndex < timelineItems.length - 1 ? 1 : 0,
                 finishedStepIds.has(getTimelineEventStepId(event) ?? "") ? 1 : 0,
+                isRunningStepEvent(event) ? 1 : 0,
                 getApprovalReceiptSignature(approvalReceipts.receiptByEventId.get(event.id)),
                 isApprovedCommandListedNext(event, timelineIndex) ? 1 : 0,
                 getQuestionAnswersSignature(questionAnswers.answersByEventId.get(event.id)),
@@ -2874,7 +2899,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 hideTime
                                 indicator={resolveTimelineIndicator(renderEvent, {
                                   isTaskCompleted: !isTaskWorking,
-                                  isPast: !isActive || !isLastChild,
+                                  isPast: (!isActive || !isLastChild) && !isRunningStepEvent(event),
                                   isStepDone: finishedStepIds.has(
                                     getTimelineEventStepId(event) ?? "",
                                   ),
@@ -3157,6 +3182,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     </Fragment>
                   );
                 }
+                const userMessageActions = (
+                  <div className="message-actions">
+                    <MessageCopyButton text={messageText} />
+                    {event.id && task?.id && !isBotConversation && (
+                      <TurnBookmarkButton
+                        active={turnBookmarks.isBookmarked(event.id)}
+                        onToggle={() => turnBookmarks.toggle(event.id, messageText)}
+                      />
+                    )}
+                  </div>
+                );
                 return (
                   <Fragment key={event.id || `event-${item.eventIndex}`}>
                     <div className="chat-message user-message">
@@ -3180,47 +3216,53 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         onOpenViewer={openFileInPanel}
                       />
                       {quotedAssistantMessage?.message ? (
-                        <div className="quoted-follow-up-shell">
-                          <div className="quoted-follow-up-context">
-                            <span className="quoted-follow-up-context-icon">↪</span>
-                            <span className="quoted-follow-up-context-text">
-                              {summarizeQuotedAssistantMessage(quotedAssistantMessage.message, 520)}
-                            </span>
-                          </div>
-                          <div className="quoted-follow-up-reply markdown-content">
-                            <UserMessageText
-                              text={messageText}
-                              integrationMentions={messageIntegrationMentions}
-                              markdownComponents={markdownComponents}
-                            />
-                          </div>
-                          {nonImageAttachmentNames.length > 0 && (
-                            <div className="bubble-attachments quoted-follow-up-attachments">
-                              {nonImageAttachmentNames.map((name, i) => (
-                                <span className="bubble-attachment-chip" key={i}>
-                                  <svg
-                                    width="12"
-                                    height="12"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                    <path d="M14 2v6h6" />
-                                  </svg>
-                                  <TruncatedText
-                                    className="bubble-attachment-name"
-                                    mode="middle"
-                                    text={name}
-                                  />
-                                </span>
-                              ))}
+                        <div className="user-message-line">
+                          <div className="quoted-follow-up-shell">
+                            <div className="quoted-follow-up-context">
+                              <span className="quoted-follow-up-context-icon">↪</span>
+                              <span className="quoted-follow-up-context-text">
+                                {summarizeQuotedAssistantMessage(
+                                  quotedAssistantMessage.message,
+                                  520,
+                                )}
+                              </span>
                             </div>
-                          )}
+                            <div className="quoted-follow-up-reply markdown-content">
+                              <UserMessageText
+                                text={messageText}
+                                integrationMentions={messageIntegrationMentions}
+                                markdownComponents={markdownComponents}
+                              />
+                            </div>
+                            {nonImageAttachmentNames.length > 0 && (
+                              <div className="bubble-attachments quoted-follow-up-attachments">
+                                {nonImageAttachmentNames.map((name, i) => (
+                                  <span className="bubble-attachment-chip" key={i}>
+                                    <svg
+                                      width="12"
+                                      height="12"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                    >
+                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                      <path d="M14 2v6h6" />
+                                    </svg>
+                                    <TruncatedText
+                                      className="bubble-attachment-name"
+                                      mode="middle"
+                                      text={name}
+                                    />
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          {userMessageActions}
                         </div>
                       ) : (
-                        <CollapsibleUserBubble>
+                        <CollapsibleUserBubble actions={userMessageActions}>
                           <UserMessageText
                             text={messageText}
                             integrationMentions={messageIntegrationMentions}
@@ -3251,13 +3293,6 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             </div>
                           )}
                         </CollapsibleUserBubble>
-                      )}
-                      <MessageCopyButton text={messageText} />
-                      {event.id && task?.id && !isBotConversation && (
-                        <TurnBookmarkButton
-                          active={turnBookmarks.isBookmarked(event.id)}
-                          onToggle={() => turnBookmarks.toggle(event.id, messageText)}
-                        />
                       )}
                     </div>
                     {renderCommandOutputs(commandOutputsAfterEvent)}
@@ -3476,7 +3511,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           )}
                           {/* Icon-only actions; reply to a passage by selecting it (SelectionReplyPopover). */}
                           {!isStepMessage && (
-                            <div className="message-actions">
+                            <div
+                              className={`message-actions${midTurnReplyEventIds.has(event.id) ? " floating" : ""}`}
+                            >
                               {isNewestVersion && versionRoot && (
                                 <ReplyVersionSwitcher
                                   index={shownVersion}
@@ -3829,7 +3866,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     hideTime
                     indicator={resolveTimelineIndicator(renderEvent2, {
                       isTaskCompleted: !isTaskWorking,
-                      isPast: timelineIndex < timelineItems.length - 1,
+                      isPast:
+                        timelineIndex < timelineItems.length - 1 && !isRunningStepEvent(event),
                       isStepDone: finishedStepIds.has(getTimelineEventStepId(event) ?? ""),
                     })}
                     showConnectorAbove={showConnectorAbove}
@@ -3996,6 +4034,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       lastActionBlockTimelineIndex,
       lastAssistantMessage,
       stepMessageEventIds,
+      midTurnReplyEventIds,
       returnToDefaultTranscript,
       timelineItems,
       timelineRef,

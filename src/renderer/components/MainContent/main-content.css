@@ -2821,8 +2821,38 @@
   margin-top: 4px;
 }
 
-.chat-message.user-message .message-actions {
-  justify-content: flex-end;
+/* A user message keeps its buttons beside the bubble: a row below it was empty until hovered. */
+.user-message-line {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-end;
+  gap: 6px;
+  width: 100%;
+}
+
+.user-message-line > .message-actions {
+  flex: none;
+  margin: 0 0 9px;
+}
+
+.chat-message.assistant-message {
+  position: relative;
+}
+
+.chat-message.assistant-message .message-actions.floating {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  right: 0;
+  margin: 0;
+  border-radius: 8px;
+  background: var(--color-bg-primary);
+}
+
+/* The feed sets the space between its own rows. */
+.task-feed-row-body > .chat-message.user-message,
+.task-feed-rows > div > .chat-message.user-message {
+  margin-bottom: 0;
 }
 
 /* Pull the first icon back so its glyph lines up with the reply's text. */
@@ -2877,11 +2907,6 @@
 }
 
 /* User turns: the copy button sits under the bubble, right-aligned. */
-.chat-message.user-message > .message-copy-btn {
-  margin-top: 2px;
-  margin-left: auto;
-}
-
 .message-speak-btn.speaking svg {
   animation: pulse 1s ease-in-out infinite;
 }
@@ -3805,7 +3830,6 @@
    in the same voice as the "Read files, ran commands" activity rows. */
 .agent-lifecycle-event {
   font-family: var(--font-ui);
-  padding: 2px 0;
 }
 
 .agent-roster {
@@ -4000,17 +4024,17 @@ button.agent-lifecycle-item:hover .agent-lifecycle-item-open {
 .collaborative-summary-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   font-family: var(--font-ui);
 }
 
+/* Every line brings its own 4px above and below, like the activity rows around the panel. */
 .collab-summary-timeline {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .collab-timeline-strategic {
+  padding: 4px 0;
   font-size: 14px;
   line-height: 1.6;
   color: var(--color-text-primary);
@@ -4038,7 +4062,7 @@ button.agent-lifecycle-item:hover .agent-lifecycle-item-open {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 2px 0;
+  padding: 6px 0;
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--color-text-secondary);
@@ -4093,6 +4117,7 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .collab-summary-synthesis-output {
+  margin-top: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--color-border-subtle);
 }
@@ -4165,7 +4190,6 @@ button.collab-timeline-thought-agent:hover {
 /* Collaborative Thoughts in main content area */
 /* The collaborative run reads as part of the transcript, not a framed card. */
 .collaborative-thoughts-main {
-  margin: 8px 0;
   font-family: var(--font-ui);
 }
 
@@ -4453,6 +4477,12 @@ button.collab-timeline-thought-agent:hover {
   margin-bottom: 18px;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--color-border-subtle);
+}
+
+/* A running task shows no label here, so the row is only its divider. */
+.timeline-controls:has(> .timeline-controls-status:empty) {
+  margin-top: 0;
+  padding-bottom: 0;
 }
 
 /* Each turn draws its own "Worked for" divider, so the controls row stays a plain toolbar. */
@@ -5963,10 +5993,6 @@ button.collab-timeline-thought-agent:hover {
 
 .turn-undo-confirm-cancel:hover:not(:disabled) {
   background: var(--color-bg-hover);
-}
-
-.conversation-artifact-stack {
-  margin: 4px 0 14px;
 }
 
 .inline-image-preview {
@@ -12728,7 +12754,7 @@ button.collab-timeline-thought-agent:hover {
 /* --- User question ------------------------------------------------------ */
 
 .chat-message.user-message {
-  margin-bottom: 26px;
+  margin-bottom: 16px;
 }
 
 /* Messages injected by a parent agent stay in the transcript as a distinct
@@ -13170,7 +13196,7 @@ button.collab-timeline-thought-agent:hover {
 
 .timeline-event.step-feed-card {
   grid-template-columns: 16px minmax(0, 1fr);
-  gap: 9px;
+  gap: 8px;
   padding: 3px 0;
   align-items: start;
 }
@@ -13180,6 +13206,11 @@ button.collab-timeline-thought-agent:hover {
   align-self: start;
   min-height: 0;
   height: 21px;
+}
+
+/* As wide as its icon, so it lines up with the icons of the rows that head a group. */
+.timeline-event.step-feed-card .event-indicator {
+  --timeline-indicator-size: 16px;
 }
 
 /* Flat glyph, not a bordered chip. */
@@ -14326,7 +14357,6 @@ button.live-plan-subagents:focus-visible {
 .bot-conversation .chat-message.user-message {
   display: flex;
   justify-content: flex-end;
-  /* The reserved copy row below the bubble supplies the rest of the gap. */
   margin-bottom: 14px;
 }
 
@@ -14363,7 +14393,7 @@ button.live-plan-subagents:focus-visible {
 
 /* Copy stays out of the conversation until the turn is hovered; its row keeps
    its space so revealing it never shifts the stream. */
-.bot-conversation .chat-message.user-message > .message-copy-btn {
+.bot-conversation .chat-message.user-message .message-actions {
   opacity: 0;
   visibility: hidden;
   transition:
@@ -14371,8 +14401,8 @@ button.live-plan-subagents:focus-visible {
     visibility 0.15s ease;
 }
 
-.bot-conversation .chat-message.user-message:hover > .message-copy-btn,
-.bot-conversation .chat-message.user-message:focus-within > .message-copy-btn {
+.bot-conversation .chat-message.user-message:hover .message-actions,
+.bot-conversation .chat-message.user-message:focus-within .message-actions {
   opacity: 1;
   visibility: visible;
 }

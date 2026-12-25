@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sub-agent that researches or checks something now opens files and pages before it answers. A researcher, web researcher or verifier gave its answer at once, without any tools, so it could report something it had never looked at and the task passed that on as a finding.
 - A task is no longer reported as completed when the answer it delivers does not do what was asked. Before a task finishes, the model reviews the answer against the request and the run's evidence, and a task whose answer gives a made-up value, or says a requested part could not be done, is reported as partly done with that reason in plain words. Work that meets the request is unaffected, including an answer whose finding is a negative one.
 - A step no longer fails because a look-up the plan named beside the real work was not used, once the step has made the change it was for: reading a file, listing a folder, or a command the step did try. A task whose work was finished and correct could be reported as failed because the plan listed a command beside the edit that did the work. A step still has to do everything else it was given, so one that was meant to send mail, drive an app or run the tests is still reported as failed when it did not.
 - In deep work and `/goal` tasks, plan steps that fit the task are no longer rewritten because they share few words with it. The model now reviews the plan once and replaces only steps that are off task.

@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sub-agent that researches or checks something now opens files and pages before it answers. A researcher, web researcher or verifier gave its answer at once, without any tools, so it could report something it had never looked at and the task passed that on as a finding.
 - A video or picture the agent made stays in view when its turn ends. It was folded away behind "Worked for ...", so only its file name was left.
 - Videos in the chat play the original file, with its sharpness and sound, and open faster. When FFmpeg was installed, every MP4 was first turned into a small, silent, blocky copy; that now happens only for a file the app can't play itself.
 - A task is no longer reported as completed when the answer it delivers does not do what was asked. Before a task finishes, the model reviews the answer against the request and the run's evidence, and a task whose answer gives a made-up value, or says a requested part could not be done, is reported as partly done with that reason in plain words. Work that meets the request is unaffected, including an answer whose finding is a negative one.

@@ -4,6 +4,7 @@ import {
   CLAUDE_CODE_IPC_CHANNELS as CHANNELS,
   type ClaudeCodeStatus,
 } from "../../../shared/claude-code-runtime";
+import type { Task } from "../../../shared/types";
 
 const { registered, store, limits } = vi.hoisted(() => ({
   registered: new Map<string, (event: unknown, raw?: unknown) => Promise<Any>>(),
@@ -47,6 +48,7 @@ const READY: ClaudeCodeStatus = {
   checkedAt: 1,
 };
 const checkStatus = vi.fn(async () => READY);
+const setTaskOptions = vi.fn((id: string) => ({ id }) as Task);
 const call = (channel: string, raw?: unknown, event: unknown = fromMainWindow) =>
   registered.get(channel)!(event, raw);
 
@@ -57,6 +59,7 @@ beforeEach(() => {
   setupClaudeCodeHandlers({
     getMainWindow: () => ({ isDestroyed: () => false, webContents }) as Any,
     checkStatus,
+    setTaskOptions,
   });
 });
 
@@ -71,11 +74,29 @@ describe("Claude Code IPC", () => {
         CHANNELS.CHECK_STATUS,
         CHANNELS.SET_ENABLED,
         CHANNELS.GET_LIMITS,
+        CHANNELS.SET_TASK_OPTIONS,
       ]) {
         await expect(call(channel, { enabled: false }, event)).rejects.toThrow("main window");
       }
     }
     expect(checkStatus).not.toHaveBeenCalled();
+  });
+
+  it("saves only known models and efforts for a session", async () => {
+    const taskId = "11111111-2222-4333-8444-555555555555";
+    const result = await call(CHANNELS.SET_TASK_OPTIONS, { taskId, model: "opus", effort: "high" });
+    expect(result).toEqual({ id: taskId });
+    expect(setTaskOptions).toHaveBeenCalledWith(taskId, { model: "opus", effort: "high" });
+    setTaskOptions.mockClear();
+    for (const raw of [
+      { taskId, model: "--resume" },
+      { taskId, effort: "all" },
+      { taskId, permissionMode: "approve-all" },
+      { taskId: "other", model: "opus" },
+    ]) {
+      await expect(call(CHANNELS.SET_TASK_OPTIONS, raw)).rejects.toThrow();
+    }
+    expect(setTaskOptions).not.toHaveBeenCalled();
   });
 
   it("starts nothing for the composer while the runtime is off", async () => {

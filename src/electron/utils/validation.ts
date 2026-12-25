@@ -29,6 +29,8 @@ import { BOT_FILE_ACCESS_VALUES } from "../../shared/bot-containment";
 import { z } from "zod";
 import { isSpaceRelativePath, isSpaceTemplate } from "../../shared/space-sandbox";
 import {
+  CLAUDE_CODE_EFFORTS,
+  CLAUDE_CODE_MODELS,
   EXTERNAL_RUNTIME_AGENTS,
   CoreEvalCaseStatus,
   CoreExperimentStatus,
@@ -464,8 +466,13 @@ export const AgentConfigSchema = z
         outputMode: z.literal("json"),
         permissionMode: z.enum(["approve-reads", "approve-all", "deny-all"]),
         ttlSeconds: z.number().int().min(0).max(86_400).optional(),
+        model: z.enum(CLAUDE_CODE_MODELS).optional(),
+        effort: z.enum(CLAUDE_CODE_EFFORTS).optional(),
       })
       .strict()
+      .refine((runtime) => runtime.agent === "claude" || (!runtime.model && !runtime.effort), {
+        message: "Only Claude Code takes a model or an effort here",
+      })
       .optional(),
     videoGenerationMode: z.boolean().optional(),
   })

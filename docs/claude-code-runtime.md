@@ -28,6 +28,7 @@ Anthropic's sales team answers questions about a specific setup; the legal page 
 2. In your own terminal, run `claude auth login`. CoWork has no sign-in screen for it.
 3. Open **Settings > AI & Models > Claude Code**, read the notice, accept it and choose **Turn on**.
 4. In a new session, open the model menu and pick **Claude Code**. Choose the **Full access** profile yourself; CoWork never switches it for you.
+5. In the same menu, choose the model (Fable, Opus, Sonnet or Haiku, the newest of each) and how much it reasons. **Default** follows your own Claude Code settings. You can change both during a session under the message box; the change applies from your next message.
 
 No other model provider is needed. A session stays in Claude Code for its whole life, and CoWork never moves it to another model. To stop, choose **Turn off** in the same place: new turns are refused at once, also in existing sessions.
 
@@ -103,7 +104,7 @@ CoWork used to run Claude Code through the acpx adapter. That route is gone for 
 
 ## Plan limits
 
-Settings shows how much of your 5-hour, weekly and per-model weekly limits is used, when each resets, and whether extra usage is on. A Claude Code session shows the fullest limit beside the message box and warns when a limit is close, reached, or when extra usage is being billed.
+Settings shows how much of your 5-hour, weekly and per-model weekly limits is used, when each resets, and whether extra usage is on. A Claude Code session shows the fullest limit as a small ring under the message box; click it for all of them. The ring changes color when a limit is close, reached, or when extra usage is being billed.
 
 - **Source.** The structured report behind Claude Code's `/usage` command, and the limit notices it sends during a turn. Anthropic marks the report as experimental, so it can change or disappear.
 - **How often.** When you open the Claude Code settings, after a turn, and when you choose **Refresh**. Automatic reads are at least five minutes apart, there is no polling, and failures wait longer each time.
@@ -119,6 +120,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | --- | --- |
 | Claude Code was not found | Install it, or check that `claude` works in a new terminal, then **Check again** |
 | Not signed in | Run `claude auth login` in your terminal, then **Check again** |
+| The wrong account is used | Run `claude auth logout`, switch account on claude.ai in your browser, run `claude auth login`, then **Check again**. This changes the account for Claude Code everywhere on your computer |
 | A newer version is needed | Update Claude Code, then **Check again** |
 | Your plan is not used | An API key takes priority. Look for `ANTHROPIC_API_KEY` or a key helper in your setup |
 | The session needs Full access | Start a new session with the Full access profile |

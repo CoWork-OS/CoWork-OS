@@ -7,9 +7,11 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import {
   CLAUDE_CODE_IPC_CHANNELS,
+  type ClaudeCodeOptions,
   type ClaudeCodeState,
   type ClaudeCodeStatus,
 } from "../../shared/claude-code-runtime";
+import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS, type Task } from "../../shared/types";
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
 import { checkClaudeStatus } from "../agent/claude-code/status";
 import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
@@ -21,10 +23,19 @@ const enabledSchema = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(false) }).strict(),
 ]);
 const limitsSchema = z.object({ refresh: z.boolean() }).strict();
+const taskOptionsSchema = z
+  .object({
+    taskId: z.string().uuid(),
+    model: z.enum(CLAUDE_CODE_MODELS).optional(),
+    effort: z.enum(CLAUDE_CODE_EFFORTS).optional(),
+  })
+  .strict();
 
 export interface ClaudeCodeIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   checkStatus?: () => Promise<ClaudeCodeStatus>;
+  /** Saves the choice; it refuses a session that does not run in Claude Code. */
+  setTaskOptions: (taskId: string, options: ClaudeCodeOptions) => Task;
 }
 
 /** Whether a request came from the app's own window, not from a page or frame inside it. */
@@ -106,6 +117,11 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
       claudeCodeUsageLimits.reset();
     }
     return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.SET_TASK_OPTIONS, RATE_LIMIT_CONFIGS.standard, (raw) => {
+    const { taskId, ...options } = validateInput(taskOptionsSchema, raw, "Claude Code options");
+    return deps.setTaskOptions(taskId, options);
   });
 
   handle(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, RATE_LIMIT_CONFIGS.standard, async (raw) => {

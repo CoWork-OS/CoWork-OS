@@ -1141,6 +1141,7 @@ type SelectedTaskWorkspaceViewProps = {
   subAgentsFocusRequest: number;
   onSubAgentsFocusConsumed: () => void;
   onTasksChanged: () => void | Promise<void>;
+  onTaskUpdated: (task: Task) => void;
   onCancelTaskById: (taskId: string) => Promise<void>;
   onHighlightConsumed: () => void;
   onCloseTerminalTabs: () => void;
@@ -1302,6 +1303,7 @@ const SelectedTaskWorkspaceView = memo(
     subAgentsFocusRequest,
     onSubAgentsFocusConsumed,
     onTasksChanged,
+    onTaskUpdated,
     onCancelTaskById,
     onHighlightConsumed,
     onCloseTerminalTabs,
@@ -2189,6 +2191,7 @@ const SelectedTaskWorkspaceView = memo(
                 onViewTaskOutputs={remoteTaskView || botRailActive ? undefined : onViewTaskOutputs}
                 onViewSubAgents={viewSubAgents}
                 onTasksChanged={onTasksChanged}
+                onTaskUpdated={onTaskUpdated}
                 selectedModel={selectedModel}
                 selectedProvider={selectedProvider}
                 selectedReasoningEffort={selectedReasoningEffort}
@@ -8021,6 +8024,16 @@ export function App() {
   const handleClearTaskViewRef = useRef(handleClearTaskView);
   handleClearTaskViewRef.current = handleClearTaskView;
 
+  /** Shows a task the main process has just changed, without waiting for the next refresh. */
+  const applyUpdatedTask = useCallback((updated: Task) => {
+    const merge = (tasks: Task[]) =>
+      updateTaskPreservingIdentity(tasks, updated.id, (task) =>
+        mergeTaskPreservingIdentity(task, updated),
+      );
+    setTasks(merge);
+    setBotConversationTasks(merge);
+  }, []);
+
   const handleModelChange = async (selection: {
     providerType?: LLMProviderType;
     modelKey: string;
@@ -10398,6 +10411,7 @@ export function App() {
                   subAgentsFocusRequest={subAgentsFocusRequest}
                   onSubAgentsFocusConsumed={handleSubAgentsFocusConsumed}
                   onTasksChanged={refreshTaskLists}
+                  onTaskUpdated={applyUpdatedTask}
                   onCancelTaskById={handleCancelTaskById}
                   onHighlightConsumed={handleRightPanelHighlightConsumed}
                   onCloseTerminalTabs={handleCloseTerminalTabs}

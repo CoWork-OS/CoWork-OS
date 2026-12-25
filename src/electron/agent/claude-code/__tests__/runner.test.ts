@@ -68,6 +68,19 @@ describe("the arguments Claude Code is started with", () => {
     expect(args).not.toContain("--dangerously-skip-permissions");
   });
 
+  it("passes on only a known model and effort", () => {
+    const args = (options: object) =>
+      buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", options }).slice(-4);
+    expect(args({ model: "opus", effort: "xhigh" })).toEqual([
+      "--model",
+      "opus",
+      "--effort",
+      "xhigh",
+    ]);
+    const unknown = args({ model: "--dangerously-skip-permissions", effort: "all" }).join(" ");
+    expect(unknown).not.toMatch(/--model|--effort|--dangerously/);
+  });
+
   it("recognizes a start without the checks in place", () => {
     const good = {
       session_id: SESSION,
@@ -205,6 +218,19 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     await runner.prompt("One");
     await expect(runner.prompt("Two")).rejects.toThrow("you send yourself");
     expect(starts()).toHaveLength(1);
+  });
+
+  it("reads the chosen model and effort again for every turn", async () => {
+    steps({ init: {} }, done());
+    env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done()]);
+    let options: object = {};
+    const runner = create({ getOptions: () => options });
+    await runner.prompt("One");
+    options = { model: "sonnet", effort: "low" };
+    runner.admitTurn();
+    await runner.prompt("Two");
+    expect(starts()[0].args).not.toContain("--model");
+    expect(starts()[1].args.join(" ")).toContain("--model sonnet --effort low --resume");
   });
 
   it("does not start when the person stopped it before it began", async () => {

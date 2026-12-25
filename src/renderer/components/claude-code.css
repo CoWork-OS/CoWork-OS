@@ -51,6 +51,29 @@
   overflow-wrap: anywhere;
 }
 
+.claude-code-account summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.claude-code-account ol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.claude-code-account p {
+  margin: 8px 0 10px;
+}
+
+.claude-code-account .claude-code-command {
+  margin-top: 6px;
+}
+
 .claude-code-warning {
   padding-left: 10px;
   border-left: 3px solid var(--color-warning);
@@ -168,24 +191,155 @@
   cursor: default;
 }
 
-.claude-code-chip svg,
-.claude-code-chip-name {
+.claude-code-chip svg {
   flex-shrink: 0;
 }
 
-.claude-code-chip-limit {
+.claude-code-chip-options {
   overflow: hidden;
+  color: var(--color-text-muted);
   text-overflow: ellipsis;
 }
 
-.claude-code-chip-limit::before {
-  content: "· ";
+.claude-code-popover-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
 }
 
-.claude-code-chip.warning {
+.claude-code-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.claude-code-popover.right {
+  right: 0;
+}
+
+.claude-code-popover.left {
+  left: 0;
+}
+
+.claude-code-popover h4,
+.claude-code-popover p {
+  margin: 0;
+}
+
+.claude-code-popover-note,
+.claude-code-options p {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Claude Code's own model and reasoning, in the model menu and in a running session. */
+.claude-code-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.claude-code-options p {
+  margin: 0;
+}
+
+.claude-code-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.claude-code-choice legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.claude-code-choice > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.claude-code-choice label {
+  position: relative;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.claude-code-choice label:hover {
   color: var(--color-text-primary);
 }
 
-.claude-code-chip.warning svg {
+.claude-code-choice label.selected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-subtle);
+  color: var(--color-text-primary);
+}
+
+.claude-code-choice label:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.claude-code-choice input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* The plan limits of a Claude Code session, beside its task type. */
+.claude-code-ring {
+  display: flex;
+  /* A larger click area than the ring itself, without moving its neighbors. */
+  margin: -6px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.claude-code-ring:hover {
+  color: var(--color-text-primary);
+}
+
+.claude-code-ring.warning {
   color: var(--color-warning);
+}
+
+.claude-code-ring circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.claude-code-ring .claude-code-ring-track {
+  stroke: color-mix(in srgb, var(--color-text-primary) 18%, transparent);
+}
+
+.claude-code-ring-fill {
+  stroke-linecap: round;
 }

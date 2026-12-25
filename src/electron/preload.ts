@@ -4594,6 +4594,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
   getClaudeCodeLimits: (data: { refresh: boolean }) =>
     ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, data),
+  setClaudeCodeTaskOptions: (
+    data: { taskId: string } & import("../shared/claude-code-runtime").ClaudeCodeOptions,
+  ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_TASK_OPTIONS, data),
   onClaudeCodeLimits: (
     callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
   ) => {
@@ -8746,6 +8749,10 @@ export interface ElectronAPI {
   getClaudeCodeLimits?: (data: {
     refresh: boolean;
   }) => Promise<import("../shared/claude-code-runtime").ClaudeCodeLimits>;
+  /** The model and effort of one Claude Code session, from its next message on. */
+  setClaudeCodeTaskOptions?: (
+    data: { taskId: string } & import("../shared/claude-code-runtime").ClaudeCodeOptions,
+  ) => Promise<Task>;
   onClaudeCodeLimits?: (
     callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
   ) => () => void;

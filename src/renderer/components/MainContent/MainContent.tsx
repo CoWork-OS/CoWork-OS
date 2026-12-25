@@ -397,6 +397,8 @@ import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
 import { ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
+import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
@@ -405,6 +407,8 @@ import { useClaudeCodeState } from "../../claude-code/use-claude-code";
 import {
   CLAUDE_CODE_RUNTIME_CONFIG,
   isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
 
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
@@ -748,6 +752,8 @@ interface MainContentProps {
   /** Opens the right panel scrolled to its Subagents section. */
   onViewSubAgents?: () => void;
   onTasksChanged?: () => void | Promise<void>;
+  /** A task the main process changed at this view's request. */
+  onTaskUpdated?: (task: Task) => void;
   onOpenSpreadsheetArtifact?: (path: string) => void;
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
@@ -1034,6 +1040,7 @@ function MainContentComponent({
   onViewTaskOutputs,
   onViewSubAgents,
   onTasksChanged,
+  onTaskUpdated,
   onOpenSpreadsheetArtifact,
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
@@ -1525,6 +1532,7 @@ function MainContentComponent({
     : undefined;
   const [claudeCodeRequested, setClaudeCodeRequested] = useState(false);
   const claudeCodeChosen = claudeCodeRequested && claudeCodeProblem !== undefined;
+  const [claudeCodeOptions, setClaudeCodeOptions] = useState(loadClaudeCodeOptions);
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
@@ -1532,6 +1540,11 @@ function MainContentComponent({
           chosen: claudeCodeChosen,
           problem: claudeCodeProblem,
           onChoose: setClaudeCodeRequested,
+          options: claudeCodeOptions,
+          onOptionsChange: (options: ClaudeCodeOptions) => {
+            setClaudeCodeOptions(options);
+            saveClaudeCodeOptions(options);
+          },
         };
   const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
   const startComposerTask = useCallback(
@@ -5159,12 +5172,22 @@ function MainContentComponent({
       <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
     </TaskNotice>
   ) : null;
-  const claudeCodeChip = runsClaudeCode ? (
-    <ClaudeCodeRuntimeChip
-      state={claudeCodeState}
-      onOpenSettings={onOpenSettings ? () => onOpenSettings("claudecode") : undefined}
-    />
-  ) : null;
+  const claudeCodeChip =
+    runsClaudeCode && task ? (
+      <ClaudeCodeRuntimeChip
+        options={task.agentConfig?.externalRuntime ?? {}}
+        align={uiDensity === "focused" ? "right" : "left"}
+        onChange={async ({ model, effort }) => {
+          const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
+            taskId: task.id,
+            model,
+            effort,
+          });
+          if (!updated) throw new Error("The choice was not saved");
+          onTaskUpdated?.(updated);
+        }}
+      />
+    ) : null;
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
@@ -5881,7 +5904,14 @@ function MainContentComponent({
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
-            ...(claudeCodeChosen ? { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } } : {}),
+            ...(claudeCodeChosen
+              ? {
+                  externalRuntime: withClaudeCodeOptions(
+                    CLAUDE_CODE_RUNTIME_CONFIG,
+                    claudeCodeOptions,
+                  ),
+                }
+              : {}),
           },
           ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -11215,6 +11245,7 @@ function MainContentComponent({
                 />
               </div>
             )}
+            {runsClaudeCode && <ClaudeCodeLimitRing state={claudeCodeState} />}
             <div className="input-status-domain-wrap" ref={domainDropdownRef}>
               <button
                 type="button"

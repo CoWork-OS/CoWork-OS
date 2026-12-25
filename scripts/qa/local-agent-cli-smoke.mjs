@@ -289,6 +289,19 @@ try {
     assert(seen.includes("HERON"));
   });
 
+  await check("the chosen model and effort reach the model, and can change", async () => {
+    for (const [name, effort] of [
+      ["sonnet", "low"],
+      ["opus", "max"],
+    ]) {
+      const runner = createRunner({ getOptions: () => ({ model: name, effort }) });
+      await turn("Again", [], runner);
+      const sent = model.requests.findLast((request) => request.tools?.length);
+      assert.match(sent.model, new RegExp(name));
+      assert.equal(sent.output_config?.effort, effort);
+    }
+  });
+
   await check("a lost conversation starts again and says so", async () => {
     savedSession = "00000000-0000-4000-8000-000000000000";
     const { seen } = await turn("Go on");

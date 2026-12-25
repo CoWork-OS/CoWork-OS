@@ -9,7 +9,13 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { RequestUserInputArgs, Workspace } from "../../../shared/types";
+import type { ClaudeCodeOptions } from "../../../shared/claude-code-runtime";
+import {
+  CLAUDE_CODE_EFFORTS,
+  CLAUDE_CODE_MODELS,
+  type RequestUserInputArgs,
+  type Workspace,
+} from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
 import type { LLMImageContent } from "../llm/types";
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
@@ -61,7 +67,14 @@ export function buildClaudeSettings(): Record<string, unknown> {
   };
 }
 
-export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string }): string[] {
+export function buildClaudeArgs(input: {
+  mcpConfigPath: string;
+  resume?: string;
+  options?: ClaudeCodeOptions;
+}): string[] {
+  // Saved tasks are read back unchecked, so only known names ever reach the command line.
+  const model = CLAUDE_CODE_MODELS.find((name) => name === input.options?.model);
+  const effort = CLAUDE_CODE_EFFORTS.find((name) => name === input.options?.effort);
   return [
     "-p",
     "--input-format",
@@ -84,6 +97,8 @@ export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string 
     CLAUDE_CODE_TOOLS.join(","),
     "--settings",
     JSON.stringify(buildClaudeSettings()),
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
     ...(input.resume ? ["--resume", input.resume] : []),
   ];
 }
@@ -179,6 +194,8 @@ export interface ClaudeCodeRunnerInput {
   saveSessionId: (sessionId: string) => void;
   /** The task's first message, repeated when an old conversation can't be continued. */
   originalPrompt: () => string;
+  /** The model and effort the person chose, read again for every turn. */
+  getOptions?: () => ClaudeCodeOptions | undefined;
   /** The messages a forked task was created with, which Claude Code has not seen; else "". */
   forkedHistory?: () => string;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
@@ -354,10 +371,14 @@ export class ClaudeCodeRunner {
       await fs.writeFile(mcpConfigPath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
       if (signal.aborted) return { result: { assistantText: "", stopReason: "cancelled" } };
 
-      const child = spawnClaude(launcher, buildClaudeArgs({ mcpConfigPath, resume }), {
-        cwd: workspace.path,
-        env,
-      });
+      const child = spawnClaude(
+        launcher,
+        buildClaudeArgs({ mcpConfigPath, resume, options: this.input.getOptions?.() }),
+        {
+          cwd: workspace.path,
+          env,
+        },
+      );
       active.child = child;
       const outcome = this.readStream(child, {
         resume,

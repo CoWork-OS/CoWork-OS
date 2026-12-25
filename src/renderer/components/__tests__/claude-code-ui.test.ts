@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLAUDE_CODE_FULL_ACCESS_MESSAGE,
   type ClaudeCodeLimits,
+  type ClaudeCodeOptions,
   type ClaudeCodeState,
   type ClaudeCodeStatus,
 } from "../../../shared/claude-code-runtime";
@@ -12,9 +13,15 @@ import {
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
 import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/limits-text";
-import { ClaudeCodeOption, ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
 import {
-  ClaudeCodeLimitsView,
+  ClaudeCodeOption,
+  ClaudeCodeOptionsPicker,
+  ClaudeCodeRuntimeChip,
+} from "../ClaudeCodeComposer";
+import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
+import {
+  ClaudeCodeAccountHelp,
   ClaudeCodeSettings,
   describeClaudeCodeStatus,
 } from "../ClaudeCodeSettings";
@@ -82,6 +89,19 @@ describe("Claude Code settings", () => {
   });
 });
 
+describe("Claude Code account help", () => {
+  it("gives the commands in order and says CoWork can't do it", () => {
+    const markup = renderToStaticMarkup(createElement(ClaudeCodeAccountHelp));
+    const [signOut, signIn] = ["auth logout</code>", "auth login</code>"].map((text) =>
+      markup.indexOf(text),
+    );
+    expect(signOut).toBeGreaterThan(0);
+    expect(signIn).toBeGreaterThan(signOut);
+    expect(markup).toContain("sign you in or out");
+    expect(markup).toContain("everywhere on this computer");
+  });
+});
+
 describe("Claude Code plan limits", () => {
   const view = (limits: ClaudeCodeLimits) =>
     renderToStaticMarkup(
@@ -130,6 +150,7 @@ describe("Claude Code plan limits", () => {
     expect(summarizeClaudeCodeLimits(old, NOW)).toEqual({
       text: "5-hour limit 42% used",
       tone: "normal",
+      percent: 42,
     });
   });
 
@@ -182,8 +203,7 @@ describe("Claude Code in the composer", () => {
     const option = (chosen: boolean, problem: string | null) =>
       renderToStaticMarkup(
         createElement(ClaudeCodeOption, {
-          choice: { chosen, problem, onChoose: () => {} },
-          onPicked: () => {},
+          choice: { chosen, problem, onChoose: () => {}, options: {}, onOptionsChange: () => {} },
         }),
       );
     expect(option(false, null)).not.toContain("disabled");
@@ -191,11 +211,65 @@ describe("Claude Code in the composer", () => {
     expect(option(true, "Not signed in")).not.toContain("disabled");
   });
 
-  it("names the runtime in a running task and the fullest limit, when one is known", () => {
-    const chip = (value: ClaudeCodeState | null) =>
-      renderToStaticMarkup(createElement(ClaudeCodeRuntimeChip, { state: value }));
-    expect(chip(state())).toContain("5-hour limit 42% used");
-    expect(chip(state({ limits: { state: "not_applicable", windows: [] } }))).not.toContain("%");
-    expect(chip(null)).toContain("Claude Code");
+  it("shows a running session's own choice and leaves the limits to the ring", () => {
+    const chip = (options: ClaudeCodeOptions) =>
+      renderToStaticMarkup(
+        createElement(ClaudeCodeRuntimeChip, {
+          options,
+          align: "right",
+          onChange: async () => {},
+        }),
+      );
+    expect(chip({ model: "opus", effort: "xhigh" })).toContain("Opus · Extra high");
+    expect(chip({})).toContain("Claude Code");
+    expect(chip({})).not.toMatch(/%|Default/);
+  });
+
+  it("offers every model and reasoning level, with the default first", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ClaudeCodeOptionsPicker, {
+        options: { model: "sonnet" },
+        onChange: () => {},
+      }),
+    );
+    const checked = [...markup.matchAll(/checked=""[^>]*\/>([^<]+)/g)].map((match) => match[1]);
+    expect(checked).toEqual(["Sonnet", "Default"]);
+    for (const label of ["Fable", "Opus", "Haiku", "Low", "Medium", "High", "Extra high", "Max"]) {
+      expect(markup).toContain(label);
+    }
+  });
+
+  it("remembers the last choice and drops anything unknown", () => {
+    let saved: string | null = null;
+    vi.stubGlobal("localStorage", {
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => (saved = value),
+    });
+    expect(loadClaudeCodeOptions()).toEqual({});
+    saveClaudeCodeOptions({ model: "fable", effort: "max" });
+    expect(loadClaudeCodeOptions()).toEqual({ model: "fable", effort: "max" });
+    saved = JSON.stringify({ model: "old", effort: "low" });
+    expect(loadClaudeCodeOptions()).toEqual({ effort: "low" });
+    saved = "null";
+    expect(loadClaudeCodeOptions()).toEqual({});
+  });
+
+  it("fills the ring to the fullest limit and is absent when none is known", () => {
+    const ring = (value: ClaudeCodeState | null) =>
+      renderToStaticMarkup(createElement(ClaudeCodeLimitRing, { state: value }));
+    const fill = (markup: string) => Number(/stroke-dasharray="([\d.]+) /.exec(markup)?.[1] ?? 0);
+    const circle = 2 * Math.PI * 6;
+    expect(ring(state())).toContain('aria-label="Plan limits: 5-hour limit 42% used"');
+    expect(fill(ring(state()))).toBeCloseTo(0.42 * circle, 3);
+    const unused = [{ kind: "session" as const, percent: 0, severity: "normal" as const }];
+    const empty = ring(state({ limits: { ...available, windows: unused } }));
+    expect(empty).toContain("0% used");
+    expect(fill(empty)).toBe(0);
+    const notice = { status: "rejected" as const, usingExtraUsage: false, observedAt: NOW };
+    const reached = ring(state({ limits: { ...available, notice } }));
+    expect(reached).toContain("claude-code-ring warning");
+    expect(fill(reached)).toBeCloseTo(circle, 3);
+    expect(ring(state({ limits: { state: "not_applicable", windows: [] } }))).toBe("");
+    expect(ring(null)).toBe("");
   });
 });

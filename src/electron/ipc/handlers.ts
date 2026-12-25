@@ -11955,7 +11955,10 @@ export async function setupIpcHandlers(
   setWorkspaceRootsSource(async () =>
     (await workspaceRepo.findAll()).map((workspace) => workspace.path),
   );
-  setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
+  setupClaudeCodeHandlers({
+    getMainWindow: computerUseMainWindow,
+    setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
+  });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.
   setupMeshyHandlers({

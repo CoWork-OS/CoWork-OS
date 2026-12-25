@@ -5,13 +5,12 @@ import {
   CLAUDE_CODE_MIN_VERSION,
   CLAUDE_CODE_SIGN_IN_COMMAND,
   CLAUDE_CODE_SIGN_IN_LABELS,
-  claudeCodeLimitLabel,
-  type ClaudeCodeLimits,
+  CLAUDE_CODE_SIGN_OUT_COMMAND,
   type ClaudeCodeState,
   type ClaudeCodeStatus,
 } from "../../shared/claude-code-runtime";
 import { announceClaudeCodeState, claudeCodeAvailable } from "../claude-code/use-claude-code";
-import { currentLimitNotice, formatLimitTime } from "../claude-code/limits-text";
+import { ClaudeCodeLimitsView } from "./ClaudeCodeLimits";
 import "./claude-code.css";
 
 const DOCS_URL = "https://github.com/CoWork-OS/CoWork-OS/blob/main/docs/claude-code-runtime.md";
@@ -51,93 +50,55 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
   };
 }
 
-export function ClaudeCodeLimitsView({
-  limits,
-  busy,
-  onRefresh,
-}: {
-  limits: ClaudeCodeLimits;
-  busy: boolean;
-  onRefresh: () => void;
-}) {
-  const notice = currentLimitNotice(limits);
-  const noticeText = notice?.usingExtraUsage
-    ? "Claude Code reports that extra usage is being used. Anthropic bills it separately from your plan."
-    : notice?.status === "rejected"
-      ? `${notice.window ?? "A plan limit"} was reached${notice.resetsAt ? `; it resets ${formatLimitTime(notice.resetsAt)}` : ""}.`
-      : notice?.status === "allowed_warning"
-        ? `${notice.window ?? "A plan limit"} is almost reached${notice.resetsAt ? `; it resets ${formatLimitTime(notice.resetsAt)}` : ""}.`
-        : null;
+/** A command for the person's own terminal, with a button that copies it. */
+function TerminalCommand({ command }: { command: string }) {
+  const [result, setResult] = useState<"" | "copied" | "failed">("");
   return (
-    <div className="claude-code-limits">
-      <div className="claude-code-row">
-        <h4>Plan limits</h4>
-        <button
-          type="button"
-          className="button-secondary button-small"
-          disabled={busy}
-          onClick={onRefresh}
-        >
-          {busy ? "Checking…" : "Refresh"}
-        </button>
-      </div>
-      {noticeText && (
-        <p className="claude-code-warning" role="status">
-          {noticeText}
-        </p>
-      )}
-      {limits.windows.map((window) => (
-        <div className="claude-code-limit" key={`${window.kind}:${window.scope ?? ""}`}>
-          <div className="claude-code-limit-text">
-            <span>{claudeCodeLimitLabel(window)}</span>
-            <span>
-              {Math.round(window.percent)}% used
-              {window.resetsAt ? ` · resets ${formatLimitTime(window.resetsAt)}` : ""}
-            </span>
-          </div>
-          <div
-            className={`claude-code-bar ${window.severity}`}
-            role="progressbar"
-            aria-label={claudeCodeLimitLabel(window)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(window.percent)}
-          >
-            <span style={{ width: `${window.percent}%` }} />
-          </div>
-        </div>
-      ))}
-      {limits.extraUsage && (
-        <p className="settings-description">
-          Extra usage is {limits.extraUsage.enabled ? "on" : "off"} for your account
-          {limits.extraUsage.enabled && limits.extraUsage.percent !== undefined
-            ? `; ${Math.round(limits.extraUsage.percent)}% of this month's extra budget is used`
-            : ""}
-          .
-        </p>
-      )}
-      {limits.state === "not_applicable" && (
-        <p className="settings-description">
-          This sign-in has no plan limits to show. Usage is billed by the provider behind it.
-        </p>
-      )}
-      {limits.state === "unavailable" && (
-        <p className="settings-description">
-          Claude Code did not report readable limits. Run /usage in Claude Code to see them.
-        </p>
-      )}
-      {limits.state === "unchecked" && !busy && (
-        <p className="settings-description">Not checked yet.</p>
-      )}
-      {limits.state === "available" && (
-        <p className="settings-description">
-          Reported by Claude Code
-          {limits.checkedAt ? ` at ${formatLimitTime(limits.checkedAt)}` : ""}
-          {limits.refreshFailed ? "; the last refresh failed" : ""}. The figures cover all your use,
-          also outside CoWork, and may lag.
-        </p>
-      )}
+    <div className="claude-code-command">
+      <code>{command}</code>
+      <button
+        type="button"
+        className="button-secondary button-small"
+        aria-label={`Copy ${command}`}
+        onClick={() => {
+          void navigator.clipboard.writeText(command).then(
+            () => {
+              setResult("copied");
+              window.setTimeout(() => setResult(""), 2000);
+            },
+            () => setResult("failed"),
+          );
+        }}
+      >
+        {result === "copied" ? "Copied" : "Copy"}
+      </button>
+      {result === "failed" && <span role="alert">Could not copy. Select the command instead.</span>}
     </div>
+  );
+}
+
+/** How to sign out or switch account. Only Claude Code itself can do it, in a terminal. */
+export function ClaudeCodeAccountHelp() {
+  return (
+    <details className="claude-code-account">
+      <summary>Change account or sign out</summary>
+      <p className="settings-description">
+        CoWork can't sign you in or out. Run these commands in your own terminal. They change the
+        account for Claude Code everywhere on this computer, so let running sessions finish first.
+      </p>
+      <ol>
+        <li>
+          Sign out. To only sign out, stop here.
+          <TerminalCommand command={CLAUDE_CODE_SIGN_OUT_COMMAND} />
+        </li>
+        <li>In your browser, open claude.ai and switch to the account you want.</li>
+        <li>
+          Sign in, and check the account shown before you approve.
+          <TerminalCommand command={CLAUDE_CODE_SIGN_IN_COMMAND} />
+        </li>
+        <li>Come back here and choose Check again, then Refresh to see its plan limits.</li>
+      </ol>
+    </details>
   );
 }
 
@@ -152,7 +113,6 @@ export function ClaudeCodeSettings() {
   const [busy, setBusy] = useState<"" | "status" | "switch">("");
   // Separate from `busy`: turning the runtime on starts a limits read that outlasts it.
   const [loadingLimits, setLoadingLimits] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
   const run = useCallback(
@@ -303,26 +263,8 @@ export function ClaudeCodeSettings() {
           {summary.text}
         </p>
       )}
-      {needsSignIn && (
-        <div className="claude-code-command">
-          <code>{CLAUDE_CODE_SIGN_IN_COMMAND}</code>
-          <button
-            type="button"
-            className="button-secondary button-small"
-            onClick={() => {
-              void navigator.clipboard.writeText(CLAUDE_CODE_SIGN_IN_COMMAND).then(
-                () => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 2000);
-                },
-                () => setError("Could not copy. Select the command instead."),
-              );
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
-      )}
+      {needsSignIn && <TerminalCommand command={CLAUDE_CODE_SIGN_IN_COMMAND} />}
+      {status?.signedIn && status.method === "claude_account" && <ClaudeCodeAccountHelp />}
       {status?.signedIn && status.method === "api_key" && (
         <p className="claude-code-warning" role="status">
           Claude Code is using an API key. Usage is billed to that key, not to a Claude plan. If you

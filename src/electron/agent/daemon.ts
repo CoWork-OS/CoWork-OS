@@ -246,7 +246,13 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
-import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  CLAUDE_CODE_EFFORT_LABELS,
+  CLAUDE_CODE_MODEL_LABELS,
+  isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeOptions,
+} from "../../shared/claude-code-runtime";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
 import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
@@ -17328,6 +17334,31 @@ export class AgentDaemon extends EventEmitter {
       modelKey: selection.modelKey,
     });
     return updatedTask;
+  }
+
+  /** The model and effort of a Claude Code session, from its next message on. */
+  setClaudeCodeOptions(taskId: string, options: ClaudeCodeOptions): Task {
+    const task = this.taskRepo.findById(taskId);
+    const runtime = task?.agentConfig?.externalRuntime;
+    if (!task || !runtime || !isClaudeCodeRuntime(task.agentConfig)) {
+      throw new Error("This session does not run in Claude Code.");
+    }
+    const agentConfig = {
+      ...task.agentConfig,
+      externalRuntime: withClaudeCodeOptions(runtime, options),
+    };
+    this.taskRepo.update(taskId, { agentConfig });
+    const cached = this.activeTasks.get(taskId);
+    if (cached) {
+      cached.executor.updateTaskAgentConfig(agentConfig);
+      cached.lastAccessed = Date.now();
+    }
+    const model = options.model ? CLAUDE_CODE_MODEL_LABELS[options.model] : "default";
+    const effort = options.effort ? CLAUDE_CODE_EFFORT_LABELS[options.effort] : "default";
+    this.logEvent(taskId, "log", {
+      message: `Claude Code model set to ${model}, reasoning to ${effort}.`,
+    });
+    return { ...task, agentConfig };
   }
 
   /**

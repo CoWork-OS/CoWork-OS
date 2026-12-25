@@ -15,7 +15,12 @@ import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { ChevronRight, Sparkles } from "lucide-react";
 import { getLLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
-import { ClaudeCodeOption, type ClaudeCodeChoice } from "../ClaudeCodeComposer";
+import {
+  ClaudeCodeOption,
+  ClaudeCodeOptionsPicker,
+  type ClaudeCodeChoice,
+} from "../ClaudeCodeComposer";
+import { describeClaudeCodeOptions } from "../../claude-code/options";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 
@@ -435,6 +440,11 @@ export function ModelDropdown({
         <span className="model-label-text">
           {claudeCodeChosen ? "Claude Code" : selectedModelLabel}
         </span>
+        {claudeCodeChosen && describeClaudeCodeOptions(claudeCode.options) && (
+          <span className="model-selector-effort">
+            {describeClaudeCodeOptions(claudeCode.options)}
+          </span>
+        )}
         {effectiveReasoningEffort && !claudeCodeChosen && (
           <span className="model-selector-effort">
             {
@@ -459,7 +469,32 @@ export function ModelDropdown({
         <div
           className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}`}
         >
-          {pickerView === "quick" ? (
+          {pickerView === "quick" && claudeCodeChosen ? (
+            <div
+              className="model-dropdown-panel model-quick-panel"
+              role="dialog"
+              aria-label="Claude Code model and reasoning"
+            >
+              <p className="model-quick-model-copy">
+                <strong>Claude Code</strong>
+                <span className="model-quick-model-detail">
+                  Runs this session with its own sign-in
+                </span>
+              </p>
+              <ClaudeCodeOptionsPicker
+                options={claudeCode.options}
+                onChange={claudeCode.onOptionsChange}
+              />
+              <button
+                type="button"
+                className="model-quick-custom"
+                onClick={() => claudeCode.onChoose(false)}
+              >
+                <strong>Use a CoWork model instead</strong>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          ) : pickerView === "quick" ? (
             <QuickModelPicker
               providerType={selectedProvider}
               providerLabel={currentProviderLabel}
@@ -477,9 +512,7 @@ export function ModelDropdown({
               }
               onOpenAdvanced={() => setPickerView("advanced")}
             >
-              {claudeCode && (
-                <ClaudeCodeOption choice={claudeCode} onPicked={closeAndRestoreFocus} />
-              )}
+              {claudeCode && <ClaudeCodeOption choice={claudeCode} />}
             </QuickModelPicker>
           ) : (
             <ModelSourcePicker

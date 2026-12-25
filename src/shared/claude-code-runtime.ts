@@ -2,13 +2,20 @@
  * The "Claude Code" runtime: a task run by the person's own installed copy of Claude Code, with
  * its own sign-in (docs/claude-code-runtime.md). Shared types, IPC channels and pure helpers.
  */
-import type { AgentConfig, ExternalRuntimeConfig, WorkspacePermissions } from "./types";
+import type {
+  AgentConfig,
+  ClaudeCodeEffort,
+  ClaudeCodeModel,
+  ExternalRuntimeConfig,
+  WorkspacePermissions,
+} from "./types";
 
 export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_STATE: "claudeCode:getState",
   CHECK_STATUS: "claudeCode:checkStatus",
   SET_ENABLED: "claudeCode:setEnabled",
   GET_LIMITS: "claudeCode:getLimits",
+  SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
 } as const;
@@ -16,8 +23,9 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
 /** The oldest version whose permission flags were checked against the real program. */
 export const CLAUDE_CODE_MIN_VERSION = "2.1.358";
 
-/** The person's own command for signing in. CoWork only shows it; it never runs it. */
+/** The person's own commands for signing in and out. CoWork only shows them; it never runs them. */
 export const CLAUDE_CODE_SIGN_IN_COMMAND = "claude auth login";
+export const CLAUDE_CODE_SIGN_OUT_COMMAND = "claude auth logout";
 
 /** Raise this when the disclosure changes in substance: everyone is then asked again. */
 export const CLAUDE_CODE_DISCLOSURE_VERSION = 1;
@@ -106,7 +114,7 @@ export interface ClaudeCodeState {
 
 export const CLAUDE_CODE_LIMITS_UNCHECKED: ClaudeCodeLimits = { state: "unchecked", windows: [] };
 
-/** The one runtime configuration a Claude Code task carries. */
+/** The runtime configuration of a Claude Code task, before the person's own options. */
 export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
   kind: "acpx",
   agent: "claude",
@@ -114,6 +122,40 @@ export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
   outputMode: "json",
   permissionMode: "deny-all",
 };
+
+/** What the person chose for a session. A missing field leaves it to Claude Code's settings. */
+export interface ClaudeCodeOptions {
+  model?: ClaudeCodeModel;
+  effort?: ClaudeCodeEffort;
+}
+
+export const CLAUDE_CODE_MODEL_LABELS: Record<ClaudeCodeModel, string> = {
+  fable: "Fable",
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+};
+
+export const CLAUDE_CODE_EFFORT_LABELS: Record<ClaudeCodeEffort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+/** The runtime configuration with these options in place of any earlier ones. */
+export function withClaudeCodeOptions(
+  config: ExternalRuntimeConfig,
+  options: ClaudeCodeOptions,
+): ExternalRuntimeConfig {
+  const { model: _model, effort: _effort, ...rest } = config;
+  return {
+    ...rest,
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.effort ? { effort: options.effort } : {}),
+  };
+}
 
 export function isClaudeCodeRuntime(config: AgentConfig | null | undefined): boolean {
   return config?.externalRuntime?.agent === "claude";

@@ -97,6 +97,7 @@ export function createClaudeCodeTaskRunner(input: {
   return new ClaudeCodeRunner({
     taskId,
     getWorkspace: input.getWorkspace,
+    getOptions: () => input.getTask().agentConfig?.externalRuntime,
     delegated: Boolean(input.getTask().parentTaskId),
     emitEvent: input.emitEvent,
     assertAuthority: () =>

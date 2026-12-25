@@ -68,6 +68,8 @@ describe("OpenCode provider routing", () => {
     ["gpt-6.2-astra", "openai/v1/responses"],
     ["gpt-6.2-sol", "openai/v1/responses"],
     ["claude-fable-5-2", "anthropic/v1/messages"],
+    ["claude-opus-5-6", "anthropic/v1/messages"],
+    ["claude-sonnet-5-6", "anthropic/v1/messages"],
   ])("uses the documented endpoint for Zen tool calls with %s", async (model, path) => {
     const isMessages = path.endsWith("/messages");
     const fetchMock = vi.fn().mockImplementation(async () =>

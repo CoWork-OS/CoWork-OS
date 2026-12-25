@@ -11,12 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](cli.md#task-results-and-exit-codes).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](cli.md).
+- `cowork tools auto-approve analyze_image on|off` lets a task open images with `analyze_image` without asking, so an unattended run can read one. Each image is sent to your model provider. It is off by default. See [CLI](cli.md).
 
 ### Fixed
 
 - `compile_latex` now works on a computer without an OS sandbox, such as a plain Linux container, when the task runs in Full access. There the agent could already run `pdflatex` itself without a sandbox. Other access profiles still refuse, and the message now says why and what to do instead. Before, it refused everywhere and the agent kept retrying.
+- A step that only reads an image no longer has to use `read_file`, which cannot open one. Such a step could not be completed however the task went. `read_file` now also points to `analyze_image` when it refuses an image.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
 - A deliverable of a less common type, such as `merged_users.parquet`, now counts as saved output when a command wrote it. Tasks that produced one were reported with "I could not verify a saved output from this turn".
+- A finished task is no longer reported as "Partly done" because an early look-up step failed, for example when it tried a command that isn't installed. Once a later check of the work passes, including a recheck after a repair, the failed look-up no longer counts.
+- A step check now accepts a program or other file without an extension, such as `/app/sqlite/sqlite3`. It was called missing even when the check had just run it.
 
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 

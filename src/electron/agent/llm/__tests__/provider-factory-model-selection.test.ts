@@ -291,6 +291,20 @@ describe("LLMProviderFactory model status", () => {
     ["azure-anthropic", "claude-opus-4-6", "claude-fable-5-2"],
     ["bedrock", "anthropic.claude-opus-4-6", "global.anthropic.claude-fable-5-2"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "anthropic/claude-fable-5.2"],
+    ["anthropic", "opus-4-6", "opus-5-6"],
+    ["azure-anthropic", "claude-opus-4-6", "claude-opus-5-6"],
+    ["bedrock", "anthropic.claude-opus-4-6", "global.anthropic.claude-opus-5-6"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "anthropic/claude-opus-5.6"],
+    ["opencode", "gpt-5.5", "claude-opus-5-6"],
+    ["vercel-ai-gateway", "claude-sonnet-4-6", "anthropic/claude-opus-5.6"],
+    ["nano-gpt", "minimax/minimax-m2.7", "anthropic/claude-opus-5.6"],
+    ["anthropic", "opus-4-6", "sonnet-5-6"],
+    ["azure-anthropic", "claude-opus-4-6", "claude-sonnet-5-6"],
+    ["bedrock", "anthropic.claude-opus-4-6", "global.anthropic.claude-sonnet-5-6"],
+    ["openrouter", OPENROUTER_DEFAULT_MODEL, "anthropic/claude-sonnet-5.6"],
+    ["opencode", "gpt-5.5", "claude-sonnet-5-6"],
+    ["vercel-ai-gateway", "claude-sonnet-4-6", "anthropic/claude-sonnet-5.6"],
+    ["nano-gpt", "minimax/minimax-m2.7", "anthropic/claude-sonnet-5.6"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.3-astra"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-astra"],
     ["openrouter", OPENROUTER_DEFAULT_MODEL, "openai/gpt-6.2-sol"],
@@ -511,7 +525,31 @@ describe("LLMProviderFactory model status", () => {
     const status = LLMProviderFactory.getConfigStatus();
 
     expect(status.currentModel).toBe("haiku-4-5");
-    expect(status.models.map((model) => model.key)).toEqual(["haiku-4-5", "claude-fable-5-2"]);
+    expect(status.models.map((model) => model.key)).toEqual([
+      "haiku-4-5",
+      "opus-5-6",
+      "sonnet-5-6",
+      "claude-fable-5-2",
+    ]);
+  });
+
+  it("does not repeat Claude 5.6 when the cached list already has it under its API id", () => {
+    const status = LLMProviderFactory.getProviderModelStatus({
+      providerType: "anthropic",
+      modelKey: "haiku-4-5",
+      cachedAnthropicModels: ["claude-opus-5-6", "sonnet-5-6", "haiku-4-5"].map((key) => ({
+        key,
+        displayName: key,
+        description: key,
+      })),
+    } as LLMSettings);
+
+    expect(status.models.map((model) => model.key)).toEqual([
+      "claude-opus-5-6",
+      "sonnet-5-6",
+      "haiku-4-5",
+      "claude-fable-5-2",
+    ]);
   });
 
   it("normalizes stale OpenAI API model settings for ChatGPT OAuth", () => {

@@ -2,10 +2,10 @@ name: Rerun Unassigned Jobs
 
 # GitHub cancels a job that has waited about 15 minutes for a hosted runner, and that fails the
 # run although nothing in it ran. It happens mostly to macOS jobs when GitHub is short of them.
-# This re-runs a CI or Installers run when that is the only thing wrong with it, up to three times.
+# This re-runs a CI, macOS Tests or Installers run when that is the only thing wrong with it, up to three times.
 on:
   workflow_run:
-    workflows: [CI, Installers]
+    workflows: [CI, macOS Tests, Installers]
     types: [completed]
 
 permissions: {}

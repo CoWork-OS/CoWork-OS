@@ -1,0 +1,612 @@
+/**
+ * Runs one task's turns in the person's own installed Claude Code. It has the same shape as
+ * AcpxRuntimeRunner, so the executor treats both alike, but no adapter sits in between: CoWork
+ * starts the unmodified program, gives it the prompt on stdin, and answers its permission
+ * requests over a loopback connection. docs/claude-code-runtime.md explains every flag.
+ */
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import type { RequestUserInputArgs, Workspace } from "../../../shared/types";
+import { createLogger } from "../../utils/logger";
+import type { LLMImageContent } from "../llm/types";
+import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
+import { APPROVAL_SERVER_NAME, APPROVAL_TOOL_NAME, startApprovalServer } from "./approval-server";
+import { buildClaudeEnvironment } from "./environment";
+import { ClaudeCodeError, claudeCodeErrors } from "./errors";
+import { locateClaude } from "./locate";
+import {
+  CLAUDE_CODE_TOOLS,
+  credentialStoreDenyRules,
+  decidePermission,
+  neutralizeMentions,
+  type PermissionQuestion,
+} from "./permission";
+import { redactForLog, spawnClaude, stopClaude } from "./process";
+import { isSupportedVersion, readClaudeVersion } from "./status";
+import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
+
+const log = createLogger("ClaudeCodeRunner");
+
+const STARTUP_TIMEOUT_MS = 90_000;
+/** No output for this long, with no question open, means it hangs. */
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const MAX_LINE_CHARS = 32 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+const MAX_STDERR_CHARS = 64 * 1024;
+const MAX_EVENT_TEXT = 20_000;
+/** The program drops a permission call after 5 silent minutes unless told otherwise. */
+export const APPROVAL_WAIT_MS = 24 * 60 * 60 * 1000;
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isClaudeSessionId = (value: unknown): value is string =>
+  typeof value === "string" && SESSION_ID.test(value);
+
+/**
+ * Settings that only add limits. They rank above the person's own settings, so an "always allow"
+ * rule or a hook there cannot skip CoWork's question.
+ */
+export function buildClaudeSettings(): Record<string, unknown> {
+  return {
+    disableAllHooks: true,
+    sandbox: { autoAllowBashIfSandboxed: false },
+    permissions: {
+      ask: CLAUDE_CODE_TOOLS.filter((tool) => tool !== "AskUserQuestion"),
+      deny: credentialStoreDenyRules(),
+      disableBypassPermissionsMode: "disable",
+    },
+  };
+}
+
+export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string }): string[] {
+  return [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "manual",
+    "--setting-sources",
+    "user",
+    "--strict-mcp-config",
+    "--mcp-config",
+    input.mcpConfigPath,
+    "--permission-prompt-tool",
+    `mcp__${APPROVAL_SERVER_NAME}__${APPROVAL_TOOL_NAME}`,
+    "--disable-slash-commands",
+    "--no-chrome",
+    "--tools",
+    CLAUDE_CODE_TOOLS.join(","),
+    "--settings",
+    JSON.stringify(buildClaudeSettings()),
+    ...(input.resume ? ["--resume", input.resume] : []),
+  ];
+}
+
+type Message = Record<string, unknown>;
+const isRecord = (value: unknown): value is Message =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** Why this start is unsafe, or null when every check CoWork relies on is in place. */
+export function findUnsafeStart(init: Message): string | null {
+  const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
+  const ours = servers.find((server) => server.name === APPROVAL_SERVER_NAME);
+  if (ours?.status !== "connected") return "the approval connection is missing";
+  if (servers.length !== 1) return "another tool server is loaded";
+  // It reports the "manual" mode it was started with as "default".
+  if (init.permissionMode !== "default" && init.permissionMode !== "manual") {
+    return "the permission mode is different";
+  }
+  const allowed = new Set<string>(CLAUDE_CODE_TOOLS);
+  if (!Array.isArray(init.tools) || init.tools.some((tool) => !allowed.has(String(tool)))) {
+    return "unexpected tools are available";
+  }
+  if (!isSupportedVersion(text(init.claude_code_version))) return "the version is different";
+  if (!isClaudeSessionId(init.session_id)) return "it reported no conversation id";
+  return null;
+}
+
+/** Tool names and inputs as the native tools show them, so the timeline reads the same. */
+function describeToolUse(
+  name: string,
+  input: Message,
+  cwd: string,
+): { tool: string; input: Message } {
+  const cut = (value: unknown) => text(value).slice(0, MAX_EVENT_TEXT);
+  switch (name) {
+    case "Bash":
+      return { tool: "run_command", input: { command: cut(input.command), cwd } };
+    case "Read":
+      return { tool: "read_file", input: { path: cut(input.file_path) } };
+    case "Write":
+      return {
+        tool: "write_file",
+        input: { path: cut(input.file_path), content: cut(input.content) },
+      };
+    case "Edit":
+      return {
+        tool: "edit_file",
+        input: {
+          file_path: cut(input.file_path),
+          old_string: cut(input.old_string),
+          new_string: cut(input.new_string),
+        },
+      };
+    case "NotebookEdit":
+      return { tool: "edit_file", input: { file_path: cut(input.notebook_path) } };
+    case "Glob":
+      return { tool: "glob", input: { pattern: cut(input.pattern), path: cut(input.path) } };
+    case "Grep":
+      return { tool: "grep", input: { pattern: cut(input.pattern), path: cut(input.path) } };
+    case "WebFetch":
+      return { tool: "web_fetch", input: { url: cut(input.url) } };
+    case "WebSearch":
+      return { tool: "web_search", input: { query: cut(input.query) } };
+    default:
+      return { tool: name.slice(0, 80), input: {} };
+  }
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(isRecord)
+    .map((block) => (block.type === "text" ? text(block.text) : `[${text(block.type)}]`))
+    .join("\n");
+}
+
+export interface ClaudeCodeRunnerInput {
+  taskId: string;
+  /** Read again for every request, so a change of access counts at once. */
+  getWorkspace: () => Workspace;
+  /** Throws when the task no longer has the access this runtime needs. */
+  assertAuthority: () => void;
+  delegated: boolean;
+  emitEvent: (type: string, payload: Record<string, unknown>) => void;
+  ask: (question: PermissionQuestion, signal: AbortSignal) => Promise<boolean>;
+  askQuestions: (
+    args: RequestUserInputArgs,
+    signal: AbortSignal,
+  ) => Promise<Record<string, { optionLabel?: string; otherText?: string }> | null>;
+  loadSessionId: () => string | undefined;
+  saveSessionId: (sessionId: string) => void;
+  /** The task's first message, repeated when an old conversation can't be continued. */
+  originalPrompt: () => string;
+  limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
+  env?: NodeJS.ProcessEnv;
+  timeouts?: { startupMs?: number; idleMs?: number };
+}
+
+interface TurnOutcome {
+  result: AcpxPromptResult;
+  /** The saved conversation is gone from Claude Code's own storage. */
+  missingSession?: boolean;
+}
+
+export class ClaudeCodeRunner {
+  private admitted = false;
+  private sessionId?: string;
+  private active: { child?: ChildProcessWithoutNullStreams; abort: AbortController } | null = null;
+
+  constructor(private readonly input: ClaudeCodeRunnerInput) {}
+
+  /** Lets exactly one prompt() through. Call it only after admitClaudeCodeTurn has passed. */
+  admitTurn(): void {
+    this.admitted = true;
+  }
+
+  async createSession(): Promise<AcpxPromptResult> {
+    return { assistantText: "" };
+  }
+
+  async ensureSession(): Promise<AcpxPromptResult> {
+    return { assistantText: "" };
+  }
+
+  async cancel(): Promise<void> {
+    const active = this.active;
+    if (!active) return;
+    active.abort.abort();
+    if (active.child) await stopClaude(active.child);
+  }
+
+  /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
+  async closeSession(): Promise<void> {
+    await this.cancel();
+  }
+
+  async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
+    if (!this.admitted) throw claudeCodeErrors.notPersonStarted();
+    this.admitted = false;
+    if (this.active) throw claudeCodeErrors.startup("another turn is still running.");
+    const active: NonNullable<ClaudeCodeRunner["active"]> = { abort: new AbortController() };
+    this.active = active;
+    try {
+      const saved = this.sessionId ?? this.input.loadSessionId();
+      const resume = isClaudeSessionId(saved) ? saved : undefined;
+      let outcome = await this.runTurn(prompt, images, resume, active);
+      if (outcome.missingSession && !active.abort.signal.aborted) {
+        this.input.emitEvent("progress_update", {
+          phase: "claude_code_runtime",
+          message:
+            "Claude Code no longer has the earlier conversation, so a new one was started. It knows only your first message and this one.",
+          state: "active",
+        });
+        const original = this.input.originalPrompt().trim();
+        const restarted =
+          original && original !== prompt.trim()
+            ? `The earlier conversation is not available. The user's first message was:\n\n${original}\n\nTheir new message is:\n\n${prompt}`
+            : prompt;
+        outcome = await this.runTurn(restarted, images, undefined, active);
+      }
+      return outcome.result;
+    } finally {
+      if (this.active === active) this.active = null;
+      // At most one read after a turn; the limiter skips it when the last one is recent.
+      void (this.input.limits ?? claudeCodeUsageLimits).refresh("automatic").catch(() => {});
+    }
+  }
+
+  private async runTurn(
+    prompt: string,
+    images: readonly LLMImageContent[],
+    resume: string | undefined,
+    active: NonNullable<ClaudeCodeRunner["active"]>,
+  ): Promise<TurnOutcome> {
+    const workspace = this.input.getWorkspace();
+    // Cards of this turn are withdrawn when the turn ends for any reason.
+    const turn = new AbortController();
+    const stopTurn = () => turn.abort();
+    active.abort.signal.addEventListener("abort", stopTurn, { once: true });
+    if (active.abort.signal.aborted) turn.abort();
+    const { signal } = turn;
+    const source = this.input.env ?? process.env;
+    const launcher = locateClaude({ env: source, excludedRoots: [workspace.path] });
+    if (!launcher) throw claudeCodeErrors.notInstalled();
+    const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });
+    const version = await readClaudeVersion(launcher, env);
+    if (!isSupportedVersion(version)) throw claudeCodeErrors.version(version);
+
+    let openRequests = 0;
+    let touch = () => {};
+    // CoWork shows one card at a time in a task.
+    let queue: Promise<unknown> = Promise.resolve();
+    const oneAtATime = <T>(action: () => Promise<T>): Promise<T> => {
+      const next = queue.then(action, action);
+      queue = next.catch(() => {});
+      return next;
+    };
+    const allowedCalls = new Set<string>();
+    const server = await startApprovalServer(async ({ tool, input, toolUseId }) => {
+      openRequests += 1;
+      try {
+        this.input.assertAuthority();
+        const decision = await decidePermission(tool, input, {
+          workspace: this.input.getWorkspace(),
+          delegated: this.input.delegated,
+          signal,
+          ask: (question) =>
+            oneAtATime(async () => !signal.aborted && this.input.ask(question, signal)),
+          askQuestions: (args) =>
+            oneAtATime(async () => (signal.aborted ? null : this.input.askQuestions(args, signal))),
+        });
+        // The person may have narrowed the access while the card was open.
+        this.input.assertAuthority();
+        if (decision.behavior === "allow" && toolUseId) allowedCalls.add(toolUseId);
+        return decision;
+      } finally {
+        openRequests -= 1;
+        touch();
+      }
+    });
+
+    let directory: string | undefined;
+    try {
+      directory = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-claude-"));
+      const mcpConfigPath = path.join(directory, "mcp.json");
+      const config = {
+        mcpServers: {
+          [APPROVAL_SERVER_NAME]: {
+            type: "http",
+            url: server.url,
+            headers: { Authorization: `Bearer ${server.token}` },
+            timeout: APPROVAL_WAIT_MS,
+          },
+        },
+      };
+      await fs.writeFile(mcpConfigPath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+      if (signal.aborted) return { result: { assistantText: "", stopReason: "cancelled" } };
+
+      const child = spawnClaude(launcher, buildClaudeArgs({ mcpConfigPath, resume }), {
+        cwd: workspace.path,
+        env,
+      });
+      active.child = child;
+      const outcome = this.readStream(child, {
+        resume,
+        cancelled: active.abort.signal,
+        onExit: stopTurn,
+        allowedCalls,
+        hasOpenRequest: () => openRequests > 0,
+        onTouch: (callback) => {
+          touch = callback;
+        },
+      });
+      const content = [
+        { type: "text", text: neutralizeMentions(prompt, workspace) },
+        ...images.map((image) => ({
+          type: "image",
+          source: { type: "base64", media_type: image.mimeType, data: image.data },
+        })),
+      ];
+      child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
+      return await outcome;
+    } finally {
+      stopTurn();
+      active.abort.signal.removeEventListener("abort", stopTurn);
+      await server.close();
+      if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  private readStream(
+    child: ChildProcessWithoutNullStreams,
+    options: {
+      resume?: string;
+      cancelled: AbortSignal;
+      onExit: () => void;
+      allowedCalls: ReadonlySet<string>;
+      hasOpenRequest: () => boolean;
+      onTouch: (callback: () => void) => void;
+    },
+  ): Promise<TurnOutcome> {
+    const { emitEvent } = this.input;
+    const limits = this.input.limits ?? claudeCodeUsageLimits;
+    const cwd = this.input.getWorkspace().path;
+    let started = false;
+    let signedOut = false;
+    let lastText = "";
+    let apiError = "";
+    let result: Message | undefined;
+    let stderr = "";
+    let failure: Error | undefined;
+    let limitResetsAt: number | undefined;
+    let limitRejected = false;
+    const calls = new Map<string, { tool: string; path?: string; input: Message }>();
+    const changedPaths = new Set<string>();
+
+    const fail = (error: Error) => {
+      if (failure) return;
+      failure = error;
+      void stopClaude(child);
+    };
+
+    const onInit = (message: Message) => {
+      const problem = findUnsafeStart(message);
+      if (problem) return fail(claudeCodeErrors.unsafeStart(problem));
+      if (started) return;
+      started = true;
+      this.sessionId = message.session_id as string;
+      this.input.saveSessionId(this.sessionId);
+    };
+
+    const onAssistant = (message: Message) => {
+      const body = isRecord(message.message) ? message.message : {};
+      const blocks = Array.isArray(body.content) ? body.content.filter(isRecord) : [];
+      const error = text(message.error);
+      // Messages of a nested agent; none is available, so there is nothing to show.
+      if (message.parent_tool_use_id) return;
+      for (const block of blocks) {
+        if (block.type === "text" && text(block.text).trim()) {
+          if (error) {
+            apiError = text(block.text).trim();
+            if (/^Not logged in\b/i.test(apiError)) signedOut = true;
+            continue;
+          }
+          lastText = text(block.text).trim();
+          emitEvent("assistant_message", { message: lastText });
+        } else if (block.type === "tool_use" && text(block.id)) {
+          const name = text(block.name);
+          const input = isRecord(block.input) ? block.input : {};
+          const shown = describeToolUse(name, input, cwd);
+          const file = ["Write", "Edit"].includes(name)
+            ? text(input.file_path)
+            : name === "NotebookEdit"
+              ? text(input.notebook_path)
+              : "";
+          calls.set(text(block.id), { ...shown, ...(file ? { path: file } : {}) });
+          emitEvent("tool_call", { ...shown, toolCallId: text(block.id) });
+        } else if (block.type === "thinking") {
+          emitEvent("progress_update", {
+            phase: "claude_code_runtime",
+            message: "Thinking",
+            state: "active",
+          });
+        }
+      }
+      if (error === "authentication_failed" || error === "oauth_org_not_allowed") signedOut = true;
+    };
+
+    const onUser = (message: Message) => {
+      const body = isRecord(message.message) ? message.message : {};
+      if (!Array.isArray(body.content)) return;
+      for (const block of body.content.filter(isRecord)) {
+        const call = calls.get(text(block.tool_use_id));
+        if (block.type !== "tool_result" || !call) continue;
+        calls.delete(text(block.tool_use_id));
+        const output = toolResultText(block.content).slice(0, MAX_EVENT_TEXT);
+        const success = block.is_error !== true;
+        if (call.tool === "run_command") {
+          emitEvent("command_output", {
+            command: call.input.command,
+            cwd,
+            type: success ? "stdout" : "stderr",
+            output,
+          });
+        }
+        emitEvent("tool_result", {
+          tool: call.tool,
+          toolCallId: text(block.tool_use_id),
+          success,
+          ...(success ? { result: { output } } : { error: output }),
+        });
+        // Only a change the person allowed, and that worked, counts.
+        if (call.path && success && options.allowedCalls.has(text(block.tool_use_id))) {
+          changedPaths.add(path.resolve(cwd, call.path));
+        }
+      }
+    };
+
+    const onLine = (line: string) => {
+      if (!line.trim() || failure) return;
+      let message: Message;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!isRecord(parsed)) return;
+        message = parsed;
+      } catch {
+        return;
+      }
+      if (message.type === "system") {
+        if (message.subtype === "init") return onInit(message);
+        const mode = message.permissionMode;
+        if (mode !== undefined && mode !== "default" && mode !== "manual") {
+          return fail(claudeCodeErrors.unsafeStart("the permission mode changed"));
+        }
+        return;
+      }
+      if (message.type === "result") {
+        result = message;
+        return;
+      }
+      if (message.type === "rate_limit_event") {
+        const notice = limits.observe(message.rate_limit_info);
+        if (notice) {
+          limitRejected = notice.status === "rejected" && !notice.usingExtraUsage;
+          limitResetsAt = notice.resetsAt;
+        }
+        return;
+      }
+      if (message.type !== "assistant" && message.type !== "user") return;
+      // Nothing may happen in the conversation before the checks have been seen in place.
+      if (!started) return fail(claudeCodeErrors.unsafeStart("it began without reporting them"));
+      if (message.type === "assistant") onAssistant(message);
+      else onUser(message);
+    };
+
+    return new Promise<TurnOutcome>((resolve, reject) => {
+      const startupTimer = setTimeout(() => {
+        if (!started) fail(claudeCodeErrors.startup("it did not answer in time."));
+      }, this.input.timeouts?.startupMs ?? STARTUP_TIMEOUT_MS);
+      let idleTimer: NodeJS.Timeout | undefined;
+      const idleMs = this.input.timeouts?.idleMs ?? IDLE_TIMEOUT_MS;
+      const touch = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          if (options.hasOpenRequest()) touch();
+          else fail(claudeCodeErrors.timeout());
+        }, idleMs);
+      };
+      options.onTouch(touch);
+      touch();
+
+      const decoder = new StringDecoder("utf8");
+      let buffer = "";
+      let total = 0;
+      child.stdout.on("data", (chunk: Buffer) => {
+        touch();
+        total += chunk.length;
+        const pieces = decoder.write(chunk).split("\n");
+        for (const [index, piece] of pieces.entries()) {
+          buffer += piece;
+          if (buffer.length > MAX_LINE_CHARS || total > MAX_TOTAL_BYTES) {
+            buffer = "";
+            return fail(
+              new ClaudeCodeError(
+                "crashed",
+                "Claude Code sent more output than CoWork accepts, so CoWork ended it.",
+              ),
+            );
+          }
+          if (index < pieces.length - 1) {
+            const line = buffer;
+            buffer = "";
+            onLine(line);
+          }
+        }
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
+      });
+      let settled = false;
+      const settle = (action: () => void) => {
+        if (settled) return;
+        settled = true;
+        options.onExit();
+        clearTimeout(startupTimer);
+        clearTimeout(idleTimer);
+        options.onTouch(() => {});
+        action();
+      };
+      child.once("error", (error: NodeJS.ErrnoException) =>
+        settle(() => {
+          log.warn(`Claude Code could not be started (${error.code ?? "unknown"}).`);
+          reject(claudeCodeErrors.startup("the program could not be run."));
+        }),
+      );
+      child.once("close", (code) =>
+        settle(() => {
+          if (buffer) onLine(buffer);
+          if (stderr.trim()) log.warn(`Claude Code (exit ${code}): ${redactForLog(stderr)}`);
+          if (options.cancelled.aborted) {
+            return resolve({ result: { assistantText: lastText, stopReason: "cancelled" } });
+          }
+          if (failure) return reject(failure);
+          if (
+            !started &&
+            options.resume &&
+            /No conversation found with session ID/i.test(
+              `${stderr}\n${JSON.stringify(result?.errors ?? "")}`,
+            )
+          ) {
+            return resolve({ result: { assistantText: "" }, missingSession: true });
+          }
+          const errored =
+            !result ||
+            result.is_error === true ||
+            Boolean(apiError) ||
+            (result.terminal_reason !== undefined && result.terminal_reason === "api_error");
+          if (errored && signedOut) return reject(claudeCodeErrors.signedOut());
+          if (errored && limitRejected) return reject(claudeCodeErrors.limitReached(limitResetsAt));
+          if (!started) return reject(claudeCodeErrors.startup("it ended before it was ready."));
+          if (!result) return reject(claudeCodeErrors.crashed());
+          const reported = text(result.stop_reason);
+          const stopReason =
+            result.subtype === "error_max_turns"
+              ? "max_turn_requests"
+              : reported === "refusal" || reported === "max_tokens"
+                ? reported
+                : "end_turn";
+          if (errored && stopReason !== "max_turn_requests") {
+            const detail = apiError || text(result.result) || "it gave no reason.";
+            return reject(claudeCodeErrors.api(redactForLog(detail, 500)));
+          }
+          resolve({
+            result: {
+              assistantText: text(result.result).trim() || lastText,
+              stopReason,
+              sessionId: this.sessionId,
+              ...(changedPaths.size > 0 ? { changedPaths: [...changedPaths] } : {}),
+            },
+          });
+        }),
+      );
+    });
+  }
+}

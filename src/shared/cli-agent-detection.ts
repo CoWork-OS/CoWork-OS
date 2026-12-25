@@ -8,7 +8,7 @@
 
 import type { Task, TaskEvent } from "./types";
 
-export type CliAgentType = "codex-cli" | "codex-acpx" | "claude-cli" | "claude-acpx";
+export type CliAgentType = "codex-cli" | "codex-acpx" | "claude-cli" | "claude-code";
 
 // Title patterns (case-insensitive)
 const CODEX_TITLE_PATTERNS = [
@@ -42,7 +42,7 @@ export function detectCliAgentFromTitle(title: string): CliAgentType | null {
 export function detectCliAgentFromTask(task: Task): CliAgentType | null {
   const externalRuntime = task.agentConfig?.externalRuntime;
   if (externalRuntime?.kind === "acpx") {
-    if (externalRuntime.agent === "claude") return "claude-acpx";
+    if (externalRuntime.agent === "claude") return "claude-code";
     if (externalRuntime.agent === "codex") return "codex-acpx";
   }
   return detectCliAgentFromTitle(task.title);
@@ -58,7 +58,7 @@ export function detectCliAgentFromEvents(events: TaskEvent[]): CliAgentType | nu
     const runtime = String(payload?.runtime || "");
     const runtimeAgent = String(payload?.runtimeAgent || "");
     if (runtime === "acpx" && runtimeAgent === "codex") return "codex-acpx";
-    if (runtime === "acpx" && runtimeAgent === "claude") return "claude-acpx";
+    if (runtime === "acpx" && runtimeAgent === "claude") return "claude-code";
 
     const eventType = event.type;
     // Check step_started events
@@ -132,7 +132,7 @@ export function getCliAgentDisplayInfo(agentType: CliAgentType): {
       return { icon: "⚡", name: "Codex", badge: "Codex via ACP", color: "#0ea5e9" };
     case "claude-cli":
       return { icon: "🧠", name: "Claude", badge: "Claude CLI", color: "#f59e0b" };
-    case "claude-acpx":
-      return { icon: "🧠", name: "Claude", badge: "Claude via ACP", color: "#8b5cf6" };
+    case "claude-code":
+      return { icon: "🧠", name: "Claude Code", badge: "Claude Code", color: "#8b5cf6" };
   }
 }

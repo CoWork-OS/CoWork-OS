@@ -1,0 +1,170 @@
+/**
+ * The "Claude Code" runtime: a task run by the person's own installed copy of Claude Code, with
+ * its own sign-in (docs/claude-code-runtime.md). Shared types, IPC channels and pure helpers.
+ */
+import type { AgentConfig, ExternalRuntimeConfig, WorkspacePermissions } from "./types";
+
+export const CLAUDE_CODE_IPC_CHANNELS = {
+  GET_STATE: "claudeCode:getState",
+  CHECK_STATUS: "claudeCode:checkStatus",
+  SET_ENABLED: "claudeCode:setEnabled",
+  GET_LIMITS: "claudeCode:getLimits",
+  /** Main process to the window: limits changed during a run. */
+  LIMITS_UPDATED: "claudeCode:limitsUpdated",
+} as const;
+
+/** The oldest version whose permission flags were checked against the real program. */
+export const CLAUDE_CODE_MIN_VERSION = "2.1.358";
+
+/** The person's own command for signing in. CoWork only shows it; it never runs it. */
+export const CLAUDE_CODE_SIGN_IN_COMMAND = "claude auth login";
+
+/** Raise this when the disclosure changes in substance: everyone is then asked again. */
+export const CLAUDE_CODE_DISCLOSURE_VERSION = 1;
+
+export const CLAUDE_CODE_DISCLOSURE: readonly string[] = [
+  "CoWork starts the Claude Code you installed yourself. Claude Code keeps its own sign-in; CoWork never reads or stores it.",
+  "Usage counts against your own account and follows Anthropic's terms. Anthropic may bill it as extra usage, limit it or block it. Anthropic has not approved this integration.",
+  "Claude Code runs outside CoWork's sandbox and needs Full access. CoWork still asks you before it changes a file, runs a command or uses the network.",
+  "Only tasks and messages you send yourself in this app can use it. For anything unattended or shared, use an API key under AI provider settings instead.",
+];
+
+/** How Claude Code says it is signed in, without any account detail. */
+export type ClaudeCodeSignInMethod =
+  | "claude_account"
+  | "api_key"
+  | "long_lived_token"
+  | "cloud"
+  | "other"
+  | "none";
+
+export const CLAUDE_CODE_SIGN_IN_LABELS: Record<ClaudeCodeSignInMethod, string> = {
+  claude_account: "Your Claude account",
+  api_key: "API key",
+  long_lived_token: "Long-lived token",
+  cloud: "Cloud provider",
+  other: "Other method",
+  none: "Not signed in",
+};
+
+export interface ClaudeCodeStatus {
+  installed: boolean;
+  version?: string;
+  /** The version is new enough for the safety flags CoWork relies on. */
+  supported: boolean;
+  signedIn: boolean;
+  method: ClaudeCodeSignInMethod;
+  /** Set when a check itself failed, so the window never shows a guess. */
+  problem?: "version_unreadable" | "sign_in_unreadable";
+  checkedAt: number;
+}
+
+export type ClaudeCodeLimitKind = "session" | "weekly_all" | "weekly_scoped";
+
+export interface ClaudeCodeLimitWindow {
+  kind: ClaudeCodeLimitKind;
+  /** What a scoped weekly limit covers, as Claude Code names it. */
+  scope?: string;
+  /** Used share, 0 to 100. */
+  percent: number;
+  resetsAt?: number;
+  severity: "normal" | "warning" | "critical";
+}
+
+/** The latest limit notice Claude Code sent during a turn. */
+export interface ClaudeCodeLimitNotice {
+  status: "allowed" | "allowed_warning" | "rejected";
+  window?: string;
+  resetsAt?: number;
+  usingExtraUsage: boolean;
+  observedAt: number;
+}
+
+export interface ClaudeCodeLimits {
+  /**
+   * available: figures were reported. not_applicable: this sign-in has no plan limits.
+   * unavailable: nothing readable came back. unchecked: not asked yet.
+   */
+  state: "available" | "not_applicable" | "unavailable" | "unchecked";
+  windows: ClaudeCodeLimitWindow[];
+  extraUsage?: { enabled: boolean; percent?: number };
+  /** When the figures in `windows` were read. A failed refresh keeps the older time. */
+  checkedAt?: number;
+  /** The last refresh failed; `windows` may hold older figures. */
+  refreshFailed?: boolean;
+  /** Not before this time, after a failed or rate-limited read. */
+  retryAt?: number;
+  notice?: ClaudeCodeLimitNotice;
+}
+
+export interface ClaudeCodeState {
+  enabled: boolean;
+  /** Null until the first check. */
+  status: ClaudeCodeStatus | null;
+  limits: ClaudeCodeLimits;
+}
+
+export const CLAUDE_CODE_LIMITS_UNCHECKED: ClaudeCodeLimits = { state: "unchecked", windows: [] };
+
+/** The one runtime configuration a Claude Code task carries. */
+export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
+  kind: "acpx",
+  agent: "claude",
+  sessionMode: "persistent",
+  outputMode: "json",
+  permissionMode: "deny-all",
+};
+
+export function isClaudeCodeRuntime(config: AgentConfig | null | undefined): boolean {
+  return config?.externalRuntime?.agent === "claude";
+}
+
+export function compareClaudeCodeVersions(left: string, right: string): number {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (a[index] || 0) - (b[index] || 0);
+    if (difference !== 0) return difference < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Whether Claude Code can take a new task now. */
+export function isClaudeCodeReady(state: ClaudeCodeState | null | undefined): boolean {
+  return Boolean(
+    state?.enabled && state.status?.installed && state.status.supported && state.status.signedIn,
+  );
+}
+
+/** Why this access cannot run Claude Code, or null when it can. Presentation only. */
+export function describeClaudeCodeAccessProblem(
+  permissions: Pick<WorkspacePermissions, "accessSandboxMode"> | null | undefined,
+): string | null {
+  return permissions?.accessSandboxMode === "danger-full-access"
+    ? null
+    : CLAUDE_CODE_FULL_ACCESS_MESSAGE;
+}
+
+export const CLAUDE_CODE_FULL_ACCESS_MESSAGE =
+  "Claude Code runs outside CoWork's sandbox, so it needs the Full access profile. CoWork still asks before it changes files, runs commands or uses the network. Choose Full access yourself, or pick another model.";
+
+const LIMIT_LABELS: Record<ClaudeCodeLimitKind, string> = {
+  session: "5-hour limit",
+  weekly_all: "Weekly limit",
+  weekly_scoped: "Weekly limit",
+};
+
+export function claudeCodeLimitLabel(window: ClaudeCodeLimitWindow): string {
+  return window.scope
+    ? `${LIMIT_LABELS[window.kind]} (${window.scope})`
+    : LIMIT_LABELS[window.kind];
+}
+
+/** True when the person should notice: a limit is close or reached, or extra usage is billed. */
+export function claudeCodeLimitsNeedAttention(limits: ClaudeCodeLimits): boolean {
+  return Boolean(
+    limits.notice?.usingExtraUsage ||
+    (limits.notice && limits.notice.status !== "allowed") ||
+    limits.windows.some((window) => window.severity !== "normal"),
+  );
+}

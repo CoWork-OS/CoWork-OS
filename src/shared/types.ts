@@ -2457,12 +2457,15 @@ export type ExecutionModeSource = "user" | "strategy" | "auto_promote";
 
 export type ExternalRuntimePermissionMode = "approve-reads" | "approve-all" | "deny-all";
 /**
- * Coding agents CoWork can drive through acpx (Agent Client Protocol). Each runs its
- * vendor's official, unmodified CLI with the user's own sign-in. Names match acpx's
- * built-in agent profiles (https://github.com/openclaw/acpx/blob/main/docs/agents.md).
+ * Coding agents CoWork can run as an external runtime. All but "claude" go through acpx (Agent
+ * Client Protocol) and may use an adapter around the vendor's CLI; names match acpx's built-in
+ * agent profiles (https://github.com/openclaw/acpx/blob/main/docs/agents.md). "claude" never
+ * does: CoWork starts the user's own installed, unmodified Claude Code directly
+ * (src/electron/agent/claude-code/, docs/claude-code-runtime.md).
  */
 export const EXTERNAL_RUNTIME_AGENTS = [
   "codex",
+  // Runs directly, never through acpx (see above).
   "claude",
   "gemini",
   "opencode",
@@ -2501,6 +2504,7 @@ export function normalizeExternalRuntimeAgent(value: unknown): ExternalRuntimeAg
 }
 
 export interface ExternalRuntimeConfig {
+  /** Kept for every agent, so saved tasks stay readable. The agent decides how it is run. */
   kind: "acpx";
   agent: ExternalRuntimeAgent;
   sessionMode: "persistent";

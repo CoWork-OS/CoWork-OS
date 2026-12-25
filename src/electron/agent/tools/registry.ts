@@ -17094,13 +17094,13 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["native", "acpx"],
               description:
-                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" proposes a specific external runtime_agent and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
+                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" proposes a specific external runtime_agent (each a CLI the user installed) and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
             },
             runtime_agent: {
               type: "string",
               enum: [...EXTERNAL_RUNTIME_AGENTS],
               description:
-                'When runtime is "acpx", selects the agent CLI to run, such as "codex", "claude", "gemini", "opencode", or "hermes" for the user\'s local Hermes Agent with its own memory and skills. The CLI must be installed and signed in.',
+                'When runtime is "acpx", selects the agent CLI to run, such as "codex", "claude", "gemini", "opencode", or "hermes" for the user\'s local Hermes Agent with its own memory and skills. The CLI must be installed and signed in. "claude" also needs the user to have turned Claude Code on in Settings, and such a child can only read files in the workspace.',
             },
             wait: {
               type: "boolean",

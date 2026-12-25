@@ -61,12 +61,15 @@ const NAMED_READ_GRANTS = new Set([
   // Folders the person named in the workspace or the access profile.
   "explicit_file_root",
   "profile_filesystem_allow",
+  // Full access: the person let the task read any file. Credential stores stay refused.
+  "unrestricted_file_access",
 ]);
 
 /**
- * Whether something other than this consent decides about the file: it is in the workspace or a
- * folder the person named, or the tool refuses it or asks for file access itself. Full access
- * reads any file unasked, so there this consent is the only question about an outside file.
+ * Whether something other than this consent decides about the file: the person's own choice
+ * (the workspace, a folder they named, Full access), or the tool, which refuses the file or asks
+ * for file access itself. Reads the app allows for its own reasons, such as those of an old
+ * temporary workspace or a skill pack, are not such a choice.
  */
 function fileHasItsOwnBoundary(workspace: Workspace, rawPath: string): boolean {
   try {
@@ -157,6 +160,8 @@ export function withVisualConsentCoverage(
   if (!options.some((option) => option.action === "allow_workspace")) return options;
   const label = workspaceLabel(request.workspace);
   const wide = coversRequestedFile(request);
+  // For the wording only; evaluateWorkspaceFilesystemAccess decides about each file.
+  const opensAnyFile = request.workspace.permissions?.unrestrictedFileAccess === true;
   return options.map((option) =>
     option.action !== "allow_workspace"
       ? option
@@ -164,9 +169,10 @@ export function withVisualConsentCoverage(
         ? {
             ...option,
             scopes: visualConsentScopes(),
-            coverage:
-              `all pictures and PDF pages that tasks in ${label} look at. ` +
-              "Files outside the workspace can still ask first.",
+            coverage: opensAnyFile
+              ? `all pictures and PDF pages that tasks in ${label} look at, also outside the workspace.`
+              : `all pictures and PDF pages that tasks in ${label} look at. ` +
+                "Files outside the workspace can still ask first.",
           }
         : { ...option, coverage: `only this file, because it is outside ${label}.` },
   );

@@ -346,9 +346,12 @@ This consent answers only whether the file may go to the model provider
   access profile and network rules.
 - Reading a file outside the workspace is a separate question (`external_file_access`), or is
   refused by the access profile. The consent does not answer it.
-- Where nothing else would ask about a file outside the workspace, as in Full access, the consent
-  does not cover that file: it asks, and **Always allow** then covers only that file. Folders you
-  added to the workspace or the access profile are covered.
+- Under Full access, and in folders you added to the workspace or the access profile, it also covers
+  files outside the workspace, because you already let the task read them. Credential stores stay
+  refused.
+- Where the app lets a task read an outside file for its own reasons, as in an old temporary
+  workspace, the consent does not cover that file: it asks, and **Always allow** then covers only
+  that file.
 
 Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts` and
 `src/electron/agent/__tests__/visual-consent-workspace.test.ts`.

@@ -108,11 +108,22 @@ describe("what Always allow offers on a picture or PDF", () => {
     expect(option?.scopes).toHaveLength(2);
   });
 
-  it("stays on the one file where nothing else asks about an outside file", () => {
+  it("includes outside files under Full access, and says so", () => {
     workspace.permissions = fullAccess;
+    for (const file of ["a.png", path.join(root, "outside/x.png")]) {
+      const option = alwaysAllow(evaluate(file, []).suggestions);
+      expect(option?.scopes).toHaveLength(2);
+      expect(option?.coverage).toBe(
+        "all pictures and PDF pages that tasks in Home look at, also outside the workspace.",
+      );
+    }
+  });
+
+  it("stays on the one file where nobody chose to open files outside the workspace", () => {
+    workspace.isTemp = true;
     const option = alwaysAllow(evaluate(path.join(root, "outside/x.png"), []).suggestions);
     expect(option?.scopes).toBeUndefined();
-    expect(option?.coverage).toBe("only this file, because it is outside Home.");
+    expect(option?.coverage).toBe("only this file, because it is outside this workspace.");
   });
 
   it("leaves other requests alone", () => {
@@ -164,8 +175,24 @@ describe("the saved consent", () => {
       }
     });
 
-    it("does not cover an outside file that Full access would open unasked", () => {
+    it("covers outside files under Full access, unless a rule says otherwise", () => {
       workspace.permissions = fullAccess;
+      const rules = saved(source);
+      const outside = path.join(root, "outside/x.png");
+      for (const file of [outside, "link.png", "../outside/x.png"]) {
+        expect(decide(file, [])).toBe("ask");
+        expect(decide(file, rules)).toBe("allow");
+        const deny: PermissionRule = {
+          source: "workspace_db",
+          effect: "deny",
+          scope: { kind: "path", path: path.join(root, "outside") },
+        };
+        expect(decide(file, [...rules, deny])).not.toBe("allow");
+      }
+    });
+
+    it("does not cover an outside file an old temporary workspace would open unasked", () => {
+      workspace.isTemp = true;
       const rules = saved(source);
       for (const file of [path.join(root, "outside/x.png"), "link.png", "../outside/x.png"])
         expect(decide(file, rules)).toBe("ask");

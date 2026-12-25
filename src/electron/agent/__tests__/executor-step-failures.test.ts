@@ -11801,6 +11801,48 @@ describe("a step that has to check on a sub-agent", () => {
     expect(String(step.error)).toContain("The sub-agent crashed");
   });
 
+  it("fails a step that made its file after asking only about an unknown sub-agent", async () => {
+    for (const responses of [
+      [wait(), write(), textResponse("The report is written.")],
+      [write(), wait(), textResponse("The report is written.")],
+    ]) {
+      const executor = build(responses, { write_file: wrote, wait_for_agent: unknownAgent });
+      const step = reportStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("wait_for_agent");
+    }
+  });
+
+  it("fails a step that only had to collect a result and got none", async () => {
+    const status = () => toolUseResponse("get_agent_status", { task_ids: ["child-1"] });
+    for (const [responses, answer, reason] of [
+      [[wait(), textResponse("It is still at work.")], running, "no result yet"],
+      [[status(), wait(), textResponse("It crashed.")], failedWithoutResult, "crashed"],
+    ] as const) {
+      const executor = build([...responses], {
+        wait_for_agent: answer,
+        get_agent_status: {
+          success: true,
+          agents: [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }],
+        },
+      });
+      const step = collectStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain(reason);
+    }
+  });
+
+  it("completes a step that only had to collect a result and got part of it", async () => {
+    const executor = build([wait(), textResponse("Frame 1 is fine; frame 2 was not checked.")], {
+      wait_for_agent: partial,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
   it("does not count the answer against the tool and tells later steps of the failure", async () => {
     const executor = build([wait(), write(), textResponse("The report is written.")], {
       write_file: wrote,

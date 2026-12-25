@@ -112,6 +112,13 @@ export function isSubAgentNotDone(tool: string, input: Any, result: Any): boolea
   );
 }
 
+/** Whether a tool result brought back what a sub-agent did, not only how it is doing. */
+export function bringsSubAgentResult(tool: string, input: Any, result: Any): boolean {
+  return readSubAgentReports(tool, input, result).some(
+    ({ summary, status }) => summary !== undefined || status === "completed",
+  );
+}
+
 /** Whether the check found only sub-agents that ended without any result to go on with. */
 export function subAgentLeftNothing(tool: string, input: Any, result: Any): boolean {
   const reports = readSubAgentReports(tool, input, result);

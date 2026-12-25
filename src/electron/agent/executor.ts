@@ -56,6 +56,7 @@ import {
   subAgentEventEvidence,
 } from "./cross-step-evidence";
 import {
+  bringsSubAgentResult,
   SUB_AGENT_CHECK_TOOLS,
   isSubAgentNotDone,
   readSubAgentReports,
@@ -13777,16 +13778,12 @@ ${transcript}
    * Whether a required tool the step never completed can be waived once the step made its
    * change. Read-only look-ups always can. `run_command` can only when the step actually tried
    * it: a command that failed or was held is a route the step took and dropped, while a command
-   * it never reached may have been the work itself (running the tests, say). The same goes for a
-   * check on a sub-agent: a step that never asked may have made up what the sub-agent found.
+   * it never reached may have been the work itself (running the tests, say).
    */
   private isWaivableLookupTool(toolName: string, requiredToolsAttempted: Set<string>): boolean {
     const canonical = canonicalizeToolNameUtil(toolName);
     if (TaskExecutor.WAIVABLE_LOOKUP_TOOLS.has(canonical)) return true;
-    return (
-      (canonical === "run_command" || SUB_AGENT_CHECK_TOOLS.has(canonical)) &&
-      requiredToolsAttempted.has(canonical)
-    );
+    return canonical === "run_command" && requiredToolsAttempted.has(canonical);
   }
 
   private hasRequiredMutationToolContract(stepContract: StepExecutionContract): boolean {
@@ -37602,6 +37599,7 @@ Return ONLY a JSON object:
       }
       // `wait_for_agent` reports on the sub-agent, not on itself, so it seldom counts as a
       // successful call. Once the step was told how a sub-agent is doing, it has asked.
+      let sawSubAgentResult = hasSubAgentEvidence(this.crossStepEvidence);
       const settleSubAgentChecks = (via: string): void => {
         for (const toolName of stepContract.requiredTools) {
           if (!SUB_AGENT_CHECK_TOOLS.has(toolName) || requiredToolsSucceeded.has(toolName)) {
@@ -38055,6 +38053,7 @@ Return ONLY a JSON object:
                 throw error;
               }
               if (this.recordSubAgentEvent(pendingMsg, pendingMsg.message)) {
+                sawSubAgentResult = true;
                 settleSubAgentChecks("result_event");
               }
               if (
@@ -40138,6 +40137,9 @@ Return ONLY a JSON object:
                         if (settlesSubAgentCheck(canonicalContentName, content.input, result)) {
                           settleSubAgentChecks(canonicalContentName);
                         }
+                        if (bringsSubAgentResult(canonicalContentName, content.input, result)) {
+                          sawSubAgentResult = true;
+                        }
                         if (!toolSucceeded) {
                           this.recordSubAgentReports(canonicalContentName, content.input, result);
                         }
@@ -41688,6 +41690,21 @@ Return ONLY a JSON object:
             lastFailureReason = lastToolErrorReason || "One or more tools failed without recovery.";
           }
         }
+      }
+
+      // A step that did nothing but ask after a sub-agent and got no result has nothing to show.
+      if (
+        !stepFailed &&
+        !sawSubAgentResult &&
+        stepContract.requiredTools.size > 0 &&
+        [...stepContract.requiredTools].every((toolName) => requiredToolsSucceeded.has(toolName)) &&
+        [...stepContract.requiredTools, ...successfulToolNames].every((toolName) =>
+          SUB_AGENT_CHECK_TOOLS.has(toolName),
+        )
+      ) {
+        stepFailed = true;
+        lastFailureReason ||=
+          lastToolErrorReason || "The sub-agent had no result yet for this step to collect.";
       }
 
       if (hadRunCommandFailure && !hadToolSuccessAfterRunCommandFailure) {

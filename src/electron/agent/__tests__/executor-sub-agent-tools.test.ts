@@ -9,6 +9,9 @@ const PERMITTED = ["read_file", "list_directory", "write_file", ...SUB_AGENT_TOO
 }));
 const ONE_AGENT = "Please spawn one sub-agent to list the files in this folder.";
 const ONE_AGENT_TURKISH = "Bu klasördeki dosyaları listelemek için bir alt ajan başlat.";
+// As saved in the plans of tasks paused before the wording changed.
+const EARLIER_DISPATCH_STEP =
+  "Use orchestrate_agents to dispatch the explicitly requested independent scopes to actual child agents and collect their results. Assign public official-source research to web_researcher. Do not replace agents with serial passes; preserve the original task scope and memory exclusions.";
 
 function executorFor(options: {
   request: string;
@@ -97,11 +100,38 @@ describe("sub-agent tools the person asked for", () => {
     expect(subAgentTools(names)).toEqual(SUB_AGENT_TOOLS);
   });
 
-  it("stay in the dispatch step when a paused plan resumes on a short reply", () => {
-    const executor = executorFor({ request: ONE_AGENT });
+  it.each([
+    ["the dispatch step", AGENT_DISPATCH_STEP_DESCRIPTION],
+    ["a dispatch step saved by an earlier version", EARLIER_DISPATCH_STEP],
+  ])("stay in %s when a paused plan resumes on a short reply", (_which, step) => {
+    const executor = executorFor({ request: ONE_AGENT, step });
     executor.lastUserMessage = "Yes, go ahead.";
     executor.lastUserTypedText = "Yes, go ahead.";
     expect(subAgentTools(offered(executor))).toEqual(SUB_AGENT_TOOLS);
+  });
+
+  // The dispatch step leaves work that can't start yet to the step that makes it possible.
+  it("stay in the steps after the dispatch step when a paused plan resumes on a short reply", () => {
+    const executor = executorFor({ request: ONE_AGENT });
+    executor.plan.steps[0].status = "completed";
+    executor.plan.steps.push({
+      id: "step-2",
+      description: "Review the finished list.",
+      kind: "primary",
+      status: "in_progress",
+    });
+    executor.currentStepId = "step-2";
+    executor.lastUserMessage = "Yes, go ahead.";
+    executor.lastUserTypedText = "Yes, go ahead.";
+    expect(subAgentTools(offered(executor))).toEqual(SUB_AGENT_TOOLS);
+  });
+
+  it("are not kept for a follow-up once the plan with the dispatch step is done", () => {
+    const executor = executorFor({ request: ONE_AGENT });
+    executor.lastUserTypedText = "Thanks. Rename the list.";
+    expect(executor.keepsSubAgentTools()).toBe(true);
+    executor.currentStepId = null;
+    expect(executor.keepsSubAgentTools()).toBe(false);
   });
 
   it("never come back once an earlier filter removed them", () => {
@@ -135,6 +165,28 @@ describe("sub-agent tools the person asked for", () => {
     ],
   ])("stay hidden when %s", (_reason, options) => {
     expect(subAgentTools(offered(executorFor(options)))).toEqual([]);
+  });
+});
+
+describe("the dispatch step", () => {
+  it("does not owe a file, so it can finish when no agent can start yet", () => {
+    const executor = executorFor({ request: ONE_AGENT });
+    executor.workspace = { path: "/tmp/workspace", permissions: {} };
+    const contract = executor.resolveStepExecutionContract(executor.plan.steps[0]);
+    expect(contract).toMatchObject({ requiresMutation: false, requiresArtifactEvidence: false });
+    expect([...contract.requiredTools]).toEqual([]);
+  });
+
+  it("asks for real work, and leaves work that has to wait to the step it waits for", () => {
+    expect(AGENT_DISPATCH_STEP_DESCRIPTION).toContain("never start an agent that only confirms");
+    expect(AGENT_DISPATCH_STEP_DESCRIPTION).toContain("belongs to that step");
+  });
+
+  it("has the same rule in the guidance the planner and every step get", () => {
+    const executor = executorFor({ request: ONE_AGENT_TURKISH });
+    expect(executor.getRoleContextPrompt()).toContain(
+      "Start each agent in the step where what it works on already exists",
+    );
   });
 });
 

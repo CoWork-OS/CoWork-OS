@@ -27,9 +27,20 @@ export const MATCHING_OUTPUTS_VERIFICATION_STEP_DESCRIPTION =
 export const SOURCED_ANSWER_VERIFICATION_STEP_DESCRIPTION =
   "Verify the final answer covers every requested item and that each sourced fact in it carries a direct link to an official source fetched in this task.";
 
-/** First step added when the user asked for work split across sub-agents. */
-export const AGENT_DISPATCH_STEP_DESCRIPTION =
-  "Use orchestrate_agents to dispatch the explicitly requested independent scopes to actual child agents and collect their results. Assign public official-source research to web_researcher. Do not replace agents with serial passes; preserve the original task scope and memory exclusions.";
+// Plans saved by earlier versions start with the same sentence, so it must not change.
+const AGENT_DISPATCH_STEP_OPENING =
+  "Use orchestrate_agents to dispatch the explicitly requested independent scopes to actual child agents and collect their results.";
+
+/**
+ * First step added when the user asked for work split across sub-agents and no step of the plan
+ * hands any out. The wording avoids file verbs, which would make the step owe a file change.
+ */
+export const AGENT_DISPATCH_STEP_DESCRIPTION = `${AGENT_DISPATCH_STEP_OPENING} Hand out only scopes that can start now, each with its real work and everything it needs; never start an agent that only confirms its role or waits. A scope that depends on the result of a later step belongs to that step: start its agent there, once that result exists. If no scope can start yet, finish this step without an agent. Assign public official-source research to web_researcher. Do not replace agents with serial passes; preserve the original task scope and memory exclusions.`;
+
+/** Whether this is the step above, also as an earlier version worded it. */
+export function isAgentDispatchStepDescription(description: string): boolean {
+  return description.trim().startsWith(AGENT_DISPATCH_STEP_OPENING);
+}
 
 // Matched by opening sentence, so a step keeps its label if the instructions after it change.
 const GENERATED_STEP_LABELS: ReadonlyArray<readonly [prefix: string, label: string]> = [

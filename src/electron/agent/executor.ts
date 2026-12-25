@@ -583,6 +583,7 @@ import { LifecycleMutex } from "./executor-lifecycle-mutex";
 import {
   keepsSubAgentTools,
   requestsSubAgents,
+  stepStartsSubAgents,
   SUB_AGENT_TOOLS,
   withSubAgentTools,
 } from "./executor-sub-agent-tools";
@@ -9613,7 +9614,7 @@ ${transcript}
 
     if (requestsSubAgents(this.task, this.currentDelegationRequest())) {
       lines.push(
-        "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
+        "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Start each agent in the step where what it works on already exists, and give it real work: never one that only confirms its role or waits. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
       );
     }
     if (roleId) {
@@ -14934,12 +14935,13 @@ ${transcript}
       });
     }
 
+    // The planner left out the sub-agents the person asked for. Their step goes first: after the
+    // planned steps there would be nothing left to hand out. Work that has to wait for a planned
+    // step is started in that step, which keeps the sub-agent tools.
     if (
       this.task &&
       requestsSubAgents(this.task, this.currentDelegationRequest()) &&
-      !nextPlan.steps.some((step) =>
-        /\b(spawn_agent|orchestrate_agents)\b/.test(step.description),
-      ) &&
+      !nextPlan.steps.some(stepStartsSubAgents) &&
       !(
         this.successfulToolUsageCounts?.get("spawn_agent") ||
         this.successfulToolUsageCounts?.get("orchestrate_agents")
@@ -22788,10 +22790,13 @@ ${transcript}
 
   /** The person asked for sub-agents, so step and wording filters must not hide those tools. */
   private keepsSubAgentTools(): boolean {
-    const step = this.currentStepId
-      ? this.plan?.steps?.find((candidate) => candidate.id === this.currentStepId)
-      : undefined;
-    return keepsSubAgentTools(this.task, this.currentDelegationRequest(), step?.description);
+    const steps = this.plan?.steps ?? [];
+    const running = steps.some((step) => step.id === this.currentStepId);
+    return keepsSubAgentTools(
+      this.task,
+      this.currentDelegationRequest(),
+      running ? steps : undefined,
+    );
   }
 
   private currentDelegationRequest(): string {

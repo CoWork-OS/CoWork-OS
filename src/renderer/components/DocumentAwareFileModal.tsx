@@ -8,6 +8,9 @@ type DocumentAwareFileModalProps = {
   workspacePath?: string;
   /** Actions bound to the file which opened this viewer. */
   initialFileActions?: (showingOriginal: boolean) => ReactNode;
+  /** Images opened as a set, in order; the viewer steps through them with `onNavigate`. */
+  galleryPaths?: string[];
+  onNavigate?: (path: string) => void;
   onClose: () => void;
 };
 

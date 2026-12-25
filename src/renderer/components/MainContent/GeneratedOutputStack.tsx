@@ -2,13 +2,15 @@ import { InlineImagePreview } from "../InlineImagePreview";
 import { InlineVideoPreview } from "../InlineVideoPreview";
 import type { GeneratedImageCard } from "./artifact-logic";
 import { OutputThumbnailStrip } from "./OutputThumbnailStrip";
+import { getOutputGalleryPaths } from "./output-strip-logic";
 
 type GeneratedOutputStackProps = {
   items: GeneratedImageCard[];
   workspacePath: string;
   expanded: boolean;
   onExpand: () => void;
-  onOpenViewer: (path: string) => void;
+  /** `galleryPaths` are the images the viewer can step through from the opened one. */
+  onOpenViewer: (path: string, galleryPaths?: string[]) => void;
 };
 
 /**
@@ -52,7 +54,7 @@ export function GeneratedOutputStack({
         workspacePath={workspacePath}
         expanded={expanded}
         onExpand={onExpand}
-        onOpen={onOpenViewer}
+        onOpen={(path) => onOpenViewer(path, getOutputGalleryPaths(items))}
       />
     </div>
   );

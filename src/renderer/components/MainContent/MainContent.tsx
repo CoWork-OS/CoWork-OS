@@ -2107,6 +2107,11 @@ function MainContentComponent({
     },
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
+  const [viewerGalleryPaths, setViewerGalleryPaths] = useState<string[] | undefined>(undefined);
+  const openGeneratedOutput = useCallback((path: string, galleryPaths?: string[]) => {
+    setViewerGalleryPaths(galleryPaths);
+    setViewerFilePath(path);
+  }, []);
   const openSpreadsheetArtifact = useCallback(
     (path: string) => {
       if (onOpenSpreadsheetArtifact) {
@@ -9478,7 +9483,7 @@ function MainContentComponent({
         setRejectMenuOpenFor={setRejectMenuOpenFor}
         setStepFeedbackOpen={setStepFeedbackOpen}
         setStepFeedbackText={setStepFeedbackText}
-        setViewerFilePath={setViewerFilePath}
+        openGeneratedOutput={openGeneratedOutput}
         formatTime={formatTranscriptTime}
         shouldRenderTimelineEventInStepFeed={shouldRenderTimelineEventInStepFeed}
         toolCallPairing={toolCallPairing}
@@ -11228,7 +11233,12 @@ function MainContentComponent({
         <DocumentAwareFileModal
           filePath={viewerFilePath}
           workspacePath={workspace.path}
-          onClose={() => setViewerFilePath(null)}
+          galleryPaths={viewerGalleryPaths}
+          onNavigate={setViewerFilePath}
+          onClose={() => {
+            setViewerFilePath(null);
+            setViewerGalleryPaths(undefined);
+          }}
         />
       )}
       {keepCurrentPath && keepFileCurrentValue && task && workspace?.id && (

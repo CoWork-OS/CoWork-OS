@@ -12,7 +12,7 @@ vi.mock("react-dom", async (importOriginal) => ({
   },
 }));
 
-const { ImageLightbox, resolveFocusTrapIndex } = await import("../ImageLightbox");
+const { ImageLightbox, resolveFocusTrapIndex, stepGalleryIndex } = await import("../ImageLightbox");
 
 describe("ImageLightbox", () => {
   it("closes on a backdrop click without letting it reach the surrounding link", () => {
@@ -35,6 +35,37 @@ describe("ImageLightbox", () => {
     onClick?.({ stopPropagation });
     expect(stopPropagation).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes round a set of images in both directions", () => {
+    expect(stepGalleryIndex(0, 6, 1)).toBe(1);
+    expect(stepGalleryIndex(5, 6, 1)).toBe(0);
+    expect(stepGalleryIndex(0, 6, -1)).toBe(5);
+    expect(stepGalleryIndex(3, 6, -1)).toBe(2);
+  });
+
+  it("shows the position and step buttons only for a set of images", () => {
+    const render = (count: number) => {
+      vi.stubGlobal("document", { body: {} });
+      try {
+        renderToStaticMarkup(
+          createElement(ImageLightbox, {
+            src: "data:image/png;base64,",
+            meta: "PNG",
+            gallery: { index: 1, count, onSelect: vi.fn() },
+            onClose: vi.fn(),
+          }),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      return renderToStaticMarkup(portalContent!);
+    };
+    const set = render(6);
+    expect(set).toContain("2 of 6 · PNG");
+    expect(set).toContain('aria-label="Previous image"');
+    expect(set).toContain('aria-label="Next image"');
+    expect(render(1)).not.toContain('aria-label="Next image"');
   });
 
   it("wraps Tab focus between the first and last controls", () => {

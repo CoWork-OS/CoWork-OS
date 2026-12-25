@@ -5,6 +5,7 @@ import {
   OUTPUT_STRIP_TILE_HEIGHT,
   estimateOutputStripHeight,
   estimateOutputStripTilesHeight,
+  getOutputGalleryPaths,
   getOutputStripColumns,
   getOutputTileLabel,
   getVisibleOutputStripItems,
@@ -29,6 +30,20 @@ describe("getOutputTileLabel", () => {
     expect(getOutputTileLabel("images/.thumb")).toBe(".thumb");
     expect(getOutputTileLabel("  shots/frame-1.jpg  ")).toBe("frame-1");
     expect(getOutputTileLabel("exports/sheet/")).toBe("sheet");
+  });
+});
+
+describe("getOutputGalleryPaths", () => {
+  it("keeps every image in strip order and leaves videos out", () => {
+    const items: GeneratedImageCard[] = range(10).map((index) => ({
+      path: `shot-${index}.png`,
+      eventIndex: index,
+    }));
+    items[3] = { path: "clip.mp4", eventIndex: 3, kind: "video" };
+    const paths = getOutputGalleryPaths(items);
+    expect(paths).toHaveLength(9);
+    expect(paths).not.toContain("clip.mp4");
+    expect(paths.slice(2, 4)).toEqual(["shot-2.png", "shot-4.png"]);
   });
 });
 

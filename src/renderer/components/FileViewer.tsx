@@ -63,6 +63,9 @@ interface FileViewerProps {
   artifactId?: string;
   workspacePath?: string;
   initialFileActions?: (showingOriginal: boolean) => ReactNode;
+  /** Images opened as a set, in order; the viewer steps through them with `onNavigate`. */
+  galleryPaths?: string[];
+  onNavigate?: (path: string) => void;
   onClose: () => void;
 }
 
@@ -282,6 +285,8 @@ export function FileViewer({
   onClose,
   initialFileActions,
   artifactId,
+  galleryPaths,
+  onNavigate,
 }: FileViewerProps) {
   const [fileHistory, setFileHistory] = useState<FilePreviewLocation[]>([
     { path: initialFilePath },
@@ -932,11 +937,29 @@ export function FileViewer({
   const fileActions = initialFileActions?.(filePath === initialFilePath && !!fileData && !error);
   const showJsonRawToggle = fileType === "json";
 
-  if (showImageLightbox && !error) {
+  // The requested file, not the one still on screen, so fast key presses each count.
+  const galleryIndex = galleryPaths?.indexOf(initialFilePath) ?? -1;
+  const gallery =
+    galleryPaths && onNavigate && galleryPaths.length > 1 && galleryIndex >= 0
+      ? {
+          index: galleryIndex,
+          count: galleryPaths.length,
+          onSelect: (index: number) => onNavigate(galleryPaths[index]),
+        }
+      : undefined;
+
+  // A set always stays in one lightbox, also between files and when one can't be read, so
+  // no key press is lost and the rest can still be reached.
+  if (gallery || (showImageLightbox && !error)) {
     return (
       <ImageLightbox
+        gallery={gallery}
+        loadError={
+          error ||
+          (fileData && fileData.fileType !== "image" ? "This image can't be previewed." : null)
+        }
         fileActions={fileActions}
-        src={fileData?.content || undefined}
+        src={fileData?.fileType === "image" ? fileData.content || undefined : undefined}
         fileName={fileData?.fileName || filePath.split("/").pop()}
         meta={subtitle || undefined}
         actionError={actionError}

@@ -13605,6 +13605,42 @@ ${transcript}
     return availableToolNames;
   }
 
+  /**
+   * Required tools of the step that no successful call covered. The plan's tool list is a guess
+   * at how the step will be done, so a tool that changes nothing is waived once the step has made
+   * the change it was for: a finished task must not be reported as failed for taking another
+   * route, such as editing a file where the plan also named a command.
+   */
+  private getMissingRequiredTools(
+    stepContract: StepExecutionContract,
+    requiredToolsSucceeded: Set<string>,
+    satisfiedByPriorMutation: boolean,
+    mutationSatisfiedForFinal: boolean,
+  ): string[] {
+    return Array.from(stepContract.requiredTools.values()).filter((toolName) => {
+      if (requiredToolsSucceeded.has(toolName)) return false;
+      // The plan's tool list is a guess at how the step will be done. Once the step has
+      // made the change it was for, a tool that changes nothing - a command, a look at a
+      // file - is one way it might have been done, not a requirement: a task whose work is
+      // finished must not be reported as failed because the step took another route.
+      if (mutationSatisfiedForFinal && !this.isMutationSatisfyingTool(toolName)) return false;
+      if (!satisfiedByPriorMutation) return true;
+      return !(
+        toolName === "write_file" ||
+        toolName === "edit_file" ||
+        toolName === "create_document" ||
+        toolName === "generate_document" ||
+        toolName === "compile_latex" ||
+        toolName === "create_spreadsheet" ||
+        toolName === "generate_spreadsheet" ||
+        toolName === "create_presentation" ||
+        toolName === "generate_presentation" ||
+        toolName === "canvas_create" ||
+        toolName === "canvas_push"
+      );
+    });
+  }
+
   private hasRequiredMutationToolContract(stepContract: StepExecutionContract): boolean {
     for (const toolName of stepContract.requiredTools.values()) {
       if (this.isMutationSatisfyingTool(toolName)) return true;
@@ -41242,24 +41278,11 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
-      const missingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
-        (toolName) => {
-          if (requiredToolsSucceeded.has(toolName)) return false;
-          if (!satisfiedByPriorMutation) return true;
-          return !(
-            toolName === "write_file" ||
-            toolName === "edit_file" ||
-            toolName === "create_document" ||
-            toolName === "generate_document" ||
-            toolName === "compile_latex" ||
-            toolName === "create_spreadsheet" ||
-            toolName === "generate_spreadsheet" ||
-            toolName === "create_presentation" ||
-            toolName === "generate_presentation" ||
-            toolName === "canvas_create" ||
-            toolName === "canvas_push"
-          );
-        },
+      const missingRequiredTools = this.getMissingRequiredTools(
+        stepContract,
+        requiredToolsSucceeded,
+        satisfiedByPriorMutation,
+        mutationSatisfiedForFinal,
       );
       // A text-only mutation turn can keep the kernel alive until its loop
       // budget is exhausted (there are no tool results on which to run the

@@ -17,6 +17,11 @@ function truncateDirName(name: string): string {
   return name.slice(0, DIR_NAME_MAX_LEN) + "...";
 }
 
+export function isSameDirectory(a: string, b: string | undefined): boolean {
+  const normalize = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return Boolean(b) && normalize(a) === normalize(b as string);
+}
+
 /** Icon button that copies text, with a tooltip naming what it copies. */
 function CopyTextButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -57,6 +62,8 @@ interface CommandOutputProps {
   isRunning: boolean;
   exitCode?: number | null;
   cwd?: string;
+  /** The task's own folder. A command that ran there doesn't name it. */
+  workspacePath?: string;
   taskId?: string;
   onClose?: () => void;
   /** "terminal" (default) renders the classic window; "minimal" renders a compact shell card. */
@@ -69,6 +76,7 @@ export function CommandOutput({
   isRunning,
   exitCode,
   cwd,
+  workspacePath,
   taskId,
   onClose,
   variant = "terminal",
@@ -238,7 +246,12 @@ export function CommandOutput({
           <SquareTerminal size={15} strokeWidth={1.8} aria-hidden="true" />
           <span className="command-shell-summary-text">
             {isRunning ? "Running" : "Ran"}{" "}
-            <span className="command-shell-summary-command">{commandLine}</span>
+            {/* The open card has the whole command, so the line doesn't repeat it. */}
+            {shellCollapsed ? (
+              <span className="command-shell-summary-command">{commandLine}</span>
+            ) : (
+              "a command"
+            )}
           </span>
           {shellCollapsed ? (
             <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
@@ -251,9 +264,9 @@ export function CommandOutput({
           <div className="command-shell-card">
             <div className="command-shell-header">
               <span className="command-shell-label">Shell</span>
-              {cwd && (
+              {cwd && !isSameDirectory(cwd, workspacePath) && (
                 <span className="command-shell-cwd" title={cwd}>
-                  {dirName}
+                  {fullDirName}
                 </span>
               )}
               <div className="command-shell-actions">

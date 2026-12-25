@@ -4425,8 +4425,10 @@ button.collab-timeline-thought-agent:hover {
   contain: layout style;
 }
 
-/* A feed row whose content renders nothing would still take two flex gaps. */
-.conversation-flow > div:empty {
+/* A feed row whose content renders nothing would still take its space. */
+.conversation-flow > div:empty,
+.task-feed-rows > div:empty,
+.task-feed-row-body:empty {
   display: none;
 }
 
@@ -5283,11 +5285,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-muted);
 }
 
-/* Expanded: no middle “last step” flex filler — pin stats to the right like collapsed */
-.action-block.expanded .action-block-meta {
-  margin-left: auto;
-}
-
 .action-block-count {
   flex-shrink: 0;
 }
@@ -5302,7 +5299,7 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .action-block-content {
-  padding: 0 8px 6px;
+  padding: 0 8px;
   border-top: none;
   transform-origin: top center;
   will-change: transform, opacity, clip-path;
@@ -5370,7 +5367,7 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .action-block-last-step-label {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
   font-family: var(--font-ui);
   font-size: 12px;
@@ -12149,13 +12146,6 @@ button.collab-timeline-thought-agent:hover {
   margin-bottom: 8px;
 }
 
-/* While the agent works: what Enter and Cmd/Ctrl+Enter do with a new message. */
-.composer-running-send-hint {
-  margin: 6px 12px 0;
-  font-size: 11px;
-  color: var(--color-text-tertiary, var(--color-text-secondary));
-}
-
 @container (max-width: 900px) {
   .density-focused .input-actions .model-dropdown-container-label .model-dropdown {
     right: -48px;
@@ -12808,7 +12798,7 @@ button.collab-timeline-thought-agent:hover {
 
 /* Action buttons stay out of the way until the turn is hovered. */
 .chat-message.assistant-message .message-actions {
-  margin-top: 2px;
+  margin-top: 8px;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
@@ -12833,15 +12823,17 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-text-secondary);
 }
 
+/* The chevron follows the text, as on every other row of the transcript. */
 .action-block-header .action-block-chevron {
   display: inline-flex;
   align-items: center;
   margin-right: auto;
+  opacity: 0.7;
 }
 
 .action-block-header .action-block-chevron svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   transform: rotate(-90deg);
   transition: transform 160ms var(--ease-out);
 }
@@ -12936,13 +12928,6 @@ button.collab-timeline-thought-agent:hover {
   font-size: 12px;
   font-weight: 400;
   opacity: 0.72;
-}
-
-.action-block-rule {
-  display: block;
-  height: 1px;
-  margin: 6px 0 10px;
-  background: var(--color-border-subtle);
 }
 
 /* Verbose-off keeps each action segment to one quiet summary row; the complete
@@ -13177,9 +13162,13 @@ button.collab-timeline-thought-agent:hover {
   opacity: 0.7;
 }
 
-/* Chevron points down when collapsed, up when open — no 90° rotation. */
+/* Right when collapsed, down when open, like every chevron in the transcript. */
+.step-feed-card .event-expand-icon {
+  transform: rotate(-90deg);
+}
+
 .step-feed-card .event-header.expanded .event-expand-icon {
-  transform: rotate(180deg);
+  transform: rotate(0deg);
 }
 
 /* --- Expanded detail card ("Shell" block) ------------------------------- */
@@ -13414,6 +13403,10 @@ button.task-status-strip::after {
 
 .tone-active .task-status-strip-icon {
   color: var(--color-accent);
+}
+
+.tone-active .task-status-strip-icon.is-still {
+  color: var(--color-text-muted);
 }
 
 .tone-success .task-status-strip-icon {
@@ -13753,6 +13746,11 @@ button.task-status-strip::after {
 .live-plan-toggle svg {
   width: 14px;
   height: 14px;
+  transition: transform 160ms var(--ease-out);
+}
+
+.live-plan-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .live-plan-toggle:hover {
@@ -13835,6 +13833,11 @@ button.live-plan-item-body:hover,
 
 .live-plan-list.is-expanded .task-status-plan-step-description {
   -webkit-line-clamp: 3;
+}
+
+/* Folded down to the current step, there is room for its second line. */
+.live-plan.is-collapsed .task-status-plan-step-description {
+  -webkit-line-clamp: 2;
 }
 
 .live-plan-glyph-slot {
@@ -15098,6 +15101,13 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .chat-message.assistant-message .chat-bubble-content.markdown-content p:not(.answer-surface *) {
   margin: 0 0 14px;
+}
+
+/* The feed spaces the rows, so a reply ends where its text ends. */
+.chat-message.assistant-message
+  .chat-bubble-content.markdown-content
+  > :last-child:not(.answer-surface *) {
+  margin-bottom: 0;
 }
 
 .chat-message.assistant-message

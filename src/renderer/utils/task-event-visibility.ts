@@ -355,6 +355,20 @@ function isToolBatchTimelineGroupEvent(event: TaskEvent): boolean {
   return SUMMARY_HIDDEN_GROUP_LABEL_PATTERN.test(groupLabel);
 }
 
+/**
+ * The newest event a row can be named after. The markers around tool batches and phases are
+ * skipped: they say nothing that the calls inside them don't.
+ */
+export function findLatestActivityEvent(events: readonly TaskEvent[]): TaskEvent | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (isToolBatchTimelineGroupEvent(event)) continue;
+    if (isStageBoundaryTimelineGroupEvent(event) && !isSubStageTimelineGroupEvent(event)) continue;
+    return event;
+  }
+  return undefined;
+}
+
 function isToolBatchLaneEvent(event: TaskEvent): boolean {
   const groupId = getTimelineGroupId(event).toLowerCase();
   if (!groupId || !groupId.startsWith("tools:")) return false;
@@ -1029,19 +1043,14 @@ export function shouldShowTaskEventInSummaryMode(
   return true;
 }
 
-export function shouldShowTaskEventInStepFeed(
-  event: TaskEvent,
-  options?: { verboseSteps?: boolean },
-): boolean {
+export function shouldShowTaskEventInStepFeed(event: TaskEvent): boolean {
   if (isImplementationOnlyBrowserActionEvent(event)) return false;
   if (isTaskProposalEvent(event)) return false;
   if (isToolBatchTimelineGroupEvent(event)) return false;
   if (isToolBatchLaneEvent(event)) return false;
 
-  if (isStageBoundaryTimelineGroupEvent(event)) {
-    if (options?.verboseSteps) return true;
-    return isSubStageTimelineGroupEvent(event);
-  }
+  // The run's own phases ("Building") head every kind of work, so they tell the reader nothing.
+  if (isStageBoundaryTimelineGroupEvent(event)) return isSubStageTimelineGroupEvent(event);
 
   return true;
 }

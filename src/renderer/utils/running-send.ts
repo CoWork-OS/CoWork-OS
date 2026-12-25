@@ -43,20 +43,3 @@ export function shouldWaitForTurn(input: {
   if (!input.working) return false;
   return (input.mode === "queue") !== input.alternate;
 }
-
-/**
- * The composer's hint while the agent works, such as
- * "Enter steers now · ⌘Enter sends after this run · ⌘⇧Enter runs in the background".
- */
-export function runningSendHint(mode: RunningSendMode, isMac: boolean, background = false): string {
-  const alternate = isMac ? "⌘Enter" : "Ctrl+Enter";
-  const steer = "steers now";
-  const queue = "sends after this run";
-  const hint =
-    mode === "queue"
-      ? `Enter ${queue} · ${alternate} ${steer}`
-      : `Enter ${steer} · ${alternate} ${queue}`;
-  return background
-    ? `${hint} · ${isMac ? "⌘⇧Enter" : "Ctrl+Shift+Enter"} runs in the background`
-    : hint;
-}

@@ -84,6 +84,13 @@ export function isTimelineEventType(value: unknown): value is TimelineEventType 
   return typeof value === "string" && TIMELINE_EVENT_SET.has(value);
 }
 
+/** The executor's own name for a group of tool calls ("Tool batch (2)"); not for people to read. */
+export function isToolBatchLabel(label: string): boolean {
+  return /^(?:(?:starting|completed)\s+)?(?:follow-up\s+)?tool\s+batch(?:\s*\(\d+\))?$/i.test(
+    label.trim(),
+  );
+}
+
 /**
  * Timeline headers render plain text, so markdown emphasis coming from model-authored
  * step descriptions (e.g. "**Collect the details**") must be unwrapped instead of shown raw.

@@ -33,7 +33,7 @@ describe("StepFeed layout styles", () => {
   });
 
   it("keeps step cards compact inside expanded action blocks", () => {
-    expect(timelineCss).toMatch(/\.action-block-content\s*\{[\s\S]*padding:\s*0 8px 6px;/);
+    expect(timelineCss).toMatch(/\.action-block-content\s*\{[\s\S]*padding:\s*0 8px;/);
     expect(timelineCss).toMatch(/\.action-block-events\s*\{[\s\S]*margin-top:\s*2px;/);
     expect(timelineCss).toMatch(
       /\.action-block-events > \.step-feed-card\s*\{[\s\S]*padding:\s*2px 0;/,

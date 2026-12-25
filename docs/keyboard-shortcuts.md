@@ -120,7 +120,7 @@ While the agent is working, a message you send can go three ways ([watch it (28 
 | Send the other way | Cmd+Enter | Ctrl+Enter |
 | Run in the background | Cmd+Shift+Enter | Ctrl+Shift+Enter |
 
-Pick which one Enter does in **Settings > Appearance > Composer**. A hint under the message box says what each key does while the agent works. When the agent is idle both keys simply send.
+Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send.
 
 Messages keep the order you sent them: anything you send after a message that waits for the run also waits behind it.
 

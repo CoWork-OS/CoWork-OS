@@ -8,7 +8,14 @@ import "./approval-receipt.css";
  * An answered approval, folded to one line: the decision and what it was about. Opening it
  * shows the request as it was asked, so nothing the person agreed to is lost from the record.
  */
-export function ApprovalReceiptLine({ receipt }: { receipt: ApprovalReceipt }) {
+export function ApprovalReceiptLine({
+  receipt,
+  subjectShownBelow = false,
+}: {
+  receipt: ApprovalReceipt;
+  /** The command's own row follows, so the line only gives the decision. */
+  subjectShownBelow?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const detailId = `approval-receipt-${useId().replace(/:/g, "")}`;
   const hasDetail = Boolean(receipt.detail || receipt.preview || receipt.reply);
@@ -20,13 +27,13 @@ export function ApprovalReceiptLine({ receipt }: { receipt: ApprovalReceipt }) {
         <Glyph size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} />
       </span>
       <span className="approval-receipt-label">{receipt.label}</span>
-      <span className="approval-receipt-separator" aria-hidden="true">
-        ·
-      </span>
-      {receipt.subjectKind === "command" ? (
-        <code className="approval-receipt-subject approval-receipt-command">{receipt.subject}</code>
-      ) : (
-        <span className="approval-receipt-subject">{receipt.subject}</span>
+      {subjectShownBelow ? null : (
+        <>
+          <span className="approval-receipt-separator" aria-hidden="true">
+            ·
+          </span>
+          <span className="approval-receipt-subject">{receipt.subject}</span>
+        </>
       )}
       {hasDetail ? (
         <ChevronRight className="approval-receipt-chevron" size={12} aria-hidden="true" />

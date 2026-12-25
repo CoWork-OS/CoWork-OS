@@ -6,6 +6,7 @@ import {
   formatTimelineActivityLabel,
   inferTimelineStageForLegacyType,
   inferTimelineSubStageLabel,
+  isToolBatchLabel,
   normalizeTaskEventToTimelineV2,
   projectTimelineEventToLegacy,
 } from "../timeline-v2";
@@ -216,5 +217,16 @@ describe("evidence refs keep citation details", () => {
     expect(refs[1].citationIndex).toBeUndefined();
     expect(refs[1].title).toHaveLength(300);
     expect(refs[1].sourceLabel).toBeUndefined();
+  });
+});
+
+describe("isToolBatchLabel", () => {
+  it.each(["Tool batch", "Tool batch (1)", "Follow-up tool batch (12)", "Starting tool batch (2)"])(
+    "recognizes %s",
+    (label) => expect(isToolBatchLabel(label)).toBe(true),
+  );
+
+  it("leaves labels written for people alone", () => {
+    expect(isToolBatchLabel("Compare the tool batch sizes")).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -226,11 +226,7 @@ export const LivePlan = memo(function LivePlan({
             aria-label={isCollapsed ? `Show all ${total} steps` : "Show only the current step"}
             title={isCollapsed ? "Show all steps" : "Show only the current step"}
           >
-            {isCollapsed ? (
-              <ChevronsUpDown aria-hidden="true" />
-            ) : (
-              <ChevronsDownUp aria-hidden="true" />
-            )}
+            <ChevronDown aria-hidden="true" />
           </button>
         )}
         <ol

@@ -93,7 +93,7 @@ function createPromptMetadata(
 const TOOL_PROMPT_METADATA_BY_NAME: Record<string, LLMToolPromptMetadata> = {
   spawn_agent: createPromptMetadata(() => ({
     appendDescription:
-      "Delegate a self-contained subtask. Set worker_role explicitly when useful: researcher for read-only investigation, verifier for independent checks, synthesizer to combine upstream outputs, implementer for code changes. Include concrete scope, evidence, and the expected deliverable.",
+      "Delegate a self-contained subtask. Set worker_role explicitly when useful: researcher for read-only investigation, verifier for independent checks and for looking at pictures or PDF pages (a researcher cannot), synthesizer to combine upstream outputs, implementer for code changes. Include concrete scope, evidence, and the expected deliverable.",
     compactDescription:
       "Delegate one self-contained subtask with scope, evidence, expected deliverable, and optional worker_role. Use only when specialization or parallelism helps.",
   })),

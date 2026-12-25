@@ -128,6 +128,7 @@ import {
   summarizeQuotedAssistantMessage,
 } from "./message-ui";
 import { BotMessageAvatar } from "./BotEarlierConversations";
+import { InboundAgentMessage } from "./InboundAgentMessage";
 import { type BotMascotLookup } from "./bot-earlier-conversations";
 import {
   VIRTUALIZED_FEED_ROW_THRESHOLD,
@@ -2270,6 +2271,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       ),
                     ].join("|")
                   : "",
+                // A message from another agent opens in place, and its sender's picture and
+                // link come with the sub-agents, which can load after the rows.
+                event.payload?.messageSource === "agent"
+                  ? [
+                      getDisclosureIntent(
+                        disclosureIntents,
+                        "activity",
+                        `agent-inbound:${event.id}`,
+                      ),
+                      childTasks.length,
+                    ].join("|")
+                  : "",
                 // Bot messages show the bot's name and character, which load after the rows.
                 botName ?? "",
                 botMascot ?? "",
@@ -3076,53 +3089,38 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     event.payload as Record<string, unknown>,
                     { defaultStatus: "delivered" },
                   );
-                  const inboundMessageId = inboundReceipt.messageId;
-                  const inboundDeliveryStatus = inboundReceipt.status;
-                  const inboundSenderTaskId = inboundReceipt.senderTaskId;
                   const senderLabel =
                     typeof event.payload?.senderLabel === "string" &&
                     event.payload.senderLabel.trim().length > 0
                       ? event.payload.senderLabel.trim()
                       : "Parent agent";
-                  const inboundSenderMascot = isBotConversation
-                    ? (botMascotForSender?.(senderLabel) ?? null)
-                    : null;
+                  const disclosureId = `agent-inbound:${event.id}`;
+                  // A search hit may sit in the part that is folded away.
+                  const openForSearch = row.key === searchRowKey;
                   return (
                     <Fragment key={event.id || `event-${item.eventIndex}`}>
-                      <div
-                        className="agent-inbound-message"
-                        data-message-id={inboundMessageId || undefined}
-                        data-delivery-state={inboundDeliveryStatus || undefined}
-                        data-sender-task-id={inboundSenderTaskId || undefined}
-                        data-target-task-id={task?.id || undefined}
-                      >
-                        <div
-                          className={`agent-inbound-message-label${inboundSenderMascot ? " with-avatar" : ""}`}
-                        >
-                          {inboundSenderMascot && <BotMessageAvatar mascot={inboundSenderMascot} />}
-                          <span>Message from {senderLabel}</span>
-                        </div>
-                        <div
-                          className={`agent-inbound-message-receipt agent-inbound-message-receipt-${inboundReceipt.status}`}
-                          aria-label={`Message ${inboundReceipt.label.toLowerCase()}`}
-                        >
-                          <span>{inboundReceipt.label}</span>
-                          {inboundReceipt.messageId ? (
-                            <span
-                              className="agent-message-receipt-id"
-                              title={`Message ID ${inboundReceipt.messageId}`}
-                            >
-                              {` · ${inboundReceipt.shortMessageId}`}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="agent-inbound-message-body markdown-content">
-                          <UserMessageText
-                            text={inboundMessage}
-                            markdownComponents={markdownComponents}
-                          />
-                        </div>
-                      </div>
+                      <InboundAgentMessage
+                        message={inboundMessage}
+                        senderLabel={senderLabel}
+                        receipt={inboundReceipt}
+                        targetTaskId={task?.id}
+                        timeLabel={formatTime(event.timestamp)}
+                        mascot={
+                          isBotConversation ? (botMascotForSender?.(senderLabel) ?? null) : null
+                        }
+                        glyphs={agentGlyphs}
+                        expanded={resolveDisclosureExpanded({
+                          intent: getDisclosureIntent(disclosureIntents, "activity", disclosureId),
+                          isCurrent: openForSearch,
+                        })}
+                        onToggle={() =>
+                          toggleDisclosureIntent("activity", disclosureId, openForSearch)
+                        }
+                        onOpenAgent={onOpenChildAgentSidebar ?? onSelectChildTask}
+                        renderText={(text) => (
+                          <UserMessageText text={text} markdownComponents={markdownComponents} />
+                        )}
+                      />
                       {renderCommandOutputs(commandOutputsAfterEvent)}
                     </Fragment>
                   );

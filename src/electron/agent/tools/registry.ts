@@ -3336,6 +3336,17 @@ export class ToolRegistry {
         );
       }
       let hasMatchedPermissionRule = false;
+      const personCanAnswer = canAnswerInlineApproval(taskForApproval, {
+        headless: isHeadlessMode(),
+      });
+      // A sub-agent has nowhere to ask. The person's answer to its main task names the
+      // sub-agents, so with one the call goes on to that consent (requestConsent checks it
+      // again); without one it is refused as before.
+      const isGpuTool = isGpuToolName(context.request.name);
+      const coveredByGpuConsent =
+        isGpuTool &&
+        !personCanAnswer &&
+        (await this.gpuMachineTools.hasConsent(context.request.input));
       const pipeline = await evaluateToolPolicyPipeline({
         workspace: this.workspace,
         toolName: context.request.name,
@@ -3390,16 +3401,20 @@ export class ToolRegistry {
           isHeadlessTask && hasExplicitNonInteractiveAuthority && semanticReview?.mode === "active"
             ? "allow_if_authorized"
             : undefined,
-        inlineApprovalAvailable: canAnswerInlineApproval(taskForApproval, {
-          headless: isHeadlessMode(),
-        }),
+        inlineApprovalAvailable: personCanAnswer || coveredByGpuConsent,
       });
 
       if (pipeline.decision === "deny") {
         if (pipeline.agentSecurity?.decision === "deny") {
           await getNumbatService()?.recordBlockedDecision(pipeline.agentSecurity.decisionId);
         }
-        const reason = pipeline.reason ? `: ${pipeline.reason}` : "";
+        // "Approval requests are disabled" tells neither the agent nor the person what would
+        // work. The approval stage refuses only for lack of someone to ask.
+        const refusal =
+          isGpuTool && !personCanAnswer && pipeline.trace.entries.at(-1)?.stage === "approval"
+            ? await this.gpuMachineTools.consentUnavailableMessage(context.request.input)
+            : pipeline.reason;
+        const reason = refusal ? `: ${refusal}` : "";
         releaseMcpCharge();
         if (gameContextActive && paidKind) {
           this.paidReceipts.record(context.request.name, paidKind, "blocked", {

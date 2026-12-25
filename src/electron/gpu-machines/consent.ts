@@ -37,23 +37,25 @@ function machineFingerprint(machine: GpuMachine): string {
     .digest("hex");
 }
 
+/**
+ * A new answer covers the task and its sub-agents from here on, so what each of them could do
+ * when an older answer was used no longer counts.
+ */
 function remember(key: string, taskId: string, authority: string): void {
-  const known = grants.get(key);
-  if (known) {
-    known.set(taskId, authority);
-    return;
-  }
+  grants.delete(key);
   const oldest = grants.size >= MAX_GRANTS ? grants.keys().next().value : undefined;
   if (oldest !== undefined) grants.delete(oldest);
   grants.set(key, new Map([[taskId, authority]]));
 }
 
-export async function requestGpuMachineConsent(
-  daemon: GpuConsentDaemon,
-  taskId: string,
-  machine: GpuMachine,
-  signal?: AbortSignal,
-): Promise<boolean> {
+/** Whether an answer covers this task, so that it can use the machine without a question. */
+function isCovered(key: string, taskId: string, authority: string | null): boolean {
+  const grant = grants.get(key);
+  const known = grant?.get(taskId);
+  return Boolean(grant && authority && (known === undefined || known === authority));
+}
+
+async function consentContext(daemon: GpuConsentDaemon, taskId: string, machine: GpuMachine) {
   const rootTaskId = await findRootTaskId(daemon, taskId);
   const key = `${rootTaskId}:${machineFingerprint(machine)}`;
   const address = gpuMachineAddress(machine);
@@ -66,6 +68,33 @@ export async function requestGpuMachineConsent(
   };
   const readAuthority = async () =>
     (await daemon.getTaskConsentAuthority?.(taskId, details, "external_service")) ?? null;
+  return { key, address, price, details, readAuthority };
+}
+
+/**
+ * Whether the person already allowed the machine for this task or the task it works for. A
+ * sub-agent cannot ask by itself, so this decides whether its call can go ahead.
+ */
+export async function hasGpuMachineConsent(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+  machine: GpuMachine,
+): Promise<boolean> {
+  const { key, readAuthority } = await consentContext(daemon, taskId, machine);
+  return grants.has(key) && isCovered(key, taskId, await readAuthority());
+}
+
+export async function requestGpuMachineConsent(
+  daemon: GpuConsentDaemon,
+  taskId: string,
+  machine: GpuMachine,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const { key, address, price, details, readAuthority } = await consentContext(
+    daemon,
+    taskId,
+    machine,
+  );
 
   // Another agent of the same task may be asking already: wait for that answer, which counts here
   // too. Nothing is awaited between the last look and taking the turn below, so agents that start
@@ -77,10 +106,8 @@ export async function requestGpuMachineConsent(
 
   const decide = async (): Promise<boolean> => {
     const authority = await readAuthority();
-    const grant = grants.get(key);
-    const known = grant?.get(taskId);
-    if (grant && authority && (known === undefined || known === authority)) {
-      grant.set(taskId, authority);
+    if (authority && isCovered(key, taskId, authority)) {
+      grants.get(key)?.set(taskId, authority);
       return true;
     }
     if (signal?.aborted) throw new Error("Cancelled");

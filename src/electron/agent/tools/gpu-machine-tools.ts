@@ -22,6 +22,7 @@ import {
 } from "../../../shared/gpu-machines";
 import {
   findRootTaskId,
+  hasGpuMachineConsent,
   requestGpuMachineConsent,
   type GpuConsentDaemon,
 } from "../../gpu-machines/consent";
@@ -52,6 +53,8 @@ import {
   uploadToMachine,
 } from "../../gpu-machines/transfer";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
+import { isHeadlessMode } from "../../utils/runtime-mode";
+import { canAnswerInlineApproval } from "../approval-policy";
 import type { AgentDaemon } from "../daemon";
 import { keepGpuPreviewImages, type GpuPreviewImage } from "../gpu-preview-images";
 import type { LLMImageMimeType, LLMTool } from "../llm/types";
@@ -403,6 +406,28 @@ export class GpuMachineTools {
   async requestConsent(input: unknown, signal?: AbortSignal): Promise<boolean> {
     const machine = this.machineFor((input ?? {}) as Input);
     return requestGpuMachineConsent(this.daemon as GpuConsentDaemon, this.taskId, machine, signal);
+  }
+
+  /** Whether an earlier answer, given in this task or the one it works for, covers a call. */
+  async hasConsent(input: unknown): Promise<boolean> {
+    try {
+      const machine = this.machineFor((input ?? {}) as Input);
+      return await hasGpuMachineConsent(this.daemon as GpuConsentDaemon, this.taskId, machine);
+    } catch {
+      return false;
+    }
+  }
+
+  /** What to tell an agent whose task cannot ask the person, and what would work instead. */
+  async consentUnavailableMessage(input: unknown): Promise<string> {
+    const name = textInput((input ?? {}) as Input, "machine");
+    const machine = name ? `the GPU machine "${name}"` : "a GPU machine";
+    const rootTaskId = await findRootTaskId(this.daemon as GpuConsentDaemon, this.taskId);
+    const root = rootTaskId === this.taskId ? null : await this.daemon.getTaskById(rootTaskId);
+    if (root && canAnswerInlineApproval(root, { headless: isHeadlessMode() })) {
+      return `The user has not allowed ${machine} for this work yet, and a sub-agent cannot ask. Do not retry. Report back that the main task must call gpu_machines with the machine's name first; after that its sub-agents can use it.`;
+    }
+    return `The user has to allow ${machine} once per task, and this task cannot ask them: it is Autonomous, scheduled, or was started from a channel or the command line. Do not retry. Tell the user to start it as a normal session in the app.`;
   }
 
   async execute(

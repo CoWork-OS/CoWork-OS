@@ -41,10 +41,12 @@ Ask for the result and name the machine if you have several:
 > Render a five-second extreme macro shot of a dew drop landing on a leaf on my Lambda
 > machine. Use two GPUs and bring me the video.
 
-The first time a task needs the machine, CoWork asks you. **Allow for this task** covers
-that task, its sub-agents and that machine, nothing else. Unattended runs cannot
-answer the question, so start such a task yourself. After you restart CoWork, it asks
-once more when the task next needs the machine.
+The first time a task needs the machine, CoWork asks you, also in **Full access**, because
+the task copies files there and the machine may cost money. **Allow for this task** covers
+that task, its sub-agents and that machine, nothing else. A task that cannot ask you is
+refused at once and tells you so: scheduled and **Autonomous** tasks, tasks from a channel
+and `cowork run`. Start such work as a normal session. CoWork asks once more after you
+restart it, or after you change what the task may do, such as its access profile.
 
 The agent normally writes the code in your folder, uploads it, tries one small frame,
 starts the long work as jobs and downloads the result. For a film with several shots it

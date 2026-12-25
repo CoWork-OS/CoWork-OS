@@ -271,7 +271,7 @@ const GENERATED_STACK_BREAK_EVENT_TYPES = new Set([
   "follow_up_completed",
 ]);
 
-function isReadableAssistantMessage(event: TaskEvent): boolean {
+export function isReadableAssistantMessage(event: TaskEvent): boolean {
   const payload = event.payload;
   if (!payload || typeof payload !== "object" || payload.internal === true) return false;
   return typeof payload.message === "string" && payload.message.trim().length > 0;

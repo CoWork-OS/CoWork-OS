@@ -7929,7 +7929,21 @@ function MainContentComponent({
           workspacePath={workspace?.path}
           onOpenViewer={setViewerFilePath}
         />
-        <CollapsibleUserBubble>
+        <CollapsibleUserBubble
+          actions={
+            <div className="message-actions">
+              <MessageCopyButton text={cleanedDisplayPrompt} />
+              {task?.id && (
+                <TurnBookmarkButton
+                  active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+                  onToggle={() =>
+                    sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+                  }
+                />
+              )}
+            </div>
+          }
+        >
           <UserMessageText
             text={cleanedDisplayPrompt}
             integrationMentions={initialIntegrationMentions}
@@ -7958,15 +7972,6 @@ function MainContentComponent({
             </div>
           )}
         </CollapsibleUserBubble>
-        <MessageCopyButton text={cleanedDisplayPrompt} />
-        {task?.id && (
-          <TurnBookmarkButton
-            active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
-            onToggle={() =>
-              sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
-            }
-          />
-        )}
       </div>
     );
   }, [

@@ -45,10 +45,15 @@ leading verb. Only the running row's icon moves, and it stays still in replay an
 
 ## Spacing and repeated rows
 
-`getTaskFeedRowSpacing` sets the space above every feed row: 16px where a section starts (a reply, a
-card, or the first step after one) and 4px between steps that follow each other. The space belongs to
-the row, because feeds of 18 rows or more are virtualized and place each row by its measured height.
-Don't add margins between rows in CSS.
+`getTaskFeedRowSpacing` sets the space above every feed row: 16px around cards, user messages and
+between two replies, 8px between a step and a reply or images, and none between steps, which bring
+their own padding. Agent rows count as steps. A message with nothing to read takes no space. The space
+belongs to the row, because feeds of 18 rows or more are virtualized and place each row by its
+measured height. Don't add margins between rows in CSS.
+
+Buttons that show on hover don't reserve a row of their own: a user message has them beside the
+bubble, and a reply that another reply follows has them over the space below. Only the last reply of
+a turn keeps a row for them.
 
 An answered approval leaves one line. `deriveApprovalReceipts` folds the prompt, the card, the outcome
 and the call that asked, also in the verbose view; replay still shows everything. When the command's

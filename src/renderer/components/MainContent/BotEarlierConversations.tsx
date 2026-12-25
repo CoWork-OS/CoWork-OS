@@ -263,10 +263,14 @@ function BotHistoryMessageRow({
     const text = normalizeInitialPromptText(message.text);
     return (
       <div className="chat-message user-message">
-        <div className="chat-bubble user-bubble">
-          <div className="markdown-content">{renderMarkdown(text, message)}</div>
+        <div className="user-message-line">
+          <div className="chat-bubble user-bubble">
+            <div className="markdown-content">{renderMarkdown(text, message)}</div>
+          </div>
+          <div className="message-actions">
+            <MessageCopyButton text={text} />
+          </div>
         </div>
-        <MessageCopyButton text={text} />
       </div>
     );
   }

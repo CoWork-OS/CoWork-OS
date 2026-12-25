@@ -21167,8 +21167,7 @@ a,
 
 /* Message actions: reserve their space and fade in on hover, so revealing
    them never shifts the surrounding layout. */
-.density-focused .message-actions,
-.density-focused .chat-message.user-message > .message-copy-btn {
+.density-focused .message-actions {
   opacity: 0;
   visibility: hidden;
   transition:
@@ -21178,16 +21177,9 @@ a,
 
 .density-focused .chat-message:hover .message-actions,
 .density-focused .chat-message:focus-within .message-actions,
-.density-focused .chat-message.user-message:hover > .message-copy-btn,
-.density-focused .chat-message.user-message:focus-within > .message-copy-btn {
+.density-focused .message-actions:has(> .turn-bookmark-btn.active) {
   opacity: 1;
   visibility: visible;
-}
-
-/* The reserved copy row already spaces the user turn, so drop the turn's
-   bottom margin by about the row's height. */
-.density-focused .chat-message.user-message {
-  margin-bottom: 8px;
 }
 
 /* ---- MAIN HEADER: minimal ---- */
@@ -21220,7 +21212,11 @@ a,
 /* ---- TIMELINE: compact ---- */
 .density-focused .timeline-controls {
   margin-top: 4px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
+}
+
+.density-focused .timeline-controls:has(> .timeline-controls-status:empty) {
+  margin-top: 0;
 }
 
 .density-focused .timeline-event {

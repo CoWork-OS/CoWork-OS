@@ -46,6 +46,8 @@ describe("formatBedrockModelId", () => {
     // No region prefix
     ["anthropic.claude-opus-4-5-20251101", "Opus 4.5"],
     ["anthropic.claude-sonnet-4-6", "Sonnet 4.6"],
+    ["in.anthropic.claude-sonnet-5-6", "Sonnet 5.6 IN"],
+    ["us-gov.anthropic.claude-opus-5-6", "Opus 5.6 US-GOV"],
     // SA region
     ["sa.anthropic.claude-sonnet-4-6-v1:0", "Sonnet 4.6 SA"],
     // AP region variants

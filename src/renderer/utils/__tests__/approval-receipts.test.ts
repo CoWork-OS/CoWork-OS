@@ -84,8 +84,13 @@ describe("deriveApprovalReceipts", () => {
       detail: "CoWork wants to run a shell command.",
       preview: { label: "Command", text: "git push origin main" },
     });
-    // The prompt and the outcome row are what the receipt stands in for.
-    expect([...foldedEventIds].sort()).toEqual(["req-1-granted", "req-1-prompt"]);
+    // The receipt stands in for everything else the card left behind.
+    expect([...foldedEventIds].sort()).toEqual([
+      "req-1-card",
+      "req-1-granted",
+      "req-1-prompt",
+      "req-1-resolved",
+    ]);
     // The outcome row names the same approval where a verbose view still lists it.
     expect(receiptByEventId.get("req-1-granted")?.subject).toBe("git push origin main");
   });
@@ -283,7 +288,39 @@ describe("deriveApprovalReceipts", () => {
       outcome: "denied",
       subject: "npm test",
     });
-    expect([...foldedEventIds].sort()).toEqual(["req-a-prompt", "req-b-prompt"]);
+    expect([...foldedEventIds].sort()).toEqual([
+      "req-a-card",
+      "req-a-prompt",
+      "req-b-card",
+      "req-b-prompt",
+    ]);
+  });
+
+  it("folds the call that asked, and no other command", () => {
+    const events = [
+      makeEvent("other-call", "tool_call", {
+        tool: "run_command",
+        toolUseId: "use-0",
+        input: { command: "git status" },
+      }),
+      makeEvent("other-result", "tool_result", { tool: "run_command", toolUseId: "use-0" }),
+      makeEvent("call", "tool_call", {
+        tool: "run_command",
+        toolUseId: "use-1",
+        input: { command: "git push origin main" },
+      }),
+      ...openCard("req-c", commandQuestion),
+    ];
+    // Until the card is answered there is no receipt, so nothing folds.
+    expect(deriveApprovalReceipts(events).foldedEventIds.size).toBe(0);
+
+    const { foldedEventIds, askedToolUseIds } = deriveApprovalReceipts([
+      ...events,
+      answer("req-c", "Allow once"),
+      makeEvent("result", "tool_result", { tool: "run_command", toolUseId: "use-1" }),
+    ]);
+    expect([...foldedEventIds].sort()).toEqual(["call", "req-c-card", "req-c-prompt"]);
+    expect([...askedToolUseIds]).toEqual(["use-1"]);
   });
 });
 

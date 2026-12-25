@@ -30,10 +30,15 @@ export interface ApprovalReceiptState {
   /** Keyed by the id of the event the receipt is drawn for (the answer, and its outcome). */
   receiptByEventId: Map<string, ApprovalReceipt>;
   /**
-   * Rows a receipt stands in for in the compact transcript: the "choose below" prompt that
-   * introduced the card, and the outcome row that would repeat the receipt.
+   * Rows a receipt stands in for: the "choose below" prompt that introduced the card, the
+   * "asked for your input" row, and the outcome row that would repeat the receipt.
    */
   foldedEventIds: Set<string>;
+  /**
+   * Tool calls that asked for an approval which was answered. The call is logged before the
+   * card and its result after it, so the same command would list above and below the receipt.
+   */
+  askedToolUseIds: Set<string>;
 }
 
 const SUBJECT_LIMIT = 140;
@@ -98,6 +103,7 @@ interface ApprovalCard {
   optionLabels: string[];
   header: string;
   promptEventId?: string;
+  cardEventId?: string;
 }
 
 /** The approval card behind an `input_request_created` event, or null for any other card. */
@@ -223,14 +229,16 @@ function receiptFromCard(
 /**
  * Pairs every answered approval with what it was about. Events must be in transcript order.
  *
- * The inline card leaves three things behind: the "choose below" prompt, the "You chose"
- * answer and the outcome event. The answer becomes the receipt and the other two fold into
- * it. A queued (dialog) approval has only its outcome event, which becomes the receipt.
+ * The inline card leaves four things behind: the "choose below" prompt, the card itself, the
+ * "You chose" answer and the outcome event. The answer becomes the receipt and the others fold
+ * into it. A queued (dialog) approval has only its outcome event, which becomes the receipt.
  * Approvals the app granted by itself get no receipt: nobody decided anything.
  */
 export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalReceiptState {
   const receiptByEventId = new Map<string, ApprovalReceipt>();
   const foldedEventIds = new Set<string>();
+  const askedToolUseIds = new Set<string>();
+  const openCommandCalls = new Map<string, TaskEvent[]>();
   const openPromptByTask = new Map<string, TaskEvent>();
   const cardByRequestId = new Map<string, ApprovalCard>();
   const answerEventIdByRequestId = new Map<string, string>();
@@ -239,6 +247,21 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
   for (const event of events) {
     const type = getEffectiveTaskEventType(event);
     const payload = asRecord(event.payload);
+
+    if (
+      payload.tool === "run_command" &&
+      (type === "tool_call" || type === "tool_result" || type === "tool_error")
+    ) {
+      const input = asRecord(payload.input);
+      const command = text(input.command) || text(payload.command);
+      if (type === "tool_call" && command) {
+        const calls = openCommandCalls.get(event.taskId) ?? [];
+        openCommandCalls.set(event.taskId, [...calls, event]);
+      } else if (type !== "tool_call") {
+        openCommandCalls.delete(event.taskId);
+      }
+      continue;
+    }
 
     if (type === "assistant_message") {
       if (payload.source === "assistant_approval_request") {
@@ -257,6 +280,17 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
       receiptByEventId.set(event.id, receiptFromCard(card, decision, selection.reply));
       answerEventIdByRequestId.set(requestId, event.id);
       if (card.promptEventId) foldedEventIds.add(card.promptEventId);
+      if (card.cardEventId) foldedEventIds.add(card.cardEventId);
+      if (card.subjectKind === "command") {
+        for (const call of openCommandCalls.get(event.taskId) ?? []) {
+          const callPayload = asRecord(call.payload);
+          const command = text(asRecord(callPayload.input).command) || text(callPayload.command);
+          if (command !== text(card.preview?.text)) continue;
+          foldedEventIds.add(call.id);
+          const toolUseId = text(callPayload.toolUseId) || text(callPayload.callId);
+          if (toolUseId) askedToolUseIds.add(toolUseId);
+        }
+      }
       continue;
     }
 
@@ -268,7 +302,15 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
       cardByRequestId.set(parsed.requestId, {
         ...parsed.card,
         ...(prompt?.id ? { promptEventId: prompt.id } : {}),
+        ...(event.id ? { cardEventId: event.id } : {}),
       });
+      continue;
+    }
+
+    // "You answered" repeats what the receipt says.
+    if (type === "input_request_resolved") {
+      const resolvedId = text(payload.requestId);
+      if (event.id && answerEventIdByRequestId.has(resolvedId)) foldedEventIds.add(event.id);
       continue;
     }
 
@@ -321,7 +363,7 @@ export function deriveApprovalReceipts(events: readonly TaskEvent[]): ApprovalRe
     );
   }
 
-  return { receiptByEventId, foldedEventIds };
+  return { receiptByEventId, foldedEventIds, askedToolUseIds };
 }
 
 /** Changes whenever the receipt would draw differently; for render caches. */

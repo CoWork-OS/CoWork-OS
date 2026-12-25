@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { isSameDirectory } from "../CommandOutput";
 
 const componentPath = fileURLToPath(new URL("../CommandOutput.tsx", import.meta.url));
 const stylesPath = fileURLToPath(new URL("../../styles/index.css", import.meta.url));
@@ -42,6 +43,15 @@ describe("CommandOutput minimal variant", () => {
     expect(minimalBranch).toContain('{isRunning ? "Running" : "Ran"}');
     expect(minimalBranch).toContain("aria-expanded={!shellCollapsed}");
     expect(source).toContain("useState(true);");
+  });
+
+  it("names the folder only when it is not the workspace, and leaves cutting it to the style", () => {
+    expect(isSameDirectory("/work/app/", "/work/app")).toBe(true);
+    expect(isSameDirectory("/work/app", "/work/other")).toBe(false);
+    expect(isSameDirectory("/work/app", undefined)).toBe(false);
+    expect(source).toMatch(
+      /!isSameDirectory\(cwd, workspacePath\) && \(\s*<span className="command-shell-cwd" title=\{cwd\}>\s*\{fullDirName\}/,
+    );
   });
 
   it("lets the command and the output be copied separately", () => {

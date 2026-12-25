@@ -49,6 +49,22 @@ describe("timeline indicators", () => {
     expect(indicator.tone).toBe("active");
   });
 
+  it("shows a stage that later activity follows as done", () => {
+    const indicator = resolveTimelineIndicator(
+      makeEvent("timeline_group_started", { stage: "BUILD" }),
+      { isPast: true },
+    );
+    expect(indicator.icon).toBe(Check);
+    expect(indicator.tone).toBe("success");
+  });
+
+  it("shows whether a started plan step is running, left behind or done", () => {
+    const started = makeEvent("timeline_step_started", { stepId: "step-1" });
+    expect(resolveTimelineIndicator(started)).toMatchObject({ icon: Loader2, spin: true });
+    expect(resolveTimelineIndicator(started, { isPast: true }).icon).toBe(Circle);
+    expect(resolveTimelineIndicator(started, { isPast: true, isStepDone: true }).icon).toBe(Check);
+  });
+
   it("uses sub-stage groupLabel for FIX stage when present", () => {
     const indicator = resolveTimelineIndicator(
       makeEvent("timeline_group_started", { stage: "FIX", groupLabel: "Preparing workspace" }),

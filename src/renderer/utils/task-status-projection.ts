@@ -13,9 +13,14 @@ import type {
   TaskStatusStripState,
   TaskStatusStripViewModel,
 } from "../../shared/types";
-import { formatTimelineActivityLabel, inferTimelineSubStageLabel } from "../../shared/timeline-v2";
+import {
+  formatTimelineActivityLabel,
+  inferTimelineSubStageLabel,
+  isToolBatchLabel,
+} from "../../shared/timeline-v2";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
 import { getEffectiveTaskEventType } from "./task-event-compat";
+import { findLatestActivityEvent } from "./task-event-visibility";
 import { friendlyToolLaneCompletedLabel, friendlyToolRunningLabel } from "./timeline-tool-labels";
 import { selectTaskStatusMetricSlots } from "./task-impact-metrics";
 import { deriveApprovalEventState } from "./approval-event-state";
@@ -267,6 +272,7 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   if (type === "progress_update" || type === "step_started" || type === "step_completed") {
     for (const candidate of candidates) {
       if (typeof candidate !== "string" || !candidate.trim()) continue;
+      if (isToolBatchLabel(candidate)) continue;
       const label = formatTimelineActivityLabel(candidate);
       if (label) return label;
     }
@@ -389,7 +395,8 @@ export function deriveActivityGroups(args: {
         : running
           ? "running"
           : "completed";
-    const latestEvent = block.events[block.events.length - 1];
+    const latestEvent =
+      findLatestActivityEvent(block.events) ?? block.events[block.events.length - 1];
     const planStepId = resolveGroupPlanStepId(block.events, descriptions, activeId);
     let stepLabel = "";
     const step = planStepId !== undefined ? descriptions.get(planStepId) : undefined;

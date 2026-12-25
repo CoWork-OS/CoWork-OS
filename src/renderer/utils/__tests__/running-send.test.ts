@@ -3,7 +3,6 @@ import {
   isAlternateSendChord,
   isBackgroundSendChord,
   isRunningSendMode,
-  runningSendHint,
   shouldWaitForTurn,
 } from "../running-send";
 
@@ -63,24 +62,6 @@ describe("shouldWaitForTurn", () => {
     expect(shouldWaitForTurn({ working: true, mode: "steer", alternate: true })).toBe(true);
     expect(shouldWaitForTurn({ working: true, mode: "queue", alternate: false })).toBe(true);
     expect(shouldWaitForTurn({ working: true, mode: "queue", alternate: true })).toBe(false);
-  });
-});
-
-describe("runningSendHint", () => {
-  it("names what each key does for the platform", () => {
-    expect(runningSendHint("steer", true)).toBe("Enter steers now · ⌘Enter sends after this run");
-    expect(runningSendHint("queue", false)).toBe(
-      "Enter sends after this run · Ctrl+Enter steers now",
-    );
-  });
-
-  it("adds the background chord when a background session can start", () => {
-    expect(runningSendHint("steer", true, true)).toBe(
-      "Enter steers now · ⌘Enter sends after this run · ⌘⇧Enter runs in the background",
-    );
-    expect(runningSendHint("queue", false, true)).toBe(
-      "Enter sends after this run · Ctrl+Enter steers now · Ctrl+Shift+Enter runs in the background",
-    );
   });
 });
 

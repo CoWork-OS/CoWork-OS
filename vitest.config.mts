@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    setupFiles: ["tests/helpers/isolate-user-data.ts"],
     // Keep the full suite within native-resource and shared-state limits in CI.
     maxWorkers: 4,
     include: [

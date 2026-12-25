@@ -1,9 +1,31 @@
+import { readSubAgentReports } from "./sub-agent-reports";
+
+const SUB_AGENT_KEY_PREFIX = "agent:";
+const SUB_AGENT_SUMMARY_LIMIT = 8000;
+
+function clip(value: string, limit: number): string {
+  return value.length > limit
+    ? `${value.slice(0, Math.floor(limit * 0.65))}\n[Evidence clipped; retrieve the original result for remaining detail]\n${value.slice(-Math.floor(limit * 0.35))}`
+    : value;
+}
+
+/** A sub-agent's result that arrived as an event, kept like one a tool returned. */
+export function subAgentEventEvidence(handle: string, message: string): [string, string] {
+  return [`${SUB_AGENT_KEY_PREFIX}${handle}`, clip(message, SUB_AGENT_SUMMARY_LIMIT)];
+}
+
+/** Whether the evidence a new step starts with holds a sub-agent's result. */
+export function hasSubAgentEvidence(entries: Map<string, string> | undefined): boolean {
+  if (!(entries instanceof Map)) return false;
+  return Array.from(entries.keys()).some((key) => key.startsWith(SUB_AGENT_KEY_PREFIX));
+}
+
 /** Bounded, volatile evidence for fresh step contexts. Never written to long-term memory. */
-export function collectCrossStepEvidence(tool: string, result: Any): Array<[string, string]> {
-  const clip = (value: string, limit: number) =>
-    value.length > limit
-      ? `${value.slice(0, Math.floor(limit * 0.65))}\n[Evidence clipped; retrieve the original result for remaining detail]\n${value.slice(-Math.floor(limit * 0.35))}`
-      : value;
+export function collectCrossStepEvidence(
+  tool: string,
+  result: Any,
+  input?: Any,
+): Array<[string, string]> {
   if (tool === "application_operation" && result?.operation?.route?.id === "phone.android.v1") {
     const operation = result.operation;
     if (
@@ -63,26 +85,15 @@ export function collectCrossStepEvidence(tool: string, result: Any): Array<[stri
       ],
     ];
   }
-  const reports =
-    tool === "orchestrate_agents"
-      ? result?.results
-      : tool === "get_agent_status"
-        ? result?.agents
-        : tool === "wait_for_agent"
-          ? [result]
-          : [];
-  if (Array.isArray(reports) && reports.length) {
-    return reports.flatMap((report) => {
-      if (
-        typeof report?.task_id !== "string" ||
-        typeof report?.result_summary !== "string" ||
-        !report.result_summary.trim()
-      )
-        return [];
+  const reports = readSubAgentReports(tool, input, result);
+  if (reports.length) {
+    return reports.flatMap(({ taskId, title, status, summary, error, finished }) => {
+      // One that failed without a summary still has to reach the steps after this one.
+      if (!summary && !(finished && error)) return [];
       return [
         [
-          `agent:${report.task_id}`,
-          `Agent ${report.title || report.task_id} (${report.status || "unknown"})\n${clip(report.result_summary, 8000)}${report.error ? `\nReported error: ${clip(String(report.error), 1000)}` : ""}`,
+          `${SUB_AGENT_KEY_PREFIX}${taskId}`,
+          `Agent ${title || taskId} (${status})${summary ? `\n${clip(summary, SUB_AGENT_SUMMARY_LIMIT)}` : ""}${error ? `\nReported error: ${clip(error, 1000)}` : ""}`,
         ] as [string, string],
       ];
     });

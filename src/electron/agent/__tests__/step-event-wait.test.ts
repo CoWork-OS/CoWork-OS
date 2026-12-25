@@ -40,6 +40,24 @@ describe("findStepWorkBeforeWait", () => {
     expect(work).toEqual({ startedAt: 1002, tools: ["gpu_job_start", "gpu_download"] });
   });
 
+  it("remembers that the step asked after a sub-agent that was still running", () => {
+    const work = findStepWorkBeforeWait(
+      "render",
+      events(
+        started("render"),
+        [
+          "tool_result",
+          {
+            tool: "wait_for_agent",
+            result: { success: false, status: "unknown", task_id: "child-1" },
+          },
+        ],
+        PARKED,
+      ),
+    );
+    expect(work).toEqual({ startedAt: 1000, tools: [], subAgentAnswered: true });
+  });
+
   it("keeps the work of a step that waits more than once", () => {
     const work = findStepWorkBeforeWait(
       "render",

@@ -11883,3 +11883,314 @@ describe("a step's tool list once its change is made", () => {
     expect(String(step.error)).toContain(tool);
   });
 });
+
+// Live 2026-12-25: a task delivered everything and still ended "failed", because its steps had to
+// call wait_for_agent and that call is unsuccessful unless the sub-agent has fully succeeded.
+describe("a step that has to check on a sub-agent", () => {
+  const asSeenByStep = (raw: Any) => projectToolResult(raw, normalizeToolOutcome(raw));
+  const running = asSeenByStep({
+    success: true,
+    status: "running",
+    task_id: "child-1",
+    message: "Running; its result will arrive automatically.",
+  });
+  const partial = asSeenByStep({
+    success: false,
+    status: "partial",
+    task_id: "child-1",
+    message: "Delegated work blocked",
+    result_summary: "Frame 1 is fine; frame 2 could not be opened.",
+    error: "Frame 2 was not checked",
+  });
+  const failedWithoutResult = asSeenByStep({
+    success: false,
+    status: "failed",
+    task_id: "child-1",
+    error: "The sub-agent crashed",
+  });
+  const unknownAgent = asSeenByStep({
+    success: false,
+    status: "not_found",
+    task_id: "child-9",
+    error: "TASK_NOT_FOUND",
+  });
+  const spawned = {
+    success: true,
+    task_id: "child-1",
+    title: "Frame checker",
+    message: "Sub-agent completed",
+    result: "Both frames are fine.",
+  };
+  const wrote = { success: true, path: "/tmp/report.md" };
+
+  const write = () =>
+    toolUseResponse("write_file", { path: "/tmp/report.md", content: "Frames checked." });
+  const wait = () => toolUseResponse("wait_for_agent", { task_id: "child-1" });
+  const spawnAndWait = () => toolUseResponse("spawn_agent", { prompt: "Check it", wait: true });
+
+  function build(responses: LLMResponse[], results: Record<string, Any>): Any {
+    const executor: Any = createExecutorWithStubs(responses, results);
+    executor.getAvailableTools = vi.fn().mockReturnValue(
+      ["write_file", "wait_for_agent", "get_agent_status", "spawn_agent"].map((name) => ({
+        name,
+        description: "",
+        input_schema: { type: "object", properties: {} },
+      })),
+    );
+    return executor;
+  }
+
+  const reportStep = (): Any => ({
+    id: "2",
+    description: "Write the report on the frames to /tmp/report.md.",
+    outputs: [],
+    requiredTools: ["write_file", "wait_for_agent"],
+    status: "pending",
+  });
+  const collectStep = (): Any => ({
+    id: "1",
+    description: "Collect the result of the sub-agent.",
+    outputs: [],
+    requiredTools: ["wait_for_agent"],
+    status: "pending",
+  });
+
+  it.each([
+    ["still runs", running],
+    ["did part of its work", partial],
+    ["failed without a result", failedWithoutResult],
+  ])("completes with its file made when the sub-agent %s", async (_case, answer) => {
+    for (const responses of [
+      [wait(), write(), textResponse("The report is written.")],
+      [write(), wait(), textResponse("The report is written.")],
+    ]) {
+      const executor = build(responses, { write_file: wrote, wait_for_agent: answer });
+      const step = reportStep();
+      await executor.executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+    }
+  });
+
+  it("completes when spawn_agent with wait already brought the result", async () => {
+    const executor = build([spawnAndWait(), write(), textResponse("The report is written.")], {
+      write_file: wrote,
+      spawn_agent: spawned,
+    });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes when an earlier step already has the only sub-agent's result", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    executor.recordToolResult("spawn_agent", spawned, { wait: true });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("still has to ask when another sub-agent has not reported", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    executor.recordToolResult("spawn_agent", spawned, { wait: true });
+    executor.recordToolResult("spawn_agent", { success: true, task_id: "child-2" }, {});
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("completes when the result arrives as an event", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    expect(
+      executor.recordSubAgentEvent(
+        { notificationKind: "agent_output", messageId: "agent-result-child-1" },
+        "Sub-agent finished: both frames are fine.",
+      ),
+    ).toBe(true);
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes when the result arrives while the step is at work", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    // Another sub-agent is still out, so only this event can settle the check.
+    executor.recordToolResult("spawn_agent", { success: true, task_id: "child-2" }, {});
+    const queue: Any[] = [
+      {
+        message: "Sub-agent finished: both frames are fine.",
+        messageId: "agent-result-child-1",
+        notificationKind: "agent_output",
+      },
+    ];
+    executor.drainPendingFollowUp = vi.fn(() => queue.shift());
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("does not have to ask again after a pause in which the sub-agent was still running", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    const now = Date.now();
+    executor.daemon.getTaskEvents = vi.fn(() =>
+      [
+        { type: "step_started", payload: { step: { id: "2" } } },
+        { type: "tool_result", payload: { tool: "wait_for_agent", result: running } },
+        { type: "event_wait_parked", payload: {} },
+      ].map((event, index) => ({ id: `e${index}`, taskId: "task-1", timestamp: now, ...event })),
+    );
+    const step = reportStep();
+    executor.plan = { description: "Plan", steps: [step] };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["never asked", [textResponse("The sub-agent found nothing wrong.")]],
+    ["asked after an unknown sub-agent", [wait(), textResponse("Nothing wrong.")]],
+  ])("fails a step that only had to collect a result and %s", async (_case, responses) => {
+    const executor = build(responses, { wait_for_agent: unknownAgent });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("fails a step that made its file without asking or getting a result", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("does not turn a failed sub-agent into a success for a step that only collected it", async () => {
+    const executor = build([wait(), textResponse("The sub-agent crashed.")], {
+      wait_for_agent: failedWithoutResult,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("The sub-agent crashed");
+  });
+
+  it("fails a step that made its file after asking only about an unknown sub-agent", async () => {
+    for (const responses of [
+      [wait(), write(), textResponse("The report is written.")],
+      [write(), wait(), textResponse("The report is written.")],
+    ]) {
+      const executor = build(responses, { write_file: wrote, wait_for_agent: unknownAgent });
+      const step = reportStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("wait_for_agent");
+    }
+  });
+
+  it("fails a step that only had to collect a result and got none", async () => {
+    const status = () => toolUseResponse("get_agent_status", { task_ids: ["child-1"] });
+    const executor = build([status(), wait(), textResponse("It crashed.")], {
+      wait_for_agent: failedWithoutResult,
+      get_agent_status: {
+        success: true,
+        agents: [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }],
+      },
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("The sub-agent");
+  });
+
+  it("completes a step that had to collect a result which will arrive later", async () => {
+    const executor = build([wait(), textResponse("It is still at work.")], {
+      wait_for_agent: running,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["is running", [{ task_id: "child-1", status: "running" }]],
+    ["crashed", [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }]],
+    ["does not exist", []],
+  ])("completes a step that only asks for the status when the sub-agent %s", async (_c, agents) => {
+    const executor = build(
+      [toolUseResponse("get_agent_status", {}), textResponse("That is how it is doing.")],
+      { get_agent_status: { success: true, agents } },
+    );
+    const step = {
+      ...collectStep(),
+      description: "Check how the sub-agent is doing.",
+      requiredTools: ["get_agent_status"],
+    };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes a step that only had to collect a result and got part of it", async () => {
+    const executor = build([wait(), textResponse("Frame 1 is fine; frame 2 was not checked.")], {
+      wait_for_agent: partial,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("does not count the answer against the tool and tells later steps of the failure", async () => {
+    const executor = build([wait(), write(), textResponse("The report is written.")], {
+      write_file: wrote,
+      wait_for_agent: partial,
+    });
+    await executor.executeStep(reportStep());
+    expect(executor.crossStepToolFailures.get("wait_for_agent") ?? 0).toBe(0);
+    const evidence = Array.from(executor.crossStepEvidence.values()).join("\n");
+    expect(evidence).toContain("frame 2 could not be opened");
+    expect(evidence).toContain("Frame 2 was not checked");
+  });
+
+  it("ends the task as completed, with no failed step for the completion check", async () => {
+    const executor = build(
+      [
+        wait(),
+        write(),
+        textResponse("The first report is written."),
+        wait(),
+        toolUseResponse("write_file", { path: "/tmp/second.md", content: "Second report." }),
+        textResponse("The second report is written."),
+      ],
+      { write_file: wrote, wait_for_agent: partial },
+    );
+    const steps = [
+      reportStep(),
+      {
+        ...reportStep(),
+        id: "4",
+        description: "Write the second report on the frames to /tmp/second.md.",
+      },
+    ];
+    executor.plan = { description: "Plan", steps };
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+
+    executor.daemon.completeTask = vi.fn(async () => undefined);
+    executor.finalizeTask("Both reports are written; frame 2 was not checked.");
+    expect(executor.task.status).toBe("completed");
+    const metadata = executor.daemon.completeTask.mock.calls[0][2];
+    expect(metadata.terminalStatus).toBe("ok");
+    expect(metadata.failedMutationRequiredStepIds ?? []).toEqual([]);
+  });
+});

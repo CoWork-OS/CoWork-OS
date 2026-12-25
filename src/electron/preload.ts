@@ -68,6 +68,7 @@ import type {
   StorageTrashResult,
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
+import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -4585,6 +4586,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STATUS, data),
   stopGpuJob: (data: { taskId: string; jobId: string }) =>
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
+  // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
+  getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
+  checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
+  setClaudeCodeEnabled: (
+    data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
+  ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
+  getClaudeCodeLimits: (data: { refresh: boolean }) =>
+    ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, data),
+  onClaudeCodeLimits: (
+    callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
+  ) => {
+    const handler = (_: Any, limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) =>
+      callback(limits);
+    ipcRenderer.on(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
+    return () => ipcRenderer.removeListener(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
+  },
   // 3D model cards (::model{}) and the Meshy connector's cards and gallery
   readModel3d: (data: { filePath: string; workspacePath?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL3D_READ, data),
@@ -8720,6 +8737,18 @@ export interface ElectronAPI {
     taskId: string;
     jobId: string;
   }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
+  /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
+  getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  setClaudeCodeEnabled?: (
+    data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
+  ) => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  getClaudeCodeLimits?: (data: {
+    refresh: boolean;
+  }) => Promise<import("../shared/claude-code-runtime").ClaudeCodeLimits>;
+  onClaudeCodeLimits?: (
+    callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
+  ) => () => void;
   /** Desktop only: a .glb/.gltf from the workspace or one Meshy saved, for the 3D viewer. */
   readModel3d?: (data: {
     filePath: string;

@@ -712,6 +712,9 @@ import { setupPersonalAppHandlers } from "../personal-apps/ipc";
 import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
+import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
+import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -5008,7 +5011,7 @@ export async function setupIpcHandlers(
   );
 
   // Task handlers
-  ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (_, data) => {
+  ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (event, data) => {
     checkRateLimit(IPC_CHANNELS.TASK_CREATE);
     const validated = validateInput(TaskCreateSchema, data, "task");
     const {
@@ -5074,8 +5077,16 @@ export async function setupIpcHandlers(
     // A reply may be lost after the durable insert. The original owner alone starts side effects.
     if (!submission.created) return submission.task;
     const task = submission.task;
+    // The Claude Code runtime starts only for a person at this app's own window.
+    if (isMainWindowSender(event, computerUseMainWindow()))
+      claudeCodeTurnPermits.permitTask(task.id);
 
-    if (generateTitle && !normalizedAgentConfig?.botConversation) {
+    if (
+      generateTitle &&
+      !normalizedAgentConfig?.botConversation &&
+      // Writing a title would send the prompt to another provider.
+      !isClaudeCodeRuntime(normalizedAgentConfig)
+    ) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
     }
 
@@ -6551,6 +6562,14 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
     let daemonOwnsImages = false;
+    if (
+      !validated.surfaceOrigin &&
+      authorization.actor.principalId ===
+        sessionMembershipService.getLocalPrincipal().principalId &&
+      isMainWindowSender(event, computerUseMainWindow())
+    ) {
+      claudeCodeTurnPermits.permitMessage(validated.taskId, validated.message, validated.messageId);
+    }
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -11927,6 +11946,9 @@ export async function setupIpcHandlers(
     listJobEvents: (taskId) => taskEventRepo.findByTaskIds([taskId], ["gpu_job_updated"]),
     logJobUpdate: (taskId, update) => agentDaemon.logEvent(taskId, "gpu_job_updated", update),
   });
+
+  // Settings > AI & Models > Claude Code: the person's own installed Claude Code as a runtime.
+  setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.
   setupMeshyHandlers({

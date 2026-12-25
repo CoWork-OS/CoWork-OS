@@ -396,6 +396,16 @@ import { fitComposerMenuHeight, fitComposerMenuWidth } from "./composer-menu-fit
 import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
+import { ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import {
+  describeClaudeCodeDraftProblem,
+  describeClaudeCodeOffer,
+} from "../../claude-code/composer";
+import { useClaudeCodeState } from "../../claude-code/use-claude-code";
+import {
+  CLAUDE_CODE_RUNTIME_CONFIG,
+  isClaudeCodeRuntime,
+} from "../../../shared/claude-code-runtime";
 
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
 
@@ -1508,6 +1518,22 @@ function MainContentComponent({
     },
     [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
   );
+  // The person's own Claude Code, chosen for one new session at a time.
+  const claudeCodeState = useClaudeCodeState();
+  const claudeCodeProblem = newLocalWorkspaceId
+    ? describeClaudeCodeOffer(claudeCodeState)
+    : undefined;
+  const [claudeCodeRequested, setClaudeCodeRequested] = useState(false);
+  const claudeCodeChosen = claudeCodeRequested && claudeCodeProblem !== undefined;
+  const claudeCodeChoice =
+    claudeCodeProblem === undefined
+      ? undefined
+      : {
+          chosen: claudeCodeChosen,
+          problem: claudeCodeProblem,
+          onChoose: setClaudeCodeRequested,
+        };
+  const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
   const startComposerTask = useCallback(
     async (
       title: string,
@@ -1517,6 +1543,14 @@ function MainContentComponent({
       selection?: Awaited<ReturnType<typeof readTaskConnectorSelection>>,
     ) => {
       if (!createTask) return false;
+      // Commands, skills and voice start tasks of their own. They never run on a model the
+      // person didn't pick while the menu says Claude Code.
+      if (claudeCodeChosen && !isClaudeCodeRuntime(options?.agentConfig)) {
+        setAttachmentError(
+          "Claude Code can't run this kind of session. Pick another model for it first.",
+        );
+        return false;
+      }
       let snapshot;
       try {
         snapshot = selection ?? (await captureTaskConnectorSelection());
@@ -1546,7 +1580,7 @@ function MainContentComponent({
       }
       return result;
     },
-    [createTask, captureTaskConnectorSelection, onDraftAccepted],
+    [createTask, captureTaskConnectorSelection, claudeCodeChosen, onDraftAccepted],
   );
   const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   // The Calm home's Today stack: the shared "needs you" queue (approvals, questions, waiting
@@ -5102,6 +5136,33 @@ function MainContentComponent({
       </NoticeMessage>
     </TaskNotice>
   );
+  // Said before sending, so the draft stays put. The main process refuses the same cases.
+  const claudeCodeDraftProblem =
+    claudeCodeChosen || runsClaudeCode
+      ? (claudeCodeChosen && claudeCodeProblem) ||
+        describeClaudeCodeDraftProblem({
+          fullAccess: selectedAccessProfile.sandbox === "danger-full-access",
+          mode: selectedInteractionMode,
+          collaborative: !task && collaborativeModeEnabled,
+          autonomous: !task && autonomousModeEnabled,
+          temporary: !task && temporarySession,
+          mentions: integrationMentionSpans.length > 0,
+          command:
+            parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
+            parseLeadingMessageAppShortcut(inputValue.trim()).matched,
+        })
+      : null;
+  const claudeCodeNotice = claudeCodeDraftProblem ? (
+    <TaskNotice tone="warning">
+      <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
+    </TaskNotice>
+  ) : null;
+  const claudeCodeChip = runsClaudeCode ? (
+    <ClaudeCodeRuntimeChip
+      state={claudeCodeState}
+      onOpenSettings={onOpenSettings ? () => onOpenSettings("claudecode") : undefined}
+    />
+  ) : null;
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
@@ -5443,6 +5504,7 @@ function MainContentComponent({
 
     // Keep the draft and attachments intact on both Enter and button activation.
     if (composerHold) return;
+    if (claudeCodeDraftProblem) return; // The notice above the composer says why.
     let importedAttachments: ImportedAttachment[] = [];
     setIsPreparingMessage(true);
     setAttachmentError(null);
@@ -5817,6 +5879,7 @@ function MainContentComponent({
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
+            ...(claudeCodeChosen ? { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } } : {}),
           },
           ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -5850,6 +5913,7 @@ function MainContentComponent({
           return next;
         });
         // Reset task mode state
+        setClaudeCodeRequested(false);
         setAutonomousModeEnabled(false);
         setCollaborativeModeEnabled(false);
         setChronicleEnabledForTask(true);
@@ -8285,6 +8349,7 @@ function MainContentComponent({
         providers={availableProviders}
         onModelChange={onModelChange}
         onOpenSettings={onOpenSettings}
+        claudeCode={claudeCodeChoice}
         variant={modelOnLeft ? "button" : "label"}
         align={modelOnLeft ? "left" : "right"}
       />
@@ -8526,6 +8591,7 @@ function MainContentComponent({
 
             {/* Input Area */}
             {renderAttachmentPanel()}
+            {claudeCodeNotice}
             <div className="task-notices">{voiceNotice}</div>
             <div
               className={`welcome-input-container cli-input-container ${isDraggingFiles ? "drag-over" : ""}`}
@@ -10711,6 +10777,7 @@ function MainContentComponent({
           )}
         </div>
         {renderAttachmentPanel()}
+        {claudeCodeNotice}
         {buildChangesOpen && isBuildTaskView && (
           <Suspense fallback={null}>
             <BuildChangesPanel
@@ -10938,7 +11005,8 @@ function MainContentComponent({
             </div>
             <div className="input-actions">
               {contextUsage && <ContextMeter usage={contextUsage} />}
-              {uiDensity === "focused" && (
+              {uiDensity === "focused" && runsClaudeCode && claudeCodeChip}
+              {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
                   models={availableModels}
                   selectedModel={selectedModel}
@@ -11030,15 +11098,19 @@ function MainContentComponent({
           <div className="input-below-actions">
             {uiDensity !== "focused" && (
               <>
-                <ModelDropdown
-                  models={availableModels}
-                  selectedModel={selectedModel}
-                  selectedProvider={selectedProvider}
-                  selectedReasoningEffort={selectedReasoningEffort}
-                  providers={availableProviders}
-                  onModelChange={onModelChange}
-                  onOpenSettings={onOpenSettings}
-                />
+                {runsClaudeCode ? (
+                  claudeCodeChip
+                ) : (
+                  <ModelDropdown
+                    models={availableModels}
+                    selectedModel={selectedModel}
+                    selectedProvider={selectedProvider}
+                    selectedReasoningEffort={selectedReasoningEffort}
+                    providers={availableProviders}
+                    onModelChange={onModelChange}
+                    onOpenSettings={onOpenSettings}
+                  />
+                )}
                 <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
                   <button
                     className="folder-selector"

@@ -39,8 +39,10 @@ appears only under **Details**.
 
 ## Activity icons
 
-`src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows, with
-their size and line weight. A row's tools pick its icon; a plan step without tools is matched on its
+`src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows and
+their line weight. Their size is `--cw-transcript-icon-size` in `main-content.css`, just under the text
+size all these rows share (`--cw-transcript-activity-size`), so an icon doesn't stand out above its
+words. A row's tools pick its icon; a plan step without tools is matched on its
 leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
 
 ## Spacing and repeated rows

@@ -4,6 +4,7 @@
  * making substantive progress toward its original request or drifting. When no model answers,
  * a deterministic heuristic over the same signals decides.
  */
+import { isClaudeCodeRuntime } from "../../../shared/claude-code-runtime";
 import type { Task, TaskEvent, WatchdogVerdict } from "../../../shared/types";
 import { ProgressScoreEngine, type ProgressScoreAssessment } from "../progress-score-engine";
 import { LLMProviderFactory } from "../llm/provider-factory";
@@ -31,7 +32,10 @@ const IGNORED_EVENT_TYPES = new Set([
 ]);
 
 export interface ProgressJudgeInput {
-  task: Pick<Task, "id" | "title" | "prompt" | "rawPrompt" | "userPrompt" | "workspaceId">;
+  task: Pick<
+    Task,
+    "id" | "title" | "prompt" | "rawPrompt" | "userPrompt" | "workspaceId" | "agentConfig"
+  >;
   /** Recent events, oldest first. */
   events: TaskEvent[];
   runningForMs: number;
@@ -225,6 +229,8 @@ function resolveCheapModel(): ReturnType<NonNullable<ModelProgressJudgeDeps["res
 export function createModelProgressJudge(deps: ModelProgressJudgeDeps = {}): ProgressJudge {
   return async (input) => {
     const assessment = ProgressScoreEngine.assessWindow(input.events);
+    // A Claude Code session is never sent to another provider.
+    if (isClaudeCodeRuntime(input.task.agentConfig)) return heuristicJudgement(assessment);
     let resolved: ReturnType<typeof resolveCheapModel>;
     try {
       resolved = (deps.resolveModel ?? resolveCheapModel)();

@@ -65,6 +65,7 @@ describe("Claude Code permission requests", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(base, { recursive: true, force: true });
   });
 
@@ -256,5 +257,45 @@ describe("Claude Code permission requests", () => {
     expect(clean("@/etc/hosts")).toBe("@ /etc/hosts");
     expect(clean("@../outside.txt")).toBe("@ ../outside.txt");
     expect(clean('@"link.txt"')).toBe('@ "link.txt"');
+  });
+
+  it("asks for a home path or an outer space, and answers with the path it judged", async () => {
+    vi.stubEnv("HOME", base);
+    vi.stubEnv("USERPROFILE", base);
+    const file = path.join(base, "outside.txt");
+    for (const [tool, input, field, value] of [
+      ["Grep", { pattern: "x", path: "~/outside.txt" }, "path", file],
+      ["Glob", { pattern: "*", path: "~" }, "path", base],
+      ["Glob", { pattern: "~/*.txt" }, "pattern", path.join(base, "*.txt")],
+      ["Read", { file_path: "~/outside.txt" }, "file_path", file],
+      ["Read", { file_path: ` ${file}` }, "file_path", file],
+      ["Write", { file_path: "~/outside.txt", content: "x" }, "file_path", file],
+    ] as const) {
+      ask.mockClear();
+      const decision = await decidePermission(tool, input, deps());
+      expect(asked()).toMatchObject([{ type: "external_file_access" }]);
+      expect(decision).toMatchObject({ behavior: "allow", updatedInput: { [field]: value } });
+      const delegated = await decidePermission(tool, input, deps({ delegated: true }));
+      expect(delegated.behavior).toBe("deny");
+    }
+  });
+
+  it("refuses a read whose place can't be told from the request", async () => {
+    for (const [tool, input] of [
+      ["Read", { file_path: "~someone/x" }],
+      ["Grep", { pattern: "x", path: "~someone" }],
+      ["Glob", { pattern: "*/../../*" }],
+      ["Glob", { pattern: "{/etc,src}/*" }],
+      ["Glob", { pattern: "{src,~/x}/*" }],
+    ] as const) {
+      expect((await decidePermission(tool, input, deps())).behavior).toBe("deny");
+    }
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("refuses a change too long to show in full", async () => {
+    const input = { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) };
+    expect((await decidePermission("Write", input, deps())).behavior).toBe("deny");
+    expect(ask).not.toHaveBeenCalled();
   });
 });

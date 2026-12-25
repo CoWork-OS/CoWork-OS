@@ -11666,6 +11666,8 @@ export class AgentDaemon extends EventEmitter {
       | undefined;
     const durableApprovalGrant =
       !isResponsibilityActionReview &&
+      // Claude Code's cards are for one exact action. A stored yes is known only by its path.
+      !opts?.askInFullAccess &&
       permission.evaluation.decision === "ask" &&
       consumeDurableApprovalGrant
         ? await consumeDurableApprovalGrant.call(

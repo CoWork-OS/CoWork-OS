@@ -74,13 +74,44 @@ function credentialStoreUnder(root: string): string | undefined {
   );
 }
 
-function readTarget(tool: string, input: Record<string, unknown>, root: string): string | null {
-  if (tool === "Read") return text(input.file_path) || null;
-  const base = path.resolve(root, text(input.path) || ".");
-  if (tool !== "Glob") return base;
-  // A glob may itself name another folder; take the part before the first wildcard.
-  const fixed = text(input.pattern).split(/[*?[{]/)[0];
-  return fixed.startsWith("~") ? fixed : path.resolve(base, fixed);
+/**
+ * The absolute form of a path in a request, read the way the program may read it (`~` and outer
+ * spaces included). The same absolute path goes back in the answer, so what was judged is what
+ * is used. Null when it can't be told where the path leads.
+ */
+function absoluteTarget(raw: string, base: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (/^~(?:[\\/]|$)/.test(value)) return path.join(os.homedir(), value.slice(1));
+  if (value.startsWith("~")) return null;
+  return path.resolve(base, value);
+}
+
+/** Where a read starts, and the input with that place written out in full. */
+function readTarget(
+  tool: string,
+  input: Record<string, unknown>,
+  root: string,
+): { target: string; input: Record<string, unknown> } | null {
+  if (tool === "Read") {
+    const target = absoluteTarget(text(input.file_path), root);
+    return target ? { target, input: { ...input, file_path: target } } : null;
+  }
+  const given = text(input.path).trim();
+  const base = given ? absoluteTarget(given, root) : root;
+  if (!base) return null;
+  const resolved = given ? { ...input, path: base } : input;
+  if (tool !== "Glob") return { target: base, input: resolved };
+  // A glob may itself name another folder; take the part before the first wildcard. The rest
+  // must not be able to leave that folder again.
+  const pattern = text(input.pattern).trim();
+  const fixed = pattern.split(/[*?[{]/)[0];
+  const rest = pattern.slice(fixed.length);
+  if (rest.includes("..") || /[{,]\s*[~\\/]/.test(rest)) return null;
+  const target = fixed ? absoluteTarget(fixed, base) : base;
+  return target
+    ? { target, input: { ...resolved, pattern: fixed.startsWith("~") ? target + rest : pattern } }
+    : null;
 }
 
 async function decideRead(
@@ -88,8 +119,9 @@ async function decideRead(
   input: Record<string, unknown>,
   deps: PermissionDeps,
 ): Promise<PermissionDecision> {
-  const target = readTarget(tool, input, deps.workspace.path);
-  if (!target) return deny("The request did not say which file to read.");
+  const read = readTarget(tool, input, deps.workspace.path);
+  if (!read) return deny("CoWork can't tell which files this would read. Use an absolute path.");
+  const { target } = read;
   const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read");
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (tool !== "Read") {
@@ -98,7 +130,7 @@ async function decideRead(
       return deny(`${store} holds credentials. Search a narrower folder that does not contain it.`);
     }
   }
-  if (access.reason === "workspace_path") return { behavior: "allow", updatedInput: input };
+  if (access.reason === "workspace_path") return { behavior: "allow", updatedInput: read.input };
   if (deps.delegated) return deny(DELEGATED);
   const approved = await deps.ask({
     type: "external_file_access",
@@ -111,7 +143,7 @@ async function decideRead(
       approvalPreview: { label: "Path", text: access.path },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: read.input } : deny(DENIED_BY_PERSON);
 }
 
 function editPreview(tool: string, input: Record<string, unknown>): string {
@@ -133,13 +165,20 @@ async function decideWrite(
   input: Record<string, unknown>,
   deps: PermissionDeps,
 ): Promise<PermissionDecision> {
-  const target = text(tool === "NotebookEdit" ? input.notebook_path : input.file_path);
+  const field = tool === "NotebookEdit" ? "notebook_path" : "file_path";
+  const target = absoluteTarget(text(input[field]), deps.workspace.path);
   if (!target) return deny("The request did not say which file to change.");
   const evaluate = () => evaluateWorkspaceFilesystemAccess(deps.workspace, target, "write");
   const access = evaluate();
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (deps.delegated) return deny(DELEGATED);
   const inside = access.reason === "workspace_path";
+  const preview = `${access.path}\n\n${editPreview(tool, input)}`;
+  if (preview.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+    return deny(
+      "The change is too long for the user to review in one card. Make it in several smaller edits.",
+    );
+  }
   const verb = tool === "Write" ? "write" : "edit";
   const approved = await deps.ask({
     type: inside ? "workspace_write" : "external_file_access",
@@ -153,7 +192,7 @@ async function decideWrite(
       params: { path: access.path },
       approvalPreview: {
         label: tool === "Write" ? "New content" : "Change",
-        text: `${access.path}\n\n${editPreview(tool, input)}`,
+        text: preview,
       },
     },
   });
@@ -163,7 +202,7 @@ async function decideWrite(
   if (after.decision !== "allow" || after.path !== access.path || after.reason !== access.reason) {
     return deny("The file's location changed while the user was deciding. Ask again.");
   }
-  return { behavior: "allow", updatedInput: input };
+  return { behavior: "allow", updatedInput: { ...input, [field]: target } };
 }
 
 async function decideCommand(

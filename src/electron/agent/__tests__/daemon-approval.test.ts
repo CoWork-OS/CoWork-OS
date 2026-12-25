@@ -1872,6 +1872,23 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     },
   );
 
+  it("asks again for an external runtime's action even when an earlier yes was stored", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const consume = vi.fn(async () => ({ approvalId: "a", grantedAt: 1, revisionHash: "h" }));
+    (daemon as Any).consumeDurableApprovalGrant = consume;
+    await AgentDaemon.prototype.requestApproval.call(
+      daemon,
+      "task-inline",
+      "workspace_write",
+      "Write a file?",
+      { tool: "write_file", path: "/tmp/a.txt", params: { path: "/tmp/a.txt" } },
+      { allowAutoApprove: false, requireExplicitApproval: true, askInFullAccess: true },
+    );
+    expect(consume).not.toHaveBeenCalled();
+    expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
+  });
+
   it("does not raise a Full access visual consent card in a headless task", async () => {
     useInlineCardRuntime();
     process.env.COWORK_HEADLESS = "1";

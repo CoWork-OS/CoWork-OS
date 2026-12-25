@@ -3,7 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildClaudeEnvironment } from "../environment";
-import { locateClaude } from "../locate";
+import { locateClaude, setWorkspaceRootsSource } from "../locate";
+import { checkClaudeStatus } from "../status";
+import { readUsage } from "../usage-limits";
 
 describe("Claude Code environment", () => {
   it("drops CoWork's own values and the marks of a parent session", () => {
@@ -90,5 +92,24 @@ describe.skipIf(process.platform === "win32")("finding Claude Code", () => {
   it("still finds a normal install when the home folder is the workspace", () => {
     const good = plant(path.join(home, ".local/bin"));
     expect(locate("", [home])).toBe(good);
+  });
+
+  it("never runs one from any workspace to check the status or the limits", async () => {
+    const workspace = path.join(base, "repo");
+    const marker = path.join(base, "ran");
+    const planted = plant(path.join(workspace, "bin"));
+    fs.writeFileSync(planted, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    setWorkspaceRootsSource(async () => [workspace]);
+    try {
+      // Another copy may be installed on this computer, so it is answered by a harmless one.
+      const safe = plant(path.join(base, "safe"));
+      fs.writeFileSync(safe, '#!/bin/sh\necho "1.0.0 (Claude Code)"\n', { mode: 0o755 });
+      const env = { PATH: `${workspace}/bin:${base}/safe:/usr/bin:/bin` };
+      expect(await checkClaudeStatus({ env })).toMatchObject({ version: "1.0.0" });
+      expect(await readUsage(env)).toEqual({ state: "unavailable" });
+      expect(fs.existsSync(marker)).toBe(false);
+    } finally {
+      setWorkspaceRootsSource(async () => []);
+    }
   });
 });

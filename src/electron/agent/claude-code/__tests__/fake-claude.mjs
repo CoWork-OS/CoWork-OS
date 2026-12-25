@@ -1,5 +1,6 @@
 // Stands in for the installed program in runner.test.ts. It plays the steps in FAKE_STEPS and
 // writes what it was started with to FAKE_LOG. It never contacts anything but the approval URL.
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 
 const args = process.argv.slice(2);
@@ -80,6 +81,11 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
         ],
       },
     });
+  }
+  if (step.leaveRunning) {
+    const left = spawn("sleep", ["30"], { stdio: ["ignore", "inherit", "inherit"] });
+    fs.writeFileSync(`${process.env.FAKE_LOG}.pid`, String(left.pid));
+    left.unref();
   }
   if (step.hang) await new Promise((resolve) => setTimeout(resolve, 60_000));
   if (step.exit !== undefined) process.exit(step.exit);

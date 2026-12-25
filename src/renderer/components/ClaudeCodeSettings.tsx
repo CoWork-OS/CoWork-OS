@@ -149,12 +149,14 @@ export function ClaudeCodeSettings() {
   const available = claudeCodeAvailable();
   const [state, setState] = useState<ClaudeCodeState | null>(null);
   const [accepted, setAccepted] = useState(false);
-  const [busy, setBusy] = useState<"" | "status" | "limits" | "switch">("");
+  const [busy, setBusy] = useState<"" | "status" | "switch">("");
+  // Separate from `busy`: turning the runtime on starts a limits read that outlasts it.
+  const [loadingLimits, setLoadingLimits] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
 
   const run = useCallback(
-    async (kind: "status" | "limits" | "switch", action: () => Promise<ClaudeCodeState | void>) => {
+    async (kind: "status" | "switch", action: () => Promise<ClaudeCodeState | void>) => {
       setBusy(kind);
       setError("");
       try {
@@ -172,14 +174,17 @@ export function ClaudeCodeSettings() {
     [],
   );
 
-  const loadLimits = useCallback(
-    (refresh: boolean) =>
-      run("limits", async () => {
-        const limits = await window.electronAPI.getClaudeCodeLimits?.({ refresh });
-        if (limits) setState((current) => (current ? { ...current, limits } : current));
-      }),
-    [run],
-  );
+  const loadLimits = useCallback(async (refresh: boolean) => {
+    setLoadingLimits(true);
+    try {
+      const limits = await window.electronAPI.getClaudeCodeLimits?.({ refresh });
+      if (limits) setState((current) => (current ? { ...current, limits } : current));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingLimits(false);
+    }
+  }, []);
 
   const check = useCallback(
     () => run("status", async () => window.electronAPI.checkClaudeCode?.()),
@@ -328,7 +333,7 @@ export function ClaudeCodeSettings() {
       {ready && state && (
         <ClaudeCodeLimitsView
           limits={state.limits}
-          busy={busy === "limits"}
+          busy={loadingLimits}
           onRefresh={() => void loadLimits(true)}
         />
       )}

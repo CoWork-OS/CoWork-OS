@@ -23,6 +23,17 @@ export interface LocateOptions {
   excludedRoots?: readonly string[];
 }
 
+let workspaceRoots: () => Promise<string[]> = async () => [];
+
+/** Says which folders are workspaces, for checks that run outside any one task. */
+export function setWorkspaceRootsSource(source: () => Promise<string[]>): void {
+  workspaceRoots = source;
+}
+
+export function knownWorkspaceRoots(): Promise<string[]> {
+  return workspaceRoots();
+}
+
 function isExecutableFile(file: string, platform: NodeJS.Platform): boolean {
   try {
     if (!fs.statSync(file).isFile()) return false;

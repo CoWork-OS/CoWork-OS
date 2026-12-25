@@ -16,7 +16,7 @@ import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
 import { APPROVAL_SERVER_NAME, APPROVAL_TOOL_NAME, startApprovalServer } from "./approval-server";
 import { buildClaudeEnvironment } from "./environment";
 import { ClaudeCodeError, claudeCodeErrors } from "./errors";
-import { locateClaude } from "./locate";
+import { knownWorkspaceRoots, locateClaude } from "./locate";
 import {
   CLAUDE_CODE_TOOLS,
   credentialStoreDenyRules,
@@ -25,6 +25,7 @@ import {
   type PermissionQuestion,
 } from "./permission";
 import { redactForLog, spawnClaude, stopClaude } from "./process";
+import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
@@ -179,6 +180,7 @@ export interface ClaudeCodeRunnerInput {
   /** The task's first message, repeated when an old conversation can't be continued. */
   originalPrompt: () => string;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
+  isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
   timeouts?: { startupMs?: number; idleMs?: number };
 }
@@ -227,6 +229,7 @@ export class ClaudeCodeRunner {
     if (this.active) throw claudeCodeErrors.startup("another turn is still running.");
     const active: NonNullable<ClaudeCodeRunner["active"]> = { abort: new AbortController() };
     this.active = active;
+    let finished = false;
     try {
       const saved = this.sessionId ?? this.input.loadSessionId();
       const resume = isClaudeSessionId(saved) ? saved : undefined;
@@ -245,11 +248,16 @@ export class ClaudeCodeRunner {
             : prompt;
         outcome = await this.runTurn(restarted, images, undefined, active);
       }
+      finished = outcome.result.stopReason !== "cancelled";
       return outcome.result;
     } finally {
       if (this.active === active) this.active = null;
-      // At most one read after a turn; the limiter skips it when the last one is recent.
-      void (this.input.limits ?? claudeCodeUsageLimits).refresh("automatic").catch(() => {});
+      // At most one read after a turn; the limiter skips it when the last one is recent. The
+      // person may have turned the runtime off during the turn; then nothing is started again.
+      const enabled = this.input.isEnabled ?? (() => ClaudeCodeSettingsManager.isEnabled());
+      if (finished && enabled()) {
+        void (this.input.limits ?? claudeCodeUsageLimits).refresh("automatic").catch(() => {});
+      }
     }
   }
 
@@ -267,7 +275,10 @@ export class ClaudeCodeRunner {
     if (active.abort.signal.aborted) turn.abort();
     const { signal } = turn;
     const source = this.input.env ?? process.env;
-    const launcher = locateClaude({ env: source, excludedRoots: [workspace.path] });
+    const launcher = locateClaude({
+      env: source,
+      excludedRoots: [workspace.path, ...(await knownWorkspaceRoots())],
+    });
     if (!launcher) throw claudeCodeErrors.notInstalled();
     const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });
     const version = await readClaudeVersion(launcher, env);

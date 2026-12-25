@@ -43,16 +43,18 @@ No other model provider is needed. A session stays in Claude Code for its whole 
 
 CoWork never reads your tokens, the Keychain, `~/.claude.json` or `~/.claude/.credentials.json`, and never calls Anthropic for this feature. Claude Code does that itself.
 
-Claude Code keeps its own transcript of each conversation in its own folder, as it does in a terminal. Deleting a session in CoWork does not delete it there. In CoWork, the session is stored like any other, so features that look at finished sessions, such as memory, treat it like any other.
+Claude Code keeps its own transcript of each conversation in its own folder, as it does in a terminal. Deleting a session in CoWork does not delete it there. In CoWork, the session is stored like any other.
+
+CoWork's suggested replies, automatic titles and icons, and the watchdog's progress check don't send a Claude Code session to a model. Memory does treat it like any other session: if memory is on, notes from it can be shortened by the model provider you set up in CoWork, and other sessions can use them.
 
 ## What happens in a turn
 
 1. The main process checks that the feature is on, that you sent this message in the desktop window, and that the session has Full access. Each message you send allows one turn.
-2. It finds `claude` on your `PATH`, in `~/.local/bin`, or in the usual Homebrew folders. One inside the workspace is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
+2. It finds `claude` on your `PATH`, in `~/.local/bin`, or in the usual Homebrew folders. One inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 3. It starts the program without a shell and passes the message through standard input. `COWORK_*` variables and markers of a surrounding Claude Code session are left out. Your own `ANTHROPIC_*` variables stay, because they may be how you sign in. If an API key is in use, Settings says that the key is billed instead of your plan.
 4. If the program does not report the expected permission mode, tools and approval connection, CoWork stops it before it answers.
 5. Every request to use a tool goes to CoWork through a server on `127.0.0.1` with a random port and a random token for that turn.
-6. Stopping the session, closing the app or a failure ends the program and everything it started.
+6. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, a command it had started separately can keep running.
 
 ### What is asked, allowed and refused
 
@@ -60,7 +62,7 @@ Claude Code keeps its own transcript of each conversation in its own folder, as 
 | --- | --- |
 | Read or search in the workspace | Allowed |
 | Read outside the workspace | One card for each request |
-| Write or edit a file | One card for each change, showing the path and the change |
+| Write or edit a file | One card for each change, showing the path and the change. A change too long to show in full is refused, and Claude Code is told to split it |
 | Run a command | One card for each command, showing the command. Background commands and commands too long to show are refused |
 | Open a page or search the web | One card for each request, after CoWork's domain settings |
 | A simple question for you | Shown as a CoWork question. Other questions are asked in the reply |
@@ -136,7 +138,9 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |
 | All of it with the real program | `scripts/qa/local-agent-cli-smoke.mjs`, with Claude Code 2.1.358, a dummy key and a local stand-in for the model |
 
+A real subscription was checked by hand on macOS on 2026-12-25: sign-in state, one approved command, a follow-up, and the plan limits.
+
 Not verified:
 
-- **A real Claude subscription.** No account was used. The exact sign-in label and the plan limits report of a subscription come from Anthropic's published types, not from a real answer. If they differ, Settings shows "Other method" or no figures.
+- **Reaching a limit.** The warning and the refusal at a limit were seen only with sample data.
 - **Windows and Linux.** The checks with the real program ran on macOS.

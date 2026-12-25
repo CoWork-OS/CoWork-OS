@@ -19,7 +19,7 @@ import {
 } from "../../../shared/claude-code-runtime";
 import { createLogger } from "../../utils/logger";
 import { buildClaudeEnvironment } from "./environment";
-import { locateClaude } from "./locate";
+import { knownWorkspaceRoots, locateClaude } from "./locate";
 import { runClaudeOnce } from "./process";
 import { isSupportedVersion, readClaudeVersion } from "./status";
 
@@ -201,7 +201,7 @@ export function parseLimitNotice(raw: unknown, now: number): ClaudeCodeLimitNoti
 
 /** Asks the installed program once, from an empty folder. */
 export async function readUsage(source: NodeJS.ProcessEnv = process.env): Promise<UsageReadResult> {
-  const launcher = locateClaude({ env: source });
+  const launcher = locateClaude({ env: source, excludedRoots: await knownWorkspaceRoots() });
   if (!launcher) return { state: "unavailable" };
   const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });
   if (!isSupportedVersion(await readClaudeVersion(launcher, env))) return { state: "unavailable" };

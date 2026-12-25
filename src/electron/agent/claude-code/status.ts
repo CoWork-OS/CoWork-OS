@@ -11,7 +11,7 @@ import {
   type ClaudeCodeStatus,
 } from "../../../shared/claude-code-runtime";
 import { buildClaudeEnvironment } from "./environment";
-import { locateClaude, type ClaudeLauncher } from "./locate";
+import { knownWorkspaceRoots, locateClaude, type ClaudeLauncher } from "./locate";
 import { runClaudeOnce } from "./process";
 
 const STATUS_TIMEOUT_MS = 30_000;
@@ -78,7 +78,7 @@ export async function checkClaudeStatus(
     ...status,
     checkedAt: (options.now ?? Date.now)(),
   });
-  const launcher = locateClaude({ env: source });
+  const launcher = locateClaude({ env: source, excludedRoots: await knownWorkspaceRoots() });
   if (!launcher) return done({ installed: false, ...base });
   const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });
   const version = await readClaudeVersion(launcher, env);

@@ -713,6 +713,7 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import { setupMeshyHandlers } from "./meshy-handlers";
@@ -1951,6 +1952,8 @@ export async function setupIpcHandlers(
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
       if (!task || !classifyRunOutcome(task).canAdvance) return null;
+      // A Claude Code session is never sent to another provider.
+      if (isClaudeCodeRuntime(task.agentConfig)) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -11948,6 +11951,9 @@ export async function setupIpcHandlers(
   });
 
   // Settings > AI & Models > Claude Code: the person's own installed Claude Code as a runtime.
+  setWorkspaceRootsSource(async () =>
+    (await workspaceRepo.findAll()).map((workspace) => workspace.path),
+  );
   setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.

@@ -358,4 +358,24 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     );
     expect((await create().prompt("Go")).assistantText).toBe("Joined");
   });
+
+  it("ends the turn when something left running holds the output open", async () => {
+    steps({ init: {} }, say("Working"), { leaveRunning: true }, done());
+    const result = await create().prompt("Go");
+    expect(result.assistantText).toBe("All done");
+    const pid = Number(fs.readFileSync(`${log}.pid`, "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+  });
+
+  it("reads the limits after a turn only while the runtime is on", async () => {
+    for (const [on, reads] of [
+      [true, 1],
+      [false, 0],
+    ] as const) {
+      const refresh = vi.fn(async () => ({ state: "unchecked", windows: [] }));
+      steps({ init: {} }, done());
+      await create({ limits: { observe, refresh } as never, isEnabled: () => on }).prompt("Go");
+      expect(refresh).toHaveBeenCalledTimes(reads);
+    }
+  });
 });

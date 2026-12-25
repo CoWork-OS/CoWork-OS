@@ -5,6 +5,8 @@ import { redactShellOutput } from "../tools/shell-tools";
 import type { ClaudeLauncher } from "./locate";
 
 const FORCE_KILL_AFTER_MS = 3_000;
+/** How long output may keep coming after the program itself has ended. */
+const DRAIN_AFTER_EXIT_MS = 2_000;
 const live = new Set<ChildProcessWithoutNullStreams>();
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
@@ -35,7 +37,20 @@ export function spawnClaude(
     detached: process.platform !== "win32",
   });
   live.add(child);
-  child.once("close", () => live.delete(child));
+  let drain: NodeJS.Timeout | undefined;
+  child.once("exit", () => {
+    // Something it started can outlive it and hold its output open. Without this, "close" would
+    // never come and the turn could neither end nor be cancelled.
+    drain = setTimeout(() => {
+      if (child.pid && process.platform !== "win32") signalGroup(child.pid, "SIGKILL");
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, DRAIN_AFTER_EXIT_MS);
+  });
+  child.once("close", () => {
+    clearTimeout(drain);
+    live.delete(child);
+  });
   // The program may exit before it reads its input.
   child.stdin.on("error", () => {});
   return child;

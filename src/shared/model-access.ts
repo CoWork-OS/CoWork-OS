@@ -44,7 +44,6 @@ const BUILTIN_PROVIDER_NAMES: Partial<Record<LLMProviderType, string>> = {
 };
 
 const ACCESS_KIND_OVERRIDES: Partial<Record<LLMProviderType, ModelAccessKind>> = {
-  anthropic: "mixed",
   openai: "mixed",
   xai: "mixed",
   "xai-oauth": "account",

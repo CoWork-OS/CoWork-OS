@@ -13634,6 +13634,74 @@ ${transcript}
     return availableToolNames;
   }
 
+  /**
+   * Required tools of the step that no successful call covered. The plan's tool list is a guess
+   * at how the step will be done, so a look-up beside the real work is waived once the step has
+   * made the change it was for: a finished task must not be reported as failed for taking another
+   * route, such as editing a file where the plan also named a command.
+   */
+  private getMissingRequiredTools(
+    stepContract: StepExecutionContract,
+    requiredToolsSucceeded: Set<string>,
+    satisfiedByPriorMutation: boolean,
+    mutationSatisfiedForFinal: boolean,
+    requiredToolsAttempted: Set<string> = new Set<string>(),
+  ): string[] {
+    return Array.from(stepContract.requiredTools.values()).filter((toolName) => {
+      if (requiredToolsSucceeded.has(toolName)) return false;
+      if (
+        mutationSatisfiedForFinal &&
+        this.isWaivableLookupTool(toolName, requiredToolsAttempted)
+      ) {
+        return false;
+      }
+      if (!satisfiedByPriorMutation) return true;
+      return !(
+        toolName === "write_file" ||
+        toolName === "edit_file" ||
+        toolName === "create_document" ||
+        toolName === "generate_document" ||
+        toolName === "compile_latex" ||
+        toolName === "create_spreadsheet" ||
+        toolName === "generate_spreadsheet" ||
+        toolName === "create_presentation" ||
+        toolName === "generate_presentation" ||
+        toolName === "canvas_create" ||
+        toolName === "canvas_push"
+      );
+    });
+  }
+
+  /**
+   * Workspace look-ups a plan lists beside the real work: they read, they change nothing, and
+   * the step's own change already shows the work was done. Everything else stays required, so a
+   * step that was meant to send mail, drive an app or run the tests still has to do it.
+   * `analyze_image` and `parse_document` stay required too: they bring in the content a step
+   * writes, so a file written without them may hold made-up values.
+   */
+  private static readonly WAIVABLE_LOOKUP_TOOLS: ReadonlySet<string> = new Set([
+    "get_file_info",
+    "glob",
+    "grep",
+    "list_directory",
+    "list_directory_with_sizes",
+    "read_file",
+    "read_files",
+    "search_files",
+  ]);
+
+  /**
+   * Whether a required tool the step never completed can be waived once the step made its
+   * change. Read-only look-ups always can. `run_command` can only when the step actually tried
+   * it: a command that failed or was held is a route the step took and dropped, while a command
+   * it never reached may have been the work itself (running the tests, say).
+   */
+  private isWaivableLookupTool(toolName: string, requiredToolsAttempted: Set<string>): boolean {
+    const canonical = canonicalizeToolNameUtil(toolName);
+    if (TaskExecutor.WAIVABLE_LOOKUP_TOOLS.has(canonical)) return true;
+    return canonical === "run_command" && requiredToolsAttempted.has(canonical);
+  }
+
   private hasRequiredMutationToolContract(stepContract: StepExecutionContract): boolean {
     for (const toolName of stepContract.requiredTools.values()) {
       if (this.isMutationSatisfyingTool(toolName)) return true;
@@ -41368,24 +41436,12 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
-      const missingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
-        (toolName) => {
-          if (requiredToolsSucceeded.has(toolName)) return false;
-          if (!satisfiedByPriorMutation) return true;
-          return !(
-            toolName === "write_file" ||
-            toolName === "edit_file" ||
-            toolName === "create_document" ||
-            toolName === "generate_document" ||
-            toolName === "compile_latex" ||
-            toolName === "create_spreadsheet" ||
-            toolName === "generate_spreadsheet" ||
-            toolName === "create_presentation" ||
-            toolName === "generate_presentation" ||
-            toolName === "canvas_create" ||
-            toolName === "canvas_push"
-          );
-        },
+      const missingRequiredTools = this.getMissingRequiredTools(
+        stepContract,
+        requiredToolsSucceeded,
+        satisfiedByPriorMutation,
+        mutationSatisfiedForFinal,
+        requiredToolsAttempted,
       );
       // A text-only mutation turn can keep the kernel alive until its loop
       // budget is exhausted (there are no tool results on which to run the

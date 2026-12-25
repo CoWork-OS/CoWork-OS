@@ -11169,3 +11169,147 @@ describe("TaskExecutor step loop control", () => {
     });
   });
 });
+
+describe("a step's tool list once its change is made", () => {
+  let executor: Any;
+
+  function availableTools(names: string[]) {
+    return names.map((name) => ({
+      name,
+      description: "",
+      input_schema: { type: "object", properties: {} },
+    }));
+  }
+
+  it("fails a step whose mail was never sent, though the draft was written", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", { path: "/tmp/update.md", content: "The weekly update." }),
+        textResponse("Draft written."),
+      ],
+      { write_file: { success: true, path: "/tmp/update.md" } },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "gmail_action"]));
+
+    const step: Any = {
+      id: "send-update",
+      description: "Write the weekly update and email it to the team.",
+      outputs: [],
+      requiredTools: ["write_file", "gmail_action"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gmail_action");
+  });
+
+  it("fails a step whose mail was tried and did not send", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", { path: "/tmp/update.md", content: "The weekly update." }),
+        toolUseResponse("gmail_action", { action: "send", to: "team@example.com" }),
+        textResponse("The draft is saved; sending failed."),
+      ],
+      {
+        write_file: { success: true, path: "/tmp/update.md" },
+        gmail_action: { success: false, error: "Gmail rejected the message" },
+      },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "gmail_action"]));
+
+    const step: Any = {
+      id: "send-update-failed",
+      description: "Write the weekly update and email it to the team.",
+      outputs: [],
+      requiredTools: ["write_file", "gmail_action"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gmail_action");
+  });
+
+  it("fails a step whose tests were never run, though the code was edited", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("write_file", {
+          path: "/tmp/parser.py",
+          content: "def parse():\n    pass\n",
+        }),
+        textResponse("The fix is in."),
+      ],
+      { write_file: { success: true, path: "/tmp/parser.py" } },
+    );
+    executor.getAvailableTools = vi
+      .fn()
+      .mockReturnValue(availableTools(["write_file", "run_command"]));
+
+    const step: Any = {
+      id: "fix-and-test",
+      description: "Fix the parser and run the test suite to confirm it passes.",
+      outputs: [],
+      requiredTools: ["write_file", "run_command"],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("run_command");
+  });
+
+  it.each([
+    {
+      name: "a scan that was never opened",
+      tool: "analyze_image",
+      description: "Read the totals in the scanned invoice and write them to a file.",
+      attempts: [],
+    },
+    {
+      name: "a scan that could not be analyzed",
+      tool: "analyze_image",
+      description: "Read the totals in the scanned invoice and write them to a file.",
+      attempts: [toolUseResponse("analyze_image", { path: "/tmp/invoice.png" })],
+    },
+    {
+      name: "a PDF that was never opened",
+      tool: "parse_document",
+      description: "Read the contract PDF and write a summary of it.",
+      attempts: [],
+    },
+  ])("fails a step that wrote its file from $name", async ({ tool, description, attempts }) => {
+    executor = createExecutorWithStubs(
+      [
+        ...attempts,
+        toolUseResponse("write_file", { path: "/tmp/result.md", content: "Total: 100" }),
+        textResponse("The file is written."),
+      ],
+      {
+        write_file: { success: true, path: "/tmp/result.md" },
+        analyze_image: { success: false, error: "No vision model is configured" },
+      },
+    );
+    executor.getAvailableTools = vi.fn().mockReturnValue(availableTools(["write_file", tool]));
+
+    const step: Any = {
+      id: "write-from-source",
+      description,
+      outputs: [],
+      requiredTools: ["write_file", tool],
+      status: "pending",
+    };
+
+    await executor.executeStep(step);
+
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain(tool);
+  });
+});

@@ -13,11 +13,9 @@ function available(required: string[], trackedWrites: number, prompt: string): s
   executor.canReadWorkspacePath = () => true;
   executor.getContractPrompt = () => prompt;
   executor.getRunStartedAtForOutputs = () => Date.now() - 60_000;
-  return (TaskExecutor as Any).prototype.getRequestedArtifactExtensionsOnDisk.call(
-    executor,
-    required,
-    trackedWrites,
-  );
+  return executor
+    .getCommandWrittenArtifacts(required, trackedWrites)
+    .map((file: string) => path.extname(file));
 }
 
 const prompt = "Create a file called `ssl/verification.txt` containing the certificate facts.";

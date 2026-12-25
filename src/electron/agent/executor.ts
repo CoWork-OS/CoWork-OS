@@ -17688,27 +17688,56 @@ ${transcript}
     return [...new Set([...explicit, ...written])];
   }
 
+  /** Paths of files that this run's commands wrote, as `run_command` evidence recorded them. */
+  private getCommandWrittenPaths(): string[] {
+    return Object.values(this.ensureArtifactMutationLedger())
+      .filter(
+        (entry) =>
+          canonicalizeToolNameUtil(entry.evidence.canonical_tool) === "run_command" &&
+          this.mutationEvidenceSatisfiesWriteContract(entry.evidence),
+      )
+      .map((entry) => String(entry.evidence.reported_path || ""))
+      .filter((file) => file.length > 0);
+  }
+
   /**
-   * Requested files of these types that this run wrote and that are on disk now. A command such as
-   * `openssl ... > ssl/verification.txt` leaves no tracked write, so without this the step check
-   * calls a file missing that the run has just made.
+   * Files a step check can inspect besides those the file tools created: requested files on disk
+   * that this run wrote, and files its commands wrote. When the request names its output, another
+   * file of that type (a build log, say) does not stand in for it.
    */
-  private getRequestedArtifactExtensionsOnDisk(
+  private getCommandWrittenArtifacts(
     requiredExtensions: string[],
     trackedWrites: number,
   ): string[] {
-    if (trackedWrites === 0 || requiredExtensions.length === 0) return [];
-    const requestedPaths = this.getRequestedFilePaths();
-    if (requestedPaths.length === 0) return [];
+    if (requiredExtensions.length === 0) return [];
+    const commandWritten = this.getCommandWrittenPaths();
+    if (trackedWrites + commandWritten.length === 0) return [];
 
     const since = this.getRunStartedAtForOutputs();
-    return requiredExtensions.filter((extension) =>
-      requestedPaths.some(
-        (candidate) =>
-          candidate.toLowerCase().endsWith(extension) &&
-          this.isFileWrittenDuringRun(candidate, since),
-      ),
+    const hasRequiredType = (file: string) =>
+      requiredExtensions.includes(path.extname(file).toLowerCase());
+    const requested = this.getRequestedFilePaths().filter(
+      (file) => hasRequiredType(file) && this.isFileWrittenDuringRun(file, since),
     );
+    const namedTypes = new Set(
+      extractExplicitOutputRequirementsUtil(
+        this.task.title || "",
+        this.getContractPrompt(),
+      ).paths.map((file) => path.extname(String(file)).toLowerCase()),
+    );
+    const unnamed = commandWritten.filter(
+      (file) =>
+        hasRequiredType(file) &&
+        !namedTypes.has(path.extname(file).toLowerCase()) &&
+        this.isFileWrittenDuringRun(file, since),
+    );
+    const byPath = new Map(
+      [...requested, ...unnamed].map((file) => [
+        this.normalizeArtifactPathForComparison(file),
+        file,
+      ]),
+    );
+    return [...byPath.values()];
   }
 
   private isFileWrittenDuringRun(candidatePath: string, since: number): boolean {
@@ -29578,6 +29607,32 @@ You are continuing a previous conversation. The context from the previous conver
     return fallbackEvidence || scratchEvidence;
   }
 
+  /** One command can write several files; its evidence names only the first of them. */
+  private recordOtherCommandWrites(opts: {
+    step: PlanStep;
+    toolName: string;
+    input: Any;
+    startedAt: number;
+    stepContract: StepExecutionContract;
+    recordedPath: string | null;
+  }): void {
+    if (canonicalizeToolNameUtil(opts.toolName) !== "run_command") return;
+    for (const reportedPath of this.collectShellMutationTargetPaths(opts.input)) {
+      if (reportedPath === opts.recordedPath) continue;
+      const evidence = this.buildObservedMutationEvidence({
+        canonicalToolName: "run_command",
+        reportedPath,
+        thresholdMs: Math.max(0, opts.startedAt - 1000),
+      });
+      if (!evidence || this.isAnalysisScratchMutation(evidence, opts.stepContract)) continue;
+      this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
+        stepId: opts.step.id,
+        tool: opts.toolName,
+        evidence,
+      });
+    }
+  }
+
   private getEquivalentRequiredMutationToolsFromEvidence(
     stepContract: StepExecutionContract,
     evidence: MutationEvidence,
@@ -37053,7 +37108,10 @@ Return ONLY a JSON object:
       const createdFilesBeforeStep = createdFilesBeforeStepList.length;
       const artifactVerificationTargets = this.getArtifactVerificationTargets(
         step,
-        createdFilesBeforeStepList,
+        [
+          ...createdFilesBeforeStepList,
+          ...this.getCommandWrittenArtifacts(requiredArtifactExtensions, createdFilesBeforeStep),
+        ],
         requiredArtifactExtensions,
       );
       const artifactVerificationTargetTokens = this.buildArtifactTargetTokenSet(
@@ -39836,6 +39894,14 @@ Return ONLY a JSON object:
                                   tool: content.name,
                                   evidence,
                                 });
+                                this.recordOtherCommandWrites({
+                                  step,
+                                  toolName: content.name,
+                                  input: content.input,
+                                  startedAt: toolStartedAt ?? stepStartedAt,
+                                  stepContract,
+                                  recordedPath: evidence.reported_path,
+                                });
                                 if (evidence.reported_path) {
                                   this.maybePinTaskRootFromMutationPath(evidence.reported_path, {
                                     stepId: step.id,
@@ -41199,11 +41265,11 @@ Return ONLY a JSON object:
       const browserSessionVerificationPassed = browserChecklistResult
         ? browserChecklistResult.passed
         : browserSessionEvidenceSatisfied;
-      for (const extension of this.getRequestedArtifactExtensionsOnDisk(
+      for (const file of this.getCommandWrittenArtifacts(
         requiredArtifactExtensions,
         createdFilesAfterStep + (stepSucceededWithFileMutation ? 1 : 0),
       )) {
-        artifactExtensionsAvailable.add(extension);
+        artifactExtensionsAvailable.add(path.extname(file).toLowerCase());
       }
       const alternativeArtifactExtensionGroups = this.getAlternativeArtifactExtensionGroups();
       const missingRequiredArtifactExtensions = requiredArtifactExtensions.filter(

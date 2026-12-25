@@ -2777,138 +2777,6 @@ a,
   color: var(--color-warning);
 }
 
-.task-status-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  margin: 4px 0 12px;
-  background: var(--color-warning-subtle, rgba(250, 204, 21, 0.1));
-  border: 1px solid var(--color-warning, #facc15);
-}
-
-.task-status-banner-content {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: var(--color-text);
-}
-
-.task-status-banner-detail {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.task-status-banner-summary {
-  line-height: 1.5;
-}
-
-.task-status-banner-actions {
-  margin-left: auto;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.task-status-banner-secondary-btn {
-  border: 1px solid color-mix(in srgb, var(--color-warning, #facc15) 38%, transparent);
-  background: color-mix(
-    in srgb,
-    var(--color-warning-subtle, rgba(250, 204, 21, 0.1)) 72%,
-    white 28%
-  );
-  color: var(--color-text);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.task-status-banner-primary-btn {
-  border: 1px solid color-mix(in srgb, var(--color-accent, #7c3aed) 46%, transparent);
-  background: color-mix(in srgb, var(--color-accent, #7c3aed) 18%, white 82%);
-  color: var(--color-text);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.task-status-banner-primary-btn:hover {
-  background: color-mix(in srgb, var(--color-accent, #7c3aed) 24%, white 76%);
-  border-color: color-mix(in srgb, var(--color-accent, #7c3aed) 62%, transparent);
-}
-
-.task-status-banner-primary-btn:disabled,
-.task-status-banner-secondary-btn:disabled,
-.task-status-banner-stop-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.task-status-banner-secondary-btn:hover {
-  background: color-mix(
-    in srgb,
-    var(--color-warning-subtle, rgba(250, 204, 21, 0.18)) 82%,
-    white 18%
-  );
-  border-color: color-mix(in srgb, var(--color-warning, #facc15) 54%, transparent);
-}
-
-.task-status-banner-stop-btn {
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
-}
-
-.task-status-banner-stop-btn:hover {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(239, 68, 68, 0.5);
-}
-
-.task-status-banner-stop-btn:active {
-  transform: translateY(1px);
-}
-
-.task-status-banner-blocked {
-  background: rgba(239, 68, 68, 0.08);
-  border-color: rgba(239, 68, 68, 0.35);
-}
-
-.task-status-banner-cancelled {
-  background: color-mix(in srgb, var(--color-text-secondary) 8%, transparent);
-  border-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);
-}
-
-.task-status-banner-remote {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-accent-subtle) 72%, transparent),
-    color-mix(in srgb, var(--color-bg-glass) 86%, white 14%)
-  );
-  border-color: color-mix(in srgb, var(--color-accent) 38%, transparent);
-}
-
 .task-pause-details-modal {
   max-width: 720px;
 }
@@ -3169,19 +3037,18 @@ a,
 }
 
 /* Agent questions (StructuredInputPromptCard) and the connect, secret and PACT sign-in cards
-   share this shell. Text sits 16px from the card's edge; option rows reach out to 6px. */
+   share this shell, which looks like every other notice (task-notice.css). Text sits 16px from the card's edge; option rows reach out to 6px. */
 .input-request-card {
   border: 1px solid var(--color-border-subtle);
-  border-radius: 16px;
-  background: var(--color-bg-elevated);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  border-radius: var(--radius-lg, 14px);
+  background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-primary));
 }
 
 .input-request-card-inline {
   width: 100%;
   max-height: min(58vh, 560px);
   overflow-y: auto;
-  padding: 14px 16px 10px;
+  padding: 14px 16px;
 }
 
 /* Exact-write review: the files scroll, the question and the choices under them stay in view.
@@ -3228,11 +3095,11 @@ a,
 }
 
 .input-request-title {
-  font-size: 14px;
-  font-weight: 450;
+  font-size: 13.5px;
+  font-weight: 600;
   line-height: 20px;
   color: var(--color-text-primary);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   text-align: left;
   text-wrap: pretty;
   /* A question can list what it is about on lines of its own. */
@@ -3520,8 +3387,8 @@ a,
 .input-request-submit {
   height: 28px;
   padding: 0 12px;
-  border: none;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
@@ -3532,8 +3399,9 @@ a,
 }
 
 .input-request-dismiss {
+  border-color: var(--color-border);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text);
 }
 
 .input-request-dismiss:hover:not(:disabled) {
@@ -3556,41 +3424,9 @@ a,
   cursor: not-allowed;
 }
 
-/* A card's own footer: a plain text button, then the filled one when there is something to send. */
-.input-request-actions > .input-request-dismiss,
-.input-request-actions > .input-request-submit {
-  height: 32px;
-  font-size: 14px;
-  font-weight: 450;
-}
-
-.input-request-actions > .input-request-submit {
-  margin-left: 4px;
-  padding: 0 14px;
-  border-radius: 10px;
-}
-
-.input-request-actions > .input-request-dismiss {
-  padding: 0 10px;
-  border-radius: 10px;
-  color: var(--color-text-primary);
-}
-
-.input-request-actions > .input-request-dismiss:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-}
-
-/* Without a fill, its text is what lines up with the card's inset. */
-.input-request-actions > .input-request-dismiss:last-child {
-  margin-right: -10px;
-}
-
 /* Approval decision: one row (what will run + Deny / Allow), one quiet line, details on demand. */
 .input-request-card.input-request-card-approval {
-  padding: 10px 10px 10px 14px;
-  border-color: var(--color-border);
-  border-radius: 12px;
-  box-shadow: none;
+  padding: 12px 14px 12px 16px;
 }
 
 .input-request-approval-row {
@@ -3631,9 +3467,9 @@ a,
 }
 
 .input-request-approval-title {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.45;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
   color: var(--color-text-primary);
   text-wrap: pretty;
 }
@@ -4192,14 +4028,6 @@ a,
 .pact-event-scopes {
   margin: 0;
   padding-left: 18px;
-}
-
-.theme-light .input-request-card {
-  border-color: rgba(15, 23, 42, 0.1);
-  background: #ffffff;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 4px 16px rgba(15, 23, 42, 0.05);
 }
 
 .theme-light .composer-quoted-assistant {
@@ -21843,17 +21671,6 @@ a,
   font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.55;
-}
-
-/* ---- STATUS BANNERS ---- */
-.density-focused .task-status-banner {
-  border-radius: 10px;
-  font-family: var(--font-ui);
-  margin-bottom: 8px;
-}
-
-.density-focused .task-status-banner-detail {
-  font-size: 13px;
 }
 
 /* ---- Entrance animation ---- */

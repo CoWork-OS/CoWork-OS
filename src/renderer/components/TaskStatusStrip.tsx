@@ -23,7 +23,7 @@ import type {
   TaskStatusStripViewModel,
 } from "../../shared/types";
 import { failureReasonForDisplay } from "../../shared/error-diagnosis";
-import { FailureMessage } from "./ErrorDiagnosis/FailureMessage";
+import { NoticeLayout, NoticeMessage, type NoticeTone } from "./TaskNotice/TaskNotice";
 import { LivePlan } from "./LivePlan";
 import { NEEDS_INPUT_LABEL, NeedsInputStatus } from "./NeedsInputStatus";
 import { TaskStatusPlanStepDescription } from "./TaskStatusPlanStepDescription";
@@ -34,6 +34,12 @@ import { incrementRendererPerfCounter } from "../utils/renderer-perf";
 import type { LivePlanItem, LivePlanModel } from "../utils/live-plan";
 
 export { TaskStatusPlanStepDescription };
+
+export interface TaskStatusNotice {
+  tone: NoticeTone;
+  icon?: ReactNode;
+  message: ReactNode;
+}
 
 interface TaskStatusStripProps {
   model: TaskStatusStripViewModel;
@@ -51,8 +57,8 @@ interface TaskStatusStripProps {
   leading?: ReactNode;
   /** Controls shown at the strip's right edge; kept outside the toggle button. */
   actions?: ReactNode;
-  /** The failure card's message: what happened in plain words and the next steps. */
-  failureDiagnosis?: ReactNode;
+  /** Something to tell the person about this state. The strip then becomes a card that says it. */
+  notice?: TaskStatusNotice;
   /** The running task's plan, listed above the strip until the task ends. */
   livePlan?: LivePlanModel | null;
   /** Identifies the task, so a plan only folds away within the task that ran it. */
@@ -120,7 +126,7 @@ export function TaskStatusStrip({
   livePlanScopeKey = "",
   workingSubAgents = 0,
   onViewSubAgents,
-  failureDiagnosis,
+  notice,
   asking = false,
 }: TaskStatusStripProps) {
   const [open, setOpen] = useState(false);
@@ -198,6 +204,21 @@ export function TaskStatusStrip({
   const needsInput =
     asking || model.state === "waiting_for_input" || model.state === "waiting_for_approval";
   const failed = model.state === "failed";
+  const card: TaskStatusNotice | undefined =
+    notice ??
+    (failed
+      ? {
+          tone: "danger",
+          message: (
+            <NoticeMessage
+              title={model.primaryLabel}
+              detail={model.phaseLabel}
+              reason={failureReasonForDisplay(model.failureLabel ?? "")}
+              role="alert"
+            />
+          ),
+        }
+      : undefined);
   const toggleDrawer = () => {
     const next = !open;
     incrementRendererPerfCounter(
@@ -208,7 +229,7 @@ export function TaskStatusStrip({
   };
   return (
     <div
-      className={`task-status-strip-shell tone-${model.tone}${failed ? " task-failure-card" : ""}${
+      className={`task-status-strip-shell tone-${model.tone}${card ? " task-notice-card" : ""}${
         actions ? " has-actions" : ""
       }`}
       onKeyDown={handleDrawerKeyDown}
@@ -226,45 +247,42 @@ export function TaskStatusStrip({
         workingSubAgents={workingSubAgents}
         onViewSubAgents={onViewSubAgents}
       />
-      {failed && (
-        <div className="task-failure-main">
-          <AlertCircle className="task-failure-icon" size={18} aria-hidden="true" />
-          {failureDiagnosis ?? (
-            <FailureMessage
-              title={model.primaryLabel}
-              detail={model.phaseLabel}
-              reason={failureReasonForDisplay(model.failureLabel ?? "")}
-              alert
-            />
-          )}
-          <div className="task-failure-side">
-            {leading}
-            {actions}
-            <button
-              ref={stripRef}
-              type="button"
-              className="task-failure-toggle"
-              aria-expanded={open}
-              aria-controls="task-status-drawer"
-              onClick={toggleDrawer}
-            >
-              Details
-              <ChevronDown size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+      {card && (
+        <NoticeLayout
+          tone={card.tone}
+          icon={card.icon}
+          side={
+            <>
+              {leading}
+              {actions}
+              <button
+                ref={stripRef}
+                type="button"
+                className="task-notice-toggle"
+                aria-expanded={open}
+                aria-controls="task-status-drawer"
+                onClick={toggleDrawer}
+              >
+                Details
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
+            </>
+          }
+        >
+          {card.message}
+        </NoticeLayout>
       )}
       {open && (
         <div id="task-status-drawer" className="task-status-drawer">
           {failed && model.failureLabel && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-error">
               <h3 id="task-status-error">Error message</h3>
-              <p className="task-failure-raw">{model.failureLabel}</p>
+              <p className="task-notice-raw">{model.failureLabel}</p>
             </section>
           )}
-          {(!failed || model.verificationLabel) && (
+          {(!card || model.verificationLabel) && (
             <div className="task-status-drawer-header">
-              {!failed && (
+              {!card && (
                 <div>
                   <strong>{model.primaryLabel}</strong>
                   {model.phaseLabel && <span>{model.phaseLabel}</span>}
@@ -363,7 +381,7 @@ export function TaskStatusStrip({
         </div>
       )}
 
-      {!failed && (
+      {!card && (
         <>
           <button
             ref={stripRef}

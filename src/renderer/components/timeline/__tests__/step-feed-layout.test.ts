@@ -25,15 +25,10 @@ describe("StepFeed layout styles", () => {
     expect(timelineCss).toMatch(/\.step-feed-card \.event-details\s*\{[\s\S]*max-width:\s*100%;/);
   });
 
-  it("renders failure details as a compact status strip instead of a large pill", () => {
+  it("leaves the look of a failure in the timeline to its notice card", () => {
+    // No second box or fade around the card.
     expect(timelineCss).toMatch(
-      /\.event-details\.event-details-failure\s*\{[\s\S]*border-left-width:\s*3px;/,
-    );
-    expect(timelineCss).toMatch(
-      /\.event-details\.event-details-failure\s*\{[\s\S]*border-radius:\s*8px;/,
-    );
-    expect(timelineCss).toMatch(
-      /\.step-feed-card \.event-details\.event-details-failure\s*\{[\s\S]*padding:\s*7px 10px 7px 12px;/,
+      /\.step-feed-card \.event-details:is\(\.event-details-failure, \.completion-output-card\) \{[^}]*border: 0;[^}]*mask-image: none;/,
     );
   });
 

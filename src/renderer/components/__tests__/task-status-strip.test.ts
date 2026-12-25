@@ -71,13 +71,30 @@ describe("TaskStatusStrip", () => {
         actions: createElement("button", { type: "button" }, "Changes"),
       }),
     );
-    expect(markup).toContain("task-failure-card");
+    expect(markup).toContain("task-notice-card");
     expect(markup.match(/role="alert"/g)).toHaveLength(1);
     expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
     expect(markup).toContain("Not finished: Generate the image.");
     expect(markup).not.toContain("contract unmet");
     expect(markup).toContain("Changes");
     expect(markup).not.toContain('class="task-status-strip"');
+  });
+
+  it("becomes a card for a notice about any other state, keeping its controls", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TaskStatusStrip, {
+        model: model({ state: "paused", tone: "warning", primaryLabel: "Paused" }),
+        activityGroups: [],
+        outcomeMetrics: [],
+        actions: createElement("button", { type: "button" }, "Changes"),
+        notice: { tone: "warning", message: "Decision needed to continue." },
+      }),
+    );
+    expect(markup).toContain("task-notice-card");
+    expect(markup).toContain("Decision needed to continue.");
+    expect(markup).toContain("Changes");
+    expect(markup).not.toContain("Paused");
+    expect(markup.match(/aria-expanded=/g)).toHaveLength(1);
   });
 
   it("says only that it needs the person while a question or approval is open", () => {

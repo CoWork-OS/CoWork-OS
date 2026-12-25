@@ -32,8 +32,8 @@
 .input-request-stage {
   width: 100%;
   max-width: 800px;
-  margin: 0 auto 14px;
-  padding: 0 10px;
+  margin: 0 auto 10px;
+  padding: 0;
   font-family: var(--font-ui);
 }
 
@@ -46,18 +46,11 @@
 }
 
 .input-request-stage > .needs-input-status {
-  margin: 0 0 10px 6px;
+  margin: 0 0 8px 16px;
 }
 
 .input-request-stage .input-request-composer-shell {
   margin-bottom: 0;
-}
-
-/* The card reads as a short column. An approval keeps the full width for its command, and an
-   exact-write review for the file it shows. */
-.input-request-stage
-  .input-request-card:not(.input-request-card-approval, .input-request-card-review) {
-  max-width: 480px;
 }
 
 /* The status sits above the card then, so it is no longer a tab behind the composer. */

@@ -63,14 +63,14 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
     );
   });
 
-  it("stands a failure card clear of the composer instead of tucking it behind", () => {
-    const failureCss = readFileSync(
-      fileURLToPath(new URL("../ErrorDiagnosis/error-diagnosis.css", import.meta.url)),
+  it("stands a notice card clear of the composer instead of tucking it behind", () => {
+    const noticeCss = readFileSync(
+      fileURLToPath(new URL("../TaskNotice/task-notice.css", import.meta.url)),
       "utf8",
     );
-    expect(mainContent).toContain('" composer-status-strip-failed"');
-    expect(failureCss).toMatch(
-      /\.composer-status-strip-failed \{\s*--composer-status-tuck: 0px;\s*margin-bottom: 10px;/,
+    expect(mainContent).toContain('" composer-status-strip-card"');
+    expect(noticeCss).toMatch(
+      /\.composer-status-strip-card \{\s*--composer-status-tuck: 0px;\s*margin-bottom: 10px;/,
     );
   });
 });

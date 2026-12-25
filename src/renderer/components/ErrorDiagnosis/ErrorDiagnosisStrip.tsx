@@ -5,7 +5,7 @@ import {
   type ErrorFacts,
   type ErrorNextStep,
 } from "../../../shared/error-diagnosis";
-import { FailureMessage } from "./FailureMessage";
+import { NoticeActions, NoticeMessage } from "../TaskNotice/TaskNotice";
 import { requestTaskDiagnostics } from "../../utils/task-diagnostics";
 
 const STEP_LABEL: Record<ErrorNextStep, string> = {
@@ -75,18 +75,19 @@ export function ErrorDiagnosisStrip({
 
   const steps = diagnosis.steps.filter((step) => step !== "retry" || canSend);
   return (
-    <FailureMessage
+    <NoticeMessage
+      label="What happened"
       title={diagnosis.title}
       detail={guidance || diagnosis.detail}
       reason={reason}
-      alert={alert}
+      role={alert ? "alert" : undefined}
     >
-      <div className="error-diagnosis-steps">
+      <NoticeActions>
         {steps.map((step) => (
           <button
             key={step}
             type="button"
-            className={`error-diagnosis-step${step === steps[0] ? " primary" : ""}`}
+            className={`notice-btn${step === steps[0] ? " primary" : ""}`}
             disabled={step === "retry" && (retry === "sending" || retry === "sent")}
             onClick={() => run(step)}
           >
@@ -97,7 +98,7 @@ export function ErrorDiagnosisStrip({
                 : STEP_LABEL[step]}
           </button>
         ))}
-      </div>
-    </FailureMessage>
+      </NoticeActions>
+    </NoticeMessage>
   );
 }

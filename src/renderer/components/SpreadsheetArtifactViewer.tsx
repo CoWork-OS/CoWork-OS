@@ -1,3 +1,4 @@
+import { NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import { useArtifactRefresh } from "./useArtifactRefresh";
@@ -1540,8 +1541,16 @@ export function SpreadsheetArtifactViewer({
             )}
             {(fullscreenAttachments.length > 0 || attachmentError || voiceNotice) && (
               <div className="attachment-panel spreadsheet-viewer-attachment-panel">
-                {attachmentError && <div className="attachment-error">{attachmentError}</div>}
-                {voiceNotice && <div className="attachment-error">{voiceNotice}</div>}
+                {attachmentError && (
+                  <TaskNotice tone="danger">
+                    <NoticeMessage title={attachmentError} role="alert" />
+                  </TaskNotice>
+                )}
+                {voiceNotice && (
+                  <TaskNotice tone="warning">
+                    <NoticeMessage title={voiceNotice} role="status" />
+                  </TaskNotice>
+                )}
                 {fullscreenAttachments.length > 0 && (
                   <div className="attachment-list">
                     {fullscreenAttachments.map((attachment) => (

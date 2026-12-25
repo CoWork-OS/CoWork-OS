@@ -1,0 +1,142 @@
+# Running a session in your own Claude Code
+
+CoWork OS can run a session in the Claude Code that you installed on your computer, with Claude Code's own sign-in. It is off until you turn it on. For most uses, and for anything unattended, shared or serving other people, an API key under [Models & Access](providers.md) is the recommended route.
+
+CoWork OS is not made, endorsed or approved by Anthropic.
+
+## Read this first
+
+Anthropic decides what your account may be used for, and it can change or enforce its rules without notice. Nothing on this page means that your account is safe from limits, charges or suspension. These pages were read on 2026-12-25:
+
+| Source | What it says |
+| --- | --- |
+| [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) | You may sign in to the unmodified Claude Code with your own subscription. Other developers may not offer Claude.ai login, route requests through your plan's credentials, or collect, store or pass on your credentials. Products that run Claude Code must leave it unmodified, must not restrict its sign-in methods, and need to agree to the Commercial Terms |
+| [Claude plans with `claude -p` and third-party apps](https://support.claude.com/en/articles/15036540) | With a Claude plan, `claude -p` counts against the plan's limits. An announced change to this is paused |
+| [Log in to your Claude account](https://support.claude.com/en/articles/13189465) | Plans are meant for ordinary use of Anthropic's own apps. Anthropic prefers an API key for other tools, treats powering them with a subscription as outside the rules, and may at its discretion allow some of them, billed as extra usage |
+
+Not confirmed:
+
+- Whether Anthropic counts CoWork starting your own Claude Code as your ordinary use of Claude Code or as a third-party tool. The first two pages point one way and the third can be read the other way. Anthropic has not reviewed this integration.
+- Whether distributing this feature requires CoWork OS to accept the Commercial Terms. The legal page speaks of products that preinstall or run Claude Code.
+- The legal page does not mention `claude -p`, the mode CoWork uses.
+
+Anthropic's sales team answers questions about a specific setup; the legal page links to it.
+
+## Set it up
+
+1. Install Claude Code from Anthropic. CoWork never downloads, bundles, changes or updates it. Version 2.1.358 or newer is required, because that is the version the safety settings below were tested with.
+2. In your own terminal, run `claude auth login`. CoWork has no sign-in screen for it.
+3. Open **Settings > AI & Models > Claude Code**, read the notice, accept it and choose **Turn on**.
+4. In a new session, open the model menu and pick **Claude Code**. Choose the **Full access** profile yourself; CoWork never switches it for you.
+
+No other model provider is needed. A session stays in Claude Code for its whole life, and CoWork never moves it to another model. To stop, choose **Turn off** in the same place: new turns are refused at once, also in existing sessions.
+
+## What CoWork reads, and what it does not
+
+| CoWork reads | From |
+| --- | --- |
+| The version | `claude --version` |
+| Whether you are signed in, and the kind of sign-in | `claude auth status --json`. Account name, email, organization and plan are dropped before anything else sees the answer |
+| The conversation it shows you | The output of the session it started |
+| The conversation's id, kept in the session's log so a follow-up can continue it | The same output |
+| Plan limits | See [Plan limits](#plan-limits) |
+
+CoWork never reads your tokens, the Keychain, `~/.claude.json` or `~/.claude/.credentials.json`, and never calls Anthropic for this feature. Claude Code does that itself.
+
+Claude Code keeps its own transcript of each conversation in its own folder, as it does in a terminal. Deleting a session in CoWork does not delete it there. In CoWork, the session is stored like any other, so features that look at finished sessions, such as memory, treat it like any other.
+
+## What happens in a turn
+
+1. The main process checks that the feature is on, that you sent this message in the desktop window, and that the session has Full access. Each message you send allows one turn.
+2. It finds `claude` on your `PATH`, in `~/.local/bin`, or in the usual Homebrew folders. One inside the workspace is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
+3. It starts the program without a shell and passes the message through standard input. `COWORK_*` variables and markers of a surrounding Claude Code session are left out. Your own `ANTHROPIC_*` variables stay, because they may be how you sign in. If an API key is in use, Settings says that the key is billed instead of your plan.
+4. If the program does not report the expected permission mode, tools and approval connection, CoWork stops it before it answers.
+5. Every request to use a tool goes to CoWork through a server on `127.0.0.1` with a random port and a random token for that turn.
+6. Stopping the session, closing the app or a failure ends the program and everything it started.
+
+### What is asked, allowed and refused
+
+| Request | Decision |
+| --- | --- |
+| Read or search in the workspace | Allowed |
+| Read outside the workspace | One card for each request |
+| Write or edit a file | One card for each change, showing the path and the change |
+| Run a command | One card for each command, showing the command. Background commands and commands too long to show are refused |
+| Open a page or search the web | One card for each request, after CoWork's domain settings |
+| A simple question for you | Shown as a CoWork question. Other questions are asked in the reply |
+| Protected system folders, `.git/`, `.cowork/policy/`, credential stores, commands on the blocked list | Refused without asking |
+| Any other tool | Not offered to the program, and refused if requested |
+
+There is no "Always allow" here. A card that is dismissed, fails or belongs to a stopped session counts as no. Your own allow rules in Claude Code do not skip the cards, and hooks from your settings do not run.
+
+Claude Code loads a file named as `@file` without asking. CoWork leaves such a mention alone only when it points into the workspace. Any other one is turned into plain text.
+
+**There is no CoWork sandbox.** Native sessions run commands in a sandbox; here an approved command runs with your own rights. Read each command before you allow it.
+
+### The command line
+
+| Option | Why |
+| --- | --- |
+| `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose` | One turn with structured messages, and no prompt text in the process list |
+| `--permission-mode manual` | Nothing is accepted automatically |
+| `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
+| `--strict-mcp-config`, `--mcp-config <file>` | Only the approval connection, no other MCP servers. The file is readable by you alone and removed after the turn |
+| `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
+| `--tools <list>` | Only the ten tools CoWork has a decision for |
+| `--disable-slash-commands`, `--no-chrome` | No skills or browser control that would act another way |
+| `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores |
+| `--resume <id>` | Continues the conversation. If Claude Code no longer has it, a new one starts and CoWork says so |
+
+Settings that your organization manages for Claude Code still apply.
+
+## Who can start it
+
+Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions. A message from another agent can't use it either.
+
+One exception starts from an agent: in a session that you started, an agent may propose handing a brief to Claude Code. You see the whole brief and approve it once. That run may only read in the workspace; it can't change files, run commands or use the network.
+
+CoWork used to run Claude Code through the acpx adapter. That route is gone for Claude Code. See [ACP / acpx](acp-acpx-integration.md) for the other agents.
+
+## Plan limits
+
+Settings shows how much of your 5-hour, weekly and per-model weekly limits is used, when each resets, and whether extra usage is on. A Claude Code session shows the fullest limit beside the message box and warns when a limit is close, reached, or when extra usage is being billed.
+
+- **Source.** The structured report behind Claude Code's `/usage` command, and the limit notices it sends during a turn. Anthropic marks the report as experimental, so it can change or disappear.
+- **How often.** When you open the Claude Code settings, after a turn, and when you choose **Refresh**. Automatic reads are at least five minutes apart, there is no polling, and failures wait longer each time.
+- **Cost.** `/usage` makes no model call. CoWork checks that on every read and stops asking if a version ever makes one.
+- **What is kept.** Percentages, the name of each limit, reset times and the state of extra usage, in memory only.
+- **What it means.** The figures are Claude Code's own, include your use outside CoWork, and may lag. CoWork only shows them. It never uses them to change your account, model or runtime.
+
+With an API key or a cloud provider there are no plan limits, and Settings says so. What can't be read is left out instead of guessed.
+
+## Troubleshooting
+
+| You see | Do this |
+| --- | --- |
+| Claude Code was not found | Install it, or check that `claude` works in a new terminal, then **Check again** |
+| Not signed in | Run `claude auth login` in your terminal, then **Check again** |
+| A newer version is needed | Update Claude Code, then **Check again** |
+| Your plan is not used | An API key takes priority. Look for `ANTHROPIC_API_KEY` or a key helper in your setup |
+| The session needs Full access | Start a new session with the Full access profile |
+| A limit was reached | Wait for the reset, or start a new session with another model |
+
+## What was tested, and what was not
+
+| Claim | Proof |
+| --- | --- |
+| Options, start-up check, output handling, resume, cancel | `src/electron/agent/claude-code/__tests__/runner.test.ts` |
+| Decisions, protected paths, `@file` mentions | `src/electron/agent/claude-code/__tests__/permission.test.ts` |
+| Token, address and request checks of the local server | `src/electron/agent/claude-code/__tests__/approval-server.test.ts` |
+| Who can start it | `src/electron/agent/claude-code/__tests__/admission.test.ts`, `src/electron/agent/__tests__/executor-claude-code.test.ts` |
+| Finding the program, planted copies, environment | `src/electron/agent/claude-code/__tests__/environment-locate.test.ts` |
+| Sign-in status without account details | `src/electron/agent/claude-code/__tests__/status.test.ts`, `src/electron/ipc/__tests__/claude-code-handlers.test.ts` |
+| Plan limits, timing and back-off | `src/electron/agent/claude-code/__tests__/usage-limits.test.ts` |
+| Cards in Full access | `src/electron/agent/__tests__/daemon-approval.test.ts` |
+| No route through acpx | `src/electron/agent/__tests__/AcpxRuntimeRunner.test.ts` |
+| Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |
+| All of it with the real program | `scripts/qa/local-agent-cli-smoke.mjs`, with Claude Code 2.1.358, a dummy key and a local stand-in for the model |
+
+Not verified:
+
+- **A real Claude subscription.** No account was used. The exact sign-in label and the plan limits report of a subscription come from Anthropic's published types, not from a real answer. If they differ, Settings shows "Other method" or no figures.
+- **Windows and Linux.** The checks with the real program ran on macOS.

@@ -849,6 +849,54 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect(step.error).toBeUndefined();
   });
 
+  it.each([
+    {
+      kind: "rate_limit",
+      reason: "rate_limit_exceeded",
+      usage: { duplicatesBlocked: 0, rateLimitBlocked: 1 },
+      hint: "per-minute call limit",
+    },
+    {
+      kind: "exact",
+      reason: "duplicate_call",
+      usage: { duplicatesBlocked: 1, rateLimitBlocked: 0 },
+      hint: "duplicate call loop",
+    },
+  ])("reports and counts a blocked call as $reason", async (expected) => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("web_fetch", { url: "https://example.com/entry/21" }),
+        textResponse("Summarized the entries already fetched."),
+      ],
+      {},
+    );
+    const runtime = executor as Any;
+    runtime.duplicatesBlockedCount = 0;
+    runtime.rateLimitBlockedCount = 0;
+    runtime.toolCallDeduplicator.checkDuplicate = vi.fn().mockReturnValue({
+      isDuplicate: true,
+      kind: expected.kind,
+      reason: "Blocked for the test.",
+    });
+    const step: Any = { id: "fetch", description: "Look up the entries", status: "pending" };
+
+    await runtime.executeStep(step);
+
+    const blocks = runtime.daemon.logEvent.mock.calls.filter(
+      (call: Any[]) => call[1] === "tool_blocked",
+    );
+    expect(blocks.map((call: Any[]) => call[2])).toEqual([
+      expect.objectContaining({ tool: "web_fetch", reason: expected.reason }),
+    ]);
+    expect(runtime.getBudgetUsage()).toMatchObject(expected.usage);
+
+    const history = JSON.stringify(runtime.conversationHistory);
+    expect(history).toContain(expected.hint);
+    // Once stale, the refusal is dropped from context whichever kind it was.
+    expect(history).not.toContain('"suggestion"');
+    expect(history).toContain("pruned");
+  });
+
   it("suggests write_file as the fallback when create_document is unavailable for html output", () => {
     executor = createExecutorWithStubs([], {});
 
@@ -2364,6 +2412,29 @@ describe("TaskExecutor executeStep failure handling", () => {
 
       expect(String(step.error || "")).toBe("");
       expect(step.status).toBe("completed");
+    });
+
+    const verifyProgram = (files: string[]) =>
+      runVerification({
+        createdFiles: [],
+        files,
+        description: `Verify: confirm ${workspaceDir}/build/sqlite3 exists, reports a version, and is discoverable by a fresh shell through PATH.`,
+        calls: [["run_command", { command: "stat build/sqlite3 && build/sqlite3 --version" }]],
+        results: () => ({ success: true, stdout: "3.50.4\n", stderr: "", exitCode: 0 }),
+      });
+
+    it("accepts a check of a program that has no file extension", async () => {
+      const step = await verifyProgram(["build/sqlite3"]);
+
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("fails a check of a program that was never built", async () => {
+      const step = await verifyProgram(["build/README"]);
+
+      expect(step.status).toBe("failed");
+      expect(String(step.error || "")).toContain("expected artifact file evidence");
     });
 
     it("does not accept a generic successful command that never names the artifact", async () => {
@@ -6639,11 +6710,11 @@ relationship_memory:
     });
   });
 
-  it("blocks alternate OCR probing after reliable PDF extraction already succeeded", async () => {
+  it("blocks running another extractor after reliable PDF extraction already succeeded", async () => {
     executor = createExecutorWithStubs(
       [
         toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
-        toolUseResponse("run_command", { command: "which pdftotext && which ocrmypdf" }),
+        toolUseResponse("run_command", { command: "pdftotext Sens_et_Dieu_finale.pdf -" }),
         textResponse(
           "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
         ),
@@ -6680,6 +6751,53 @@ relationship_memory:
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
     expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("read_file", {
       path: "Sens_et_Dieu_finale.pdf",
+    });
+  });
+
+  it("lets a command look up PDF tools after reliable PDF extraction already succeeded", async () => {
+    executor = createExecutorWithStubs(
+      [
+        toolUseResponse("read_file", { path: "Sens_et_Dieu_finale.pdf" }),
+        toolUseResponse("run_command", {
+          command: "command -v convert || true; tesseract --version | head -1",
+        }),
+        textResponse(
+          "PDF metni zaten güvenilir biçimde çıkarıldı; değerlendirmeyi bu metne dayanarak tamamladım.",
+        ),
+      ],
+      {
+        read_file: {
+          success: true,
+          content:
+            "[PDF Metadata: Pages: 66 | Extraction: complete via embedded text layer; OCR not needed]\n\nKitabın metni burada.",
+          format: "pdf",
+          pdf_extraction: {
+            status: "complete",
+            mode: "pdf-parse",
+            used_fallback: false,
+            preview_limited: false,
+            note: "complete via embedded text layer; OCR not needed",
+            page_count: 66,
+          },
+        },
+        run_command: { success: true, stdout: "tesseract 5.3.4", exitCode: 0 },
+      },
+    );
+
+    const step: Any = {
+      id: "pdf-tool-lookup",
+      description: "PDF metnine dayanarak kitabı değerlendir.",
+      status: "pending",
+      kind: "primary",
+    };
+    (executor as Any).plan = { description: "Plan", steps: [step] };
+
+    await (executor as Any).executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalledWith("run_command", {
+      command: "command -v convert || true; tesseract --version | head -1",
     });
   });
 

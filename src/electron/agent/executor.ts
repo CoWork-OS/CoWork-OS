@@ -554,6 +554,7 @@ import {
   getCurrentDateTimeContext,
   isAskingQuestion,
   ToolCallDeduplicator,
+  type DuplicateCheckResult,
   ToolFailureTracker,
   FileOperationTracker,
   collectMutationTargetPaths as collectMutationTargetPathsUtil,
@@ -572,6 +573,7 @@ import {
   requestsMatchingDocumentFormats,
   type MatchingDocumentDecision,
 } from "./executor-matching-documents-guard";
+import { runsPdfExtractorOnFile } from "./executor-pdf-extractor-utils";
 import { CsvArithmeticVerifier } from "./csv-arithmetic-verifier";
 import { CsvReportEvidenceVerifier } from "./data-evidence-verifier";
 import { ExecutorEventEmitter } from "./executor-event-emitter";
@@ -790,6 +792,7 @@ import {
   descriptionNamesCodeSourceFile,
   extractArtifactExtensionsFromText,
   extractArtifactPathCandidates,
+  extractExtensionlessAbsolutePaths,
   extractArtifactPathAlternativeGroups,
   hasArtifactExtensionMention,
   isReadOnlyConstraintOnlyStep,
@@ -842,6 +845,7 @@ import {
   buildCancellationToolResult as buildCancellationToolResultUtil,
   buildDisabledToolResult as buildDisabledToolResultUtil,
   buildDuplicateToolResult as buildDuplicateToolResultUtil,
+  getBlockedCallReason as getBlockedCallReasonUtil,
   buildInvalidInputToolResult as buildInvalidInputToolResultUtil,
   buildNormalizedToolResult as buildNormalizedToolResultUtil,
   buildRedundantFileOperationToolResult as buildRedundantFileOperationToolResultUtil,
@@ -1810,12 +1814,17 @@ export class TaskExecutor {
       const reconciledPosthoc = Boolean(this.stepContractReconciliationLedger?.[stepId]);
       if (reconciledPosthoc) return true;
 
-      return steps
-        .slice(failedStepIndex + 1)
-        .some(
-          (candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate),
-        );
+      return (
+        this.hasCompletedRecoveryStepAfter(failedStepIndex) ||
+        this.isFailedLookupStepSupersededByVerification(steps[failedStepIndex])
+      );
     });
+  }
+
+  private hasCompletedRecoveryStepAfter(failedStepIndex: number): boolean {
+    return (this.plan?.steps || [])
+      .slice(failedStepIndex + 1)
+      .some((candidate) => candidate.status === "completed" && this.isRecoveryPlanStep(candidate));
   }
 
   /**
@@ -7481,6 +7490,7 @@ ${transcript}
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
   private duplicatesBlockedCount = 0;
+  private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
   private readonly webSearchMaxUsesPerTask: number;
   private readonly webSearchMaxUsesPerStep: number;
@@ -11352,6 +11362,22 @@ ${transcript}
     return Math.max(2000, (this.maxGlobalTurns ?? 80) * 20);
   }
 
+  /** Logs and counts a call the deduplicator refused, and returns the reason to report. */
+  private recordBlockedCall(
+    toolName: string,
+    duplicateCheck: DuplicateCheckResult,
+  ): ReturnType<typeof getBlockedCallReasonUtil> {
+    const reason = getBlockedCallReasonUtil(duplicateCheck);
+    if (reason === "rate_limit_exceeded") {
+      logger.info(`${this.logTag} Blocking rate-limited tool call: ${toolName}`);
+      this.rateLimitBlockedCount += 1;
+    } else {
+      logger.info(`${this.logTag} Blocking duplicate tool call: ${toolName}`);
+      this.duplicatesBlockedCount += 1;
+    }
+    return reason;
+  }
+
   private getBudgetUsage(): NonNullable<Task["budgetUsage"]> {
     return {
       turns: this.globalTurnCount,
@@ -11359,6 +11385,7 @@ ${transcript}
       toolCalls: this.totalToolCallCount,
       webSearchCalls: this.webSearchToolCallCount,
       duplicatesBlocked: this.duplicatesBlockedCount,
+      rateLimitBlocked: this.rateLimitBlockedCount,
     };
   }
 
@@ -18075,9 +18102,10 @@ ${transcript}
   /**
    * A step that only looks something up ("read the image and extract the pseudocode") can fail
    * while the work it was for still gets done another way. It stops counting against the task
-   * once every later step finished and one of them was a check that passed: the deliverable was
-   * confirmed after the failure, so the lookup no longer decides the outcome. A step that had to
-   * change a file, or the check itself, is never treated this way.
+   * once a later check passed with nothing left undone: the deliverable was confirmed after the
+   * failure, so the lookup no longer decides the outcome. Another step may have failed in between
+   * only if it was made good before that check (a first check that led to a repair and a passing
+   * recheck). A step that had to change a file, or the check itself, is never treated this way.
    */
   private isFailedLookupStepSupersededByVerification(step: PlanStep): boolean {
     const steps = this.plan?.steps || [];
@@ -18087,9 +18115,23 @@ ${transcript}
     if (this.resolveStepExecutionContract(step).mode === "mutation_required") return false;
 
     const laterSteps = steps.slice(failedStepIndex + 1);
-    if (laterSteps.length === 0) return false;
-    if (laterSteps.some((candidate) => candidate.status !== "completed")) return false;
-    return laterSteps.some((candidate) => this.isVerificationStep(candidate));
+    const lastFailureIndex = laterSteps.findLastIndex((candidate) => candidate.status === "failed");
+    const confirmed = laterSteps
+      .slice(lastFailureIndex + 1)
+      .some((candidate) => candidate.status === "completed" && this.isVerificationStep(candidate));
+    if (!confirmed) return false;
+
+    const recovered = this.getRecoveredFailureStepIdSet();
+    return laterSteps.every((candidate, index) => {
+      if (candidate.status === "completed") return true;
+      if (candidate.status !== "failed") return false;
+      return (
+        Boolean(this.stepContractReconciliationLedger?.[candidate.id]) ||
+        (recovered.has(candidate.id) &&
+          this.hasCompletedRecoveryStepAfter(failedStepIndex + 1 + index)) ||
+        this.isFailedLookupStepSupersededByVerification(candidate)
+      );
+    });
   }
 
   private getFailedMutationRequiredStepIdsAtCompletion(): string[] {
@@ -19765,10 +19807,7 @@ ${transcript}
       return false;
     }
 
-    const command = String(opts.input?.command || "").toLowerCase();
-    if (!command) return false;
-
-    return /\b(pdftotext|pdfinfo|mutool|qpdf|ocrmypdf|tesseract|pdftoppm)\b/.test(command);
+    return runsPdfExtractorOnFile(String(opts.input?.command || ""));
   }
 
   private buildPdfExtractionProbeBlockedPayload(): {
@@ -24865,6 +24904,7 @@ You are continuing a previous conversation. The context from the previous conver
   private buildToolRecoveryInstruction(opts: {
     disabled: boolean;
     duplicate: boolean;
+    rateLimited?: boolean;
     unavailable: boolean;
     hardFailure: boolean;
     errors: string[];
@@ -24886,6 +24926,7 @@ You are continuing a previous conversation. The context from the previous conver
     const blockers: string[] = [];
     if (opts.disabled) blockers.push("disabled tool");
     if (opts.duplicate) blockers.push("duplicate call loop");
+    if (opts.rateLimited) blockers.push("per-minute call limit");
     if (opts.unavailable) blockers.push("tool unavailable in this context");
     if (opts.hardFailure) blockers.push("hard failure");
     const blockerSummary = blockers.length > 0 ? blockers.join(", ") : "tool failure loop";
@@ -24895,6 +24936,9 @@ You are continuing a previous conversation. The context from the previous conver
       "RECOVERY MODE:",
       `The previous tool attempt hit a ${blockerSummary}.`,
       errorPreview ? `Latest errors: ${errorPreview}` : "",
+      opts.rateLimited
+        ? "Do NOT call the rate-limited tool again until about a minute has passed."
+        : "",
       "Do NOT repeat the same tool call with identical inputs.",
       "Choose a different strategy now:",
       "1) Switch tools or adjust inputs materially.",
@@ -25866,8 +25910,12 @@ You are continuing a previous conversation. The context from the previous conver
         const tr = toolResults[j];
         if (tr?.type !== "tool_result" || !tr.is_error) continue;
         const content = typeof tr.content === "string" ? tr.content : "";
-        // Match duplicate and redundant-file-operation errors
-        if (content.includes('"duplicate":true') || content.includes('"blocked":true')) {
+        // Match duplicate, rate-limited and redundant-file-operation errors
+        if (
+          content.includes('"duplicate":true') ||
+          content.includes('"rate_limited":true') ||
+          content.includes('"blocked":true')
+        ) {
           // Replace verbose content with minimal placeholder
           tr.content = '{"error":"pruned"}';
           pruned++;
@@ -28078,6 +28126,22 @@ You are continuing a previous conversation. The context from the previous conver
       }
     }
     return false;
+  }
+
+  /**
+   * "Confirm /app/sqlite/sqlite3 exists" names a program, which has no file extension, so the
+   * artifact path patterns never see it. The step is about that file when every path it names
+   * this way exists and at least one is a non-empty file in the workspace.
+   */
+  private stepReferencesExistingExtensionlessFile(step: PlanStep): boolean {
+    let namesWorkspaceFile = false;
+    for (const candidate of extractExtensionlessAbsolutePaths(step.description)) {
+      if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
+      const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (stat.isFile() && stat.size > 0) namesWorkspaceFile = true;
+    }
+    return namesWorkspaceFile;
   }
 
   private getFreshArtifactReadExtensions(
@@ -37014,6 +37078,9 @@ Return ONLY a JSON object:
           artifactVerificationTargets,
           requiredArtifactExtensions,
         );
+        if (this.stepReferencesExistingExtensionlessFile(step)) {
+          foundArtifactVerificationEvidence = true;
+        }
         if (priorReadExtensions.size > 0) {
           foundArtifactVerificationEvidence = true;
           for (const extension of priorReadExtensions) {
@@ -38185,6 +38252,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const toolUseCount = (response.content || []).filter(
@@ -38814,11 +38882,10 @@ Return ONLY a JSON object:
                         reason: duplicateCheck.reason || "duplicate_call",
                       });
                     } else {
-                      logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
-                      this.duplicatesBlockedCount += 1;
+                      const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                       this.emitEvent("tool_blocked", {
                         tool: content.name,
-                        reason: "duplicate_call",
+                        reason: blockedReason,
                         message: duplicateCheck.reason,
                       });
                       const duplicateResult = buildDuplicateToolResultUtil({
@@ -38838,6 +38905,9 @@ Return ONLY a JSON object:
                       });
                       if (duplicateResult.hasDuplicateAttempt) {
                         hasDuplicateToolAttempt = true;
+                      }
+                      if (duplicateResult.hasRateLimitedAttempt) {
+                        hasRateLimitedToolAttempt = true;
                       }
                       if (isExecutionToolCall) {
                         this.executionToolLastError =
@@ -40438,6 +40508,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -40464,6 +40535,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { stepId: step.id },
@@ -45445,6 +45517,7 @@ Return ONLY a JSON object:
           let skippedToolCallsByPolicy = 0;
           let hasDisabledToolAttempt = false;
           let hasDuplicateToolAttempt = false;
+          let hasRateLimitedToolAttempt = false;
           let hasUnavailableToolAttempt = false;
           let hasHardToolFailureAttempt = false;
           const batchCreatedPaths = new Set<string>();
@@ -45894,10 +45967,10 @@ Return ONLY a JSON object:
                     content.input,
                   );
                   if (duplicateCheck.isDuplicate) {
-                    logger.info(`${this.logTag} Blocking duplicate tool call: ${content.name}`);
+                    const blockedReason = this.recordBlockedCall(content.name, duplicateCheck);
                     this.emitEvent("tool_blocked", {
                       tool: content.name,
-                      reason: "duplicate_call",
+                      reason: blockedReason,
                       message: duplicateCheck.reason,
                     });
                     const duplicateResult = buildDuplicateToolResultUtil({
@@ -45917,6 +45990,9 @@ Return ONLY a JSON object:
                     });
                     if (duplicateResult.hasDuplicateAttempt) {
                       hasDuplicateToolAttempt = true;
+                    }
+                    if (duplicateResult.hasRateLimitedAttempt) {
+                      hasRateLimitedToolAttempt = true;
                     }
                     if (isExecutionToolCall) {
                       lastExecutionToolError =
@@ -46769,6 +46845,7 @@ Return ONLY a JSON object:
               toolResults,
               hasDisabledToolAttempt,
               hasDuplicateToolAttempt,
+              hasRateLimitedToolAttempt,
               hasUnavailableToolAttempt,
               hasHardToolFailureAttempt,
               toolRecoveryHintInjected,
@@ -46790,6 +46867,7 @@ Return ONLY a JSON object:
                 toolResults,
                 hasDisabledToolAttempt,
                 hasDuplicateToolAttempt,
+                hasRateLimitedToolAttempt,
                 hasUnavailableToolAttempt,
                 hasHardToolFailureAttempt,
                 eventPayload: { followup: true },

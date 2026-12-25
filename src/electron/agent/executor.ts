@@ -612,6 +612,15 @@ import {
 } from "./tool-policy-engine";
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
+import { gpuToolTimeoutMs } from "./gpu-tool-intent";
+import {
+  describeStepWorkBeforeWait,
+  findStepWorkBeforeWait,
+  STEP_WAIT_EVENT_TYPES,
+  type StepWorkBeforeWait,
+} from "./step-event-wait";
+import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
+import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
@@ -1266,6 +1275,8 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "run_applescript",
   "schedule_task",
   "wait_for_event",
+  // Each builds on what the one before it did on the machine.
+  ...GPU_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",
@@ -12554,6 +12565,13 @@ ${transcript}
       return normalizedSettingsTimeout ?? 45 * 60 * 1000;
     }
 
+    if (isGpuToolName(toolName)) {
+      return (
+        normalizedSettingsTimeout ??
+        gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
+      );
+    }
+
     // Private input and approvals wait for a human; cancellation is forwarded to the credential service.
     if (toolName === "browser_vault") return normalizedSettingsTimeout ?? 20 * 60 * 1000;
 
@@ -13448,6 +13466,12 @@ ${transcript}
       // A call that writes several files (create_document with formats) lists them all.
       for (const outputPath of collectReportedOutputPathsUtil(result)) {
         if (outputPath !== filename) this.fileOperationTracker.recordFileCreation(outputPath);
+      }
+    }
+    // Files brought back from a GPU machine; the input path is the one on the machine.
+    if (toolSucceeded && toolName === "gpu_download" && Array.isArray(result?.files)) {
+      for (const file of result.files) {
+        if (typeof file === "string") this.fileOperationTracker.recordFileCreation(file);
       }
     }
     // canvas_export writes a page folder (index.html + assets/); each file is task output.
@@ -15663,8 +15687,11 @@ ${transcript}
       const hasFileMutationTool = requiredTools.has("write_file") || requiredTools.has("edit_file");
       const hasSpecializedArtifactTool =
         requiredTools.has("application_operation") ||
-        // The plan says a command writes the file ("run the export script").
-        (declaresOutputs && requiredTools.has("run_command")) ||
+        // The plan says a command writes the file ("run the export script"), or a GPU machine.
+        (declaresOutputs &&
+          Array.from(requiredTools).some(
+            (name) => name === "run_command" || isGpuToolName(name),
+          )) ||
         requiredTools.has("create_document") ||
         requiredTools.has("generate_document") ||
         requiredTools.has("compile_latex") ||
@@ -16418,6 +16445,7 @@ ${transcript}
     return (
       hasNativeApplicationOutputIntent(taskText) ||
       requestsCliAnythingApp(taskText) ||
+      requestsGpuMachine(taskText) ||
       /\b(edit|modify|change|update|retouch|inpaint|remove|replace|analy[sz]e|describe|review|compare|inspect|website|webapp|code|component|page|ui|screenshot)\b/.test(
         taskText,
       ) ||
@@ -22920,6 +22948,9 @@ ${transcript}
       // admitted them; the PACT runtime admits and approves every call itself. Step prose
       // rarely names a file write, so step scoping would otherwise hide them from every step.
       if (tool.runtime?.capabilityTags?.[0] === "business") return true;
+      // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
+      // "Compile the renderer" does not say where it runs.
+      if (isGpuToolName(name)) return true;
       return allowlist.has(name);
     });
 
@@ -24392,7 +24423,13 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   private isExecutionTool(toolName: string): boolean {
-    return toolName === "run_command" || toolName === "run_applescript";
+    return (
+      toolName === "run_command" ||
+      toolName === "run_applescript" ||
+      // Commands on the person's GPU machine.
+      toolName === "gpu_run_command" ||
+      toolName === "gpu_job_start"
+    );
   }
 
   private isCrossStepFailureBlockExemptTool(toolName: string): boolean {
@@ -29384,6 +29421,7 @@ You are continuing a previous conversation. The context from the previous conver
     return (
       this.isFileMutationTool(canonicalToolName) ||
       canonicalToolName === "run_command" ||
+      canonicalToolName === "gpu_download" ||
       canonicalToolName === "application_operation"
     );
   }
@@ -29734,9 +29772,7 @@ You are continuing a previous conversation. The context from the previous conver
     stepContract: StepExecutionContract,
     evidence: MutationEvidence,
   ): string[] {
-    if (canonicalizeToolNameUtil(evidence.canonical_tool) !== "run_command") {
-      return [];
-    }
+    if (!["run_command", "gpu_download"].includes(evidence.canonical_tool)) return [];
     if (!evidence.mtime_after_step_start) {
       return [];
     }
@@ -29976,6 +30012,16 @@ You are continuing a previous conversation. The context from the previous conver
     }
     if (canonicalToolName === "run_command") {
       return this.collectRunCommandMutationEvidence(opts);
+    }
+    if (canonicalToolName === "gpu_download") {
+      // Its result lists the workspace files; its input path is on the machine.
+      const file = Array.isArray(opts.result?.files) ? opts.result.files[0] : undefined;
+      if (opts.result?.success !== true || typeof file !== "string" || !file) return null;
+      return this.buildObservedMutationEvidence({
+        canonicalToolName,
+        reportedPath: file,
+        thresholdMs: Math.max(0, (opts.toolStartedAt ?? opts.stepStartedAt) - 1000),
+      });
     }
     if (!this.isFileMutationTool(canonicalToolName)) {
       return null;
@@ -35915,6 +35961,7 @@ Return ONLY a JSON object:
       while (this.paused && !this.cancelled) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
+      if (this.pausePlanForEventWait(step)) return;
 
       const completedSteps = this.plan.steps.filter(
         (s) => s.status === "completed" || s.status === "skipped",
@@ -35990,6 +36037,7 @@ Return ONLY a JSON object:
         if (this.cancelled && this.cancelReason !== "timeout") {
           return;
         }
+        if (this.pausePlanForEventWait(step)) return;
         const unfinishedLaterSteps = this.plan.steps
           .slice(index + 1)
           .some((later) => later.status === "pending" || later.status === "in_progress");
@@ -36060,6 +36108,8 @@ Return ONLY a JSON object:
           });
           return;
         }
+
+        if (this.pausePlanForEventWait(step)) return;
 
         // If step was aborted due to timeout or cancellation
         if (this.isAbortLikeError(error)) {
@@ -36645,6 +36695,7 @@ Return ONLY a JSON object:
     this.ensureVerificationOutcomeSets();
     const isPlanVerifyStep = this.isVerificationStep(step);
     const stepContract = this.resolveStepExecutionContract(step);
+    const workBeforeWait = this.getStepWorkBeforeWait(step);
     this.emitEvent("step_started", {
       step,
       contract_mode: stepContract.mode,
@@ -37182,6 +37233,8 @@ Return ONLY a JSON object:
             : "");
       }
 
+      if (workBeforeWait) stepContext += describeStepWorkBeforeWait(workBeforeWait);
+
       const workspaceAliasHints = this.getStepAliasPathHints(step.id);
       if (workspaceAliasHints.length > 0) {
         stepContext +=
@@ -37318,7 +37371,11 @@ Return ONLY a JSON object:
           }
         }
       }
-      let stepSucceededWithFileMutation = false;
+      const fileBeforeWait =
+        workBeforeWait &&
+        stepContract.requiresMutation &&
+        this.findFileWrittenSince(workBeforeWait.startedAt);
+      let stepSucceededWithFileMutation = Boolean(fileBeforeWait);
       let stepSucceededWithCanvasMutation = false;
       const mutationEvidence: MutationEvidence[] = [];
       const successfulMutationGuardKeys = new Set<string>();
@@ -37331,8 +37388,18 @@ Return ONLY a JSON object:
       let mutationAttempted = false;
       let stepAttemptedToolUse = false;
       let stepAttemptedExecutionTool = false;
-      const requiredToolsAttempted = new Set<string>();
-      const requiredToolsSucceeded = new Set<string>();
+      // A step that goes on after a wait is not asked to do its work a second time.
+      const toolsBeforeWait = (workBeforeWait?.tools ?? []).map(canonicalizeToolNameUtil);
+      const requiredToolsAttempted = new Set<string>(toolsBeforeWait);
+      const requiredToolsSucceeded = new Set<string>(toolsBeforeWait);
+      if (fileBeforeWait) {
+        for (const toolName of this.getEquivalentRequiredMutationToolsFromEvidence(
+          stepContract,
+          fileBeforeWait,
+        )) {
+          requiredToolsSucceeded.add(toolName);
+        }
+      }
       let pendingVideoJob: { provider: string; jobId: string } | undefined;
       let videoProgressIteration = -1;
       let hadToolError = false;
@@ -38278,10 +38345,17 @@ Return ONLY a JSON object:
                 foundBrowserNavigationEvidence &&
                 foundBrowserInspectionEvidence,
             });
+          // The turn ends because the task waits for an event (a GPU job, say): what the step still
+          // owes comes after that, so it is not pushed to do it now.
+          const endsTurnToWait =
+            response.stopReason === "end_turn" &&
+            !responseHasToolUse &&
+            this.daemon.isWaitingForEvent?.(this.task.id) === true;
           if (
             response.stopReason === "end_turn" &&
             stepContract.requiresMutation &&
             !responseHasToolUse &&
+            !endsTurnToWait &&
             !mutationSatisfiedForAssistantText &&
             !priorMutationReuseAfterAssistantText.satisfied &&
             !assistantAskedQuestion &&
@@ -38324,6 +38398,7 @@ Return ONLY a JSON object:
             response.stopReason === "end_turn" &&
             stepContract.requiresMutation &&
             !responseHasToolUse &&
+            !endsTurnToWait &&
             !assistantAskedQuestion &&
             !verificationRerunNudgeInjected &&
             unresolvedVerificationCommandFailures.size > 0
@@ -38359,6 +38434,7 @@ Return ONLY a JSON object:
           if (
             response.stopReason === "end_turn" &&
             !responseHasToolUse &&
+            !endsTurnToWait &&
             !assistantAskedQuestion &&
             !localModelStepFinalizationForced &&
             stepSoftDeadlineWrapUpIteration === 0 &&
@@ -40977,10 +41053,13 @@ Return ONLY a JSON object:
           if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
-            toolUseNamesThisIteration.includes("run_command") &&
+            toolUseNamesThisIteration.some(
+              (toolName) => toolName === "run_command" || isGpuToolName(toolName),
+            ) &&
             !mutationSatisfiedForCheckpoint
           ) {
-            // Installing, building or configuring is work toward the file, not a read loop.
+            // Installing, building or configuring is work toward the file, not a read loop. So is
+            // work on a GPU machine: its files come to the workspace at the end.
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =
@@ -41955,6 +42034,10 @@ Return ONLY a JSON object:
         });
       }
 
+      // The step waits for an event, so what it still owes is not a failure: the plan pauses now and
+      // the step goes on afterwards (pausePlanForEventWait).
+      if (stepFailed && this.daemon.isWaitingForEvent?.(this.task.id) === true) return;
+
       const stepFailureCode = stepFailed
         ? ((lastFailureReason === lastToolErrorReason ? lastToolFailureCode : undefined) ??
           classifyStepFailure(lastFailureReason))
@@ -42405,6 +42488,72 @@ Return ONLY a JSON object:
       });
       throw error;
     }
+  }
+
+  /**
+   * A step that began to wait for an event (wait_for_event, gpu_job_wait) ends this pass over the
+   * plan: the later steps need what the event brings. The task pauses, and the message about the
+   * event resumes the plan as an answer from the person does.
+   */
+  private pausePlanForEventWait(step: PlanStep): boolean {
+    if (this.cancelled || this.daemon.parkForEventWait?.(this.task.id) !== true) return false;
+    // A step that was judged without the awaited result runs again once it is there.
+    if (step.status !== "completed" && step.status !== "skipped") {
+      step.status = "pending";
+      step.error = undefined;
+      step.completedAt = undefined;
+    }
+    this.waitingForUserInput = true;
+    this.saveConversationSnapshot();
+    return true;
+  }
+
+  /** What this step did before the task paused for an event, when it goes on after that. */
+  private getStepWorkBeforeWait(step: PlanStep): StepWorkBeforeWait | undefined {
+    try {
+      const read = (types: string[]) => this.daemon?.getTaskEvents?.(this.task.id, { types });
+      // Most tasks never wait, and the full history of a long one is large.
+      if (!read(["event_wait_parked"])?.length) return undefined;
+      const events = read(STEP_WAIT_EVENT_TYPES);
+      return findStepWorkBeforeWait(
+        step.id,
+        events.filter((event) => belongsToTaskRun(this.task, event)),
+        new Set([step.id, ...(this.plan?.steps ?? []).map((planned) => planned.id)]),
+      );
+    } catch (error: unknown) {
+      logger.warn(`${this.logTag} Could not read what the step did before its wait:`, error);
+      return undefined;
+    }
+  }
+
+  /** A workspace file the task wrote since then, as proof for a step that goes on after a wait. */
+  private findFileWrittenSince(since: number): MutationEvidence | null {
+    for (const event of this.getWorkspaceMutationEventsSince(since)) {
+      const { eventType, reportedPath, eventTimestamp } = this.getWorkspaceMutationEventPath(event);
+      const evidence =
+        reportedPath &&
+        this.buildObservedMutationEvidence({
+          canonicalToolName: "run_command",
+          reportedPath,
+          thresholdMs: since,
+          observedEventType: eventType,
+          observedEventTimestamp: eventTimestamp,
+        });
+      if (evidence) return evidence;
+    }
+    return null;
+  }
+
+  /**
+   * A message to a paused task is worked on before its plan goes on. With no step left to run,
+   * the reply is the task's answer: without this the task would end with what it said before it
+   * paused.
+   */
+  private recordAnswerOfResumedPlan(messages: LLMMessage[]): void {
+    const steps = this.plan?.steps ?? [];
+    const done = steps.every((step) => step.status === "completed" || step.status === "skipped");
+    const answered = steps.filter((step) => !this.isVerificationStep(step)).at(-1);
+    if (done && answered) this.recordAssistantOutput(messages, answered);
   }
 
   private async resumeAfterPause(): Promise<void> {
@@ -47592,6 +47741,12 @@ Return ONLY a JSON object:
       }
 
       if (shouldResumeAfterFollowup && this.plan) {
+        // It began to wait for another event: the plan goes on when that one arrives.
+        if (this.daemon.parkForEventWait?.(this.task.id) === true) {
+          this.waitingForUserInput = true;
+          return;
+        }
+        if (hasProvidedTextResponse) this.recordAnswerOfResumedPlan(messages);
         resumeAttempted = true;
         await this.resumeAfterPause();
         return;

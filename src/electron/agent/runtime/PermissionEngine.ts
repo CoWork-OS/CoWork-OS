@@ -44,7 +44,10 @@ import {
   extractDomainFromUrl,
   extractUrlFromToolInput,
 } from "../security/export-permission-context";
-import { isExplicitExportConsentRequest } from "../visual-consent-policy";
+import {
+  isExplicitExportConsentRequest,
+  isGpuMachineConsentRequest,
+} from "../visual-consent-policy";
 import {
   isLikelyNetworkShellCommand,
   maskShellDataArguments,
@@ -434,7 +437,22 @@ export class PermissionEngine {
       return this.withAccessProfileApprovalPolicy(request, facts, profileDecision);
     }
 
-    const modeDecision = this.evaluateModeDefaults(request.mode, facts);
+    let modeDecision = this.evaluateModeDefaults(request.mode, facts);
+    // Older tasks without an access profile can run in a mode that never asks. The first use of
+    // a GPU machine still does, as it does under Full access.
+    if (
+      modeDecision.decision === "allow" &&
+      isGpuMachineConsentRequest(facts.toolName, request.approvalType)
+    ) {
+      modeDecision = {
+        decision: "ask",
+        reason: {
+          type: "mode",
+          mode: request.mode,
+          summary: "Using a GPU machine requires explicit consent once per task, in every mode.",
+        },
+      };
+    }
     const shouldFallback =
       modeDecision.decision === "deny" &&
       request.denyState &&
@@ -846,8 +864,9 @@ export class PermissionEngine {
     const profile = this.getRuntimeAccessProfile(request);
     const never = profile?.approval === "never";
     // Visual analysis and read_terminal send local content to the selected model
-    // provider. Keep explicit consent, including in Full access: a desktop task can
-    // ask the user, while a headless task without an approval channel remains blocked.
+    // provider, and the GPU machine tools to another computer. Keep explicit consent,
+    // including in Full access: a desktop task can ask the user, while a headless task
+    // without an approval channel remains blocked.
     const exportConsent = isExplicitExportConsentRequest(facts.toolName, request.approvalType);
     const deniedByNever = never && result.decision === "ask" && !exportConsent;
     const decision = deniedByNever ? "deny" : result.decision;

@@ -11,6 +11,7 @@ import type { AccessProfileDefinition, AccessProfileId } from "./access-profiles
 import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
 import type { GameBriefStatus } from "./game-brief";
+import { GPU_TOOL_NAMES } from "./gpu-machines";
 import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-voices";
 
 // Core types shared between main and renderer processes
@@ -878,6 +879,12 @@ export type EventType =
   // Conversation persistence
   | "conversation_snapshot" // Full conversation history for restoration
   // Git Worktree events
+  // GPU machines
+  | "gpu_job_updated" // A job on a GPU machine started, ended or was stopped (GpuJobUpdate)
+  | "gpu_preview_shown" // Frames or a clip from a GPU machine, drawn in the chat (GpuPreviewShown)
+  | "event_wait_started" // The task will wait for an event (wait_for_event, gpu_job_wait)
+  | "event_wait_parked"
+  | "event_wait_resolved"
   | "worktree_created" // Worktree was set up for this task
   | "worktree_committed" // Auto-commit happened in worktree
   | "worktree_merge_start" // Merge to base branch started
@@ -1743,6 +1750,16 @@ export type ToolType =
   | "pact_discover"
   | "pact_send_message"
   | "pact_get_conversation"
+  // GPU machines over SSH
+  | "gpu_machines"
+  | "gpu_run_command"
+  | "gpu_upload"
+  | "gpu_download"
+  | "gpu_preview"
+  | "gpu_job_start"
+  | "gpu_job_status"
+  | "gpu_job_wait"
+  | "gpu_job_stop"
   // Notion
   | "notion_action"
   // Box
@@ -1992,6 +2009,16 @@ export const TOOL_GROUPS = {
     // are read locally by pact_get_conversation).
     "pact_discover",
     "pact_send_message",
+    // GPU machines reached over SSH.
+    "gpu_machines",
+    "gpu_run_command",
+    "gpu_upload",
+    "gpu_download",
+    "gpu_preview",
+    "gpu_job_start",
+    "gpu_job_status",
+    "gpu_job_wait",
+    "gpu_job_stop",
     "notion_action",
     "box_action",
     "onedrive_action",
@@ -2260,6 +2287,15 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   pact_discover: "network",
   pact_send_message: "network",
   pact_get_conversation: "read",
+  gpu_machines: "network",
+  gpu_run_command: "network",
+  gpu_upload: "network",
+  gpu_download: "network",
+  gpu_preview: "network",
+  gpu_job_start: "network",
+  gpu_job_status: "network",
+  gpu_job_wait: "network",
+  gpu_job_stop: "network",
   notion_action: "network",
   box_action: "network",
   onedrive_action: "network",
@@ -2370,6 +2406,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "swarm_note",
       "list_terminal_tabs",
       "read_terminal",
+      // The owner's rented machines, reached with their SSH key and billed to them.
+      ...GPU_TOOL_NAMES,
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2384,6 +2422,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "swarm_note",
       "list_terminal_tabs",
       "read_terminal",
+      // The owner's rented machines, reached with their SSH key and billed to them.
+      ...GPU_TOOL_NAMES,
     ],
     requireApprovalFor: ["delete_file"],
   },

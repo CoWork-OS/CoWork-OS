@@ -22,6 +22,7 @@ import {
   SessionChecklistState,
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
+import { GpuJobsSection } from "./GpuJobsSection";
 import { ClickableFilePath } from "./RightPanelFileLink";
 import { RightPanelContextSection } from "./RightPanelContextSection";
 import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
@@ -1445,6 +1446,7 @@ function RightPanelComponent({
     checklist: true,
     // The header says how the sub-agents are doing; the list opens on request.
     collaborativeAgents: subAgentsFocusRequest > 0,
+    gpuJobs: true,
     cost: true,
     folder: true,
     context: true,
@@ -2265,6 +2267,13 @@ function RightPanelComponent({
         statsEnabled={subAgentStatsEnabled}
         sectionRef={collaborativeAgentsSectionRef}
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+      />
+
+      <GpuJobsSection
+        taskId={task?.id}
+        events={events}
+        expanded={expandedSections.gpuJobs}
+        toggleSection={() => toggleSection("gpuJobs")}
       />
 
       <CostSection

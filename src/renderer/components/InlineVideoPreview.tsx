@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FileViewerResult } from "../../electron/preload";
-import { createVideoObjectUrl } from "../utils/videoPlayback";
+import { createVideoObjectUrl, hasMediaUrlExpired } from "../utils/videoPlayback";
+import { InlineVideoPlayer } from "./InlineVideoPlayer";
 
 type InlineVideoPreviewProps = {
   filePath: string;
@@ -11,15 +12,6 @@ type InlineVideoPreviewProps = {
   loop?: boolean;
   className?: string;
   onOpenViewer?: (path: string) => void;
-};
-
-const formatFileSize = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(1)} MB`;
 };
 
 export function InlineVideoPreview({
@@ -37,12 +29,8 @@ export function InlineVideoPreview({
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const subtitle = useMemo(() => {
-    if (!result) return "";
-    const parts = [result.mimeType || "Video", formatFileSize(result.size)].filter(Boolean);
-    return parts.join(" • ");
-  }, [result]);
+  const urlReadAtRef = useRef(0);
+  const renewingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +51,7 @@ export function InlineVideoPreview({
           setError("File is not a previewable video.");
           return;
         }
+        urlReadAtRef.current = Date.now();
         setResult(response.data);
       } catch (e: unknown) {
         if (cancelled) return;
@@ -138,6 +127,31 @@ export function InlineVideoPreview({
     };
   }, [result?.playbackUrl]);
 
+  // The address of a larger video stops working after a while. A player that needs more of the
+  // file then only waits, without an error, so it asks here for a new address.
+  const renewUrl = (): boolean => {
+    if (!playbackUrl || !hasMediaUrlExpired(playbackUrl, urlReadAtRef.current)) return false;
+    if (renewingRef.current) return true;
+    renewingRef.current = true;
+    void window.electronAPI
+      .readFileForViewer(filePath, workspacePath)
+      .then((response) => {
+        if (!response.success || !response.data?.playbackUrl) {
+          setError(response.error || "Failed to load video preview");
+          return;
+        }
+        urlReadAtRef.current = Date.now();
+        setResult(response.data);
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Failed to load video preview"),
+      )
+      .finally(() => {
+        renewingRef.current = false;
+      });
+    return true;
+  };
+
   const handleOpen = async () => {
     if (onOpenViewer) {
       onOpenViewer(filePath);
@@ -154,82 +168,27 @@ export function InlineVideoPreview({
 
   return (
     <div className={`inline-video-preview ${className}`.trim()}>
-      {loading && <div className="inline-video-loading">Loading video…</div>}
+      {loading && <div className="inline-video-loading" role="status" aria-label="Loading video" />}
 
       {!loading && error && <div className="inline-video-error">{error}</div>}
 
       {!loading && !error && playbackUrl && (
-        <>
-          <div className="inline-video-header">
-            <div className="inline-video-header-left">
-              <div className="inline-video-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                  <rect
-                    x="3"
-                    y="5"
-                    width="14"
-                    height="14"
-                    rx="2"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  />
-                  <path d="M10 9.5v5l4-2.5-4-2.5Z" fill="currentColor" />
-                  <path d="m17 10 4-2v8l-4-2" stroke="currentColor" strokeWidth="2" />
-                </svg>
-              </div>
-              <div className="inline-video-name-wrap">
-                <div className="inline-video-filename" title={displayTitle}>
-                  {displayTitle}
-                </div>
-                {subtitle && <div className="inline-video-subtitle">{subtitle}</div>}
-              </div>
-            </div>
-            <div className="inline-video-header-actions">
-              <button className="inline-video-action-btn" onClick={handleOpen} title="Open preview">
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <polyline points="15 3 21 3 21 9" />
-                  <polyline points="9 21 3 21 3 15" />
-                  <line x1="21" y1="3" x2="14" y2="10" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          <div className="inline-video-player-wrap">
-            <video
-              key={playbackUrl}
-              className="inline-video-player"
-              src={playbackUrl}
-              controls
-              // blob: URLs hold data already in memory — "auto" is fine and speeds up first-frame.
-              // For media-server URLs the full video must be fetched, so use "metadata" to avoid
-              // eagerly downloading potentially large files.
-              preload={playbackUrl?.startsWith("blob:") ? "auto" : "metadata"}
-              playsInline
-              muted={muted}
-              loop={loop}
-              poster={posterUrl || result?.posterDataUrl || undefined}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              onLoadedMetadata={() => {
-                setError((current) =>
-                  current === "This video failed to load in the app preview." ? null : current,
-                );
-              }}
-              onError={() => {
-                setError("This video failed to load in the app preview.");
-              }}
-            />
-          </div>
-        </>
+        <InlineVideoPlayer
+          key={filePath}
+          src={playbackUrl}
+          label={displayTitle}
+          poster={posterUrl || result?.posterDataUrl || undefined}
+          muted={muted}
+          loop={loop}
+          onExpand={() => void handleOpen()}
+          onLoaded={() =>
+            setError((current) =>
+              current === "This video failed to load in the app preview." ? null : current,
+            )
+          }
+          renewUrl={renewUrl}
+          onError={() => setError("This video failed to load in the app preview.")}
+        />
       )}
     </div>
   );

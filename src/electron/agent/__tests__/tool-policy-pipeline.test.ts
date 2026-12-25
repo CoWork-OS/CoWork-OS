@@ -181,14 +181,18 @@ describe("ToolPolicyPipeline", () => {
         accessNetworkMode: "enabled",
       },
     } as Any;
-    const evaluateVisual = (inlineApprovalAvailable: boolean, toolName = "analyze_image") =>
+    const evaluateVisual = (
+      inlineApprovalAvailable: boolean,
+      toolName = "analyze_image",
+      approvalType: ApprovalType = "data_export",
+    ) =>
       evaluateToolPolicyPipeline({
         workspace: fullAccessWorkspace,
         toolName,
         toolInput: { path: "image.png" },
         approvalRequired: true,
-        runtimeApprovalType: "data_export",
-        permissionApprovalType: "data_export",
+        runtimeApprovalType: approvalType,
+        permissionApprovalType: approvalType,
         inlineApprovalAvailable,
         permissionEvaluation: async () =>
           PermissionEngine.evaluate({
@@ -197,7 +201,7 @@ describe("ToolPolicyPipeline", () => {
             toolInput: { path: "image.png" },
             mode: "bypass_permissions",
             rules: [],
-            approvalType: "data_export",
+            approvalType,
           }),
       });
 
@@ -207,6 +211,11 @@ describe("ToolPolicyPipeline", () => {
     // Reading the user's terminal output asks like visual analysis does.
     expect((await evaluateVisual(true, "read_terminal")).decision).toBe("require_approval");
     expect((await evaluateVisual(false, "read_terminal")).decision).toBe("deny");
+    // So does the first use of a GPU machine.
+    const gpu = async (inline: boolean) =>
+      (await evaluateVisual(inline, "gpu_run_command", "external_service")).decision;
+    expect(await gpu(true)).toBe("require_approval");
+    expect(await gpu(false)).toBe("deny");
   });
 
   it("preserves destructive runtime approval semantics for custom tools", async () => {

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { GPU_TOOL_NAMES } from "../../../../shared/gpu-machines";
 import type { PermissionRule, Workspace } from "../../../../shared/types";
 import { PermissionEngine } from "../PermissionEngine";
 
@@ -1492,6 +1493,23 @@ describe("PermissionEngine", () => {
         expect(result.reason.summary).toContain("explicit consent");
       },
     );
+
+    it("asks before using a GPU machine even in Full access, unlike other services", () => {
+      const inFullAccess = (toolName: string) =>
+        evaluate({
+          workspace: namedWorkspace({
+            accessProfileId: "full_access",
+            accessSandboxMode: "danger-full-access",
+            accessApprovalPolicy: "never",
+            accessNetworkMode: "enabled",
+          }),
+          toolName,
+          approvalType: "external_service",
+          toolInput: { machine: "render-box" },
+        }).decision;
+      expect(GPU_TOOL_NAMES.map(inFullAccess)).toEqual(GPU_TOOL_NAMES.map(() => "ask"));
+      expect(inFullAccess("pact_send_message")).toBe("deny");
+    });
 
     it("still denies unrelated exports when Full access cannot request consent", () => {
       const result = evaluate({

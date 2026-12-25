@@ -68,6 +68,10 @@ describe("classifyTaskActivity", () => {
       "Resume available",
     );
     expect(classifyTaskActivity(task("d", { status: "executing" }))?.category).toBe("running");
+    // It continues by itself when the event arrives.
+    expect(
+      classifyTaskActivity(task("w", { status: "paused", outcomeReason: "awaiting_event" })),
+    ).toEqual({ category: "running", label: "Waiting" });
     expect(classifyTaskActivity(task("e", { status: "failed" }))).toBeNull();
     expect(classifyTaskActivity(task("f"))).toBeNull();
   });

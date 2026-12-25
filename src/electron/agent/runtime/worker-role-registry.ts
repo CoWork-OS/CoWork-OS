@@ -6,6 +6,7 @@ import type {
   WorkerRoleKind,
   WorkerRoleSpec,
 } from "../../../shared/types";
+import { GPU_CHANGE_TOOLS } from "../../../shared/gpu-machines";
 import { MEMORY_WRITE_TOOL_NAMES } from "../../../shared/types";
 
 const VERIFIER_DENY_LIST = [
@@ -51,6 +52,8 @@ const VERIFIER_DENY_LIST = [
   "voice_call",
   // A message to a business agent can change the user's account there.
   "pact_send_message",
+  // Code on, and files to, a machine the user pays for; looking at it stays possible.
+  ...GPU_CHANGE_TOOLS,
   "generate_video",
   "cancel_video_generation_job",
   // Browser/QA actions can submit forms, upload data, or alter the browser
@@ -124,6 +127,7 @@ const RESEARCHER_DENY_LIST = [
   "group:meta",
   // Research never sends requests to a business on the user's behalf.
   "pact_send_message",
+  ...GPU_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",

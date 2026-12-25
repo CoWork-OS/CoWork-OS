@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { FileOperationTracker } from "../executor-helpers";
 
 describe("TaskExecutor command execution requirement detection", () => {
   it.each([
@@ -445,6 +446,26 @@ describe("TaskExecutor test-run requirement", () => {
       { success: true, path: "CHANGES.md" },
     );
     expect(executor.getUnmetTestRunRequirement()).toBeNull();
+  });
+
+  it("counts work on a GPU machine: its commands run and its downloads are created files", () => {
+    const executor = createTestRunExecutor("Render frame.png on my GPU machine.");
+    executor.fileOperationTracker = new FileOperationTracker();
+    expect(executor.isExecutionTool("gpu_run_command")).toBe(true);
+    expect(executor.isExecutionTool("gpu_job_start")).toBe(true);
+    expect(executor.isExecutionTool("gpu_download")).toBe(false);
+
+    const download = { remote_path: "out", local_path: "previews" };
+    executor.recordFileOperation("gpu_download", download, { success: false, error: "offline" });
+    expect(executor.fileOperationTracker.getCreatedFiles()).toEqual([]);
+    executor.recordFileOperation("gpu_download", download, {
+      success: true,
+      files: ["previews/frame.png", "previews/end.png"],
+    });
+    expect(executor.fileOperationTracker.getCreatedFiles()).toEqual([
+      "previews/frame.png",
+      "previews/end.png",
+    ]);
   });
 
   it("lets a failing re-run override an earlier passing run", () => {

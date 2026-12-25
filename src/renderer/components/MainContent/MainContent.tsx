@@ -1,6 +1,7 @@
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
-import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../../shared/run-outcome";
+import { isEventWaitMessage } from "../../../shared/event-wait-message";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
@@ -4247,7 +4248,8 @@ function MainContentComponent({
       if (isImageFileEvent(event)) return true;
       if (isVideoFileEvent(event)) return true;
       if (workspace?.path && getStepCompletionPreviewPath(event)) return true;
-      if (effectiveType === "follow_up_completed") return true;
+      if (effectiveType === "follow_up_completed")
+        return !isEventWaitMessage(String(event.payload?.followUpMessage ?? "").trim());
       if (
         effectiveType === "context_compaction_started" ||
         effectiveType === "context_compaction_completed" ||
@@ -7808,6 +7810,7 @@ function MainContentComponent({
     return undefined;
   }, [events, task?.id, task?.status]);
   const effectivePauseReasonCode =
+    (task?.outcomeReason === AWAITING_EVENT_REASON ? AWAITING_EVENT_REASON : undefined) ||
     task?.awaitingUserInputReasonCode ||
     (typeof latestPauseEvent?.payload?.reason === "string"
       ? latestPauseEvent.payload.reason
@@ -9563,11 +9566,13 @@ function MainContentComponent({
       !followUpHold &&
       !hasActiveStructuredInputRequest
     ) {
+      const goesOnByItself = effectivePauseReasonCode === AWAITING_EVENT_REASON;
       return {
-        tone: "warning",
-        icon: <CirclePause />,
+        tone: goesOnByItself ? "neutral" : "warning",
+        icon: goesOnByItself ? <Hourglass /> : <CirclePause />,
         message: (
           <TaskPauseBanner
+            waitingFor={goesOnByItself ? taskStatusStripModel.phaseLabel : undefined}
             message={effectivePauseMessage}
             messageInConversation={pauseMessageInChat}
             reasonCode={effectivePauseReasonCode}
@@ -10909,7 +10914,7 @@ function MainContentComponent({
                     ? "Draft a follow-up…"
                     : isBotConversation
                       ? `Message ${botName}`
-                      : task.status === "paused"
+                      : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
                         ? "Reply to continue…"
                         : !isTaskWorking && !remoteSession
                           ? "Ask a follow-up…"

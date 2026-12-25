@@ -225,6 +225,10 @@ const MemoryHubSettings = lazySettingsPanel(
   "MemoryHubSettings",
 );
 const WorktreeSettings = lazySettingsPanel(() => import("./WorktreeSettings"), "WorktreeSettings");
+const GpuMachineSettings = lazySettingsPanel(
+  () => import("./GpuMachineSettings"),
+  "GpuMachineSettings",
+);
 const UsageInsightsPanel = lazySettingsPanel(
   () => import("./UsageInsightsPanel"),
   "UsageInsightsPanel",
@@ -810,7 +814,7 @@ type SidebarSearchTarget = {
   aiModelsSubTab?: "llm" | "image" | "video" | "search";
   automationsSubTab?: "routines" | "queue" | "subconscious" | "scheduled" | "hooks" | "triggers";
   skillsSubTab?: "custom" | "store";
-  integrationsSubTab?: "git" | "connectors" | "identity";
+  integrationsSubTab?: "git" | "connectors" | "gpu" | "identity";
   accessSubTab?: "controlplane" | "webaccess";
 };
 
@@ -1309,6 +1313,10 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       target: { tab: "integrations", integrationsSubTab: "connectors" },
     },
     {
+      terms: ["gpu", "gpu machines", "ssh", "cuda", "lambda", "cloud gpu", "render"],
+      target: { tab: "integrations", integrationsSubTab: "gpu" },
+    },
+    {
       terms: ["identity", "contacts", "crm", "contact identity"],
       target: { tab: "integrations", integrationsSubTab: "identity" },
     },
@@ -1699,7 +1707,7 @@ export function Settings({
       ),
   );
   const [activeIntegrationsSubTab, setActiveIntegrationsSubTab] = useState<
-    "git" | "connectors" | "identity"
+    "git" | "connectors" | "gpu" | "identity"
   >(
     ["git", "connectors", "identity"].includes(initialTab as string)
       ? (initialTab as "git" | "connectors" | "identity")
@@ -9993,7 +10001,9 @@ export function Settings({
                 <div className="more-channels-panel">
                   <div className="more-channels-header">
                     <h2>Integrations</h2>
-                    <p className="settings-description">Git, connectors, and identity</p>
+                    <p className="settings-description">
+                      Git, connectors, GPU machines, and identity
+                    </p>
                   </div>
                   <div className="more-channels-tabs">
                     <button
@@ -10009,6 +10019,13 @@ export function Settings({
                     >
                       <LayoutGrid {...S} />
                       <span>Connectors</span>
+                    </button>
+                    <button
+                      className={`more-channels-tab ${activeIntegrationsSubTab === "gpu" ? "active" : ""}`}
+                      onClick={() => setActiveIntegrationsSubTab("gpu")}
+                    >
+                      <Monitor {...S} />
+                      <span>GPU Machines</span>
                     </button>
                     <button
                       className={`more-channels-tab ${activeIntegrationsSubTab === "identity" ? "active" : ""}`}
@@ -10031,6 +10048,7 @@ export function Settings({
                         />
                       </>
                     )}
+                    {activeIntegrationsSubTab === "gpu" && <GpuMachineSettings />}
                     {activeIntegrationsSubTab === "identity" && (
                       <ContactIdentitySettings workspaceId={workspaceId} />
                     )}

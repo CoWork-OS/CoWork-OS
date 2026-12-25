@@ -52,6 +52,8 @@ export type CompileLatexResult = {
 
 const ENGINE_ORDER: LatexEngine[] = ["tectonic", "latexmk", "xelatex", "lualatex", "pdflatex"];
 const COMPILE_TIMEOUT_MS = 120_000;
+/** For the whole tool call: the first LuaLaTeX compile also builds the font cache. */
+export const COMPILE_LATEX_TOOL_TIMEOUT_MS = 2 * COMPILE_TIMEOUT_MS + 30_000;
 const COMPILE_MAX_BUFFER = 1024 * 1024;
 const MAX_DIAGNOSTIC_CHARS = 8_000;
 const NO_SANDBOX_ERROR =

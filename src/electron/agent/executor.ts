@@ -519,6 +519,7 @@ import {
   matchesExplicitSkillInvocationPhrase,
   normalizeSkillInvocationText,
 } from "./skill-invocation-utils";
+import { COMPILE_LATEX_TOOL_TIMEOUT_MS } from "../utils/document-generators/latex-compiler";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
 import {
@@ -12870,6 +12871,10 @@ ${transcript}
       return (
         normalizedSettingsTimeout ?? clampToStepTimeout(TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
       );
+    }
+
+    if (toolName === "compile_latex") {
+      return normalizedSettingsTimeout ?? clampToStepTimeout(COMPILE_LATEX_TOOL_TIMEOUT_MS);
     }
 
     return normalizedSettingsTimeout ?? TOOL_TIMEOUT_MS;

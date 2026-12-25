@@ -78,6 +78,12 @@ group in the timeline when it has one. The list stays while the task is working,
 waiting for approval or input. When the task ends, the last check lands, the list holds briefly, and
 then folds away.
 
+The current step is the plan step that runs now. Between steps, and while a verification step the
+list leaves out runs, the card folds to the next step still open. A failed step keeps its mark in the
+list but is never the current one, because the task goes on after it. "Step N / M" in the strip
+counts the same list. Step events of tool calls (`tool_lane:` step ids) and messages that arrive
+while a step runs, such as a sub-agent's report, don't change it.
+
 The reasoning card in the timeline appears only while the model's reasoning is streaming. It no
 longer falls back to a list of recent progress lines, because the status strip, the live plan, and
 the transcript already show them.

@@ -133,6 +133,42 @@ function applyPlanDelta(current: PlanStep[], event: TaskEvent, eventIndex: numbe
   return next;
 }
 
+/**
+ * The plan step a step event is about. Tool calls log step events of their own, with the
+ * provider's call id as the step id, so those never name a plan step.
+ */
+export function eventPlanStepId(event: TaskEvent): string {
+  if (typeof event.stepId === "string" && event.stepId.startsWith("tool_lane:")) return "";
+  const stepId = asObject(asObject(event.payload).step).id;
+  if (typeof stepId === "string") return stepId;
+  return typeof event.stepId === "string" ? event.stepId : "";
+}
+
+/**
+ * An event's type for following the plan. While a task runs, the app turns a step's failure into
+ * a `timeline_error`; loaded from history, the same event is a `step_failed`. A step that timed
+ * out arrives as a `timeline_error` as well.
+ */
+export function planEventType(event: TaskEvent): string {
+  const type = getEffectiveTaskEventType(event);
+  if (type !== "timeline_error") return type;
+  const original = event.legacyType ?? event.payload?.legacyType;
+  // The run goes on with the next step after one that took too long.
+  return original === "step_failed" || original === "step_timeout" ? "step_failed" : type;
+}
+
+/** The step running now: the one started last, if an earlier one never logged its end. */
+export function findRunningPlanStepIndex(steps: PlanStep[]): number {
+  let running = -1;
+  for (let index = 0; index < steps.length; index += 1) {
+    if (steps[index].status !== "in_progress") continue;
+    if (running < 0 || (steps[index].startedAt ?? 0) > (steps[running].startedAt ?? 0)) {
+      running = index;
+    }
+  }
+  return running;
+}
+
 /** Select the newest valid plan definition, then fold only causally newer step state. */
 export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
   // Keep the original index for tie breaking and generated step IDs. The bulk of
@@ -140,7 +176,7 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
   const ordered: Array<{ event: TaskEvent; index: number; type: string }> = [];
   for (let index = 0; index < events.length; index++) {
     const event = events[index];
-    const type = getEffectiveTaskEventType(event);
+    const type = planEventType(event);
     if (
       type === "plan_created" ||
       type === "plan_updated" ||
@@ -161,12 +197,15 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
   let steps: PlanStep[] = [];
   let selectedRevision = -1;
   let selectedOrderIndex = -1;
+  let selectedAt = -Infinity;
 
   for (let orderIndex = runStart; orderIndex < ordered.length; orderIndex += 1) {
     const { event, index, type } = ordered[orderIndex];
     if (type !== "plan_created" && type !== "plan_updated" && type !== "plan_revised") continue;
     const revision = numericRevision(event) ?? (type === "plan_created" ? 0 : selectedRevision + 1);
-    if (revision < selectedRevision) continue;
+    // A retry or a restart of the app counts revisions from one again, so a lower number is
+    // only stale when the event isn't newer.
+    if (revision < selectedRevision && event.timestamp <= selectedAt) continue;
     const payload = asObject(event.payload);
     const plan = asObject(payload.plan);
     const rawSteps = Array.isArray(plan.steps) ? plan.steps : null;
@@ -178,11 +217,13 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
         steps = normalized;
         selectedRevision = revision;
         selectedOrderIndex = orderIndex;
+        selectedAt = event.timestamp;
       }
     } else if (steps.length > 0) {
       steps = applyPlanDelta(steps, event, index);
       selectedRevision = revision;
       selectedOrderIndex = orderIndex;
+      selectedAt = event.timestamp;
     }
   }
 
@@ -199,14 +240,7 @@ export function deriveRevisionAwarePlanSteps(events: TaskEvent[]): PlanStep[] {
       continue;
     }
     const payload = asObject(event.payload);
-    const stepPayload = asObject(payload.step);
-    const stepId =
-      typeof stepPayload.id === "string"
-        ? stepPayload.id
-        : typeof event.stepId === "string"
-          ? event.stepId
-          : "";
-    const index = stepIndexById.get(stepId);
+    const index = stepIndexById.get(eventPlanStepId(event));
     if (index === undefined) continue;
     const current = steps[index];
     if (type === "step_started") {
@@ -709,11 +743,14 @@ export function deriveTaskStatusStrip(args: {
     state === "failed" && typeof args.task?.error === "string"
       ? args.task.error.trim().slice(0, 2_000)
       : "";
-  const activeIndex = args.planSteps.findIndex((step) => step.status === "in_progress");
+  const activeIndex = findRunningPlanStepIndex(args.planSteps);
   const failedIndex = args.planSteps.findIndex((step) => step.status === "failed");
   const pendingIndex = args.planSteps.findIndex((step) => step.status === "pending");
+  // A task goes on after a failed step, so the failure only names the current step once the
+  // task has ended. Between steps, and while a step the plan leaves out runs, the next one does.
+  const ended = state === "failed" || state === "cancelled" || state === "completed";
   const ordinalIndex =
-    activeIndex >= 0 ? activeIndex : failedIndex >= 0 ? failedIndex : pendingIndex;
+    activeIndex >= 0 ? activeIndex : ended && failedIndex >= 0 ? failedIndex : pendingIndex;
   const activeStep = ordinalIndex >= 0 ? args.planSteps[ordinalIndex] : undefined;
   const totalPlanSteps = args.planSteps.length;
   const currentGroup = args.activityGroups[args.activityGroups.length - 1];

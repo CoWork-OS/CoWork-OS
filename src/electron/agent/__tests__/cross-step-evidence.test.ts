@@ -33,6 +33,33 @@ describe("volatile cross-step evidence", () => {
     expect(result).toContain("permission denied");
   });
 
+  it("keeps a result spawn_agent waited for and a failure without a summary, not a running one", () => {
+    const waited = collectCrossStepEvidence(
+      "spawn_agent",
+      { success: true, task_id: "a", title: "Checker", result: "Both frames are fine." },
+      { wait: true },
+    );
+    expect(waited).toEqual([["agent:a", "Agent Checker (completed)\nBoth frames are fine."]]);
+    const failed = collectCrossStepEvidence("wait_for_agent", {
+      success: false,
+      status: "failed",
+      task_id: "b",
+      error: "crashed",
+    });
+    expect(failed).toEqual([["agent:b", "Agent b (failed)\nReported error: crashed"]]);
+    expect(
+      collectCrossStepEvidence("wait_for_agent", {
+        success: false,
+        status: "unknown",
+        task_id: "c",
+        error: "Running; its result will arrive automatically.",
+      }),
+    ).toEqual([]);
+    expect(collectCrossStepEvidence("spawn_agent", { success: true, task_id: "d" }, {})).toEqual(
+      [],
+    );
+  });
+
   it("carries pending phone operation IDs across steps without treating them as completed or approved", () => {
     const operation = {
       id: "op",

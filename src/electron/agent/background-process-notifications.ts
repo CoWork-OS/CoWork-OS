@@ -158,9 +158,20 @@ function oneLine(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const AGENT_NOTICE_ID_PREFIX = "agent-result-";
+
 /** One notice per child: its deterministic message ID. */
 export function agentCompletionNoticeId(handle: string): string {
-  return `agent-result-${handle}`;
+  return `${AGENT_NOTICE_ID_PREFIX}${handle}`;
+}
+
+/** The child whose result a follow-up carries; undefined for any other follow-up. */
+export function agentCompletionHandle(
+  input: Pick<TaskFollowUpInput, "notificationKind" | "messageId"> | undefined,
+): string | undefined {
+  if (input?.notificationKind !== "agent_output") return undefined;
+  if (!input.messageId?.startsWith(AGENT_NOTICE_ID_PREFIX)) return undefined;
+  return input.messageId.slice(AGENT_NOTICE_ID_PREFIX.length) || undefined;
 }
 
 /** The follow-up a parent receives when its spawn_agent child reaches a terminal state. */

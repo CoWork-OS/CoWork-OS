@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `edit_file` call that misspells one of its parameters now gets a message naming what is missing and the keys the call carried. Before, the agent got an internal error about an undefined value and had nothing to go on.
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 
 - A file the task asked for is now accepted when a shell command wrote it, not only when a file tool did. Runs that saved the requested file with `openssl` or a script were reported as failed with "expected an output artifact ... but no matching created file was detected".

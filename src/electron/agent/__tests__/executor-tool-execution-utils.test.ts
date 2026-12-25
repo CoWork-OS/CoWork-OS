@@ -93,6 +93,37 @@ describe("getToolInputValidationError", () => {
   });
 });
 
+describe("write_file content validation", () => {
+  it("accepts an explicit empty string, which asks for an empty file", () => {
+    const result = preflightValidateAndRepairToolInput({
+      toolName: "write_file",
+      input: { path: "recovered_passwords.txt", content: "" },
+    });
+    expect(result.error).toBeNull();
+    expect(result.input).toEqual({ path: "recovered_passwords.txt", content: "" });
+  });
+
+  it("still uses text sent under another field name when content is empty", () => {
+    const result = preflightValidateAndRepairToolInput({
+      toolName: "write_file",
+      input: { path: "a.txt", content: "", text: "hello" },
+    });
+    expect(result.error).toBeNull();
+    expect(result.input.content).toBe("hello");
+  });
+
+  it.each([
+    [{ path: "a.txt" }, "did not include it"],
+    [{ path: "a.txt", content: null }, "did not include it"],
+    [{ path: "a.txt", content: { a: 1 } }, "a value of type object"],
+    [{ path: "a.txt", content: ["a"] }, "an array"],
+  ])("refuses missing or non-text content and says which: %j", (input, reason) => {
+    const error = getToolInputValidationError("write_file", input);
+    expect(error).toContain(reason);
+    expect(error).toContain('To create an empty file, pass content: ""');
+  });
+});
+
 describe("preflightValidateAndRepairToolInput", () => {
   it("repairs empty search_files query from context", () => {
     const result = preflightValidateAndRepairToolInput({

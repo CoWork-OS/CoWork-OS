@@ -32,9 +32,10 @@ export function ClaudeCodeSessionDropdown({
           setError("");
           setDraft(next);
           const settle = () => setDraft((current) => (current === next ? null : current));
-          onOptionsChange(next).then(settle, () => {
+          return onOptionsChange(next).then(settle, (failure: unknown) => {
             settle();
             setError("Could not save the choice. Try again.");
+            throw failure;
           });
         },
         session: { error },

@@ -4,7 +4,6 @@ import type {
   InputRequestResponse,
   RequestUserInputArgs,
   Task,
-  TaskEvent,
   Workspace,
 } from "../../../shared/types";
 import { loadPolicies } from "../../admin/policies";
@@ -13,11 +12,15 @@ import type { LLMImageContent, LLMImageMimeType } from "../llm/types";
 import { loadImageFromFile } from "../llm/image-utils";
 import type { AgentDaemon } from "../daemon";
 import { ClaudeCodeError } from "./errors";
-import { ClaudeCodeRunner, isClaudeSessionId } from "./runner";
-
-/** The conversation id is Claude Code's own; CoWork keeps it in the task's history. */
-const SESSION_EVENT_TYPE = "log";
-const SESSION_FIELD = "claudeCodeSession";
+import { ClaudeCodeRunner } from "./runner";
+import {
+  earlierConversation,
+  eventsSinceEntry,
+  findSavedSession,
+  forkedConversation,
+  SESSION_EVENT_TYPE,
+  SESSION_FIELD,
+} from "./history";
 
 type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
   Partial<
@@ -27,42 +30,8 @@ type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
     >
   >;
 
-/** The newest conversation id saved for this folder; one from another folder can't be continued. */
-export function findSavedSession(events: readonly TaskEvent[], cwd: string): string | undefined {
-  let newest: { id: string; at: number } | undefined;
-  for (const event of events) {
-    const saved = (event.payload as Record<string, unknown> | undefined)?.[SESSION_FIELD] as
-      | { id?: unknown; cwd?: unknown }
-      | undefined;
-    if (!saved || saved.cwd !== cwd || !isClaudeSessionId(saved.id)) continue;
-    if (!newest || event.timestamp >= newest.at) newest = { id: saved.id, at: event.timestamp };
-  }
-  return newest?.id;
-}
-
-/** The end of a long conversation matters most, so the start is what gets left out. */
-const MAX_FORKED_HISTORY = 40_000;
-
-/**
- * The messages copied into a forked task; its own are not part of this. The first prompt of the
- * task it came from is not stored as a message, so it is given separately.
- */
-export function forkedConversation(events: readonly TaskEvent[], firstPrompt = ""): string {
-  const lines: string[] = [];
-  for (const event of events) {
-    const payload = event.payload as Record<string, unknown> | undefined;
-    const message = typeof payload?.message === "string" ? payload.message.trim() : "";
-    if (!payload?.forkedFromTaskId || payload.internal === true || !message) continue;
-    const speaker = (event.legacyType ?? event.type) === "user_message" ? "User" : "Assistant";
-    lines.push(`${speaker}: ${message}`);
-  }
-  const opening = firstPrompt.trim() ? `User: ${firstPrompt.trim()}` : "";
-  if (opening && !lines.includes(opening)) lines.unshift(opening);
-  const text = lines.join("\n\n");
-  return text.length > MAX_FORKED_HISTORY
-    ? `[Earlier messages left out]\n\n${text.slice(-MAX_FORKED_HISTORY)}`
-    : text;
-}
+const firstPromptOf = (task: Task | undefined): string | undefined =>
+  task?.rawPrompt || task?.userPrompt || task?.prompt;
 
 export function createClaudeCodeTaskRunner(input: {
   daemon: TaskDaemon;
@@ -112,8 +81,10 @@ export function createClaudeCodeTaskRunner(input: {
       }),
     askQuestions,
     loadSessionId: () =>
+      // A conversation from before the session left Claude Code lacks everything said since.
       findSavedSession(
-        daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [],
+        eventsSinceEntry(daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [])
+          .events,
         input.getWorkspace().path,
       ),
     saveSessionId: (id) =>
@@ -122,14 +93,16 @@ export function createClaudeCodeTaskRunner(input: {
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
     originalPrompt: input.originalPrompt,
-    forkedHistory: () => {
-      const sourceId = input.getTask().branchFromTaskId;
-      if (!sourceId) return "";
-      const source = daemon.getTask?.(sourceId);
-      return forkedConversation(
-        daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [],
-        source?.rawPrompt || source?.userPrompt || source?.prompt,
-      );
+    earlierHistory: () => {
+      const task = input.getTask();
+      const source = task.branchFromTaskId ? daemon.getTask?.(task.branchFromTaskId) : undefined;
+      const messages =
+        daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [];
+      const log = daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [];
+      if (eventsSinceEntry(log).entered) {
+        return earlierConversation(messages, firstPromptOf(source ?? task));
+      }
+      return task.branchFromTaskId ? forkedConversation(messages, firstPromptOf(source)) : "";
     },
   });
 }

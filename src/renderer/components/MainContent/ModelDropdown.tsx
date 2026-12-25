@@ -193,7 +193,7 @@ export interface ModelDropdownProps {
     reasoningEffort?: LLMReasoningEffort;
   }) => void;
   onOpenSettings?: (tab?: SettingsTab) => void;
-  /** Set while the person may run a new session in their own Claude Code instead of a model. */
+  /** Set while the person may run this session in their own Claude Code instead of a model. */
   claudeCode?: ClaudeCodeChoice;
 }
 
@@ -485,7 +485,10 @@ export function ModelDropdown({
               </p>
               <ClaudeCodeOptionsPicker
                 options={claudeCode.options}
-                onChange={claudeCode.onOptionsChange}
+                onChange={(options) => {
+                  // A failed save is shown below, by the session that owns it.
+                  void Promise.resolve(claudeCode.onOptionsChange(options)).catch(() => {});
+                }}
               />
               {claudeCode.session?.error && (
                 <p className="claude-code-warning" role="alert">
@@ -495,7 +498,7 @@ export function ModelDropdown({
               {claudeCode.session && (
                 <p className="claude-code-switch-note">
                   Another provider gets this conversation with your next message and works in
-                  CoWork, with the access set here. This session can&apos;t return to Claude Code.
+                  CoWork, with the access set here.
                 </p>
               )}
               <button
@@ -525,7 +528,7 @@ export function ModelDropdown({
               }
               onOpenAdvanced={() => setPickerView("advanced")}
             >
-              {claudeCode && <ClaudeCodeOption choice={claudeCode} />}
+              {claudeCode && !claudeCode.session && <ClaudeCodeOption choice={claudeCode} />}
             </QuickModelPicker>
           ) : (
             <ModelSourcePicker
@@ -555,6 +558,7 @@ export function ModelDropdown({
               onBack={() => setPickerView("quick")}
               onClose={closeAndRestoreFocus}
               onManageSources={handleOpenProviders}
+              claudeCode={claudeCode}
             />
           )}
         </div>

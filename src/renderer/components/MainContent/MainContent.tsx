@@ -1548,6 +1548,37 @@ function MainContentComponent({
           },
         };
   const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
+  const saveSessionClaudeCodeOptions = async ({ model, effort }: ClaudeCodeOptions) => {
+    if (!task) return;
+    const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
+      taskId: task.id,
+      model,
+      effort,
+    });
+    if (!updated) throw new Error("The choice was not saved. Try again.");
+    onTaskUpdated?.(updated);
+  };
+  // A session on one of CoWork's own models can move to Claude Code, and back.
+  const sessionClaudeCodeProblem =
+    task &&
+    !isBrowserHost &&
+    !remoteSession &&
+    !task.parentTaskId &&
+    !task.agentConfig?.externalRuntime &&
+    !task.agentConfig?.botConversation
+      ? describeClaudeCodeOffer(claudeCodeState)
+      : undefined;
+  const sessionClaudeCodeChoice =
+    sessionClaudeCodeProblem === undefined
+      ? undefined
+      : {
+          chosen: false,
+          problem: sessionClaudeCodeProblem,
+          onChoose: () => {},
+          options: claudeCodeOptions,
+          onOptionsChange: saveSessionClaudeCodeOptions,
+          session: { error: "" },
+        };
   const startComposerTask = useCallback(
     async (
       title: string,
@@ -5187,15 +5218,7 @@ function MainContentComponent({
         variant={uiDensity === "focused" ? "label" : "button"}
         align={uiDensity === "focused" ? "right" : "left"}
         options={task.agentConfig?.externalRuntime ?? {}}
-        onOptionsChange={async ({ model, effort }) => {
-          const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
-            taskId: task.id,
-            model,
-            effort,
-          });
-          if (!updated) throw new Error("The choice was not saved");
-          onTaskUpdated?.(updated);
-        }}
+        onOptionsChange={saveSessionClaudeCodeOptions}
       />
     ) : null;
   const renderAttachmentPanel = () => {
@@ -11050,7 +11073,7 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && <ContextMeter usage={contextUsage} />}
+              {contextUsage && !runsClaudeCode && <ContextMeter usage={contextUsage} />}
               {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
@@ -11061,6 +11084,7 @@ function MainContentComponent({
                   providers={availableProviders}
                   onModelChange={onModelChange}
                   onOpenSettings={onOpenSettings}
+                  claudeCode={sessionClaudeCodeChoice}
                   variant="label"
                   align="right"
                 />
@@ -11155,6 +11179,7 @@ function MainContentComponent({
                     providers={availableProviders}
                     onModelChange={onModelChange}
                     onOpenSettings={onOpenSettings}
+                    claudeCode={sessionClaudeCodeChoice}
                   />
                 )}
                 <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>

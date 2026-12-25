@@ -311,3 +311,15 @@ html.visual-calm .model-dropdown-panel.msp {
   color: var(--msp-text);
   font-weight: 600;
 }
+
+.msp-note {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--msp-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.msp-note-error {
+  color: var(--color-error);
+}

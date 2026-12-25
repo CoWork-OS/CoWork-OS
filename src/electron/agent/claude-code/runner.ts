@@ -205,7 +205,7 @@ export interface ClaudeCodeRunnerInput {
   /** The model and effort the person chose, read again for every turn. */
   getOptions?: () => ClaudeCodeOptions | undefined;
   /** The messages a forked task was created with, which Claude Code has not seen; else "". */
-  forkedHistory?: () => string;
+  earlierHistory?: () => string;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
@@ -266,12 +266,12 @@ export class ClaudeCodeRunner {
     try {
       const saved = this.sessionId ?? this.input.loadSessionId();
       const resume = isClaudeSessionId(saved) ? saved : undefined;
-      const history = resume ? "" : (this.input.forkedHistory?.() ?? "");
+      const history = resume ? "" : (this.input.earlierHistory?.() ?? "");
       if (history) {
         this.input.emitEvent("progress_update", {
           phase: "claude_code_runtime",
           message:
-            "This session is a fork, so Claude Code starts a new conversation. It gets the text of the earlier messages, but not what its tools returned.",
+            "Claude Code starts a new conversation for this session. It gets the text of the earlier messages, but not what its tools returned.",
           state: "active",
         });
       }

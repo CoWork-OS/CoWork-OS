@@ -202,6 +202,34 @@ describe("AgentDaemon bounded resume history", () => {
   );
 });
 
+describe("AgentDaemon.getTaskEventsForResume after another runtime", () => {
+  it.each([
+    ["before", 5, true],
+    ["after", 1, false],
+  ])("reads everything said when state was saved %s the return", (_case, returnSeq, whole) => {
+    const event = (id: string, type: string, seq: number, payload = {}) =>
+      ({ id, type, seq, timestamp: seq, payload }) as Any;
+    const snapshot = event("saved", "conversation_snapshot", 3);
+    const returned = event("back", "log", returnSeq, { leftExternalRuntime: true });
+    const said = event("said", "assistant_message", 2, { message: "Said elsewhere" });
+    const eventRepo = {
+      findLatestConversationSnapshot: () => snapshot,
+      findByTaskIdAndTypes: (_id: string, types: string[]) =>
+        [returned, said].filter((item) => types.includes(item.type)),
+      findReplayTailAfterCursor: () => [],
+    };
+    const events = (AgentDaemon.prototype as Any).getTaskEventsForResume.call(
+      { eventRepo },
+      "task-1",
+      "/workspace",
+      () => true,
+      null,
+    );
+    expect(events.includes(said)).toBe(whole);
+    expect(events).toContain(returned);
+  });
+});
+
 describe("AgentDaemon.resumeTask", () => {
   it.each(["interrupted", "paused"])(
     "restores an executor-less %s task from durable state",

@@ -39,7 +39,11 @@ export function admitClaudeCodeTurn(
     throw claudeCodeErrors.disabled();
   }
   if ((deps.headless ?? isHeadlessMode)() || !permitted) throw claudeCodeErrors.notPersonStarted();
+  assertClaudeCodeMode(task);
+}
 
+/** Refuses every kind of task whose limits CoWork can't enforce on Claude Code. */
+export function assertClaudeCodeMode(task: Task): void {
   const config = task.agentConfig;
   // CoWork's own guess from the wording of a prompt is not a limit the person set.
   const chosenMode = config?.executionModeSource === "strategy" ? undefined : config?.executionMode;

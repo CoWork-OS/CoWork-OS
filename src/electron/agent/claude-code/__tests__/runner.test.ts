@@ -295,12 +295,12 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
 
   it("gives a fork the earlier messages once, and says so", async () => {
     steps({ init: {} }, done());
-    const runner = create({ forkedHistory: () => "User: Fix file one\n\nAssistant: Fixed" });
+    const runner = create({ earlierHistory: () => "User: Fix file one\n\nAssistant: Fixed" });
     await runner.prompt("Same for file two");
     const sent = starts()[0].stdin.message.content[0].text;
     expect(sent).toContain("Assistant: Fixed");
     expect(sent).toMatch(/Same for file two$/);
-    expect(JSON.stringify(events)).toContain("This session is a fork");
+    expect(JSON.stringify(events)).toContain("starts a new conversation for this session");
     env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done()]);
     runner.admitTurn();
     await runner.prompt("Next");

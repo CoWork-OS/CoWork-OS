@@ -14,8 +14,9 @@ export interface ClaudeCodeChoice {
   problem: string | null;
   onChoose: (chosen: boolean) => void;
   options: ClaudeCodeOptions;
-  onOptionsChange: (options: ClaudeCodeOptions) => void;
-  /** Set for a session that already runs in Claude Code; error is the last failed save. */
+  /** Rejects when a running session could not take the choice. */
+  onOptionsChange: (options: ClaudeCodeOptions) => void | Promise<void>;
+  /** Set for a session that already has messages; error is the last failed save. */
   session?: { error: string };
 }
 

@@ -249,10 +249,15 @@ import { claudeCodeTurnPermits } from "./claude-code/provenance";
 import {
   CLAUDE_CODE_EFFORT_LABELS,
   CLAUDE_CODE_MODEL_LABELS,
+  CLAUDE_CODE_RUNTIME_CONFIG,
   isClaudeCodeRuntime,
   withClaudeCodeOptions,
   type ClaudeCodeOptions,
 } from "../../shared/claude-code-runtime";
+import { assertClaudeCodeMode } from "./claude-code/admission";
+import { claudeCodeErrors } from "./claude-code/errors";
+import { ClaudeCodeSettingsManager } from "./claude-code/settings";
+import { ENTERED_CLAUDE_CODE_FIELD } from "./claude-code/history";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
 import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
@@ -791,6 +796,7 @@ const RESUME_STATE_EVENT_TYPES = [
 ] as const;
 const MAX_RESUME_TAIL_EVENTS = 200;
 const MAX_RESUME_PLAN_STATE_EVENTS = 400;
+const MAX_RESUME_RETURN_LOOKUP = 500;
 
 // Memory management constants
 const MAX_CACHED_EXECUTORS = 2; // Maximum number of completed task executors to keep in memory
@@ -3882,16 +3888,7 @@ export class AgentDaemon extends EventEmitter {
     // Delete the marked executors
     for (const taskId of toDelete) {
       console.log(`[AgentDaemon] Cleaning up cached executor for task ${taskId}`);
-      // Release any MCP server connections held by this executor to prevent process leaks
-      try {
-        void MCPClientManager.getInstance()
-          ?.releaseForExecutor(taskId)
-          .catch(() => {
-            // Ignore release failures during cache cleanup.
-          });
-      } catch {
-        // Ignore — MCPClientManager may not be initialized
-      }
+      this.releaseExecutorConnections(taskId);
       this.activeTasks.delete(taskId);
     }
 
@@ -16666,6 +16663,13 @@ export class AgentDaemon extends EventEmitter {
       };
     }
 
+    // No saved state holds what another runtime said, so everything said is read instead.
+    const returned = this.eventRepo
+      .findByTaskIdAndTypes(taskId, ["log"], MAX_RESUME_RETURN_LOOKUP)
+      .findLast((event) => event.payload?.leftExternalRuntime === true);
+    const orderOf = (event: TaskEvent) => Number(event.seq ?? event.ts ?? event.timestamp) || 0;
+    if (returned && (!snapshot || orderOf(returned) > orderOf(snapshot))) boundaryCursor = null;
+
     const tailEvents = boundaryCursor
       ? this.eventRepo.findReplayTailAfterCursor(
           taskId,
@@ -16680,17 +16684,16 @@ export class AgentDaemon extends EventEmitter {
         );
     const events = [
       ...(snapshot ? [snapshot] : []),
+      ...(returned ? [returned] : []),
       ...planDefinitionEvents,
       ...planStateEvents,
       ...tailEvents,
     ];
     const uniqueEvents = Array.from(
       new Map(events.map((event) => [event.eventId || event.id, event])).values(),
-    ).sort((a, b) => {
-      const aOrder = Number(a.seq ?? a.ts ?? a.timestamp) || 0;
-      const bOrder = Number(b.seq ?? b.ts ?? b.timestamp) || 0;
-      return aOrder - bOrder || a.timestamp - b.timestamp || a.id.localeCompare(b.id);
-    });
+    ).sort(
+      (a, b) => orderOf(a) - orderOf(b) || a.timestamp - b.timestamp || a.id.localeCompare(b.id),
+    );
     log.info("[TaskResumeReplay]", {
       taskId,
       source: checkpoint ? "checkpoint" : snapshot ? "snapshot" : "legacy_bounded",
@@ -17413,21 +17416,55 @@ export class AgentDaemon extends EventEmitter {
     const cached = this.activeTasks.get(taskId);
     if (!cached) return;
     if (cached.executor.isRunning) {
-      throw new Error("Claude Code is still working. Stop it or wait, then pick another model.");
+      throw new Error("This session is still working. Stop it or wait, then switch.");
     }
+    this.releaseExecutorConnections(taskId);
     this.activeTasks.delete(taskId);
   }
 
-  /** The model and effort of a Claude Code session, from its next message on. */
+  /** Releases any MCP server connections held by this executor to prevent process leaks. */
+  private releaseExecutorConnections(taskId: string): void {
+    try {
+      void MCPClientManager.getInstance()
+        ?.releaseForExecutor(taskId)
+        .catch(() => {
+          // Ignore release failures during cache cleanup.
+        });
+    } catch {
+      // Ignore — MCPClientManager may not be initialized
+    }
+  }
+
+  /**
+   * The model and effort of a Claude Code session, from its next message on. A session that runs
+   * on one of CoWork's own models moves into Claude Code. That only changes its settings: every
+   * turn still has to pass admitClaudeCodeTurn and the access check before anything starts.
+   */
   setClaudeCodeOptions(taskId: string, options: ClaudeCodeOptions): Task {
     const task = this.taskRepo.findById(taskId);
-    const runtime = task?.agentConfig?.externalRuntime;
-    if (!task || !runtime || !isClaudeCodeRuntime(task.agentConfig)) {
-      throw new Error("This session does not run in Claude Code.");
+    if (!task) throw new Error(`Task ${taskId} not found`);
+    const current = task.agentConfig?.externalRuntime;
+    const enters = !isClaudeCodeRuntime(task.agentConfig);
+    if (enters) {
+      if (current || task.parentTaskId || this.isSideChatTask(task)) {
+        throw new Error("This session can't move to Claude Code. Start a new one for it.");
+      }
+      if (!ClaudeCodeSettingsManager.isEnabled()) throw claudeCodeErrors.disabled();
+      assertClaudeCodeMode(task);
+      this.dropIdleExecutor(taskId);
     }
-    const agentConfig = {
-      ...task.agentConfig,
-      externalRuntime: withClaudeCodeOptions(runtime, options),
+    // Claude Code has its own model; the one the session leaves must not linger.
+    const {
+      providerType: _provider,
+      modelKey: _model,
+      modelPinned: _pinned,
+      modelOptions: _modelOptions,
+      llmProfileForced: _forced,
+      ...kept
+    } = task.agentConfig || {};
+    const agentConfig: AgentConfig = {
+      ...(enters ? kept : task.agentConfig),
+      externalRuntime: withClaudeCodeOptions(current ?? CLAUDE_CODE_RUNTIME_CONFIG, options),
     };
     this.taskRepo.update(taskId, { agentConfig });
     const cached = this.activeTasks.get(taskId);
@@ -17438,7 +17475,10 @@ export class AgentDaemon extends EventEmitter {
     const model = options.model ? CLAUDE_CODE_MODEL_LABELS[options.model] : "default";
     const effort = options.effort ? CLAUDE_CODE_EFFORT_LABELS[options.effort] : "default";
     this.logEvent(taskId, "log", {
-      message: `Claude Code model set to ${model}, reasoning to ${effort}.`,
+      message: enters
+        ? `This session continues in Claude Code (model ${model}, reasoning ${effort}).`
+        : `Claude Code model set to ${model}, reasoning to ${effort}.`,
+      ...(enters ? { [ENTERED_CLAUDE_CODE_FIELD]: true } : {}),
     });
     return { ...task, agentConfig };
   }

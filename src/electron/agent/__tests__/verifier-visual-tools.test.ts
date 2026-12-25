@@ -257,6 +257,20 @@ describe("a verifier looking at pictures", () => {
     expect(provider).not.toHaveBeenCalled();
   });
 
+  it.each<[string, AgentConfig]>([
+    ["no network", { accessProfileId: "offline" }],
+    ["other site rules", { accessProfileId: "other-sites" }],
+    ["Plan mode", { executionMode: "plan" }],
+  ])("is refused when only this turn of its parent has %s", async (_name, turn) => {
+    rules = alwaysAllow();
+    daemon.transientAgentConfigOverrides = new Map([["parent", turn]]);
+    const stored: AgentConfig = turn.executionMode ? {} : { accessProfileId: "ask_for_approval" };
+    const { registry, visual } = await startChild("verifier", stored);
+    expect(visual).toEqual([]);
+    await expect(look(registry)).rejects.toThrow(/blocked by policy/);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
   it("still follows deny rules and site rules", async () => {
     rules = [
       ...alwaysAllow(),

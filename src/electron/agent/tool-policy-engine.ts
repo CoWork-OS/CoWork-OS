@@ -414,7 +414,8 @@ function hasToolAffinity(toolName: string, tools?: Iterable<string>): boolean {
   return false;
 }
 
-function hasExplicitToolNameReference(toolName: string, taskText: string): boolean {
+/** `taskText` is expected in lower case. */
+export function hasExplicitToolNameReference(toolName: string, taskText: string): boolean {
   const normalizedName = toolName.trim().toLowerCase();
   if (!normalizedName) return false;
   const escapedName = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

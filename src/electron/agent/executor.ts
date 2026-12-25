@@ -603,6 +603,7 @@ import {
   evaluateToolAvailability,
   evaluateToolPolicy,
   getToolExposureMetadata,
+  hasExplicitToolNameReference,
   hasPdfVisualIntent,
   hasNativeDesktopGuiIntent,
   isMcpComputerUseRuntime,
@@ -22533,7 +22534,11 @@ ${transcript}
       base.add("get_video_generation_job");
       base.add("cancel_video_generation_job");
     }
-    if (hasPdfVisualIntent(String(stepText || "").toLowerCase())) {
+    const lowerStepText = String(stepText || "").toLowerCase();
+    if (
+      hasPdfVisualIntent(lowerStepText) ||
+      hasExplicitToolNameReference("read_pdf_visual", lowerStepText)
+    ) {
       base.add("read_pdf_visual");
     }
     if (this.descriptionHasScreenContextIntent(String(stepText || "").toLowerCase())) {

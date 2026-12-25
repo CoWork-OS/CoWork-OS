@@ -7637,11 +7637,15 @@ export class AgentDaemon extends EventEmitter {
     delete mergedAgentConfig.visualAnalysisAllowed;
     if (workerRole === "verifier" && parent) {
       const parentWorkspace = this.workspaceRepo?.findById(parent.workspaceId);
+      // A turn can run with its own access, such as a scheduled message with a profile. The
+      // verifier carries the stored profile, so a turn with another one passes nothing on.
+      const parentThisTurn = this.getTaskWithTransientAgentConfig(parent) ?? parent;
       if (
         parentWorkspace &&
+        parentThisTurn.agentConfig?.accessProfileId === parent.agentConfig?.accessProfileId &&
         sessionCanReachVisionModel(
           {
-            task: parent,
+            task: parentThisTurn,
             workspace: parentWorkspace,
             settings: PermissionSettingsManager.loadSettings(),
             adminPolicies: loadPolicies(),

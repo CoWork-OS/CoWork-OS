@@ -36,6 +36,9 @@ describe("asking for sub-agents in everyday English", () => {
     "I want two sub-agents to check the frames.",
     "I need a few sub-agents on this.",
     "Let two sub-agents check the frames.",
+    "I want sub-agents to compare the three options.",
+    "Start two sub-agents and the render at the same time.",
+    "Open the report, start two sub-agents and compare their notes.",
     // Polite forms.
     "Can you please start two sub-agents?",
     "Could you launch a sub-agent for the tests?",
@@ -120,6 +123,17 @@ describe("asking for sub-agents in everyday English", () => {
     "Two sub-agents should share one color.",
     "I want two sub-agents to show on one line.",
     "Compare the main agent with two sub-agents.",
+    "Two sub-agents can edit the same file, which is a bug. Fix it.",
+    "Two sub-agents could overwrite each other. Add a lock.",
+    "Two sub-agents should use the same cache.",
+    "I want sub-agents to use a cheaper model by default.",
+    "I need sub-agents to use less memory.",
+    "We need sub-agents to report their cost in the UI.",
+    "Let two sub-agents write to one file.",
+    "Start two sub-agents and the app freezes.",
+    "Start two sub-agents and nothing happens.",
+    "Start two sub-agents and it crashes.",
+    "The app crashes. Open a task, start two sub-agents and watch the sidebar.",
     "Steps to reproduce:\n1. Open a task\n2. Start two sub-agents\n3. Quit",
   ])("does not count for work on the feature: %s", (text) => {
     expect(hasAffirmativeDelegationAction(text)).toBe(false);

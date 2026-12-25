@@ -33,11 +33,6 @@ const START =
   "(?:start(?: up| with| off with)?|launch|create|run|kick off|fire up|spin up|set up|bring in|bring up|" +
   "deploy|dispatch|get|use|spawn)";
 
-/** How the feature behaves, not work to hand out: "two sub-agents should share a color". */
-const BEHAVIOR =
-  "(?:not|never|always|only|also|still|have|be|appear|show|display|start|finish|stop|end|fit|share|inherit|receive|see|" +
-  "look (?:like|the same|different)|count|run (?:at|in)|work (?:at|in|the same|like))\\b";
-
 /** A few words of an object. These words mean the agents are the topic, not the workers. */
 const WORD =
   "(?!(?:how|why|what|where|when|which|that|whether|wrong|bugs?|problems?|issues?|crash(?:es)?|errors?|" +
@@ -50,6 +45,11 @@ const DO =
   "(?:do|handle|check|render|research|review|investigate|analy[sz]e|work (?:on|through)|tackle|process|" +
   "read|scan|search|audit|inspect|look (?:into|at|through)|go through|verify|solve|finish|complete|gather|collect|" +
   "find|draft|explore|speed up|generate|convert)";
+/**
+ * What an agent is asked to do. Any other verb after "two sub-agents should" or "I want sub-agents
+ * to" may as well say how the feature behaves: "to use less memory", "should share a color".
+ */
+const DOES = `(?:${DO}|compare|test|build|fix|help(?: with)?)\\b`;
 const DO_THIS = `(?:${DO}|run|fix|build|write|create|make|test|implement|get) ${THIS}(?: (?:all|both|done|faster))?`;
 const MEANS = "(?:with|using|via|through|with the help of)";
 
@@ -57,7 +57,7 @@ const REQUESTS = [
   // "start two sub-agents", "kick off a few sub-agents to check it"
   `${START} (?:me )?(?:(?:at least|at most|up to|exactly|just|only) )?(?:${ANY}${FOLLOW}|${COUNTED_AT_WORK})`,
   // "let two sub-agents check the frames"
-  `(?:have|let) ${COUNTED} (?!${BEHAVIOR})`,
+  `(?:have|let) ${COUNTED} ${DOES}`,
   // "split this between two sub-agents", "hand the review to a sub-agent"
   `(?:split|divide|distribute|spread|share) (?:${WORD}){1,8}(?:between|among|amongst|across|over) ${ANY}${FOLLOW}`,
   `(?:hand|give|assign|pass|leave) ${WORK} (?:(?:off|over|out) )?to ${ANY}${FOLLOW}`,
@@ -69,8 +69,8 @@ const REQUESTS = [
   `(?:work )?(?:in parallel )?(?:with|using) ${COUNTED},`,
   `work in parallel ${MEANS} ${ANY}${FOLLOW}`,
   // "two sub-agents should check the frames", "I want two sub-agents on this"
-  `${COUNTED} (?:should|must|can|could) (?!${BEHAVIOR})`,
-  `(?:i(?: would|['’]d) like|i (?:want|need)|we need) (?:${COUNTED_AT_WORK}|${SUB_AGENT}${FOLLOW})(?! to ${BEHAVIOR})`,
+  `${COUNTED} (?:should|must) ${DOES}`,
+  `(?:i(?: would|['’]d) like|i (?:want|need)|we need) (?:${COUNTED_AT_WORK}|${SUB_AGENT}${FOLLOW})(?! to (?!${DOES}))`,
 ].join("|");
 
 /** "Please", "ok, now", "can you", "I'd like you to" and other ways into a request. */
@@ -96,7 +96,11 @@ const SHARES_ITS_VERB =
 
 const ONLY_IF_NEEDED =
   /\b(?:(?:if|when|where|as) (?:it['’]s |it is )?(?:needed|necessary|required|useful|helpful|possible|appropriate)|if (?:you (?:need|want|like|think|must|have)|it helps)|feel free)\b/iu;
-const NOT_WHAT_HAPPENS = /\bbut (?:only|nothing|none|one|it|they|the app)\b/iu;
+const NOT_WHAT_HAPPENS =
+  /\bbut (?:only|nothing|none|one|it|they|the app)\b|agents?,? and (?:nothing|none|only one|the (?:app|ui|window|screen|sidebar)|(?:it|one|both) (?:crash|freeze|hang|stop|fail|disappear|never|does|is))/iu;
+/** "Open a task, start two sub-agents and watch the sidebar" tells how to see a bug. */
+const STEPS_IN_THE_APP =
+  /^(?:re)?(?:open|start|launch|click|go to|create) (?:an?|any|the|cowork(?: os)?) ?(?:new |running |second )?(?:tasks?|app|sessions?|chat|sidebar|settings|window)?(?:$|,| and\b| then\b)/iu;
 const REPRODUCTION_STEPS = /\b(?:to reproduce|repro(?:duction)? steps)\b/iu;
 
 /** Sentences, list items and paragraphs, and a new line that starts with a capital letter. */
@@ -109,7 +113,7 @@ function asksInSentence(sentence: string): boolean {
     const after = sentence.slice(clause.index + clause[0].length);
     if (!REQUEST.test(after)) continue;
     const before = sentence.slice(0, clause.index).replace(LEAD_ONLY, "");
-    if (DESCRIBES.test(before)) continue;
+    if (DESCRIBES.test(before) || STEPS_IN_THE_APP.test(before)) continue;
     if (/^ (?:and|so) $/i.test(clause[0]) && SHARES_ITS_VERB.test(before)) continue;
     if (clause[0] === ", " && !/^(?:and )?then /i.test(after) && LISTS_WHAT_IT_DOES.test(before)) {
       continue;

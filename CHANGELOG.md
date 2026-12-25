@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A task is no longer reported as completed when the answer it delivers does not do what was asked. Before a task finishes, the model reviews the answer against the request and the run's evidence, and a task whose answer gives a made-up value, or says a requested part could not be done, is reported as partly done with that reason in plain words. Work that meets the request is unaffected, including an answer whose finding is a negative one.
 - A system notification such as "Input needed" goes away once it no longer applies: when the request is answered, denied, dismissed or times out, from any window or channel, and when the task finishes, is stopped or is deleted. Marking a notification read or deleting it in the inbox closes the system one too. They used to stay in Notification Center until you cleared them, and a stopped task also kept its entry in the inbox.
 - Asking for sub-agents in your own words ("spawn a sub-agent to…", "have separate agents look at…") now starts them. The plan got a step to hand out the work, but the tools for it were hidden from every step, so that step failed and no sub-agent ran.
 - Asking for sub-agents in Turkish now starts them too, as in "bu işi iki alt ajana böl", "iki alt ajan başlat" or "bunu iki sub-agent ile yap". Only English requests were recognized. "Alt ajan kullanma" and work on the sub-agent screens do not count as a request.

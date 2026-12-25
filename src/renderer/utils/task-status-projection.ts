@@ -146,11 +146,16 @@ export function eventPlanStepId(event: TaskEvent): string {
 
 /**
  * An event's type for following the plan. While a task runs, the app turns a step's failure into
- * a `timeline_error`; loaded from history, the same event is a `step_failed`.
+ * a `timeline_error`; loaded from history, the same event is a `step_failed`. A step that timed
+ * out and an error that ended the run arrive as a `timeline_error` as well.
  */
 export function planEventType(event: TaskEvent): string {
   const type = getEffectiveTaskEventType(event);
-  return type === "timeline_error" && event.legacyType === "step_failed" ? "step_failed" : type;
+  if (type !== "timeline_error") return type;
+  const original = event.legacyType ?? event.payload?.legacyType;
+  // The run goes on with the next step after one that took too long.
+  if (original === "step_failed" || original === "step_timeout") return "step_failed";
+  return original === "error" ? "error" : type;
 }
 
 /** The step running now: the one started last, if an earlier one never logged its end. */

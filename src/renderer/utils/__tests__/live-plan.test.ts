@@ -389,6 +389,36 @@ describe.each([
     expect(card(followUp)).toEqual(["2", "Step 2 / 2"]);
   });
 
+  const timeout = (id: string): Entry => [
+    "timeline_error",
+    { legacyType: "step_timeout", status: "failed", stepId: id, step: { id }, timeout: 1000 },
+  ];
+
+  it("moves past a step that timed out", () => {
+    expect(card([sixSteps, start("1"), timeout("1")])).toEqual(["2", "Step 2 / 6"]);
+    expect(card([sixSteps, start("1"), timeout("1"), start("2"), done("2")])).toEqual([
+      "3",
+      "Step 3 / 6",
+    ]);
+  });
+
+  it.each([
+    ["timed out in a step", [timeout("1")]],
+    ["stopped in the middle of a step", []],
+  ])("shows a follow-up's plan after a run that %s and ended with an error", (_case, ending) => {
+    const followUp: Entry[] = [
+      sixSteps,
+      start("1"),
+      ...ending,
+      ["task_list_updated", { checklist: checklist(["A", "completed"], ["B", "in_progress"]) }],
+      ["timeline_error", { legacyType: "error", status: "failed", message: "Stopped" }],
+      ["user_message", { message: "Try it another way" }],
+      ["plan_created", planSteps(["1"], ["2"], ["3"])],
+      start("1"),
+    ];
+    expect(card(followUp)).toEqual(["1", "Step 1 / 3"]);
+  });
+
   it("rests on the last step once all have finished", () => {
     const finished: Entry[] = [
       ["plan_created", planSteps(["1"], ["2"], ["3"])],

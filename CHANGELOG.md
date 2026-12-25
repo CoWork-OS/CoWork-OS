@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A task that shows how to run its deliverable, such as "run it with `node extract.js a.out > out.json`", no longer counts the file in that example as something CoWork must save. Before, the task was reported as failed for a missing output file even when the requested program was written and worked.
 
+- When a command runs out of time, the agent is now told the limit it hit, that `timeout` can be raised to 30 minutes, and that `background: true` has no such limit. Before, it saw only that the command timed out, and in one run it gave up on a model training at 73% and trained smaller models instead.
 - An `edit_file` call that misspells one of its parameters now gets a message naming what is missing and the keys the call carried. Before, the agent got an internal error about an undefined value and had nothing to go on.
 - A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
 

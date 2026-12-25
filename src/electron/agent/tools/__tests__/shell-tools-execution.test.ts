@@ -211,6 +211,7 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
     );
 
     expect(result).toMatchObject({ success: false, terminationReason: "timeout" });
+    expect(result.hint).toContain("It hit its 1s limit.");
     const runs = await readFile(path.join(workspacePath, "runs.log"), "utf8");
     expect(runs.trim().split("\n")).toEqual(["run"]);
     expect(spawnCalls.some(({ args }) => args.includes("sh record-run.sh"))).toBe(false);

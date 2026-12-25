@@ -29434,6 +29434,22 @@ You are continuing a previous conversation. The context from the previous conver
     return outputs.some((output) => normalize(String(output)) === target);
   }
 
+  /**
+   * Whether the plan says that this step leaves its files on a remote machine. Such a file is named
+   * in the description and is not an output (PLAN_STEP_FIELDS_GUIDANCE). A downloaded one is local.
+   */
+  private stepLeavesFilesRemote(step: PlanStep): boolean {
+    const description = String(step.description || "");
+    return (
+      step.outputs?.length === 0 &&
+      !/\b(?:download(?:ed|s)?|local(?:ly)?|workspace)\b/i.test(description) &&
+      (/\b(?:gpu|remote|uzak) (?:machine|computer|server|host|box|makine|sunucu|bilgisayar)/i.test(
+        description,
+      ) ||
+        (step.requiredTools ?? []).some((toolName) => toolName.startsWith("gpu_")))
+    );
+  }
+
   private classifyVerificationArtifactPathDecision(
     step: PlanStep,
     candidate: string,
@@ -29486,6 +29502,8 @@ You are continuing a previous conversation. The context from the previous conver
     // A path the step itself lists as an output is made by that step ("compile main.rs" produces
     // /app/polyglot/main), so it is not something the step needs to find already there.
     if (!exists && this.stepDeclaresOutputPath(step, value)) return null;
+
+    if (!exists && this.stepLeavesFilesRemote(step)) return null;
 
     if (hasExplicitWriteCue) {
       if (exists) {
@@ -41930,7 +41948,14 @@ Return ONLY a JSON object:
       }
       if (
         stepContract.verificationMode === "artifact_file" &&
-        (verificationPathDecisions.length === 0 || requiresArtifactFileVerification) &&
+        (verificationPathDecisions.length === 0
+          ? !(
+              this.stepLeavesFilesRemote(step) &&
+              [...toolsBeforeWait, ...successfulToolNames].some((toolName) =>
+                toolName.startsWith("gpu_"),
+              )
+            )
+          : requiresArtifactFileVerification) &&
         ((!artifactPresenceSatisfied && !mutationSatisfied) || !requiredArtifactExtensionsSatisfied)
       ) {
         stepFailed = true;

@@ -15,6 +15,7 @@ import {
   type ComputerUseAutomationSettings,
 } from "../../../shared/computer-use-contract";
 import {
+  ANALYZE_IMAGE_AUTO_APPROVE_KEY,
   RUN_COMMAND_AUTO_APPROVE_KEY,
   RUN_COMMAND_RM_AUTO_APPROVE_KEY,
   withSafeCommandAutoApprove,
@@ -625,6 +626,17 @@ export class BuiltinToolsSettingsManager {
     const settings = this.loadSettings();
     const toolAutoApprove = withSafeCommandAutoApprove(settings.toolAutoApprove, enabled);
     if (enabled) toolAutoApprove[RUN_COMMAND_RM_AUTO_APPROVE_KEY] = true;
+    this.saveSettings({ ...settings, toolAutoApprove });
+  }
+
+  /**
+   * Switch standing consent for analyze_image on or off
+   */
+  static setImageAnalysisAutoApprove(enabled: boolean): void {
+    const settings = this.loadSettings();
+    const toolAutoApprove = { ...settings.toolAutoApprove };
+    if (enabled) toolAutoApprove[ANALYZE_IMAGE_AUTO_APPROVE_KEY] = true;
+    else delete toolAutoApprove[ANALYZE_IMAGE_AUTO_APPROVE_KEY];
     this.saveSettings({ ...settings, toolAutoApprove });
   }
 

@@ -1,4 +1,3 @@
-import { cpSync, existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -36,6 +35,10 @@ vi.mock("../../admin/policies", async (importOriginal) => ({
 
 describe("latex compiler", () => {
   const workspaces: string[] = [];
+  beforeEach(async () => {
+    // LuaLaTeX compiles keep their font cache in the app's data folder.
+    vi.stubEnv("COWORK_USER_DATA_DIR", await makeWorkspace());
+  });
   afterEach(async () => {
     vi.unstubAllEnvs();
     await Promise.all(workspaces.splice(0).map((p) => fs.rm(p, { recursive: true, force: true })));
@@ -495,10 +498,6 @@ describe("latex compiler", () => {
       `live ${engine} blocks host reads and retains local includes`,
       async ({ signal }) => {
         let networkVerified = false;
-        // An empty cache makes LuaTeX rebuild its font database, 7 to 24 s
-        // per compile. The first sandboxed compile builds it; later ones
-        // start from a copy in their own scratch folder.
-        const fontCache = path.join(await makeWorkspace(), "luatex-cache");
         const running = new Set<ChildProcess>();
         // The compiler leads its own process group, so it would outlive a
         // timed-out test and its worker.
@@ -549,8 +548,6 @@ describe("latex compiler", () => {
                 expect(probe.stdout.trim()).toMatch(/^(EPERM|EACCES|ENETUNREACH)$/);
                 networkVerified = true;
               }
-              const scratchCache = path.join(sandboxWorkspace.path, "luatex-cache");
-              if (existsSync(fontCache)) cpSync(fontCache, scratchCache, { recursive: true });
               const execute = sandbox.execute.bind(sandbox);
               sandbox.execute = async (command, args, options) => {
                 signal.throwIfAborted();
@@ -561,13 +558,6 @@ describe("latex compiler", () => {
                     child.once("close", () => running.delete(child));
                   },
                 });
-              };
-              const cleanup = sandbox.cleanup.bind(sandbox);
-              sandbox.cleanup = () => {
-                if (!existsSync(fontCache) && existsSync(scratchCache)) {
-                  cpSync(scratchCache, fontCache, { recursive: true });
-                }
-                cleanup();
               };
               return sandbox;
             },

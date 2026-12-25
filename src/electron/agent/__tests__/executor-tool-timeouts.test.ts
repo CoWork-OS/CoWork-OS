@@ -242,6 +242,18 @@ describe("TaskExecutor getToolTimeoutMs", () => {
     timeoutSpy.mockRestore();
   });
 
+  it("lets the first LuaLaTeX compile build its font cache within the call", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { agentConfig: { deepWorkMode: false } };
+    const timeoutSpy = vi
+      .spyOn(BuiltinToolsSettingsManager, "getToolTimeoutMs")
+      .mockReturnValue(null);
+
+    // The compiler allows 120 s for the build and 120 s for the document.
+    expect(executor.getToolTimeoutMs("compile_latex", {})).toBeGreaterThan(240_000);
+    timeoutSpy.mockRestore();
+  });
+
   it("outlasts browser action and navigation budgets so their own errors reach the model", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { agentConfig: { deepWorkMode: false } };

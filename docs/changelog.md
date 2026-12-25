@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- One slow handoff no longer costs a task every later command. When the pause journal closes itself after a missed deadline, the next call reopens it; the call that missed still fails and is never retried.
+- A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
 
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 
@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step check no longer asks for both files when the task offers a choice, as in "create `requirements.txt` OR `pyproject.toml`". Saving one of them now satisfies the step.
 
 - A task that shows how to run its deliverable, such as "run it with `node extract.js a.out > out.json`", no longer counts the file in that example as something CoWork must save. Before, the task was reported as failed for a missing output file even when the requested program was written and worked.
+
+- One slow handoff no longer costs a task every later command. When the pause journal closes itself after a missed deadline, the next call reopens it; the call that missed still fails and is never retried.
 
 - A file type a task only reads, as in "read the CSV file using pandas", is no longer treated as a file the task must produce. A run that did everything asked was reported as "Partly done" over a missing CSV it was never meant to write.
 

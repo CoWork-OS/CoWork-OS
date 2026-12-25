@@ -11816,22 +11816,44 @@ describe("a step that has to check on a sub-agent", () => {
 
   it("fails a step that only had to collect a result and got none", async () => {
     const status = () => toolUseResponse("get_agent_status", { task_ids: ["child-1"] });
-    for (const [responses, answer, reason] of [
-      [[wait(), textResponse("It is still at work.")], running, "no result yet"],
-      [[status(), wait(), textResponse("It crashed.")], failedWithoutResult, "crashed"],
-    ] as const) {
-      const executor = build([...responses], {
-        wait_for_agent: answer,
-        get_agent_status: {
-          success: true,
-          agents: [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }],
-        },
-      });
-      const step = collectStep();
-      await executor.executeStep(step);
-      expect(step.status).toBe("failed");
-      expect(String(step.error)).toContain(reason);
-    }
+    const executor = build([status(), wait(), textResponse("It crashed.")], {
+      wait_for_agent: failedWithoutResult,
+      get_agent_status: {
+        success: true,
+        agents: [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }],
+      },
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("The sub-agent");
+  });
+
+  it("completes a step that had to collect a result which will arrive later", async () => {
+    const executor = build([wait(), textResponse("It is still at work.")], {
+      wait_for_agent: running,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["is running", [{ task_id: "child-1", status: "running" }]],
+    ["crashed", [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }]],
+    ["does not exist", []],
+  ])("completes a step that only asks for the status when the sub-agent %s", async (_c, agents) => {
+    const executor = build(
+      [toolUseResponse("get_agent_status", {}), textResponse("That is how it is doing.")],
+      { get_agent_status: { success: true, agents } },
+    );
+    const step = {
+      ...collectStep(),
+      description: "Check how the sub-agent is doing.",
+      requiredTools: ["get_agent_status"],
+    };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
   });
 
   it("completes a step that only had to collect a result and got part of it", async () => {

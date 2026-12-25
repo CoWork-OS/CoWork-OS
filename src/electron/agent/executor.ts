@@ -41692,19 +41692,21 @@ Return ONLY a JSON object:
         }
       }
 
-      // A step that did nothing but ask after a sub-agent and got no result has nothing to show.
+      // A step that only had to collect a result has nothing to show when none will come. While a
+      // sub-agent still runs, its result reaches a later step as an event.
       if (
         !stepFailed &&
         !sawSubAgentResult &&
-        stepContract.requiredTools.size > 0 &&
+        !this.unfinishedSubAgents?.size &&
+        stepContract.requiredTools.has("wait_for_agent") &&
         [...stepContract.requiredTools].every((toolName) => requiredToolsSucceeded.has(toolName)) &&
-        [...stepContract.requiredTools, ...successfulToolNames].every((toolName) =>
-          SUB_AGENT_CHECK_TOOLS.has(toolName),
+        [...stepContract.requiredTools, ...toolsBeforeWait, ...successfulToolNames].every(
+          (toolName) => SUB_AGENT_CHECK_TOOLS.has(toolName),
         )
       ) {
         stepFailed = true;
         lastFailureReason ||=
-          lastToolErrorReason || "The sub-agent had no result yet for this step to collect.";
+          lastToolErrorReason || "The sub-agent left no result for this step to collect.";
       }
 
       if (hadRunCommandFailure && !hadToolSuccessAfterRunCommandFailure) {

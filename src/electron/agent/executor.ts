@@ -20612,7 +20612,8 @@ ${transcript}
       nativeGuiStepGuard.nativeGuiIntent &&
       opts.toolName === "run_command" &&
       !nativeGuiStepGuard.explicitShellIntent &&
-      this.toolRegistry?.isTaskComputerSelected?.() !== true
+      this.toolRegistry?.isTaskComputerSelected?.() !== true &&
+      this.hasComputerUseTools()
     ) {
       return {
         blockedResult: {
@@ -22211,7 +22212,7 @@ ${transcript}
 
     const nativeGuiGuard = this.getNativeGuiGuardForStepText(nativeGuiText);
     if (nativeGuiGuard.nativeGuiIntent && this.toolRegistry?.isTaskComputerSelected?.() !== true) {
-      if (!nativeGuiGuard.explicitShellIntent) {
+      if (!nativeGuiGuard.explicitShellIntent && this.hasComputerUseTools()) {
         analysis.delete("run_command");
         mutation.delete("run_command");
         verification.delete("run_command");
@@ -22253,7 +22254,10 @@ ${transcript}
       base.add(mentionedIntegrationTool);
     }
 
-    if (taskDomain === "operations" && !nativeGuiGuard.nativeGuiIntent) {
+    if (
+      taskDomain === "operations" &&
+      (!nativeGuiGuard.nativeGuiIntent || !this.hasComputerUseTools())
+    ) {
       base.add("run_command");
     }
     if (taskDomain === "writing") {
@@ -22467,6 +22471,18 @@ ${transcript}
     return [this.task?.title, stepDescription, this.getContractPrompt(), this.lastUserMessage]
       .filter((part) => typeof part === "string" && part.trim().length > 0)
       .join("\n");
+  }
+
+  /**
+   * Whether this run has any tool that can drive a desktop app. A headless run or a Linux
+   * container has none, so taking run_command away there would leave the step with nothing.
+   */
+  private hasComputerUseTools(): boolean {
+    const tools = this.toolRegistry?.getTools?.();
+    if (!Array.isArray(tools)) return true;
+    return tools.some(
+      (tool) => isComputerUseToolName(tool.name) || isMcpComputerUseRuntime(tool.runtime),
+    );
   }
 
   /** Built-in or MCP computer-use tools that drive desktop apps (browser tools excluded). */

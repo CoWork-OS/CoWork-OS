@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -8,7 +10,7 @@ import {
   type ComponentType,
   type DragEvent,
 } from "react";
-import { CircleArrowUp, Ellipsis, Pin, PinOff, RotateCcw, Settings } from "lucide-react";
+import { CircleArrowUp, Ellipsis, Pin, PinOff, Plus, RotateCcw, Settings } from "lucide-react";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import { useInboxUnreadCount } from "../../hooks/useInboxUnreadCount";
 import { useDismissable } from "../calm/useDismissable";
@@ -27,8 +29,14 @@ import {
   type SidebarDestination,
   type SidebarDestinationId,
 } from "./sidebar-destinations";
+import type { SidebarStripItemsProps } from "./SidebarStripItems";
 import { suppressMotionBriefly } from "../../utils/motion";
 import "./sidebar-rail.css";
+
+// Its icons are only needed while the panel is hidden, so they stay out of the start-up bundle.
+const SidebarStripItems = lazy(() =>
+  import("./SidebarStripItems").then((module) => ({ default: module.SidebarStripItems })),
+);
 
 export interface SidebarRailProps {
   activeId: SidebarDestinationId | null;
@@ -42,6 +50,15 @@ export interface SidebarRailProps {
   updateSupported?: boolean;
   /** Opens Settings at the update. An installable update gets its own rail item. */
   onViewUpdate?: () => void;
+  /**
+   * Given while the panel is hidden: the rail then also starts sessions and lists the panel's
+   * projects and current sessions as icons.
+   */
+  strip?: SidebarStripItemsProps & {
+    onNewSession: () => void;
+    /** Leaves the open session for Home. */
+    onShowHome: () => void;
+  };
   /** Test seams; the app reads pins and order from localStorage. */
   initialPinnedIds?: SidebarDestinationId[];
   initialRailOrder?: SidebarDestinationId[];
@@ -168,12 +185,13 @@ function RailButton({
 function SidebarRailComponent({
   activeId,
   settingsActive = false,
-  onNavigate,
+  onNavigate: onNavigateView,
   onOpenSettings,
   workspaceId,
   updateAvailable = false,
   updateSupported = true,
   onViewUpdate,
+  strip,
   initialPinnedIds,
   initialRailOrder,
 }: SidebarRailProps) {
@@ -195,6 +213,18 @@ function SidebarRailComponent({
   useDismissable(moreRef, moreOpen, closeMore);
   useMenuKeyboard(moreRef, moreOpen, closeMore);
   const mac = useMemo(isMacPlatform, []);
+
+  // The strip shows the open session as its own item, so Home leaves it. With the panel open,
+  // Home stands for the session view as well and keeps the session.
+  const sessionOpenInStrip = Boolean(strip?.selectedTaskId);
+  const onShowHome = strip?.onShowHome;
+  const onNavigate = useCallback(
+    (id: SidebarDestinationId) => {
+      if (id === "home" && sessionOpenInStrip) onShowHome?.();
+      else onNavigateView(id);
+    },
+    [onNavigateView, onShowHome, sessionOpenInStrip],
+  );
 
   const layout = useMemo(
     () => getSidebarRailLayout({ isCalm, isBrowserHost }, pinnedIds, railOrder),
@@ -312,16 +342,38 @@ function SidebarRailComponent({
   };
 
   const badgeFor = (id: SidebarDestinationId) => (id === "inbox" ? inboxUnreadCount : 0);
+  // The strip marks the open session itself; Home would be a second highlight.
+  const highlightedId = sessionOpenInStrip && activeId === "home" ? null : activeId;
   const showUpdateItem = updateAvailable && updateSupported && Boolean(onViewUpdate);
   const flagSettings = updateAvailable && !showUpdateItem;
 
   return (
-    <nav className="sidebar-rail" aria-label="Main" ref={navRef}>
+    <nav
+      className={`sidebar-rail${strip ? " sidebar-rail-strip" : ""}`}
+      aria-label="Main"
+      ref={navRef}
+    >
+      {strip && (
+        <button
+          type="button"
+          className="sidebar-rail-btn sidebar-strip-new"
+          onClick={strip.onNewSession}
+          aria-label="New session"
+          data-tooltip={mac ? "New session (⌘N)" : "New session"}
+        >
+          <span className="sidebar-rail-icon" aria-hidden="true">
+            <span className="sidebar-strip-new-badge">
+              <Plus size={15} strokeWidth={2.4} />
+            </span>
+          </span>
+        </button>
+      )}
+
       {layout.rail.map((destination) => (
         <RailButton
           key={destination.id}
           destination={destination}
-          active={destination.id === activeId}
+          active={destination.id === highlightedId}
           badge={badgeFor(destination.id)}
           shortcut={shortcutFor(destination.id)}
           onSelect={onNavigate}
@@ -405,7 +457,7 @@ function SidebarRailComponent({
             <RailButton
               key={destination.id}
               destination={destination}
-              active={destination.id === activeId}
+              active={destination.id === highlightedId}
               badge={badgeFor(destination.id)}
               shortcut={shortcutFor(destination.id)}
               onSelect={onNavigate}
@@ -413,6 +465,12 @@ function SidebarRailComponent({
             />
           ))}
         </>
+      )}
+
+      {strip && (
+        <Suspense fallback={null}>
+          <SidebarStripItems {...strip} />
+        </Suspense>
       )}
 
       <div className="sidebar-rail-spacer" />

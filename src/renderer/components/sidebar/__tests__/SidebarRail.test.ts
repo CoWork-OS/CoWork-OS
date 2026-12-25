@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarRail } from "../SidebarRail";
+import { SidebarStripItems } from "../SidebarStripItems";
 import type { SidebarRailProps } from "../SidebarRail";
 
 function renderRail(props: Partial<SidebarRailProps> = {}) {
@@ -33,6 +34,39 @@ describe("SidebarRail", () => {
     expect(markup).toContain('class="sidebar-rail-divider"');
     expect(markup).not.toContain('aria-label="Mission Control"');
     expect(markup).not.toContain('aria-label="Library"');
+  });
+
+  it("starts sessions and lists current ones as icons while the panel is hidden", () => {
+    expect(renderRail()).not.toContain('aria-label="New session"');
+    const strip = {
+      tasks: [
+        {
+          id: "t1",
+          title: "Compare venues",
+          prompt: "",
+          status: "paused" as const,
+          workspaceId: "w1",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      selectedTaskId: "t1",
+      unseenCompletedTaskIds: [],
+      onSelectTask: () => {},
+      onNewSession: () => {},
+      onShowHome: () => {},
+      onNewProjectSession: () => {},
+    };
+    const markup = renderRail({ strip });
+    expect(markup.indexOf('aria-label="New session"')).toBeLessThan(
+      markup.indexOf('aria-label="Home"'),
+    );
+    // The strip marks the open session as current, so Home isn't a second one.
+    expect(markup).not.toContain('aria-current="page"');
+    const items = renderToStaticMarkup(React.createElement(SidebarStripItems, strip));
+    expect(items).toMatch(/aria-label="Compare venues, Paused" aria-current="page"/);
+    expect(items).toContain("sidebar-strip-dot-needs-you");
+    expect(items).toContain('data-icon="chat"');
   });
 
   it("marks the active destination as the current page", () => {

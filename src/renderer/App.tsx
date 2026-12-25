@@ -81,6 +81,10 @@ import {
   type HomeSessions,
 } from "./utils/home-sessions";
 import { SidebarRail } from "./components/sidebar/SidebarRail";
+import {
+  readSidebarPanelHidden,
+  writeSidebarPanelHidden,
+} from "./components/sidebar/sidebar-panel-hidden";
 import { SidebarResizeHandle } from "./components/sidebar/SidebarResizeHandle";
 import { TITLE_BAR_CONTEXT_SLOT_ID } from "./utils/title-bar-slot";
 import { useMainColumnRightEdge } from "./hooks/useMainColumnRightEdge";
@@ -3010,8 +3014,9 @@ export function App() {
     }
   }, [currentView]);
 
-  // Sidebar collapse state. Collapsing hides the panel; the rail stays.
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  // Sidebar collapse state. Collapsing hides the panel; the rail stays and lists the panel's
+  // projects and sessions as icons. Kept after a restart.
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(readSidebarPanelHidden);
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
@@ -8005,6 +8010,8 @@ export function App() {
     setEvents([]);
     clearRemoteTaskView();
   };
+  const handleClearTaskViewRef = useRef(handleClearTaskView);
+  handleClearTaskViewRef.current = handleClearTaskView;
 
   const handleModelChange = async (selection: {
     providerType?: LLMProviderType;
@@ -8663,6 +8670,40 @@ export function App() {
     setCurrentView("settings");
   }, []);
 
+  // Only while the panel is hidden; kept stable so the memoized rail skips unrelated renders.
+  const stripSelectedTaskId = currentView === "main" ? selectedTaskId : null;
+  const sidebarStrip = useMemo(
+    () =>
+      leftSidebarCollapsed
+        ? {
+            tasks,
+            currentWorkspace,
+            selectedTaskId: stripSelectedTaskId,
+            attentionWaiting,
+            unseenCompletedTaskIds,
+            onSelectTask: handleSelectTaskFromShell,
+            onNewSession: () => void handleNewSessionRef.current(),
+            onShowHome: () => void handleClearTaskViewRef.current(),
+            onNewProjectSession: handleNewProjectSession,
+            onKnownWorkspaces: setHomeWorkspaces,
+            onProjectWorkspaceIdsChange: handleSidebarProjectWorkspaceIdsChange,
+            onSessionOrderChange: handleSidebarSessionOrderChange,
+          }
+        : undefined,
+    [
+      attentionWaiting,
+      currentWorkspace,
+      handleNewProjectSession,
+      handleSelectTaskFromShell,
+      handleSidebarProjectWorkspaceIdsChange,
+      handleSidebarSessionOrderChange,
+      leftSidebarCollapsed,
+      stripSelectedTaskId,
+      tasks,
+      unseenCompletedTaskIds,
+    ],
+  );
+
   // One rail for the shell views and Settings, so its pins, order and More
   // menu read the same everywhere.
   const sidebarRail = (
@@ -8679,6 +8720,7 @@ export function App() {
       updateAvailable={Boolean(updateInfo?.available)}
       updateSupported={updateInfo?.supported !== false}
       onViewUpdate={handleViewUpdate}
+      strip={sidebarStrip}
     />
   );
 
@@ -9610,7 +9652,10 @@ export function App() {
           <button
             type="button"
             className="title-bar-btn title-bar-sidebar-toggle"
-            onClick={() => setLeftSidebarCollapsed(!leftSidebarCollapsed)}
+            onClick={() => {
+              writeSidebarPanelHidden(!leftSidebarCollapsed);
+              setLeftSidebarCollapsed(!leftSidebarCollapsed);
+            }}
             hidden={!SIDEBAR_SHELL_VIEWS.has(currentView)}
             title={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
             aria-label={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}

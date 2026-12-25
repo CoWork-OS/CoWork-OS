@@ -553,6 +553,7 @@ import { admitFirstTask } from "./first-task-admission";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { setupSidebarIconHandlers } from "./sidebar-icon-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
 import { setupLiveSessionHandlers } from "./live-session-handlers";
 import { LiveSessionSettingsManager } from "../live-session/settings/live-session-settings-manager";
@@ -6001,6 +6002,29 @@ export async function setupIpcHandlers(
   setupSessionArchiveHandlers({
     findTask: (taskId) => taskRepo.findById(taskId),
     sessions: sessionRetentionService,
+  });
+
+  setupSidebarIconHandlers({
+    findTask: (id) => taskRepo.findById(id),
+    findWorkspace: (id) => workspaceRepo.findById(id),
+    resolveModel: async (task) => {
+      const { resolveComposerPredictionModel } = await import("../agent/composer-prediction-model");
+      const selection = resolveComposerPredictionModel({
+        agentConfig: task
+          ? await effectiveTaskModelConfigFor(task, (roleId) => agentRoleRepo.findById(roleId))
+          : undefined,
+      });
+      return {
+        key: `${selection.providerType}:${selection.modelId}`,
+        model: selection.modelId,
+        provider: LLMProviderFactory.createProvider({
+          type: selection.providerType,
+          model: selection.modelId,
+        }),
+      };
+    },
+    assertTrustedSender: assertTrustedMailboxSender,
+    checkRateLimit: (channel) => checkRateLimit(channel),
   });
 
   ipcMain.handle(

@@ -219,6 +219,61 @@ export function TaskStatusStrip({
           ),
         }
       : undefined);
+  // The card shows a short message in full, so only a cut or reworded one is worth repeating.
+  const failureText = failed ? (model.failureLabel ?? "") : "";
+  const showFailureText =
+    failureText.length > 100 || failureText !== failureReasonForDisplay(failureText);
+  // The live plan above already lists the planner's steps.
+  const showPlan = model.planSteps.length > 0 && livePlan?.source !== "plan";
+  const hasOutputs = !hideOutputs && availableFiles?.some((file) => file.action !== "deleted");
+  const hasDetails = Boolean(
+    showFailureText ||
+    model.verificationLabel ||
+    model.blockingLabel ||
+    showPlan ||
+    activityGroups.length ||
+    outcomeMetrics.length ||
+    hasOutputs,
+  );
+  const stripContent = (
+    <>
+      {leading}
+      {needsInput ? (
+        <NeedsInputStatus
+          label={model.state === "waiting_for_approval" ? model.primaryLabel : NEEDS_INPUT_LABEL}
+        />
+      ) : (
+        <>
+          <StatusIcon model={model} />
+          <strong
+            className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
+          >
+            {model.primaryLabel}
+          </strong>
+        </>
+      )}
+      {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
+        <span
+          className="task-status-strip-unread"
+          aria-label={`${model.newActivityCount} new activities`}
+        >
+          {model.newActivityCount} new
+        </span>
+      )}
+      {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
+      {!needsInput &&
+        model.compactMetricSlots.map((slot, index) => (
+          <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
+            {slot.label}
+          </span>
+        ))}
+      {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && (
+        <span className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}>
+          {model.phaseLabel}
+        </span>
+      )}
+    </>
+  );
   const toggleDrawer = () => {
     const next = !open;
     incrementRendererPerfCounter(
@@ -229,9 +284,7 @@ export function TaskStatusStrip({
   };
   return (
     <div
-      className={`task-status-strip-shell tone-${model.tone}${card ? " task-notice-card" : ""}${
-        actions ? " has-actions" : ""
-      }`}
+      className={`task-status-strip-shell tone-${model.tone}${card ? " task-notice-card" : ""}`}
       onKeyDown={handleDrawerKeyDown}
     >
       <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -255,43 +308,43 @@ export function TaskStatusStrip({
             <>
               {leading}
               {actions}
-              <button
-                ref={stripRef}
-                type="button"
-                className="task-notice-toggle"
-                aria-expanded={open}
-                aria-controls="task-status-drawer"
-                onClick={toggleDrawer}
-              >
-                Details
-                <ChevronDown size={14} aria-hidden="true" />
-              </button>
+              {hasDetails && (
+                <button
+                  ref={stripRef}
+                  type="button"
+                  className="task-notice-toggle"
+                  aria-expanded={open}
+                  aria-controls="task-status-drawer"
+                  onClick={toggleDrawer}
+                >
+                  Details
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              )}
             </>
           }
         >
           {card.message}
         </NoticeLayout>
       )}
-      {open && (
+      {open && hasDetails && (
         <div id="task-status-drawer" className="task-status-drawer">
-          {failed && model.failureLabel && (
+          {showFailureText && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-error">
               <h3 id="task-status-error">Error message</h3>
-              <p className="task-notice-raw">{model.failureLabel}</p>
+              <p className="task-notice-raw">{failureText}</p>
             </section>
           )}
-          {(!card || model.verificationLabel) && (
-            <div className="task-status-drawer-header">
-              {!card && (
-                <div>
-                  <strong>{model.primaryLabel}</strong>
-                  {model.phaseLabel && <span>{model.phaseLabel}</span>}
-                </div>
-              )}
-              {model.verificationLabel && (
-                <span className="task-status-verification">{model.verificationLabel}</span>
-              )}
-            </div>
+          {/* Not the state itself: the line or the card already says it. A narrow window hides the
+              line's second part, so what no section below repeats is said here. */}
+          {!card &&
+            !needsInput &&
+            model.phaseLabel &&
+            model.phaseLabel !== activityGroups.at(-1)?.latestActivityLabel && (
+              <p className="task-status-phase">{model.phaseLabel}</p>
+            )}
+          {model.verificationLabel && (
+            <p className="task-status-verification">{model.verificationLabel}</p>
           )}
 
           {model.blockingLabel && (
@@ -301,8 +354,7 @@ export function TaskStatusStrip({
             </div>
           )}
 
-          {/* The live plan above already lists the planner's steps. */}
-          {model.planSteps.length > 0 && livePlan?.source !== "plan" && (
+          {showPlan && (
             <section className="task-status-drawer-section" aria-labelledby="task-status-plan">
               <h3 id="task-status-plan">Plan</h3>
               <ol className="task-status-plan-list">
@@ -382,58 +434,24 @@ export function TaskStatusStrip({
       )}
 
       {!card && (
-        <>
-          <button
-            ref={stripRef}
-            type="button"
-            className="task-status-strip"
-            aria-expanded={open}
-            aria-controls="task-status-drawer"
-            onClick={toggleDrawer}
-          >
-            {leading}
-            {needsInput ? (
-              <NeedsInputStatus
-                label={
-                  model.state === "waiting_for_approval" ? model.primaryLabel : NEEDS_INPUT_LABEL
-                }
-              />
-            ) : (
-              <>
-                <StatusIcon model={model} />
-                <strong
-                  className={`task-status-strip-primary${model.state === "working" ? " work-sweep" : ""}`}
-                >
-                  {model.primaryLabel}
-                </strong>
-              </>
-            )}
-            {model.hasUnreadActivity && (model.newActivityCount ?? 0) > 0 && (
-              <span
-                className="task-status-strip-unread"
-                aria-label={`${model.newActivityCount} new activities`}
-              >
-                {model.newActivityCount} new
-              </span>
-            )}
-            {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
-            {!needsInput &&
-              model.compactMetricSlots.map((slot, index) => (
-                <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
-                  {slot.label}
-                </span>
-              ))}
-            {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && (
-              <span
-                className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}
-              >
-                {model.phaseLabel}
-              </span>
-            )}
-            <ChevronDown className="task-status-strip-chevron" aria-hidden="true" />
-          </button>
+        <div className="task-status-strip-row">
+          {hasDetails ? (
+            <button
+              ref={stripRef}
+              type="button"
+              className="task-status-strip"
+              aria-expanded={open}
+              aria-controls="task-status-drawer"
+              onClick={toggleDrawer}
+            >
+              {stripContent}
+            </button>
+          ) : (
+            <div className="task-status-strip">{stripContent}</div>
+          )}
           {actions && <div className="task-status-strip-actions">{actions}</div>}
-        </>
+          {hasDetails && <ChevronDown className="task-status-strip-chevron" aria-hidden="true" />}
+        </div>
       )}
     </div>
   );

@@ -5101,29 +5101,33 @@ function MainContentComponent({
       <div className="attachment-panel">
         {attachmentError && (
           <TaskNotice tone="danger">
-            <NoticeMessage title="Couldn't attach that" detail={attachmentError} role="alert" />
+            <NoticeMessage title={attachmentError} role="alert" />
           </TaskNotice>
         )}
         {pastedTextNoticeActive && pastedTextNotice && (
-          <div className="attachment-paste-notice">
-            <span>Long paste added as a file.</span>
-            <button
-              type="button"
-              disabled={isUploadingAttachments}
-              onClick={() => {
-                handleRemoveAttachment(pastedTextNotice.attachmentId);
-                // Through the draft too, or the draft store puts the old text back.
-                pendingProgrammaticResizeRef.current = true;
-                const nextValue = appendPastedText(inputValue, pastedTextNotice.text);
-                setInputValue(nextValue);
-                recordDraftMutation(onDraftValueChange?.(nextValue));
-                setPastedTextNotice(null);
-                window.setTimeout(() => promptInputRef.current?.focus(), 0);
-              }}
-            >
-              Put it in the message instead
-            </button>
-          </div>
+          <TaskNotice tone="neutral" icon={<FileText />}>
+            <NoticeMessage title="Long paste added as a file" role="status">
+              <NoticeActions>
+                <button
+                  type="button"
+                  className="notice-btn"
+                  disabled={isUploadingAttachments}
+                  onClick={() => {
+                    handleRemoveAttachment(pastedTextNotice.attachmentId);
+                    // Through the draft too, or the draft store puts the old text back.
+                    pendingProgrammaticResizeRef.current = true;
+                    const nextValue = appendPastedText(inputValue, pastedTextNotice.text);
+                    setInputValue(nextValue);
+                    recordDraftMutation(onDraftValueChange?.(nextValue));
+                    setPastedTextNotice(null);
+                    window.setTimeout(() => promptInputRef.current?.focus(), 0);
+                  }}
+                >
+                  Put it in the message instead
+                </button>
+              </NoticeActions>
+            </NoticeMessage>
+          </TaskNotice>
         )}
         {pendingAttachments.length > 0 && (
           <div className="attachment-list">
@@ -10708,17 +10712,13 @@ function MainContentComponent({
             />
           </Suspense>
         )}
-        {/* The run's status sits above the composer as its own bar. The wrapper tucks
-            under the composer with a negative margin, so render it only when the strip
-            shows; an empty wrapper lifts the composer under the footer fade. */}
+        {/* The run's status: a card above the composer. Empty, its margin would leave a gap. */}
         {showTaskStrip && (
           <div
             className={`composer-status-strip${
-              statusNotice || taskStatusStripModel.state === "failed"
-                ? " composer-status-strip-card"
-                : hasActiveStructuredInputRequest
-                  ? " composer-status-strip-asking"
-                  : ""
+              hasActiveStructuredInputRequest && !statusNotice
+                ? " composer-status-strip-asking"
+                : ""
             }`}
           >
             <TaskStatusStrip

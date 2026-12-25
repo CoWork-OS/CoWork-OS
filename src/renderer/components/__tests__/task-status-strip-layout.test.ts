@@ -49,12 +49,9 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
     );
   });
 
-  it("renders the tucked wrapper only while the strip shows", () => {
-    // The wrapper's negative margin lifts the composer; left empty, it pushes the
-    // composer's top edge under the footer fade.
-    expect(css).toMatch(
-      /\.composer-status-strip \{[\s\S]*?margin: 0 auto calc\(-1 \* var\(--composer-status-tuck\)\)/,
-    );
+  it("renders the wrapper only while the strip shows, clear of the composer", () => {
+    // Left empty, the wrapper's margin would leave a gap above the composer.
+    expect(css).toMatch(/\.composer-status-strip \{[^}]*margin: 0 auto 10px;/);
     expect(mainContent).toMatch(
       /const showTaskStrip =\s*taskStatusStripEnabled && !isBotConversation && taskStatusStripModel\.visible;/,
     );
@@ -63,14 +60,11 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
     );
   });
 
-  it("stands a notice card clear of the composer instead of tucking it behind", () => {
+  it("gives the strip the notice card's shell", () => {
     const noticeCss = readFileSync(
       fileURLToPath(new URL("../TaskNotice/task-notice.css", import.meta.url)),
       "utf8",
     );
-    expect(mainContent).toContain('" composer-status-strip-card"');
-    expect(noticeCss).toMatch(
-      /\.composer-status-strip-card \{\s*--composer-status-tuck: 0px;\s*margin-bottom: 10px;/,
-    );
+    expect(noticeCss).toMatch(/\.task-notice,\s*\.task-status-strip-shell \{\s*border: 1px solid/);
   });
 });

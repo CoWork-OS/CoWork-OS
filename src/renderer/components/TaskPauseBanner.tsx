@@ -264,7 +264,7 @@ export function TaskPauseBanner({
                 onClick={() => setShowDetails(true)}
                 disabled={pendingAction !== null}
               >
-                View details
+                Show full message
               </button>
             )}
             {onStopTask && (
@@ -297,12 +297,12 @@ export function TaskPauseBanner({
               aria-labelledby={detailsTitleId}
             >
               <div className="modal-header">
-                <h2 id={detailsTitleId}>Pause details</h2>
+                <h2 id={detailsTitleId}>Full message</h2>
                 <button
                   type="button"
                   className="modal-close"
                   onClick={() => setShowDetails(false)}
-                  aria-label="Close details"
+                  aria-label="Close message"
                 >
                   ×
                 </button>

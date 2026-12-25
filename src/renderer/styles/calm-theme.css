@@ -789,8 +789,7 @@ html.visual-calm .calm-main .welcome-input-footer .calm-mode-toggle > button {
 /* Task composer footer row (folder, domain): 12px muted labels with 14px
    icons. No side padding, so the folder icon starts on the composer's left
    edge and the domain label ends on its right edge. */
-html.visual-calm .calm-task .input-status-text,
-html.visual-calm .calm-task .composer-status-strip ~ .input-status-text {
+html.visual-calm .calm-task .input-status-text {
   min-height: 24px;
   margin-top: 6px;
   padding: 0;
@@ -1448,47 +1447,13 @@ html.visual-calm .calm-build-starter:hover {
 
 /* ---------- Working view ---------- */
 
-/* The status strip is a quiet tinted shell behind the composer: the same width
-   and 26px top radius as the composer, tucked under it by that same 26px, so
-   its sides run straight into the composer's sides and the two read as one
-   stacked card (no notch where an inset tab met the composer's corner curve).
-   Smaller type than the prompt keeps it from reading as a second field. */
-html.visual-calm .calm-task .composer-status-strip {
-  --composer-status-tuck: 26px;
-  padding: 0;
-}
-
-html.visual-calm .calm-task .task-status-strip-shell {
-  border-color: var(--calm-border);
-  border-radius: 26px 26px 0 0;
-  background: var(--calm-surface-muted);
-}
-
-/* 1px border + 32px puts the status icon's centre over the composer's "+";
-   33px on the right puts the chevron over send. */
-html.visual-calm .calm-task .task-status-strip {
-  min-height: 36px;
-  padding: 4px 33px 4px 32px;
-  gap: 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-/* Drawer: the same inset as the strip, sentence-case 12px labels instead of
+/* Drawer: sentence-case 12px labels instead of
    tiny capitals, and plain text for the impact metrics. */
 html.visual-calm .calm-task .task-status-drawer {
-  /* Text starts on the strip's icon column; hover fills reach 8px past it. */
-  padding: 16px 33px 10px 32px;
   border-bottom-color: var(--calm-border);
 }
 
-html.visual-calm .calm-task .task-status-drawer-header strong {
-  color: var(--calm-text);
-  font: 600 13px/18px var(--font-ui);
-}
-
-html.visual-calm .calm-task .task-status-drawer-header span,
+html.visual-calm .calm-task .task-status-phase,
 html.visual-calm .calm-task .task-status-verification {
   color: var(--calm-text-muted);
   font: 400 12px/18px var(--font-ui);
@@ -1496,7 +1461,6 @@ html.visual-calm .calm-task .task-status-verification {
 
 html.visual-calm .calm-task .task-status-drawer-section {
   gap: 2px;
-  margin-top: 14px;
 }
 
 html.visual-calm .calm-task .task-status-drawer-section h3 {
@@ -1546,13 +1510,11 @@ html.visual-calm .calm-task .task-status-strip:hover {
 }
 
 html.visual-calm .calm-task .task-status-strip-primary {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--calm-text-secondary);
+  color: var(--calm-text);
 }
 
 html.visual-calm .calm-task .task-status-strip:hover .task-status-strip-primary,
-html.visual-calm .calm-task .task-status-strip:hover .task-status-strip-chevron {
+html.visual-calm .calm-task .task-status-strip:hover ~ .task-status-strip-chevron {
   color: var(--calm-text);
 }
 
@@ -1562,14 +1524,7 @@ html.visual-calm .calm-task .task-status-strip-phase {
   color: var(--calm-text-muted);
 }
 
-/* Live plan: the same 32px/33px inset as the strip, so each glyph sits over the
-   strip's status icon and the composer's "+". */
-html.visual-calm .calm-task .live-plan-list {
-  padding: 14px 33px 8px 32px;
-}
-
 html.visual-calm .calm-task .live-plan-inner::after {
-  margin: 0 33px 0 32px;
   background: var(--calm-border);
 }
 

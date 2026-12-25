@@ -7,7 +7,8 @@ never presented as plan progress.
 
 ## Status strip
 
-`TaskStatusStrip` shows the current step or task state plus at most two trusted metrics. Clicking it
+`TaskStatusStrip` shows the current step or task state plus at most two trusted metrics, on a one-line
+card in the style of the notices below. Clicking it
 opens a bounded, non-modal overview of the plan, latest activity, impact, outputs, verification, and
 blocking state. Plan and output controls route to the existing timeline and artifact surfaces.
 
@@ -25,17 +26,23 @@ stand above the composer, at its width, never inside it.
 
 When a task is paused, blocked, cancelled, interrupted, partly done, needs attention or has failed,
 the card replaces the status strip, so the state is told once. **Details** on the card opens what
-the strip's overview shows. A running or completed task keeps the strip.
+the strip's overview shows, and is left out when there is nothing more to show. A running or completed task keeps the one-line strip.
 
 For a failed task the card also names the unfinished steps, and **Details** starts with the original
 error message. `src/shared/error-diagnosis.ts` picks the wording. A provider's own message stays
 visible on the card; the agent's internal wording, such as "mutation-required contract unmet",
 appears only under **Details**.
 
+## Activity icons
+
+`src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows, with
+their size and line weight. A row's tools pick its icon; a plan step without tools is matched on its
+leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
+
 ## Live plan
 
-While a task runs, the status strip's shell also lists the plan above the strip, so the plan, the
-strip, and the composer read as one stacked card. `deriveLivePlan` in
+While a task runs, the status strip's shell also lists the plan above the strip, so the plan and the
+strip read as one card. `deriveLivePlan` in
 `src/renderer/utils/live-plan.ts` builds it from the agent's session checklist (`task_list_*`) when
 that was written during the current turn, otherwise from the planner's steps. One-item plans are not
 shown. Steps the executor writes itself (the final summary, verification repairs, sub-agent dispatch)

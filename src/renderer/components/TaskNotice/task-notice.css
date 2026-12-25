@@ -85,8 +85,7 @@
 /* The card itself. Every notice around a task uses it: at the composer's width, clear of the
    composer and of the next card. */
 .task-notice,
-.task-status-strip-shell.task-notice-card,
-html.visual-calm .calm-task .task-status-strip-shell.task-notice-card {
+.task-status-strip-shell {
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg, 14px);
   background: color-mix(in srgb, var(--color-text) 3%, var(--color-bg-primary));
@@ -111,14 +110,6 @@ html.visual-calm .calm-task .task-status-strip-shell.task-notice-card {
 
 .bot-conversation .task-notices {
   max-width: 760px;
-}
-
-/* The status strip as a card: it stands clear of the composer instead of tucking behind it. */
-.composer-status-strip.composer-status-strip-card,
-html.visual-calm .calm-task .composer-status-strip.composer-status-strip-card {
-  --composer-status-tuck: 0px;
-  margin-bottom: 10px;
-  padding: 0;
 }
 
 .task-notice-main {
@@ -210,8 +201,7 @@ html.visual-calm .calm-task .composer-status-strip.composer-status-strip-card {
 }
 
 /* Details open under the message, in line with its text. */
-.task-notice-card .task-status-drawer,
-html.visual-calm .calm-task .task-notice-card .task-status-drawer {
+.task-notice-card .task-status-drawer {
   padding: 0 16px 14px 46px;
   border-bottom: 0;
 }
@@ -254,7 +244,7 @@ html.visual-calm .calm-task .task-notice-card .task-status-drawer {
 
 @media (forced-colors: active) {
   .task-notice,
-  .task-status-strip-shell.task-notice-card {
+  .task-status-strip-shell {
     border-color: CanvasText;
   }
 }

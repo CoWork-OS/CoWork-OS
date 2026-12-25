@@ -43,7 +43,8 @@ describe("TaskStatusStrip", () => {
         outcomeMetrics: [],
       }),
     );
-    expect(markup).toContain('aria-expanded="false"');
+    // The card shows the whole message, so there are no details to open.
+    expect(markup).not.toContain("aria-expanded");
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("ChatGPT usage limit reached");
     const recovered = renderToStaticMarkup(
@@ -83,7 +84,12 @@ describe("TaskStatusStrip", () => {
   it("becomes a card for a notice about any other state, keeping its controls", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {
-        model: model({ state: "paused", tone: "warning", primaryLabel: "Paused" }),
+        model: model({
+          state: "paused",
+          tone: "warning",
+          primaryLabel: "Paused",
+          verificationLabel: "Verification passed",
+        }),
         activityGroups: [],
         outcomeMetrics: [],
         actions: createElement("button", { type: "button" }, "Changes"),
@@ -122,7 +128,7 @@ describe("TaskStatusStrip", () => {
   it("renders an accessible compact control without a prose-derived metric", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {
-        model: model(),
+        model: model({ verificationLabel: "Verification in progress" }),
         activityGroups: [],
         outcomeMetrics: [],
       }),
@@ -134,6 +140,23 @@ describe("TaskStatusStrip", () => {
     expect(markup).toContain("18 sources");
     expect(markup).toContain("Reviewing findings");
     expect(markup).not.toContain("500 files");
+  });
+
+  it("offers no details when there is nothing more to show", () => {
+    const render = (props: object) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model(),
+          activityGroups: [],
+          outcomeMetrics: [],
+          ...props,
+        }),
+      );
+    expect(render({})).toContain("Step 2 / 5");
+    expect(render({})).not.toContain("<button");
+    expect(render({ notice: { tone: "warning", message: "Partly done" } })).not.toContain(
+      "<button",
+    );
   });
 
   it("omits itself when the projection is not meaningful", () => {

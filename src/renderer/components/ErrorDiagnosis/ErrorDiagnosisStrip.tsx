@@ -87,7 +87,7 @@ export function ErrorDiagnosisStrip({
           <button
             key={step}
             type="button"
-            className={`notice-btn${step === steps[0] ? " primary" : ""}`}
+            className={`notice-btn${step === steps[0] && step !== "diagnostics" ? " primary" : ""}`}
             disabled={step === "retry" && (retry === "sending" || retry === "sent")}
             onClick={() => run(step)}
           >

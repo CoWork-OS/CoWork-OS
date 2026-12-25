@@ -63,6 +63,44 @@ function makeRouter() {
   return { router, adapter, agentDaemon };
 }
 
+describe("MessageRouter task titles", () => {
+  it.each([
+    ["Describe this image", "Describe this image"],
+    ["", "photo.png"],
+  ])("leaves the saved-attachments block out of the title (text: %j)", async (text, title) => {
+    const { router, adapter } = makeRouter();
+    const r = router as Any;
+    const relPath = ".cowork/inbox/photo.png";
+    r.persistInboundAttachments = vi
+      .fn()
+      .mockResolvedValue([{ type: "image", relPath, absPath: `/tmp/ws-1/${relPath}` }]);
+    r.sessionRepo.findById = vi.fn().mockReturnValue({
+      id: "session-1",
+      channelId: "channel-1",
+      workspaceId: "ws-1",
+      context: {},
+    });
+    r.workspaceRepo.findById = vi
+      .fn()
+      .mockReturnValue({ id: "ws-1", name: "Workspace", path: "/tmp/ws-1", permissions: {} });
+    r.taskRepo.create = vi.fn().mockImplementation((input: Any) => ({ id: "task-1", ...input }));
+    r.taskRepo.update = vi.fn();
+    r.sessionManager.linkSessionToTask = vi.fn();
+    r.sessionManager.updateSessionContext = vi.fn();
+
+    await r.forwardToDesktopApp(
+      adapter,
+      { chatId: "chat-1", messageId: "message-1", userId: "user-1", text, timestamp: new Date() },
+      "session-1",
+      { contextType: "dm" },
+    );
+
+    expect(r.taskRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ title, prompt: expect.stringContaining(relPath) }),
+    );
+  });
+});
+
 describe("MessageRouter channel specialization", () => {
   it("creates new tasks with specialized workspace, role, prompt guidance, memory, and restrictions", async () => {
     const { router, adapter, agentDaemon } = makeRouter();

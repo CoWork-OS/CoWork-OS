@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In the left sidebar, sessions with a second line, such as **Needs you** or **Running**, no longer touch each other. In the Calm visual style, the filter icon is no longer covered by a count, sub-agent counts line up with the other buttons on the right edge, and **Recent** lists up to eight sessions instead of five while no project is in the sidebar.
+- A session started from a channel message with files is no longer named after the "Attachments saved to workspace" note that CoWork adds for the agent.
 - A repair after a failed final check is no longer shown as done while the re-check still finds the fault, and the task no longer stops after one repair. CoWork repairs again, starting from what the last repair learned, while the model judges that another try is worthwhile and the task has turns and plan changes left (at most five plan changes per run). When the fault stays, the task still finishes as partly done and says what is wrong.
 - Running several different tests through the same scratch or output file no longer counts as repeating one command. The agent was told to stop using the terminal after five of them, which could end a repair halfway.
 - A step no longer fails because the agent got a skill's name slightly wrong, such as `gpu-machines` for `cloud-gpu`. When a skill with a similar name exists, the agent is told the close matches and can call the right one. Before, the first wrong name ended the step. A skill that is disabled, blocked or has no close match still ends it, and so does guessing name after name.

@@ -103,7 +103,10 @@ import {
 import { formatTimelineActivityLabel } from "../../shared/timeline-v2";
 import { DEFAULT_QUIRKS } from "../../shared/types";
 import { botIconText } from "../../shared/bot-mascots";
-import { CHANNEL_ATTACHMENTS_SAVED_HEADER } from "../../shared/attachment-summary";
+import {
+  CHANNEL_ATTACHMENTS_SAVED_HEADER,
+  textBeforeAttachedFiles,
+} from "../../shared/attachment-summary";
 import { CHANNEL_REPLY_CONTEXT_PREFIX } from "../../shared/channel-reply-context";
 import { formatChatTranscriptForPrompt, prefetchTranscriptUsers } from "./chat-transcript";
 import { evaluateWorkspaceRouterRules } from "./router-rules";
@@ -7114,8 +7117,13 @@ export class MessageRouter {
       message.text,
       securityContext?.channelSpecialization?.systemGuidance,
     );
-    const taskTitle =
-      message.text.length > 50 ? message.text.substring(0, 50) + "..." : message.text;
+    // The saved-attachments block is for the agent; the title is what the person wrote, or the
+    // file names when they sent only files.
+    const titleText =
+      textBeforeAttachedFiles(message.text).trim() ||
+      savedAttachments.map((att) => path.basename(att.relPath)).join(", ") ||
+      message.text;
+    const taskTitle = titleText.length > 50 ? titleText.substring(0, 50) + "..." : titleText;
 
     const gatewayContext = contextType === "group" ? "group" : "private";
     const toolRestrictions = this.buildTaskToolRestrictions(

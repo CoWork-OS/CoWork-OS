@@ -30,6 +30,26 @@ const LIST_HEADER_LINE_PATTERN = new RegExp(
   )})[ \\t]*(?:\\r?\\n|$)`,
 );
 
+const ALL_HEADERS = [
+  ATTACHED_FILES_SUMMARY_HEADER,
+  ATTACHED_FILES_LIST_HEADER,
+  CHANNEL_ATTACHMENTS_SAVED_HEADER,
+];
+
+/**
+ * A session title without the attachment block. Titles made from the first characters of a
+ * message can end inside a header ("Describe this\n\nAttachments saved to wor..."), so a last line
+ * that is the cut-off start of one goes too. Empty when the message was only attachments.
+ */
+export function titleBeforeAttachedFiles(title: string): string {
+  const typed = textBeforeAttachedFiles(title).trimEnd();
+  const cutOff = /(?:^|\n)[ \t]*([^\n]{4,}?)(?:\.{3}|…)$/.exec(typed);
+  if (cutOff && ALL_HEADERS.some((header) => header.startsWith(cutOff[1]))) {
+    return typed.slice(0, cutOff.index).trim();
+  }
+  return typed.trim();
+}
+
 /**
  * The part of a message before any attachment block: the words the user typed. Cuts at the
  * first summary header, content start marker, or list header line. A file's text may contain a

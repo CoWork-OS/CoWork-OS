@@ -4,6 +4,7 @@ import { LLMRefusalError } from "../llm/provider-error-classifier";
 import { flattenSystemBlocks, orderSystemBlocksForStablePrefix } from "../llm/prompt-cache";
 import { ANSWER_SURFACE_PROMPT } from "../../../shared/answer-surfaces/prompt";
 import { DurableContextService } from "../../memory/DurableContextService";
+import type { Task } from "../../../shared/types";
 
 vi.mock("electron", () => ({
   app: {
@@ -2344,11 +2345,17 @@ describe("TaskExecutor answer-first workspace grounding", () => {
 
   const createAnswerFirstExecutor = (
     prompt: string,
-    options: { isTemp?: boolean; looksLikeProject?: boolean; taskDomain?: string } = {},
+    options: {
+      isTemp?: boolean;
+      looksLikeProject?: boolean;
+      taskDomain?: string;
+      task?: Partial<Task>;
+    } = {},
   ) => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     const taskDomain = options.taskDomain ?? "general";
     executor.task = {
+      ...options.task,
       id: "answer-first",
       title: prompt,
       prompt,
@@ -2444,5 +2451,36 @@ describe("TaskExecutor answer-first workspace grounding", () => {
       afterAnswerFirst: true,
       simpleNonExecute: true,
     });
+  });
+
+  it.each([
+    ["researcher", { parentTaskId: "parent", agentType: "sub", workerRole: "researcher" }],
+    ["verifier", { parentTaskId: "parent", agentType: "sub", workerRole: "verifier" }],
+    ["web researcher", { parentTaskId: "parent", agentType: "sub", workerRole: "web_researcher" }],
+    ["parallel agent", { parentTaskId: "parent", agentType: "parallel" }],
+  ] satisfies Array<[string, Partial<Task>]>)(
+    "does not let a %s sub-agent answer before it has tools",
+    (_role, task) => {
+      // Both questions take the fast path when a person asks them, as the test above shows.
+      for (const prompt of ["What is the capital of France?", "How should I structure my week?"]) {
+        expect(answerFirstDecisions(createAnswerFirstExecutor(prompt, { task }))).toEqual({
+          emit: false,
+          afterAnswerFirst: false,
+          simpleNonExecute: false,
+        });
+      }
+    },
+  );
+
+  it("ignores the answer-first marker in a sub-agent's prompt", () => {
+    const executor = createAnswerFirstExecutor("What is the capital of France?", {
+      task: { parentTaskId: "parent", agentType: "sub" },
+    });
+    executor.task.prompt += "\nanswer_first=true";
+    delete executor.task.agentConfig.taskStrategySnapshot;
+
+    expect(answerFirstDecisions(executor).emit).toBe(false);
+    executor.task = { ...executor.task, parentTaskId: undefined, agentType: "main" };
+    expect(answerFirstDecisions(executor).emit).toBe(true);
   });
 });

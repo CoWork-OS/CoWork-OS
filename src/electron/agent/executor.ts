@@ -33339,6 +33339,9 @@ ${this.formatGoalStatusMessage()}`;
   }
 
   private shouldEmitAnswerFirst(): boolean {
+    // This reply has no tools and may be delivered as the result. A sub-agent is started to look
+    // something up or check it, and its parent takes what it reports as found.
+    if (isSubAgentTaskShape(this.task)) return false;
     const directResponseMode = this.getTaskStrategySnapshot()?.directResponseMode;
     if (directResponseMode === "brief_status_then_execute" || directResponseMode === "companion") {
       return false;

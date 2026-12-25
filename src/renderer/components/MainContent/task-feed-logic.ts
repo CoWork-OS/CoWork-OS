@@ -9,7 +9,11 @@ import {
   resolveTaskOutputSummaryFromCompletionEvent,
   hasTaskOutputs,
 } from "../../utils/task-outputs";
-import { collectMarkdownEmbeddedImageNames, type GeneratedImageCard } from "./artifact-logic";
+import {
+  collectMarkdownEmbeddedImageNames,
+  isReadableAssistantMessage,
+  type GeneratedImageCard,
+} from "./artifact-logic";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
 import type { AgentLifecycleRow } from "../../utils/agent-lifecycle-rows";
@@ -1377,22 +1381,64 @@ export function getStepMessageEventIds(
   return ids;
 }
 
-/** Space above a row that starts a new section: prose, a card, or the first step after either. */
-const FEED_SECTION_SPACING = 16;
-/** Space above a step that follows another step, so a run of steps reads as one list. */
-const FEED_STEP_SPACING = 4;
+/**
+ * Replies that another reply follows before the user speaks again. Their buttons float over the
+ * space below, because a row kept for hidden buttons read as an empty gap between the two.
+ */
+export function getMidTurnReplyEventIds(
+  timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
+): Set<string> {
+  const ids = new Set<string>();
+  let replyFollows = false;
+  for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
+    const event = timelineItems[index].event;
+    if (!event) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") replyFollows = false;
+    if (type !== "assistant_message" || !isReadableAssistantMessage(event)) continue;
+    if (replyFollows && event.id) ids.add(event.id);
+    replyFollows = true;
+  }
+  return ids;
+}
 
-function isStepFeedRow(row: TaskFeedRow, receiptEventIds: ReadonlyMap<string, unknown>): boolean {
-  if (row.kind === "leading-command-outputs") return true;
-  if (row.kind !== "timeline") return false;
-  if (row.item.kind === "action_block") return true;
-  if (row.item.kind !== "event") return false;
+/** Space below a user message, around cards and between two replies. */
+const FEED_SECTION_SPACING = 16;
+/** Space between a reply or a strip of images and the steps next to it. Step rows add 8px of their own padding. */
+const FEED_REPLY_STEP_SPACING = 8;
+
+type FeedRowRole = "step" | "reply" | "user" | "turn-header" | "card" | "images" | "hidden";
+
+function getFeedRowRole(
+  row: TaskFeedRow,
+  receiptEventIds: ReadonlyMap<string, unknown>,
+): FeedRowRole {
+  if (row.kind === "leading-command-outputs") return "step";
+  if (row.kind === "turn-header") return "turn-header";
+  if (row.kind === "image-stack") return "images";
+  if (row.kind !== "timeline") return "card";
+  if (row.item.kind === "cli-agent-frame") return "card";
+  if (AGENT_ACTIVITY_ITEM_KINDS.has(row.item.kind)) return "step";
+  if (row.item.kind !== "event") return "card";
   const event = row.item.event as TaskEvent;
-  if (receiptEventIds.has(event.id)) return true;
+  if (receiptEventIds.has(event.id)) return "step";
   const type = getEffectiveTaskEventType(event);
-  return (
-    type !== "user_message" && type !== "assistant_message" && !getCompletionSummaryText(event)
-  );
+  if (type === "user_message") return "user";
+  // A turn that only called tools has nothing to read and draws no row.
+  if (type === "assistant_message") return isReadableAssistantMessage(event) ? "reply" : "hidden";
+  return getCompletionSummaryText(event) ? "card" : "step";
+}
+
+function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
+  // A turn header already ends in space of its own.
+  if (above === null || above === "turn-header") return 0;
+  // Steps bring their own padding, so a run of steps reads as one list.
+  if (above === "step" && row === "step") return 0;
+  const pair = [above, row];
+  if (pair.includes("step") && (pair.includes("reply") || pair.includes("images"))) {
+    return FEED_REPLY_STEP_SPACING;
+  }
+  return FEED_SECTION_SPACING;
 }
 
 /** The space above each feed row, by row key. */
@@ -1401,18 +1447,15 @@ export function getTaskFeedRowSpacing(
   receiptEventIds: ReadonlyMap<string, unknown>,
 ): Map<string, number> {
   const spacing = new Map<string, number>();
-  let previousIsStep: boolean | null = null;
+  let above: FeedRowRole | null = null;
   for (const row of rows) {
-    const isStep = isStepFeedRow(row, receiptEventIds);
-    spacing.set(
-      row.key,
-      previousIsStep === null
-        ? 0
-        : isStep && previousIsStep
-          ? FEED_STEP_SPACING
-          : FEED_SECTION_SPACING,
-    );
-    previousIsStep = isStep;
+    const role = getFeedRowRole(row, receiptEventIds);
+    if (role === "hidden") {
+      spacing.set(row.key, 0);
+      continue;
+    }
+    spacing.set(row.key, getFeedRowGap(above, role));
+    above = role;
   }
   return spacing;
 }

@@ -199,6 +199,12 @@ function friendlyBrowserCompletedLabel(toolName: string): string {
   return browserToolDisplayName(toolName);
 }
 
+/** A tool's name in plain words, for a list of tools: `run_command` is "Run command". */
+export function toolDisplayName(toolName: string): string {
+  const words = toolName.replace(/[-_]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : toolName;
+}
+
 /** Short label for parallel lane "running" state */
 export function friendlyToolRunningLabel(toolName: string | undefined): string {
   const t = (toolName || "").trim();

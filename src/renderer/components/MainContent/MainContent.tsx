@@ -2108,6 +2108,11 @@ function MainContentComponent({
     },
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
+  const [viewerGalleryPaths, setViewerGalleryPaths] = useState<string[] | undefined>(undefined);
+  const openGeneratedOutput = useCallback((path: string, galleryPaths?: string[]) => {
+    setViewerGalleryPaths(galleryPaths);
+    setViewerFilePath(path);
+  }, []);
   const openSpreadsheetArtifact = useCallback(
     (path: string) => {
       if (onOpenSpreadsheetArtifact) {
@@ -7932,7 +7937,21 @@ function MainContentComponent({
           workspacePath={workspace?.path}
           onOpenViewer={setViewerFilePath}
         />
-        <CollapsibleUserBubble>
+        <CollapsibleUserBubble
+          actions={
+            <div className="message-actions">
+              <MessageCopyButton text={cleanedDisplayPrompt} />
+              {task?.id && (
+                <TurnBookmarkButton
+                  active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+                  onToggle={() =>
+                    sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+                  }
+                />
+              )}
+            </div>
+          }
+        >
           <UserMessageText
             text={cleanedDisplayPrompt}
             integrationMentions={initialIntegrationMentions}
@@ -7961,15 +7980,6 @@ function MainContentComponent({
             </div>
           )}
         </CollapsibleUserBubble>
-        <MessageCopyButton text={cleanedDisplayPrompt} />
-        {task?.id && (
-          <TurnBookmarkButton
-            active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
-            onToggle={() =>
-              sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
-            }
-          />
-        )}
       </div>
     );
   }, [
@@ -9481,7 +9491,7 @@ function MainContentComponent({
         setRejectMenuOpenFor={setRejectMenuOpenFor}
         setStepFeedbackOpen={setStepFeedbackOpen}
         setStepFeedbackText={setStepFeedbackText}
-        setViewerFilePath={setViewerFilePath}
+        openGeneratedOutput={openGeneratedOutput}
         formatTime={formatTranscriptTime}
         shouldRenderTimelineEventInStepFeed={shouldRenderTimelineEventInStepFeed}
         toolCallPairing={toolCallPairing}
@@ -11233,7 +11243,12 @@ function MainContentComponent({
         <DocumentAwareFileModal
           filePath={viewerFilePath}
           workspacePath={workspace.path}
-          onClose={() => setViewerFilePath(null)}
+          galleryPaths={viewerGalleryPaths}
+          onNavigate={setViewerFilePath}
+          onClose={() => {
+            setViewerFilePath(null);
+            setViewerGalleryPaths(undefined);
+          }}
         />
       )}
       {keepCurrentPath && keepFileCurrentValue && task && workspace?.id && (

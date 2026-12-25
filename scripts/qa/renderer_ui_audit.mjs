@@ -853,9 +853,7 @@ try {
   await page.getByRole("button", { name: "Show workspace", exact: true }).click();
   const alpha = page.getByRole("switch", { name: "Alpha in this conversation" });
   const beta = page.getByRole("switch", { name: "Beta in this conversation" });
-  const workspaceHeader = page.locator(".workspace-scope-section .cli-section-header");
-  if ((await workspaceHeader.getAttribute("aria-expanded")) === "false")
-    await workspaceHeader.click();
+  await page.getByRole("button", { name: /^Connectors/ }).click();
   await alpha.click();
   assert.equal(await alpha.getAttribute("aria-checked"), "false");
   await beta.evaluate((button) => button.click());

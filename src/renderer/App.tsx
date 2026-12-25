@@ -81,6 +81,7 @@ import {
   type HomeSessions,
 } from "./utils/home-sessions";
 import { SidebarRail } from "./components/sidebar/SidebarRail";
+import { SidebarResizeHandle } from "./components/sidebar/SidebarResizeHandle";
 import { TITLE_BAR_CONTEXT_SLOT_ID } from "./utils/title-bar-slot";
 import { useMainColumnRightEdge } from "./hooks/useMainColumnRightEdge";
 import {
@@ -9894,6 +9895,7 @@ export function App() {
                 uiDensity={uiDensity}
               />
             )}
+            {!leftSidebarCollapsed && <SidebarResizeHandle />}
             <Suspense
               fallback={currentView === "main" ? <TaskViewSkeleton /> : <LazyViewFallback />}
             >

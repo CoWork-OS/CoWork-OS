@@ -9,13 +9,10 @@
 .gpu-job {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-  font-size: 12px;
-}
-
-.gpu-job + .gpu-job {
-  border-top: 1px solid var(--right-panel-row-border, var(--color-border-subtle));
+  gap: 2px;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .gpu-job-head {
@@ -86,8 +83,7 @@
 .gpu-job-confirm {
   margin-left: 15px;
   color: var(--right-panel-text-muted, var(--color-text-muted));
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 12px;
 }
 
 .gpu-job-line {
@@ -108,8 +104,9 @@
 }
 
 .gpu-jobs-note {
-  margin: 4px 0 0;
+  margin: 0;
+  padding: 4px 8px;
   color: var(--right-panel-text-muted, var(--color-text-muted));
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 18px;
 }

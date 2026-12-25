@@ -391,8 +391,10 @@ html.visual-calm .app.app-shell > .title-bar.title-bar-shell {
   border-left: 1px solid var(--color-border-subtle);
 }
 
+/* Calm's main view is a rounded card with its own border. A line in the navbar has
+   nothing to join there: it stops short above the card's corner. */
 html.visual-calm .title-bar-context {
-  border-left-color: var(--calm-border);
+  border-left-color: transparent;
 }
 
 .title-bar-context:empty {

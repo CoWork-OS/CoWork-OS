@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import type { GpuJobReport } from "../../shared/gpu-machines";
 import type { TaskEvent } from "../../shared/types";
 import {
@@ -13,6 +13,7 @@ import {
   type GpuJobView,
 } from "../utils/gpu-jobs";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
 import "./gpu-jobs-section.css";
 
 /** How often a machine is asked about a job that is still running. */
@@ -134,27 +135,14 @@ export function GpuJobsSection({
 
   return (
     <div className="right-panel-section cli-section gpu-jobs-section">
-      <button
-        type="button"
-        className="cli-section-header"
-        onClick={toggleSection}
-        aria-expanded={expanded}
+      <RightPanelSectionHeader
+        title="GPU jobs"
+        terminalTitle="GPU JOBS"
+        expanded={expanded}
+        onToggle={toggleSection}
       >
-        <span className="cli-section-prompt">&gt;</span>
-        <span className="cli-section-title">
-          <span className="terminal-only">GPU JOBS</span>
-          <span className="modern-only">GPU jobs</span>
-        </span>
-        <span className="cli-active-context-badge">
-          {running > 0 ? `${running} running` : jobs.length}
-        </span>
-        <span className="cli-section-toggle">
-          <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-          <span className="modern-only cli-section-chevron">
-            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-          </span>
-        </span>
-      </button>
+        <span className="cli-section-meta">{running > 0 ? `${running} running` : jobs.length}</span>
+      </RightPanelSectionHeader>
       {expanded && (
         <div className="cli-section-content">
           <ul className="gpu-jobs-list">

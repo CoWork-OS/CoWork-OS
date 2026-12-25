@@ -276,9 +276,9 @@ Advanced web scraping powered by [Scrapling](https://github.com/D4Vinci/Scraplin
 
 [Learn more](features.md)
 
-### Active Context Sidebar
+### Task Panel
 
-Real-time overview of your active integrations, always visible in the right panel. Shows connected MCP connectors (see the [Connector Inventory](connector-inventory.md)) and native integrations with branded Lucide icons (HubSpot, Salesforce, Google Workspace, Discord, GitHub, Postgres, and more) and green status dots, plus enabled skills from active packs. Each section shows 4 items with internal scrolling for more. Auto-refreshes every 30 seconds. [Learn more](plugin-packs.md#context-panel)
+What a task has produced and what it works with, in one short panel beside the conversation. **Files** lists the five newest files, with the rest under "Show more". **Subagents** says how helpers are doing and opens the list. **Context** has one line each for the folder, connectors, skills, tools used and files read; open a line for its details, for example to turn a connector off for this conversation. **Other tasks** counts what else is running or waiting for you. Connector status refreshes every 30 seconds. [Learn more](plugin-packs.md#context-panel)
 
 ### Usage Insights
 

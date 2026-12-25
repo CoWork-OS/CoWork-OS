@@ -23,6 +23,9 @@ import {
 } from "../../shared/types";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { GpuJobsSection } from "./GpuJobsSection";
+import { ClickableFilePath } from "./RightPanelFileLink";
+import { RightPanelContextSection } from "./RightPanelContextSection";
+import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
 import { InFlightSection } from "./InFlightSection";
 import { EMPTY_IN_FLIGHT, type InFlightModel } from "../utils/in-flight";
 import { useAgentContext } from "../hooks/useAgentContext";
@@ -51,31 +54,7 @@ import {
   getVisibleProgressSteps,
 } from "../utils/right-panel-progress";
 import {
-  Cloud,
-  Database,
-  MessageCircle,
-  Wrench,
-  ClipboardList,
-  KeyRound,
-  Mail,
-  Hash,
-  Gamepad2,
-  FileEdit,
-  GitBranch,
   FolderOpen,
-  CreditCard,
-  Phone,
-  BarChart3,
-  BookOpen,
-  Calendar,
-  Palette,
-  Shield,
-  Zap,
-  Search,
-  Plug,
-  PenLine,
-  Flame,
-  Bell,
   Archive,
   Braces,
   File as FileIcon,
@@ -87,10 +66,8 @@ import {
   Film,
   Music,
   Presentation,
-  ChevronDown,
   MoreHorizontal,
 } from "lucide-react";
-import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { measureRendererPerf, recordRendererRender } from "../utils/renderer-perf";
 import {
   isLlmUsageEvent,
@@ -113,59 +90,7 @@ import { scrollBehavior } from "../utils/motion";
 import { buildWorkspaceScope, type WorkspaceScope } from "../../shared/workspace-scope";
 import { withConnectorOff } from "../../shared/connectors-off";
 import "./right-panel.css";
-
-/**
- * Map connector name patterns to Lucide icon components.
- * Matched against the lowercase connector name/ID.
- */
-const CONNECTOR_LUCIDE_MAP: Record<string, ComponentType<LucideProps>> = {
-  salesforce: Cloud,
-  jira: ClipboardList,
-  hubspot: MessageCircle,
-  zendesk: MessageCircle,
-  servicenow: Wrench,
-  linear: PenLine,
-  asana: ClipboardList,
-  okta: KeyRound,
-  resend: Mail,
-  slack: Hash,
-  discord: Gamepad2,
-  notion: FileEdit,
-  github: GitBranch,
-  gitlab: GitBranch,
-  "google-drive": FolderOpen,
-  "google drive": FolderOpen,
-  gmail: Mail,
-  bigquery: Database,
-  intercom: MessageCircle,
-  docusign: PenLine,
-  stripe: CreditCard,
-  twilio: Phone,
-  sendgrid: Mail,
-  datadog: BarChart3,
-  pagerduty: Bell,
-  confluence: BookOpen,
-  trello: ClipboardList,
-  monday: Calendar,
-  airtable: Database,
-  figma: Palette,
-  sentry: Shield,
-  supabase: Zap,
-  firebase: Flame,
-  postgres: Database,
-  mongodb: Database,
-  redis: Database,
-  elasticsearch: Search,
-};
-
-/** Resolve a Lucide icon component for a connector by name, falling back to emoji map then Plug. */
-function resolveConnectorLucideIcon(name: string, emoji: string): ComponentType<LucideProps> {
-  const lower = name.toLowerCase();
-  for (const [key, Icon] of Object.entries(CONNECTOR_LUCIDE_MAP)) {
-    if (lower.includes(key)) return Icon;
-  }
-  return getEmojiIcon(emoji) || Plug;
-}
+import "./right-panel-sections.css";
 
 const TOOL_FRIENDLY_LABELS: Record<string, string> = {
   glob: "Search for files",
@@ -513,27 +438,16 @@ const CostSection = memo(function CostSection({
     summary.costLimit && summary.costLimit > 0 ? Math.min(1, summary.cost / summary.costLimit) : 0;
   return (
     <div className="right-panel-section cli-section">
-      <button
-        type="button"
-        className="cli-section-header"
-        onClick={toggleSection}
-        aria-expanded={expanded}
+      <RightPanelSectionHeader
+        title={finished ? "Cost receipt" : "Cost"}
+        terminalTitle="COST"
+        expanded={expanded}
+        onToggle={toggleSection}
       >
-        <span className="cli-section-prompt">&gt;</span>
-        <span className="cli-section-title">
-          <span className="terminal-only">COST</span>
-          <span className="modern-only">{finished ? "Cost receipt" : "Cost"}</span>
-        </span>
-        <span className="cli-active-context-badge">
+        <span className="cli-section-meta">
           {summary.hasUsage ? spent : estimate ? `~${formatCost(estimate.medianCost)}` : "—"}
         </span>
-        <span className="cli-section-toggle">
-          <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-          <span className="modern-only cli-section-chevron">
-            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-          </span>
-        </span>
-      </button>
+      </RightPanelSectionHeader>
       {expanded && (
         <div className="cli-section-content">
           {summary.hasUsage ? (
@@ -792,63 +706,6 @@ function getTaskEventActivityText(event: TaskEvent | null): string | null {
   return null;
 }
 
-// Clickable file path component - opens file viewer on click, file actions on right-click
-function ClickableFilePath({
-  path,
-  label,
-  workspacePath,
-  className = "",
-  onOpenViewer,
-}: {
-  path: string;
-  label?: string;
-  workspacePath?: string;
-  className?: string;
-  onOpenViewer?: (path: string) => void;
-}) {
-  const { openFileActionMenu, menu } = useFileActionMenu({
-    workspacePath,
-    onOpenInPanel: workspacePath ? onOpenViewer : undefined,
-  });
-  const handleClick = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-
-    // If viewer callback is provided and we have a workspace, use the in-app viewer
-    if (onOpenViewer && workspacePath) {
-      onOpenViewer(path);
-      return;
-    }
-
-    // Fallback to external app
-    try {
-      const error = await window.electronAPI.openFile(path, workspacePath);
-      if (error) {
-        console.error("Failed to open file:", error);
-      }
-    } catch (err) {
-      console.error("Error opening file:", err);
-    }
-  };
-
-  const fileName = label ?? (path.split(/[\\/]/).pop() || path);
-
-  return (
-    <>
-      <button
-        type="button"
-        className={`clickable-file-path ${className}`}
-        onClick={handleClick}
-        onContextMenu={(e) => openFileActionMenu(e, path)}
-        title={`${path}\n\nClick to open • Right-click for more options`}
-      >
-        {fileName}
-      </button>
-      {menu}
-    </>
-  );
-}
-
 interface RightPanelProps {
   task: Task | undefined;
   workspace: Workspace | null;
@@ -1078,24 +935,12 @@ const ProgressSection = memo(
   }) {
     return (
       <div className="right-panel-section cli-section">
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
-        >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">{progressTitleText}</span>
-            <span className="modern-only">Progress</span>
-          </span>
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </span>
-        </button>
+        <RightPanelSectionHeader
+          title="Progress"
+          terminalTitle={progressTitleText}
+          expanded={expanded}
+          onToggle={toggleSection}
+        />
         <ProgressSectionContent
           expanded={expanded}
           planSteps={planSteps}
@@ -1157,24 +1002,12 @@ const ChecklistSection = memo(
     recordRendererRender("RightPanel.section", "checklist", rendererPerfLoggingEnabled);
     return (
       <div className="right-panel-section cli-section">
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
-        >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">CHECKLIST</span>
-            <span className="modern-only">Checklist</span>
-          </span>
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </span>
-        </button>
+        <RightPanelSectionHeader
+          title="Checklist"
+          terminalTitle="CHECKLIST"
+          expanded={expanded}
+          onToggle={toggleSection}
+        />
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-progress-list">
@@ -1183,6 +1016,9 @@ const ChecklistSection = memo(
                   <span className="cli-progress-num">{String(index + 1).padStart(2, "0")}</span>
                   <span
                     className={`cli-progress-status ${item.status === "blocked" ? "failed" : item.status}`}
+                    role="img"
+                    aria-label={getChecklistStatusLabel(item.status)}
+                    title={getChecklistStatusLabel(item.status)}
                   >
                     {getStatusIndicator(item.status === "blocked" ? "failed" : item.status)}
                   </span>
@@ -1190,7 +1026,6 @@ const ChecklistSection = memo(
                     {item.title}
                     {item.kind === "verification" ? " [Verification]" : ""}
                   </span>
-                  <span className="cli-context-key">{getChecklistStatusLabel(item.status)}</span>
                 </div>
               ))}
             </div>
@@ -1218,6 +1053,9 @@ const ChecklistSection = memo(
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
 
+/** The newest files; the rest open from "Show more". */
+const FILES_SHOWN = 5;
+
 const FolderSection = memo(
   function FolderSection({
     visible,
@@ -1227,6 +1065,8 @@ const FolderSection = memo(
     highlightedOutputPath,
     workspace,
     filesTitleText,
+    showAll,
+    onToggleShowAll,
     toggleSection,
     fileItemRefs,
     onOpenFile,
@@ -1240,6 +1080,8 @@ const FolderSection = memo(
     highlightedOutputPath: string | null;
     workspace: Workspace | null;
     filesTitleText: string;
+    showAll: boolean;
+    onToggleShowAll: () => void;
     toggleSection: () => void;
     fileItemRefs: React.MutableRefObject<Map<string, HTMLDivElement | null>>;
     onOpenFile: (path: string) => void;
@@ -1253,41 +1095,27 @@ const FolderSection = memo(
     const fileLabels = useMemo(() => artifactTabLabels(files), [files]);
     if (!visible) return null;
     recordRendererRender("RightPanel.section", "folder", rendererPerfLoggingEnabled);
+    const shownFiles = showAll ? files : files.slice(0, FILES_SHOWN);
     const fileCount = files.length || outputSummary?.outputCount || 0;
     const fileCountLabel = `${fileCount} file${fileCount === 1 ? "" : "s"}`;
     return (
       <div className="right-panel-section cli-section">
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
+        <RightPanelSectionHeader
+          title="Files"
+          terminalTitle={filesTitleText}
+          expanded={expanded}
+          onToggle={toggleSection}
         >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">{filesTitleText}</span>
-            <span className="modern-only">Files</span>
-          </span>
           {fileCount > 0 && (
-            <span
-              className="cli-output-count-badge cli-file-count-badge"
-              aria-label={fileCountLabel}
-              title={fileCountLabel}
-            >
-              <span className="cli-file-count-number">{fileCount}</span>
+            <span className="cli-section-meta" aria-label={fileCountLabel} title={fileCountLabel}>
+              {fileCount}
             </span>
           )}
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </span>
-        </button>
+        </RightPanelSectionHeader>
         {expanded && (
           <div className="cli-section-content">
             <div className="cli-file-list">
-              {files.map((file, index) => {
+              {shownFiles.map((file, index) => {
                 const { Icon, label } = getFileTypeIcon(file.path);
                 return (
                   <div
@@ -1295,7 +1123,7 @@ const FolderSection = memo(
                     ref={(el) => {
                       fileItemRefs.current.set(file.path, el);
                     }}
-                    className={`cli-file-item ${file.action} ${outputSummary?.primaryOutputPath === file.path ? "primary-output" : ""} ${highlightedOutputPath === file.path ? "highlight-output" : ""}`}
+                    className={`cli-file-item ${file.action} ${highlightedOutputPath === file.path ? "highlight-output" : ""}`}
                   >
                     <span className={`cli-file-action ${file.action}`}>
                       <span className="terminal-only">{getFileActionSymbol(file.action)}</span>
@@ -1330,28 +1158,11 @@ const FolderSection = memo(
                 );
               })}
             </div>
-            {workspace && (
-              <div
-                className="cli-workspace-path"
-                style={{ cursor: "pointer" }}
-                role="button"
-                tabIndex={0}
-                onClick={() => window.electronAPI.openFile(workspace.path, workspace.path)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    window.electronAPI.openFile(workspace.path, workspace.path);
-                  }
-                }}
-                title={workspace.path}
-              >
-                <span className="cli-label">
-                  <span className="terminal-only">PWD:</span>
-                  <span className="modern-only">Workspace</span>
-                </span>
-                <span className="cli-path">{workspace.name}/</span>
-              </div>
-            )}
+            {files.length > FILES_SHOWN ? (
+              <button type="button" className="cli-section-more" onClick={onToggleShowAll}>
+                {showAll ? "Show less" : `Show ${files.length - FILES_SHOWN} more`}
+              </button>
+            ) : null}
           </div>
         )}
         {fileActionMenu}
@@ -1361,310 +1172,14 @@ const FolderSection = memo(
   (prev, next) =>
     prev.visible === next.visible &&
     prev.expanded === next.expanded &&
+    prev.showAll === next.showAll &&
     prev.highlightedOutputPath === next.highlightedOutputPath &&
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     prev.filesTitleText === next.filesTitleText &&
-    prev.outputSummary?.primaryOutputPath === next.outputSummary?.primaryOutputPath &&
     prev.outputSummary?.outputCount === next.outputSummary?.outputCount &&
     getFilesSignature(prev.files) === getFilesSignature(next.files) &&
     prev.onOpenFile === next.onOpenFile &&
-    prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
-);
-
-/**
- * What this conversation can reach, shown from the start: its folder, the connectors it may
- * call and the skills it may apply. Ones it has used so far are marked "Used".
- */
-function openConnectorSettings(): void {
-  window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "connectors" } }));
-}
-
-const WorkspaceSection = memo(
-  function WorkspaceSection({
-    visible,
-    expanded,
-    scope,
-    workspace,
-    toggleSection,
-    onToggleConnector,
-    savingConnector,
-    connectorSaveFailed,
-    rendererPerfLoggingEnabled,
-  }: {
-    visible: boolean;
-    expanded: boolean;
-    scope: WorkspaceScope;
-    workspace: Workspace | null;
-    toggleSection: () => void;
-    /** Turns a connector off or back on for this conversation; absent where unsupported. */
-    onToggleConnector?: (connectorId: string) => void;
-    savingConnector: boolean;
-    connectorSaveFailed: boolean;
-    rendererPerfLoggingEnabled: boolean;
-  }) {
-    const folder = workspace?.path && !workspace.isTemp ? workspace : null;
-    const hasSkills = scope.usedSkills.length > 0 || scope.otherSkillCount > 0;
-    if (!visible || (!folder && scope.connectors.length === 0 && !hasSkills)) return null;
-    recordRendererRender("RightPanel.section", "workspace", rendererPerfLoggingEnabled);
-    const usedConnectorCount = scope.connectors.filter((connector) => connector.used).length;
-    const onCount = scope.connectors.filter((connector) => !connector.off).length;
-    return (
-      <div className="right-panel-section cli-section workspace-scope-section">
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
-        >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">WORKSPACE</span>
-            <span className="modern-only">Workspace</span>
-          </span>
-          {scope.connectors.length > 0 && (
-            <span
-              className="cli-active-context-badge"
-              title={`${onCount} of ${scope.connectors.length} connectors on, ${usedConnectorCount} used`}
-            >
-              {onCount}
-            </span>
-          )}
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </span>
-        </button>
-        {expanded && (
-          <div className="cli-section-content">
-            <div className="cli-context-list">
-              {folder && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># folder:</span>
-                    <span className="modern-only">Folder</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="cli-context-item workspace-scope-folder workspace-scope-link"
-                    title={`${folder.path}\n\nShow in Finder`}
-                    onClick={() =>
-                      void window.electronAPI?.showInFinder?.(folder.path, folder.path)
-                    }
-                  >
-                    <span className="cli-active-context-icon">
-                      <FolderOpen size={14} />
-                    </span>
-                    <span className="cli-context-key">{folder.name}</span>
-                  </button>
-                </div>
-              )}
-              {scope.connectors.length > 0 && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># connectors:</span>
-                    <span className="modern-only">Connectors</span>
-                  </div>
-                  {savingConnector ? (
-                    <div className="workspace-scope-more" role="status">
-                      Saving connector change…
-                    </div>
-                  ) : connectorSaveFailed ? (
-                    <div className="workspace-scope-error" role="status">
-                      Could not save the connector change.
-                    </div>
-                  ) : null}
-                  <div className="cli-active-context-scroll">
-                    {scope.connectors.map((connector) => {
-                      const ConnectorIcon = resolveConnectorLucideIcon(
-                        connector.name,
-                        connector.icon,
-                      );
-                      return (
-                        <div
-                          key={connector.id}
-                          className={`cli-context-item workspace-scope-item workspace-scope-connector${connector.used ? " is-used" : ""}${connector.off ? " is-off" : ""}`}
-                        >
-                          <span className="cli-active-context-icon">
-                            <ConnectorIcon size={14} />
-                          </span>
-                          <button
-                            type="button"
-                            className="cli-context-key workspace-scope-name"
-                            title={`Open ${connector.name} in Connectors settings`}
-                            onClick={openConnectorSettings}
-                          >
-                            {connector.name}
-                          </button>
-                          {connector.used && <span className="workspace-scope-used">Used</span>}
-                          {onToggleConnector && (
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={!connector.off}
-                              aria-disabled={savingConnector}
-                              aria-label={`${connector.name} in this conversation`}
-                              title={
-                                connector.off
-                                  ? `Turn ${connector.name} back on for this conversation`
-                                  : `Turn ${connector.name} off for this conversation`
-                              }
-                              className="workspace-scope-switch"
-                              onClick={() => onToggleConnector(connector.id)}
-                            >
-                              <span className="workspace-scope-switch-knob" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {hasSkills && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># skills:</span>
-                    <span className="modern-only">Skills</span>
-                  </div>
-                  {scope.usedSkills.map((skill, index) => (
-                    <div
-                      key={`${skill}-${index}`}
-                      className="cli-context-item workspace-scope-item is-used"
-                    >
-                      <span className="cli-context-key">{skill}</span>
-                      <span className="workspace-scope-used">Used</span>
-                    </div>
-                  ))}
-                  {scope.otherSkillCount > 0 && (
-                    <div className="workspace-scope-more">
-                      {scope.usedSkills.length > 0
-                        ? `${scope.otherSkillCount} more available`
-                        : `${scope.otherSkillCount} ${scope.otherSkillCount === 1 ? "skill" : "skills"} available`}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  },
-  (prev, next) =>
-    prev.visible === next.visible &&
-    prev.expanded === next.expanded &&
-    prev.workspace?.path === next.workspace?.path &&
-    prev.workspace?.name === next.workspace?.name &&
-    prev.workspace?.isTemp === next.workspace?.isTemp &&
-    getWorkspaceScopeSignature(prev.scope) === getWorkspaceScopeSignature(next.scope) &&
-    prev.onToggleConnector === next.onToggleConnector &&
-    prev.savingConnector === next.savingConnector &&
-    prev.connectorSaveFailed === next.connectorSaveFailed &&
-    prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
-);
-
-const ContextSection = memo(
-  function ContextSection({
-    visible,
-    expanded,
-    toolUsage,
-    referencedFiles,
-    workspace,
-    contextTitleText,
-    toggleSection,
-    setViewerFilePath,
-    rendererPerfLoggingEnabled,
-  }: {
-    visible: boolean;
-    expanded: boolean;
-    toolUsage: ToolUsage[];
-    referencedFiles: string[];
-    workspace: Workspace | null;
-    contextTitleText: string;
-    toggleSection: () => void;
-    setViewerFilePath: React.Dispatch<React.SetStateAction<string | null>>;
-    rendererPerfLoggingEnabled: boolean;
-  }) {
-    if (!visible) return null;
-    recordRendererRender("RightPanel.section", "context", rendererPerfLoggingEnabled);
-    return (
-      <div className="right-panel-section cli-section">
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
-        >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">{contextTitleText}</span>
-            <span className="modern-only">Context</span>
-          </span>
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-            </span>
-          </span>
-        </button>
-        {expanded && (
-          <div className="cli-section-content">
-            <div className="cli-context-list">
-              {toolUsage.length > 0 && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># tools_used:</span>
-                    <span className="modern-only">Tools used</span>
-                  </div>
-                  <div className="cli-context-tool-usage-list">
-                    {toolUsage.map((tool, index) => (
-                      <div key={`${tool.name}-${index}`} className="cli-context-item">
-                        <span className="cli-context-key">{tool.name}</span>
-                        <span className="cli-context-sep">:</span>
-                        <span className="cli-context-val">{tool.count}x</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {referencedFiles.length > 0 && (
-                <div className="cli-context-group">
-                  <div className="cli-context-label">
-                    <span className="terminal-only"># files_read:</span>
-                    <span className="modern-only">Files read</span>
-                  </div>
-                  {/* Same four-row window as Tools used; the rest scroll. */}
-                  <div className="cli-context-file-list">
-                    {referencedFiles.map((file, index) => (
-                      <div key={`${file}-${index}`} className="cli-context-item">
-                        <ClickableFilePath
-                          path={file}
-                          workspacePath={workspace?.path}
-                          className="cli-context-file"
-                          onOpenViewer={setViewerFilePath}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  },
-  (prev, next) =>
-    prev.visible === next.visible &&
-    prev.expanded === next.expanded &&
-    prev.workspace?.path === next.workspace?.path &&
-    prev.workspace?.name === next.workspace?.name &&
-    prev.contextTitleText === next.contextTitleText &&
-    getToolUsageSignature(prev.toolUsage) === getToolUsageSignature(next.toolUsage) &&
-    getStringListSignature(prev.referencedFiles) === getStringListSignature(next.referencedFiles) &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
 
@@ -1687,7 +1202,6 @@ const CollaborativeAgentsSection = memo(
     toggleSection,
     onSelectTask,
     onOpenAgent,
-    revealListRequest = 0,
     statsEnabled = false,
     sectionRef,
     rendererPerfLoggingEnabled,
@@ -1699,8 +1213,6 @@ const CollaborativeAgentsSection = memo(
     onSelectTask?: (taskId: string) => void;
     /** Opens an agent in the agent sidebar; preferred over navigating to it. */
     onOpenAgent?: (taskId: string) => void;
-    /** Bumped when the user asked to see the sub agents, so the list opens too. */
-    revealListRequest?: number;
     statsEnabled?: boolean;
     sectionRef?: React.Ref<HTMLDivElement>;
     rendererPerfLoggingEnabled?: boolean;
@@ -1710,10 +1222,6 @@ const CollaborativeAgentsSection = memo(
       `visible:${visible}:expanded:${expanded}`,
       rendererPerfLoggingEnabled,
     );
-    const [listOpen, setListOpen] = useState(() => revealListRequest > 0);
-    useEffect(() => {
-      if (revealListRequest) setListOpen(true);
-    }, [revealListRequest]);
     const glyphs = useMemo(
       () => assignAgentGlyphs(totals?.rows.map((row) => row.task) ?? []),
       [totals],
@@ -1745,25 +1253,37 @@ const CollaborativeAgentsSection = memo(
         ref={sectionRef}
         className="right-panel-section cli-section collaborative-agents-section"
       >
-        <button
-          type="button"
-          className="cli-section-header"
-          onClick={toggleSection}
-          aria-expanded={expanded}
+        <RightPanelSectionHeader
+          title="Subagents"
+          terminalTitle="SUBAGENTS"
+          expanded={expanded}
+          onToggle={toggleSection}
         >
-          <span className="cli-section-prompt">&gt;</span>
-          <span className="cli-section-title">
-            <span className="terminal-only">SUBAGENTS</span>
-            <span className="modern-only">Subagents</span>
-          </span>
-          <span className="cli-section-toggle">
-            <span className="terminal-only">{expanded ? "[-]" : "[+]"}</span>
-            <span className="modern-only cli-section-chevron">
-              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+          <span className="cli-section-meta collab-agents-roster">
+            <span className="collab-agents-roster-glyphs" aria-hidden="true">
+              {totals.rows.slice(0, MAX_ROSTER_GLYPHS).map((row) => (
+                <AgentGlyph
+                  key={row.task.id}
+                  glyph={glyphs.get(row.task.id) ?? getAgentGlyphForSeed(row.task.id)}
+                  size={16}
+                  state={AGENT_GLYPH_STATE[row.statusKind]}
+                />
+              ))}
+            </span>
+            <span className="collab-agents-roster-summary">
+              {/* Each count wraps as a whole, so "1 failed" never splits across lines. */}
+              {rosterSummary.map((count, index) => (
+                <Fragment key={count}>
+                  {index > 0 ? " " : null}
+                  <span className="collab-agents-roster-count">
+                    {index < rosterSummary.length - 1 ? `${count} ·` : count}
+                  </span>
+                </Fragment>
+              ))}
             </span>
           </span>
-        </button>
-        {expanded && (
+        </RightPanelSectionHeader>
+        {expanded || statsEnabled ? (
           <div className="cli-section-content">
             {statsEnabled ? (
               <div className="collab-agents-summary-card">
@@ -1807,35 +1327,7 @@ const CollaborativeAgentsSection = memo(
                 </div>
               </div>
             ) : null}
-            <button
-              type="button"
-              className="collab-agents-roster"
-              onClick={() => setListOpen((open) => !open)}
-              aria-expanded={listOpen}
-            >
-              <span className="collab-agents-roster-glyphs" aria-hidden="true">
-                {totals.rows.slice(0, MAX_ROSTER_GLYPHS).map((row) => (
-                  <AgentGlyph
-                    key={row.task.id}
-                    glyph={glyphs.get(row.task.id) ?? getAgentGlyphForSeed(row.task.id)}
-                    size={16}
-                    state={AGENT_GLYPH_STATE[row.statusKind]}
-                  />
-                ))}
-              </span>
-              <span className="collab-agents-roster-summary">
-                {/* Each count wraps as a whole, so "1 failed" never splits across lines. */}
-                {rosterSummary.map((count, index) => (
-                  <Fragment key={count}>
-                    {index > 0 ? " " : null}
-                    <span className="collab-agents-roster-count">
-                      {index < rosterSummary.length - 1 ? `${count} ·` : count}
-                    </span>
-                  </Fragment>
-                ))}
-              </span>
-            </button>
-            {listOpen ? (
+            {expanded ? (
               <div className="collab-agents-list">
                 {totals.rows.map((row) => {
                   const openable = Boolean(openAgent) && !isSynthesisChildTask(row.task);
@@ -1884,7 +1376,7 @@ const CollaborativeAgentsSection = memo(
               </div>
             ) : null}
           </div>
-        )}
+        ) : null}
       </div>
     );
   },
@@ -1894,7 +1386,6 @@ const CollaborativeAgentsSection = memo(
     prev.totals === next.totals &&
     prev.onSelectTask === next.onSelectTask &&
     prev.onOpenAgent === next.onOpenAgent &&
-    prev.revealListRequest === next.revealListRequest &&
     prev.statsEnabled === next.statsEnabled &&
     prev.rendererPerfLoggingEnabled === next.rendererPerfLoggingEnabled,
 );
@@ -1953,15 +1444,17 @@ function RightPanelComponent({
   const [expandedSections, setExpandedSections] = useState({
     progress: true,
     checklist: true,
-    collaborativeAgents: true,
+    // The header says how the sub-agents are doing; the list opens on request.
+    collaborativeAgents: subAgentsFocusRequest > 0,
     gpuJobs: true,
     cost: true,
     folder: true,
-    workspace: true,
     context: true,
   });
   const [viewerFilePath, setViewerFilePath] = useState<string | null>(null);
   const [highlightedOutputPath, setHighlightedOutputPath] = useState<string | null>(null);
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  useEffect(() => setShowAllFiles(false), [task?.id]);
   const [highlightRequestCount, setHighlightRequestCount] = useState(0);
   const fileItemRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const agentContext = useAgentContext();
@@ -2272,9 +1765,9 @@ function RightPanelComponent({
     if (!targetEl) {
       // Drop a request for a path the loaded file list doesn't contain so it can't
       // fire later; with no files yet, keep waiting for them to arrive.
-      if (files.length > 0 && !files.some((file) => file.path === targetPath)) {
-        onHighlightConsumed?.();
-      }
+      const listed = files.some((file) => file.path === targetPath);
+      if (listed) setShowAllFiles(true);
+      else if (files.length > 0) onHighlightConsumed?.();
       return;
     }
 
@@ -2282,8 +1775,8 @@ function RightPanelComponent({
     setHighlightedOutputPath(targetPath);
     setHighlightRequestCount((count) => count + 1);
     onHighlightConsumed?.();
-    // Re-run once the Files section expands so the row exists to be found.
-  }, [highlightOutputPath, files, expandedSections.folder, workspace?.path]);
+    // Re-run once the Files section or its full list opens so the row exists to be found.
+  }, [highlightOutputPath, files, expandedSections.folder, showAllFiles, workspace?.path]);
 
   // Clear the highlight independently of the request, which is consumed (nulled)
   // immediately and would otherwise cancel this timer. The request count restarts
@@ -2549,8 +2042,6 @@ function RightPanelComponent({
   const showCostSection =
     costReceiptEnabled && Boolean(task) && (taskCostSummary.hasUsage || taskCostEstimate !== null);
   const showFolderSection = stableFiles.length > 0;
-  const showWorkspaceSection = Boolean(task);
-  const showContextSection = stableToolUsage.length > 0 || stableReferencedFiles.length > 0;
   const fallbackProgressText = useMemo(() => {
     const activeChecklistItem = stableChecklistState?.items.find(
       (item) => item.status === "in_progress",
@@ -2705,9 +2196,6 @@ function RightPanelComponent({
   return (
     <div className="right-panel cli-panel">
       {header}
-      {onSelectTask ? (
-        <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
-      ) : null}
       {showSessionRecovery ? (
         <SessionProgressCard
           task={task}
@@ -2724,7 +2212,6 @@ function RightPanelComponent({
         onOpenFile={openFileFromFilesSection}
         workspacePath={workspace?.path}
       />
-      <SessionMembersCard task={task} refreshKey={sessionCardsRefreshKey} />
       {showExecutionSummary ? (
         <ProgressSection
           expanded={expandedSections.progress}
@@ -2752,6 +2239,24 @@ function RightPanelComponent({
         getChecklistStatusLabel={getChecklistStatusLabel}
       />
 
+      {/* Working Folder Section — only shown when files were touched */}
+      <FolderSection
+        visible={showFolderSection}
+        expanded={expandedSections.folder}
+        files={stableFiles}
+        outputSummary={outputSummary}
+        highlightedOutputPath={highlightedOutputPath}
+        workspace={workspace}
+        filesTitleText={filesTitleText}
+        showAll={showAllFiles}
+        onToggleShowAll={() => setShowAllFiles((all) => !all)}
+        toggleSection={() => toggleSection("folder")}
+        fileItemRefs={fileItemRefs}
+        onOpenFile={openFileFromFilesSection}
+        rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+        getFileActionSymbol={getFileActionSymbol}
+      />
+
       <CollaborativeAgentsSection
         visible={showCollaborativeAgentsSection}
         expanded={expandedSections.collaborativeAgents}
@@ -2759,7 +2264,6 @@ function RightPanelComponent({
         toggleSection={() => toggleSection("collaborativeAgents")}
         onSelectTask={onSelectTask}
         onOpenAgent={onOpenAgent}
-        revealListRequest={subAgentsFocusRequest}
         statsEnabled={subAgentStatsEnabled}
         sectionRef={collaborativeAgentsSectionRef}
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
@@ -2783,28 +2287,16 @@ function RightPanelComponent({
         toggleSection={() => toggleSection("cost")}
       />
 
-      {/* Working Folder Section — only shown when files were touched */}
-      <FolderSection
-        visible={showFolderSection}
-        expanded={expandedSections.folder}
-        files={stableFiles}
-        outputSummary={outputSummary}
-        highlightedOutputPath={highlightedOutputPath}
-        workspace={workspace}
-        filesTitleText={filesTitleText}
-        toggleSection={() => toggleSection("folder")}
-        fileItemRefs={fileItemRefs}
-        onOpenFile={openFileFromFilesSection}
-        rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-        getFileActionSymbol={getFileActionSymbol}
-      />
-
-      <WorkspaceSection
-        visible={showWorkspaceSection}
-        expanded={expandedSections.workspace}
+      <RightPanelContextSection
+        visible={Boolean(task)}
+        expanded={expandedSections.context}
         scope={stableWorkspaceScope}
+        toolUsage={stableToolUsage}
+        referencedFiles={stableReferencedFiles}
         workspace={workspace}
-        toggleSection={() => toggleSection("workspace")}
+        contextTitleText={contextTitleText}
+        toggleSection={() => toggleSection("context")}
+        onOpenFile={setViewerFilePath}
         onToggleConnector={canToggleConnectors ? toggleConnector : undefined}
         savingConnector={connectorsOffDraft?.status === "saving"}
         connectorSaveFailed={
@@ -2813,28 +2305,11 @@ function RightPanelComponent({
         rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
       />
 
-      <ContextSection
-        visible={showContextSection}
-        expanded={expandedSections.context}
-        toolUsage={stableToolUsage}
-        referencedFiles={stableReferencedFiles}
-        workspace={workspace}
-        contextTitleText={contextTitleText}
-        toggleSection={() => toggleSection("context")}
-        setViewerFilePath={setViewerFilePath}
-        rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-      />
+      {onSelectTask ? (
+        <InFlightSection model={inFlight} currentTaskId={task?.id} onSelectTask={onSelectTask} />
+      ) : null}
 
-      {outcome &&
-        outcome.exitCode !== null &&
-        !outcome.successful &&
-        !hasActiveChildren &&
-        outputSummary &&
-        outputSummary.outputCount > 0 && (
-          <div className="right-panel-preserved-line" title={guidance || undefined}>
-            {outcome.label} · Outputs available
-          </div>
-        )}
+      <SessionMembersCard task={task} refreshKey={sessionCardsRefreshKey} />
 
       {/* Below the other sections, in the panel's free space. */}
       {task ? (

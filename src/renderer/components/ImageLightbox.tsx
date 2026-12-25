@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from "react-dom";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -38,6 +40,10 @@ type ImageLightboxProps = {
   /** Secondary line under the file name, e.g. "PNG · 520×574 · 156 KB". */
   meta?: string;
   actionError?: string | null;
+  /** Shown instead of the image when it could not be read. */
+  loadError?: string | null;
+  /** Set when the image is one of several: arrow keys and side buttons step through them. */
+  gallery?: { index: number; count: number; onSelect: (index: number) => void };
   onClose: () => void;
   onShowInFinder?: () => void;
   onOpenExternal?: () => void;
@@ -72,6 +78,11 @@ const ZOOM_STEP = 1.25;
 
 const clampScale = (value: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
 
+/** The image after (or before) `index`, going round at either end. */
+export function stepGalleryIndex(index: number, count: number, direction: 1 | -1): number {
+  return (index + direction + count) % count;
+}
+
 /**
  * Index of the element Tab should move to so focus stays inside the dialog, or null when the
  * browser's default order already does. `currentIndex` is -1 when focus is outside the list.
@@ -92,7 +103,7 @@ export function resolveFocusTrapIndex(
  * Full-viewport image viewer: dimmed, blurred backdrop with the image floating
  * borderless in the middle. Supports wheel/pinch zoom toward the cursor,
  * drag-to-pan while zoomed, double-click to toggle zoom, and keyboard shortcuts
- * (Esc close, +/- zoom, 0 reset).
+ * (Esc close, +/- zoom, 0 reset, left/right for the other images of a set).
  */
 export function ImageLightbox({
   fileActions,
@@ -101,6 +112,8 @@ export function ImageLightbox({
   alt,
   meta,
   actionError,
+  loadError,
+  gallery,
   onClose,
   onShowInFinder,
   onOpenExternal,
@@ -293,6 +306,16 @@ export function ImageLightbox({
     return natural.width / img.offsetWidth;
   }, [natural]);
 
+  // Pins belong to the image on screen, so stepping is off while commenting.
+  const canStep = Boolean(gallery && gallery.count > 1 && !commentMode);
+  const stepGallery = (direction: 1 | -1) => {
+    if (gallery && canStep) {
+      gallery.onSelect(stepGalleryIndex(gallery.index, gallery.count, direction));
+    }
+  };
+  const stepGalleryRef = useRef(stepGallery);
+  stepGalleryRef.current = stepGallery;
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isTopModal(rootRef.current) || event.defaultPrevented) return;
@@ -308,6 +331,12 @@ export function ImageLightbox({
       } else if (event.key === "0") {
         event.preventDefault();
         resetView();
+      } else if (
+        (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+      ) {
+        event.preventDefault();
+        stepGalleryRef.current(event.key === "ArrowRight" ? 1 : -1);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -389,7 +418,12 @@ export function ImageLightbox({
     return Math.round(((img.offsetWidth * scale) / natural.width) * 100);
   })();
 
-  const metaLine = meta || (natural ? `${natural.width}×${natural.height}` : "");
+  const metaLine = [
+    canStep && gallery ? `${gallery.index + 1} of ${gallery.count}` : "",
+    meta || (natural ? `${natural.width}×${natural.height}` : ""),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return createPortal(
     <div
@@ -488,7 +522,40 @@ export function ImageLightbox({
         </div>
       </div>
 
-      <div className="image-lightbox-stage" ref={stageRef}>
+      {canStep && (
+        <>
+          <button
+            type="button"
+            className="image-lightbox-btn image-lightbox-step is-previous"
+            onClick={(event) => {
+              event.stopPropagation();
+              stepGallery(-1);
+            }}
+            title="Previous image (←)"
+            aria-label="Previous image"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            className="image-lightbox-btn image-lightbox-step is-next"
+            onClick={(event) => {
+              event.stopPropagation();
+              stepGallery(1);
+            }}
+            title="Next image (→)"
+            aria-label="Next image"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
+      <div
+        className="image-lightbox-stage"
+        ref={stageRef}
+        data-gallery={canStep ? "true" : undefined}
+      >
         {displaySrc ? (
           <img
             ref={imgRef}
@@ -512,6 +579,10 @@ export function ImageLightbox({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
           />
+        ) : loadError ? (
+          <p className="image-lightbox-load-error" role="alert">
+            {loadError}
+          </p>
         ) : (
           <div className="image-lightbox-spinner" aria-label="Loading image" />
         )}

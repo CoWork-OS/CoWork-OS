@@ -4,6 +4,7 @@ import { useTaskDuration } from "../../hooks/useTaskDuration";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { VirtualizedActivityList } from "./VirtualizedActivityList";
 
+import { isToolBatchLabel } from "../../../shared/timeline-v2";
 import {
   ACTIVITY_ICON_SIZE,
   ACTIVITY_ICON_STROKE,
@@ -46,7 +47,7 @@ function normalizeHeaderLabel(value: string): string {
 /** Returns the muted latest-activity label, or "" when it would just repeat the state label. */
 function resolveSecondaryHeaderLabel(label: string | undefined, primaryLabel: string): string {
   const trimmed = (label || "").trim();
-  if (!trimmed) return "";
+  if (!trimmed || isToolBatchLabel(trimmed)) return "";
   return normalizeHeaderLabel(trimmed) === normalizeHeaderLabel(primaryLabel) ? "" : trimmed;
 }
 
@@ -117,6 +118,7 @@ export function ActionBlock({
   const compactSummary = compactLabel?.trim() || "";
   const usefulLastStepLabel =
     lastStepLabel &&
+    !isToolBatchLabel(lastStepLabel) &&
     !["working", "thinking", "activity", "activity complete"].includes(
       normalizeHeaderLabel(lastStepLabel),
     )

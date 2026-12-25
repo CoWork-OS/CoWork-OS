@@ -32,6 +32,15 @@ function makeEvent(
 }
 
 describe("task event visibility helpers", () => {
+  it("leaves the executor's notes on a step's tools out of the feed and the row names", () => {
+    const started = makeEvent("step_started", { step: { id: "s1", description: "Render" } });
+    const note = makeEvent("required_tool_inference_decision");
+    const promoted = makeEvent("execution_mode_auto_promoted");
+    expect(shouldShowTaskEventInStepFeed(note)).toBe(false);
+    expect(shouldShowTaskEventInStepFeed(promoted)).toBe(false);
+    expect(findLatestActivityEvent([started, note, promoted])).toBe(started);
+  });
+
   it("keeps bot transcripts message-first and removes duplicate lifecycle receipts", () => {
     const events = [
       makeEvent(

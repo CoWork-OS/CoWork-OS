@@ -288,7 +288,14 @@ export const MessageForkButton = memo(function MessageForkButton({
 });
 
 // Collapsible user message bubble - limits height and expands on click
-export function CollapsibleUserBubble({ children }: { children: React.ReactNode }) {
+export function CollapsibleUserBubble({
+  children,
+  actions,
+}: {
+  children: React.ReactNode;
+  /** Buttons that show beside the bubble, so they take no height of their own. */
+  actions?: React.ReactNode;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [needsCollapse, setNeedsCollapse] = useState(false);
   const [collapsedHeight, setCollapsedHeight] = useState(COLLAPSED_USER_BUBBLE_MAX_HEIGHT);
@@ -325,16 +332,19 @@ export function CollapsibleUserBubble({ children }: { children: React.ReactNode 
 
   return (
     <>
-      <div
-        ref={contentRef}
-        className={`chat-bubble user-bubble markdown-content${!collapsed ? " expanded" : ""}`}
-        style={collapsed ? { maxHeight: `${collapsedHeight}px` } : undefined}
-        onClick={() => {
-          if (collapsed) setExpanded(true);
-        }}
-      >
-        {children}
-        {collapsed && <div className="user-bubble-fade" />}
+      <div className="user-message-line">
+        <div
+          ref={contentRef}
+          className={`chat-bubble user-bubble markdown-content${!collapsed ? " expanded" : ""}`}
+          style={collapsed ? { maxHeight: `${collapsedHeight}px` } : undefined}
+          onClick={() => {
+            if (collapsed) setExpanded(true);
+          }}
+        >
+          {children}
+          {collapsed && <div className="user-bubble-fade" />}
+        </div>
+        {actions}
       </div>
       {needsCollapse && (
         <button className="user-bubble-expand-btn" onClick={() => setExpanded(!expanded)}>

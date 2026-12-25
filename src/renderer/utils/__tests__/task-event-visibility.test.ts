@@ -520,6 +520,16 @@ describe("task event visibility helpers", () => {
     expect(shouldShowTaskEventInStepFeed(laneCall)).toBe(true);
   });
 
+  // Live 2026-12-25: with Verbose steps on, the test frame a task showed never reached the chat.
+  it("keeps frames shown from a GPU machine in verbose mode", () => {
+    const shown = makeEvent("timeline_step_updated", {
+      legacyType: "gpu_preview_shown",
+      machine: "Test box",
+      files: [{ path: ".cowork/tmp/gpu-previews/frame.png", kind: "image" }],
+    });
+    expect(filterVerboseTimelineNoise([shown])).toEqual([shown]);
+  });
+
   it("keeps non-internal assistant timeline_step_updated events in verbose mode", () => {
     const t0 = 1_000_000;
     const filtered = filterVerboseTimelineNoise([

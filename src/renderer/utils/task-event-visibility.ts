@@ -874,7 +874,12 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
   // Preserve user-visible chat messages, which are persisted as
   // timeline_step_updated + legacyType=user_message/assistant_message in timeline v2.
   if (event.type === "timeline_step_updated") {
-    if (effectiveType === "user_message" || PACT_TIMELINE_EVENT_TYPES.has(effectiveType)) {
+    if (
+      effectiveType === "user_message" ||
+      // The chat draws the pictures next to this event, so without it they would not show.
+      effectiveType === "gpu_preview_shown" ||
+      PACT_TIMELINE_EVENT_TYPES.has(effectiveType)
+    ) {
       return false;
     }
     if (effectiveType === "assistant_message") {

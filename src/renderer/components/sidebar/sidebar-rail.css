@@ -506,9 +506,9 @@ html.visual-calm .title-bar-divider {
 
 /* ---------- Icon strip ----------
    With the panel hidden the rail also starts sessions and lists what the panel would:
-   projects as solid tiles, sessions as soft round ones, each with a dot for its state. */
+   a coloured icon per project and session, each with a dot for its state. */
 
-/* Tints for tiles and for project folders in the panel. Each carries white text at 4.5:1. */
+/* Tints for the strip's icons and for project folders in the panel. */
 .sidebar-tint-0 {
   --tint: #2f6bd8;
 }
@@ -543,7 +543,7 @@ html.visual-calm .title-bar-divider {
 
 [class*="sidebar-tint-"] {
   /* The tint as text or an icon on the sidebar; lighter on dark. */
-  --tint-ink: color-mix(in srgb, var(--tint) 55%, white);
+  --tint-ink: color-mix(in srgb, var(--tint) 62%, white);
 }
 
 .theme-light [class*="sidebar-tint-"] {
@@ -595,30 +595,14 @@ html.visual-calm .title-bar-divider {
   color: var(--color-bg-primary, #fff);
 }
 
-.sidebar-strip-tile {
+/* A coloured line icon with a light fill of the same colour. */
+.sidebar-strip-icon {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  font: 600 10px/1 var(--font-ui);
-  letter-spacing: 0;
-}
-
-.sidebar-strip-tile-project {
-  border-radius: 7px;
-  background: var(--tint);
-  color: #fff;
-}
-
-.sidebar-strip-tile-session {
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--tint) 24%, transparent);
   color: var(--tint-ink);
 }
 
-.theme-light .sidebar-strip-tile-session {
-  background: color-mix(in srgb, var(--tint) 13%, transparent);
+.sidebar-strip-icon > svg {
+  fill: color-mix(in srgb, currentColor 22%, transparent);
 }
 
 /* State, in the panel's own colours. */
@@ -630,7 +614,7 @@ html.visual-calm .title-bar-divider {
   pointer-events: none;
 }
 
-/* On a tile the dot sits on the corner, cut out of it by a ring in the rail's colour. */
+/* On an icon the dot sits on the corner, cut out of it by a ring in the rail's colour. */
 .sidebar-strip-btn .sidebar-strip-dot {
   position: absolute;
   top: 1px;

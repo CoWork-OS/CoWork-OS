@@ -1,4 +1,5 @@
 import { isSpeculativeTask } from "../../../shared/automated-task-detection";
+import type { SidebarIconId } from "../../../shared/sidebar-icons";
 import type { Task, Workspace } from "../../../shared/types";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import {
@@ -9,7 +10,8 @@ import {
   shouldShowTaskInSidebarSessions,
   type SidebarWorkspaceSettings,
 } from "../Sidebar";
-import { getProjectTints, getSessionTint, getSidebarInitials } from "./sidebar-tints";
+import { getStandInIcon } from "./sidebar-strip-icons";
+import { getProjectTints, getSessionTints } from "./sidebar-tints";
 
 /**
  * What the icon strip lists while the sidebar panel is hidden: the panel's projects, then the
@@ -21,7 +23,8 @@ export type StripState = "needs-you" | "running" | "unread";
 export interface StripSession {
   id: string;
   title: string;
-  initials: string;
+  /** Shown until the model has picked an icon for the title. */
+  standInIcon: SidebarIconId;
   tint: number;
   state: StripState | null;
   /** In words, for the tooltip and screen readers: "Response needed", "Running", "New result". */
@@ -33,7 +36,6 @@ export interface StripSession {
 export interface StripProject {
   workspace: Workspace;
   label: string;
-  initials: string;
   tint: number;
   state: StripState | null;
   stateLabel: string | null;
@@ -129,14 +131,15 @@ export function buildSidebarStrip({
   const openTask = selectedTaskId ? byId.get(selectedTaskId) : undefined;
   const openRootId = openTask ? rootOf(openTask).id : null;
 
-  const toSession = (task: Task): StripSession => {
+  // A project's sessions are listed without icons, so theirs have no tint of their own.
+  const toSession = (task: Task, tint = 0): StripSession => {
     const title = getSidebarSessionTitle({ task });
     const state = states.get(task.id);
     return {
       id: task.id,
       title,
-      initials: getSidebarInitials(title),
-      tint: getSessionTint(task.id),
+      standInIcon: getStandInIcon(task),
+      tint,
       state: state?.state ?? null,
       stateLabel: state?.label ?? null,
       current: task.id === openRootId,
@@ -167,7 +170,6 @@ export function buildSidebarStrip({
       return {
         workspace,
         label,
-        initials: getSidebarInitials(label),
         tint: tints.get(workspace.id) ?? 0,
         state: top?.state ?? null,
         stateLabel: top?.label ?? null,
@@ -178,7 +180,7 @@ export function buildSidebarStrip({
           ...own.filter((task) => !states.has(task.id)),
         ]
           .slice(0, STRIP_PROJECT_SESSION_LIMIT)
-          .map(toSession),
+          .map((task) => toSession(task)),
       };
     })
     .sort(
@@ -208,38 +210,14 @@ export function buildSidebarStrip({
     .sort((a, b) => lastActivity(b) - lastActivity(a))
     .slice(0, STRIP_RECENT_SESSION_LIMIT);
   // Ordered by creation, which never changes, so icons don't trade places while work runs.
-  const sessions = [...always, ...recent]
-    .sort(
-      (a, b) =>
-        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-        b.createdAt - a.createdAt ||
-        (a.id < b.id ? -1 : 1),
-    )
-    .map(toSession);
+  const listed = [...always, ...recent].sort(
+    (a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      b.createdAt - a.createdAt ||
+      (a.id < b.id ? -1 : 1),
+  );
+  const sessionTints = getSessionTints(listed.map((task) => task.id));
+  const sessions = listed.map((task, index) => toSession(task, sessionTints[index]));
 
   return { projects, sessions };
-}
-
-export const SIDEBAR_PANEL_HIDDEN_KEY = "cowork.sidebar.panel-hidden.v1";
-
-/** Whether the person left the sidebar as the icon strip. */
-export function readSidebarPanelHidden(
-  storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage,
-): boolean {
-  try {
-    return storage?.getItem(SIDEBAR_PANEL_HIDDEN_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-export function writeSidebarPanelHidden(
-  hidden: boolean,
-  storage: Pick<Storage, "setItem"> | undefined = globalThis.localStorage,
-): void {
-  try {
-    storage?.setItem(SIDEBAR_PANEL_HIDDEN_KEY, String(hidden));
-  } catch {
-    // The choice still holds until the app closes.
-  }
 }

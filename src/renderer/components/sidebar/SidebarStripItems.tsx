@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Plus } from "lucide-react";
+import type { SidebarIconId } from "../../../shared/sidebar-icons";
 import { isTempWorkspaceId, type Task, type Workspace } from "../../../shared/types";
 import { bindMenuKeyboard } from "../calm/useMenuKeyboard";
 import { readSidebarWorkspaceSettings } from "../Sidebar";
@@ -18,6 +19,7 @@ import {
   type StripProject,
   type StripState,
 } from "./sidebar-strip";
+import { SIDEBAR_STRIP_ICONS, useStripIcons } from "./sidebar-strip-icons";
 
 export interface SidebarStripItemsProps {
   tasks: readonly Task[];
@@ -48,7 +50,7 @@ function StripButton({
   kind,
   title,
   detail,
-  initials,
+  icon,
   tint,
   state,
   active,
@@ -61,7 +63,7 @@ function StripButton({
   kind: "project" | "session";
   title: string;
   detail: string | null;
-  initials: string;
+  icon: SidebarIconId;
   tint: number;
   state: StripState | null;
   active: boolean;
@@ -71,6 +73,7 @@ function StripButton({
   onClick: (button: HTMLButtonElement) => void;
   onTip: (tip: { title: string; detail: string | null; button: HTMLElement } | null) => void;
 }) {
+  const Icon = SIDEBAR_STRIP_ICONS[icon];
   const showTip = (button: HTMLElement) => onTip({ title, detail, button });
   return (
     <button
@@ -93,8 +96,8 @@ function StripButton({
       onBlur={() => onTip(null)}
     >
       <span className="sidebar-rail-icon" aria-hidden="true">
-        <span className={`sidebar-strip-tile sidebar-strip-tile-${kind} sidebar-tint-${tint}`}>
-          {initials}
+        <span className={`sidebar-strip-icon sidebar-tint-${tint}`} data-icon={icon}>
+          <Icon size={19} strokeWidth={1.9} />
         </span>
         <StateDot state={state} />
       </span>
@@ -103,7 +106,7 @@ function StripButton({
 }
 
 /**
- * The strip's own list while the panel is hidden: a coloured tile per project and per session
+ * The strip's own list while the panel is hidden: a coloured icon per project and per session
  * that matters now, each with a dot for its state. A project opens a menu of its sessions; a
  * session opens at once.
  */
@@ -180,8 +183,20 @@ function SidebarStripItemsComponent({
       }),
     [attentionWaiting, selectedTaskId, settings, tasks, unseenCompletedTaskIds, workspaces],
   );
+  const iconItems = useMemo(
+    () => [
+      ...strip.projects.map(({ workspace, label }) => ({
+        id: workspace.id,
+        kind: "project" as const,
+        title: label,
+      })),
+      ...strip.sessions.map(({ id, title }) => ({ id, kind: "session" as const, title })),
+    ],
+    [strip],
+  );
+  const icons = useStripIcons(iconItems);
   useEffect(() => {
-    // Session 1–9 counts the tiles as shown, so not the sessions inside a project's menu.
+    // Session 1–9 counts the icons as shown, so not the sessions inside a project's menu.
     onSessionOrderChange?.(strip.sessions.map((session) => session.id));
   }, [onSessionOrderChange, strip]);
 
@@ -242,7 +257,7 @@ function SidebarStripItemsComponent({
         kind="project"
         title={project.label}
         detail={project.stateLabel}
-        initials={project.initials}
+        icon={icons.get(id)?.icon ?? "folder"}
         tint={project.tint}
         state={project.state}
         active={project.current}
@@ -275,7 +290,7 @@ function SidebarStripItemsComponent({
                 kind="session"
                 title={session.title}
                 detail={session.stateLabel}
-                initials={session.initials}
+                icon={icons.get(session.id)?.icon ?? session.standInIcon}
                 tint={session.tint}
                 state={session.state}
                 active={session.current}

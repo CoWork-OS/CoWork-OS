@@ -45,6 +45,7 @@ import {
   COMPOSER_PREDICTION_CHANNEL,
   COMPOSER_PREDICTION_CANCEL_CHANNEL,
 } from "../shared/composer-predictions";
+import { SIDEBAR_ICONS_PICK_CHANNEL } from "../shared/sidebar-icons";
 import type {
   ApprovalRequest,
   SpaceSandboxConfig,
@@ -2696,6 +2697,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     >,
   cancelComposerPrediction: (requestId: string) =>
     ipcRenderer.invoke(COMPOSER_PREDICTION_CANCEL_CHANNEL, requestId) as Promise<void>,
+  pickSidebarIcons: (request: import("../shared/sidebar-icons").SidebarIconPickRequest) =>
+    ipcRenderer.invoke(SIDEBAR_ICONS_PICK_CHANNEL, request) as Promise<
+      import("../shared/sidebar-icons").SidebarIconPicks
+    >,
   // Task APIs
   createTask: (data: Any) => ipcRenderer.invoke(IPC_CHANNELS.TASK_CREATE, data),
   getTask: (id: string) => invokeTaskIpcWithRendererTiming(IPC_CHANNELS.TASK_GET, id),
@@ -6653,6 +6658,10 @@ export interface ElectronAPI {
     request: import("../shared/composer-predictions").ComposerPredictionRequest,
   ) => Promise<import("../shared/composer-predictions").ComposerPrediction | null>;
   cancelComposerPrediction?: (requestId: string) => Promise<void>;
+  /** Icons for the sidebar's strip, picked by the model from the titles. Desktop only. */
+  pickSidebarIcons?: (
+    request: import("../shared/sidebar-icons").SidebarIconPickRequest,
+  ) => Promise<import("../shared/sidebar-icons").SidebarIconPicks>;
   getComposerDraft?: (request: ComposerDraftGetRequest) => Promise<ComposerDraft | null>;
   upsertComposerDraft?: (draft: ComposerDraft) => Promise<{
     accepted: boolean;

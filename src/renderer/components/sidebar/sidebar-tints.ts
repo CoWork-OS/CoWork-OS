@@ -16,8 +16,7 @@ export function getProjectTints(
   );
 }
 
-/** A session's tint comes from its id: it stays the same for as long as the session exists. */
-export function getSessionTint(id: string): number {
+function hashTint(id: string): number {
   let hash = 0;
   for (let index = 0; index < id.length; index += 1) {
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
@@ -25,9 +24,19 @@ export function getSessionTint(id: string): number {
   return hash % SIDEBAR_TINT_COUNT;
 }
 
-/** The first letters of the first two words, in any script; "·" for a name without letters. */
-export function getSidebarInitials(name: string): string {
-  const words = name.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
-  const letters = words.slice(0, 2).map((word) => [...word][0].toLocaleUpperCase());
-  return letters.join("") || "·";
+/**
+ * Tints for a list of sessions, newest first. A session's id picks its tint, moved on when one
+ * of the two sessions below has it, so neighbours differ. Going from the oldest up, a new
+ * session on top never recolours the ones under it.
+ */
+export function getSessionTints(ids: readonly string[]): number[] {
+  const tints: number[] = [];
+  for (let index = ids.length - 1; index >= 0; index -= 1) {
+    let tint = hashTint(ids[index]);
+    while (tint === tints[index + 1] || tint === tints[index + 2]) {
+      tint = (tint + 1) % SIDEBAR_TINT_COUNT;
+    }
+    tints[index] = tint;
+  }
+  return tints;
 }

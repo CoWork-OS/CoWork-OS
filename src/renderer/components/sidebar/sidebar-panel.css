@@ -786,7 +786,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
 
 .sidebar-panel .sidebar-workspace-icon {
   flex: 0 0 var(--sb-icon);
-  /* The project's own colour, the same as its tile in the icon strip. */
+  /* The project's own colour, the same as its icon in the icon strip. */
   color: var(--tint-ink, var(--color-text-secondary));
 }
 

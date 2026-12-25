@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -27,9 +29,14 @@ import {
   type SidebarDestination,
   type SidebarDestinationId,
 } from "./sidebar-destinations";
-import { SidebarStripItems, type SidebarStripItemsProps } from "./SidebarStripItems";
+import type { SidebarStripItemsProps } from "./SidebarStripItems";
 import { suppressMotionBriefly } from "../../utils/motion";
 import "./sidebar-rail.css";
+
+// Its icons are only needed while the panel is hidden, so they stay out of the start-up bundle.
+const SidebarStripItems = lazy(() =>
+  import("./SidebarStripItems").then((module) => ({ default: module.SidebarStripItems })),
+);
 
 export interface SidebarRailProps {
   activeId: SidebarDestinationId | null;
@@ -460,7 +467,11 @@ function SidebarRailComponent({
         </>
       )}
 
-      {strip && <SidebarStripItems {...strip} />}
+      {strip && (
+        <Suspense fallback={null}>
+          <SidebarStripItems {...strip} />
+        </Suspense>
+      )}
 
       <div className="sidebar-rail-spacer" />
 

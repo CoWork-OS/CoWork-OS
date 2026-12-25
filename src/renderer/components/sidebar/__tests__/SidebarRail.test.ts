@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarRail } from "../SidebarRail";
+import { SidebarStripItems } from "../SidebarStripItems";
 import type { SidebarRailProps } from "../SidebarRail";
 
 function renderRail(props: Partial<SidebarRailProps> = {}) {
@@ -60,10 +61,12 @@ describe("SidebarRail", () => {
     expect(markup.indexOf('aria-label="New session"')).toBeLessThan(
       markup.indexOf('aria-label="Home"'),
     );
-    expect(markup).toMatch(/aria-label="Compare venues, Paused" aria-current="page"/);
-    expect(markup).toContain("sidebar-strip-dot-needs-you");
-    // The open session is the only item marked as current; Home isn't a second one.
-    expect(markup.match(/aria-current="page"/g)).toHaveLength(1);
+    // The strip marks the open session as current, so Home isn't a second one.
+    expect(markup).not.toContain('aria-current="page"');
+    const items = renderToStaticMarkup(React.createElement(SidebarStripItems, strip));
+    expect(items).toMatch(/aria-label="Compare venues, Paused" aria-current="page"/);
+    expect(items).toContain("sidebar-strip-dot-needs-you");
+    expect(items).toContain('data-icon="chat"');
   });
 
   it("marks the active destination as the current page", () => {

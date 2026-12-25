@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { Task, Workspace } from "../../../../shared/types";
 import type { SidebarWorkspaceSettings } from "../../Sidebar";
-import {
-  STRIP_RECENT_SESSION_LIMIT,
-  buildSidebarStrip,
-  readSidebarPanelHidden,
-  writeSidebarPanelHidden,
-} from "../sidebar-strip";
-import { SIDEBAR_TINT_COUNT, getProjectTints, getSidebarInitials } from "../sidebar-tints";
+import { STRIP_RECENT_SESSION_LIMIT, buildSidebarStrip } from "../sidebar-strip";
+import { readSidebarPanelHidden, writeSidebarPanelHidden } from "../sidebar-panel-hidden";
+import { SIDEBAR_TINT_COUNT, getProjectTints, getSessionTints } from "../sidebar-tints";
 
 const task = (id: string, patch: Partial<Task> = {}): Task => ({
   id,
@@ -64,7 +60,7 @@ describe("buildSidebarStrip", () => {
       tasks: [task("in", { workspaceId: "a" }), task("out")],
       selectedTaskId: "in",
     });
-    expect(strip.projects[0]).toMatchObject({ label: "My site", initials: "MS", current: true });
+    expect(strip.projects[0]).toMatchObject({ label: "My site", current: true });
     expect(strip.projects[0].sessions.map((session) => session.id)).toEqual(["in"]);
     expect(strip.sessions.map((session) => session.id)).toEqual(["out"]);
   });
@@ -125,15 +121,7 @@ describe("buildSidebarStrip", () => {
   });
 });
 
-describe("sidebar tints and initials", () => {
-  it("takes the first letters of two words in any script", () => {
-    expect(getSidebarInitials("marketing-site")).toBe("MS");
-    expect(getSidebarInitials("Notes")).toBe("N");
-    expect(getSidebarInitials("çiçek ödevi")).toBe("ÇÖ");
-    expect(getSidebarInitials("研究 ノート")).toBe("研ノ");
-    expect(getSidebarInitials("…")).toBe("·");
-  });
-
+describe("project tints", () => {
   it("gives a new project the next colour without changing the others", () => {
     const first = [
       { id: "a", createdAt: 1 },
@@ -145,6 +133,19 @@ describe("sidebar tints and initials", () => {
     expect(after.get("b")).toBe(before.get("b"));
     expect(new Set(after.values()).size).toBe(3);
     expect([...after.values()].every((tint) => tint < SIDEBAR_TINT_COUNT)).toBe(true);
+  });
+});
+
+describe("session tints", () => {
+  it("differ between neighbours, and stay when a new session is added on top", () => {
+    const ids = Array.from({ length: 40 }, (_, index) => `session-${index}`);
+    const tints = getSessionTints(ids);
+    tints.forEach((tint, index) => {
+      expect(tint).toBeLessThan(SIDEBAR_TINT_COUNT);
+      expect(tint).not.toBe(tints[index + 1]);
+      expect(tint).not.toBe(tints[index + 2]);
+    });
+    expect(getSessionTints(["new", ...ids]).slice(1)).toEqual(tints);
   });
 });
 

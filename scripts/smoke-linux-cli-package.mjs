@@ -79,8 +79,9 @@ async function startModelServer() {
       ],
     });
     const results = json.messages.filter((message) => message.role === "tool").length;
-    const reply =
-      results === 0
+    const reply = !json.tools?.length
+      ? { content: "MET" }
+      : results === 0
         ? call("write_file", { path: "hello.txt", content: `${FILE_CONTENT}\n` })
         : results === 1
           ? call("run_command", { command: `echo ${COMMAND_OUTPUT}` })
@@ -192,8 +193,9 @@ export async function checkCli({ launcher, version, workRoot, extraEnv = {} }) {
 
   assert.equal(await fs.readFile(path.join(project, "hello.txt"), "utf8"), `${FILE_CONTENT}\n`);
 
-  // A shorter planning request can come before the three replies above.
-  const turns = requests.slice(-3);
+  // A shorter planning request can come before the three replies above, and a review of the
+  // finished answer after them. The review offers no tools.
+  const turns = requests.filter((request) => request.tools?.length).slice(-3);
   assert.equal(turns.length, 3, `the model got ${requests.length} requests`);
   for (const request of turns) {
     assert.equal(request.authorization, `Bearer ${API_KEY}`);

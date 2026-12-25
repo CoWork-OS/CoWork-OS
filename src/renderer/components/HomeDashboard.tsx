@@ -30,6 +30,7 @@ import {
 } from "../utils/task-outputs";
 import { buildCompletionOutputMessage } from "../utils/task-completion-ux";
 import { normalizeMarkdownForCollab } from "../utils/markdown-inline-lists";
+import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import {
   isActiveSessionStatus,
   isAutomatedSession,
@@ -229,7 +230,7 @@ export function hasHomeFileTarget(recentHubFileCount: number, recentOutputCount:
   return recentHubFileCount > 0 || recentOutputCount > 0;
 }
 
-const inboxMarkdownPlugins = [remarkGfm, remarkBreaks];
+const inboxMarkdownPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
 
 function formatRelativeTime(timestamp?: number): string {
   if (!timestamp) return "Just now";

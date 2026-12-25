@@ -1,5 +1,6 @@
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { parseSessionHref } from "../utils/session-links";
+import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
@@ -9,8 +10,8 @@ type MarkdownRendererProps = {
   withBreaks?: boolean;
 };
 
-const gfmPlugins = [remarkGfm];
-const gfmBreaksPlugins = [remarkGfm, remarkBreaks];
+const gfmPlugins = [remarkGfm, remarkOrdinalSentences];
+const gfmBreaksPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
 
 function transformMarkdownUrl(url: string, key: string): string {
   // Models sometimes prefix workspace downloads with sandbox:. Convert only

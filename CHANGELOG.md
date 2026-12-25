@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Videos in the chat are shown as the picture itself, with rounded corners and a play button. The controls appear over its lower edge when the pointer is on it, in place of a boxed card with a file header.
+- Every notice around a task now has the same look and stands clear of the message box: errors, warnings, questions, approvals, queued messages, and paused, blocked, cancelled, interrupted and partly done tasks. Each state is told once, with the rest under **Details**. The bar that shows the current step is a card of the same width instead of a tab tucked behind the message box. The cards stay small: a long question or queue scrolls inside its card, and the running plan takes one line per step.
+- Activity rows in a task use thin line icons of one size and color, chosen by what the row did (reading, searching, running a command, editing, waiting and so on). The icon of the running row moves, unless reduced motion is on. An approval no longer has a green badge.
+- A failed task now shows one card above the message box instead of three stacked notices. It says in plain words what happened and which steps are unfinished, offers **Try again**, and keeps the original error under **Details**.
 - Plans now state each step's type, the files it changes and the tools it needs. Before, the app guessed the tools from the wording of the step, which depended on English phrasing.
 - Diagrams now use Mermaid 13. It draws them faster and checks every diagram the agent makes for mistakes before showing it; before, most kinds were shown unchecked. Diagrams that ask for the ELK layout or the hand-drawn look now use the standard ones. A diagram keeps the colours of the app's light or dark theme even when it names another Mermaid theme.
 

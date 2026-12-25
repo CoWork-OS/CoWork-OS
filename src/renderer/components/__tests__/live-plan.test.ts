@@ -77,7 +77,7 @@ describe("LivePlan", () => {
     };
     const markup = renderToStaticMarkup(createElement(LivePlan, { plan: long, scopeKey: "t" }));
     expect(markup).toContain("4 done");
-    expect(markup).toContain("2 more");
+    expect(markup).toContain("3 more");
     expect(markup).not.toContain("Item 0");
     expect(markup).toContain('aria-label="Show all 10 steps"');
   });
@@ -172,6 +172,26 @@ describe("TaskStatusStrip live plan", () => {
     expect(markup).toMatch(
       /task-status-strip-shell[\s\S]*class="live-plan"[\s\S]*task-status-strip"/,
     );
+  });
+
+  it("doesn't repeat the plan's current step in the line under it", () => {
+    const line = (phaseLabel: string, livePlan: LivePlanModel | null = plan) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: { ...stripModel(), phaseLabel, compactMetricSlots: [] },
+          activityGroups: [],
+          outcomeMetrics: [],
+          livePlan,
+          livePlanScopeKey: "task-1",
+        }),
+      );
+    const current = plan.items
+      .find((item) => item.id === plan.activeId)!
+      .label.replace(/[*`]/g, "");
+    expect(line(current)).not.toContain("task-status-strip-phase");
+    expect(line(`${current.slice(0, 8)}...`)).not.toContain("task-status-strip-phase");
+    expect(line("Reading a file")).toContain("task-status-strip-phase");
+    expect(line(current, null)).toContain("task-status-strip-phase");
   });
 
   it("passes working sub-agents through to the live plan", () => {

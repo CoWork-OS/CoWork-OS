@@ -3,12 +3,15 @@ import { FileText, RotateCw } from "lucide-react";
 import { AWAITING_EVENT_REASON } from "../../shared/run-outcome";
 import type { SessionProgressState, Task } from "../../shared/types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { NoticeActions, NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
 import { TruncatedText } from "./TruncatedText";
 
 interface SessionProgressCardProps {
   task?: Task;
   onSelectTask?: (taskId: string) => void;
   refreshKey?: string | number;
+  /** Leave out the card, for use inside one. */
+  messageOnly?: boolean;
 }
 
 function statusLabel(progress: SessionProgressState): string {
@@ -47,7 +50,12 @@ export function sessionRecoveryDetail(progress: SessionProgressState): string | 
   return reason === progress.headline.trim() ? undefined : reason;
 }
 
-export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionProgressCardProps) {
+export function SessionProgressCard({
+  task,
+  onSelectTask,
+  refreshKey,
+  messageOnly = false,
+}: SessionProgressCardProps) {
   const [loadedProgress, setProgress] = useState<SessionProgressState | undefined>();
   const [busyAction, setBusyAction] = useState<"resume" | "discard" | "checkpoint" | null>(null);
   const busy = busyAction !== null;
@@ -107,10 +115,15 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
 
   // The composer status strip owns routine live progress. This card is reserved
   // for the exceptional state where the user can actually recover a session.
-  if (!task || !progress || !canResume) return null;
+  if (!task || !progress) return null;
   // It goes on by itself once the event arrives, so there is nothing to recover.
-  if (task.status === "paused" && task.outcomeReason === AWAITING_EVENT_REASON) return null;
-  if (task.status === "interrupted" && discardedRevision === task.updatedAt) return null;
+  const goesOnByItself = task.status === "paused" && task.outcomeReason === AWAITING_EVENT_REASON;
+  if (!canResume || goesOnByItself)
+    return messageOnly ? (
+      <NoticeMessage title={statusLabel(progress)} detail={progress.headline} />
+    ) : null;
+  if (task.status === "interrupted" && discardedRevision === task.updatedAt)
+    return messageOnly ? <NoticeMessage title="Discarded" /> : null;
   const detail = sessionRecoveryDetail(progress);
 
   const resume = async () => {
@@ -167,25 +180,26 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
     }
   };
 
-  return (
-    <section className={`session-progress-card ${progress.phase}`} aria-label="Session recovery">
-      <div className="session-progress-card-header">
-        <span className="session-progress-card-label">
-          <RotateCw size={13} aria-hidden="true" />
-          Session recovery
-        </span>
-        <span className="session-progress-card-status">{statusLabel(progress)}</span>
-      </div>
-      <div className="session-progress-card-headline markdown-content">
-        <MarkdownRenderer>{progress.headline}</MarkdownRenderer>
-      </div>
-      {task.status === "interrupted" && (
-        <div className="session-progress-card-waiting">
-          {task.error || "The runtime stopped before this turn finished."} Progress and saved
-          outputs are preserved.
-        </div>
-      )}
-      {detail ? <div className="session-progress-card-waiting">{detail}</div> : null}
+  const message = (
+    <NoticeMessage
+      className="session-progress-card"
+      label={messageOnly ? "Session recovery" : undefined}
+      title={statusLabel(progress)}
+      detail={
+        <>
+          <div className="session-progress-card-headline markdown-content">
+            <MarkdownRenderer>{progress.headline}</MarkdownRenderer>
+          </div>
+          {task.status === "interrupted" && (
+            <div>
+              {task.error || "The runtime stopped before this turn finished."} Progress and saved
+              outputs are preserved.
+            </div>
+          )}
+          {detail ? <div>{detail}</div> : null}
+        </>
+      }
+    >
       {progress.latestArtifact ? (
         <div className="session-progress-card-artifact" title={progress.latestArtifact.path}>
           <FileText size={12} aria-hidden="true" />
@@ -201,22 +215,47 @@ export function SessionProgressCard({ task, onSelectTask, refreshKey }: SessionP
           {actionError}
         </div>
       ) : null}
-      <div className="session-progress-card-actions">
-        {task.status === "interrupted" && (
-          <button type="button" disabled={busy} onClick={() => void discard()}>
-            {busyAction === "discard" ? "Discarding…" : "Discard turn"}
-          </button>
-        )}
-        <button type="button" onClick={() => void resume()} disabled={busy}>
-          <RotateCw size={12} aria-hidden="true" />
+      <NoticeActions>
+        <button
+          type="button"
+          className="notice-btn primary"
+          onClick={() => void resume()}
+          disabled={busy}
+        >
           {busyAction === "resume" ? "Resuming…" : "Resume"}
         </button>
         {canResumeFromCheckpoint ? (
-          <button type="button" onClick={() => void resumeFromCheckpoint()} disabled={busy}>
+          <button
+            type="button"
+            className="notice-btn"
+            onClick={() => void resumeFromCheckpoint()}
+            disabled={busy}
+          >
             Resume from checkpoint
           </button>
         ) : null}
-      </div>
-    </section>
+        {task.status === "interrupted" && (
+          <button
+            type="button"
+            className="notice-btn"
+            disabled={busy}
+            onClick={() => void discard()}
+          >
+            {busyAction === "discard" ? "Discarding…" : "Discard turn"}
+          </button>
+        )}
+      </NoticeActions>
+    </NoticeMessage>
+  );
+  if (messageOnly) return message;
+  return (
+    <TaskNotice
+      tone={progress.status === "interrupted" ? "neutral" : "warning"}
+      icon={<RotateCw />}
+      className="session-progress-notice"
+      label="Session recovery"
+    >
+      {message}
+    </TaskNotice>
   );
 }

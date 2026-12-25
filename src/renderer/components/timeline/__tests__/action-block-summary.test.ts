@@ -107,7 +107,7 @@ describe("buildActionBlockSummary", () => {
       toolEvent("command-2", "run_command", 1200),
     ]);
 
-    expect(summary.iconKind).toBe("search");
+    expect(summary.iconKind).toBe("read");
     expect(summary.summary).toBe("Explored 1 file, ran 2 commands");
     expect(summary.activityPhrase).toBe("Read files, ran commands");
   });
@@ -513,7 +513,7 @@ describe("buildActionBlockSummary", () => {
     expect(html).not.toContain("lucide-circle-dot");
   });
 
-  it("renders generic work blocks with a checklist glyph instead of circle-dot", () => {
+  it("renders generic work blocks with their own glyph instead of circle-dot", () => {
     const html = renderToStaticMarkup(
       createElement(ActionBlock, {
         blockId: "work-block",
@@ -530,7 +530,7 @@ describe("buildActionBlockSummary", () => {
       }),
     );
 
-    expect(html).toContain("lucide-list-checks");
+    expect(html).toContain("lucide-lightbulb");
     expect(html).not.toContain("lucide-circle-dot");
   });
 

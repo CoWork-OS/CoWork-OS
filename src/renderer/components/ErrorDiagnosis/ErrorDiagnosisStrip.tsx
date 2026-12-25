@@ -5,8 +5,8 @@ import {
   type ErrorFacts,
   type ErrorNextStep,
 } from "../../../shared/error-diagnosis";
+import { NoticeActions, NoticeMessage } from "../TaskNotice/TaskNotice";
 import { requestTaskDiagnostics } from "../../utils/task-diagnostics";
-import "./error-diagnosis.css";
 
 const STEP_LABEL: Record<ErrorNextStep, string> = {
   open_providers: "Open AI settings",
@@ -29,11 +29,20 @@ export function ErrorDiagnosisStrip({
   facts,
   taskId,
   canRetry,
+  guidance,
+  reason,
+  alert,
 }: {
   facts: ErrorFacts;
   taskId?: string;
   /** Only the newest error, on a session that isn't working, offers Try again. */
   canRetry?: boolean;
+  /** Replaces the general advice when the run itself calls for something more specific. */
+  guidance?: string;
+  /** The failure in the provider's or tool's own words. */
+  reason?: string;
+  /** Announce the message to screen readers when it appears. */
+  alert?: boolean;
 }) {
   const diagnosis = diagnoseError(facts);
   const [retry, setRetry] = useState<"idle" | "sending" | "sent" | "failed">("idle");
@@ -66,15 +75,19 @@ export function ErrorDiagnosisStrip({
 
   const steps = diagnosis.steps.filter((step) => step !== "retry" || canSend);
   return (
-    <div className="error-diagnosis" role="group" aria-label="What happened">
-      <div className="error-diagnosis-title">{diagnosis.title}</div>
-      <div className="error-diagnosis-detail">{diagnosis.detail}</div>
-      <div className="error-diagnosis-steps">
+    <NoticeMessage
+      label="What happened"
+      title={diagnosis.title}
+      detail={guidance || diagnosis.detail}
+      reason={reason}
+      role={alert ? "alert" : undefined}
+    >
+      <NoticeActions>
         {steps.map((step) => (
           <button
             key={step}
             type="button"
-            className={`error-diagnosis-step${step === steps[0] ? " primary" : ""}`}
+            className={`notice-btn${step === steps[0] && step !== "diagnostics" ? " primary" : ""}`}
             disabled={step === "retry" && (retry === "sending" || retry === "sent")}
             onClick={() => run(step)}
           >
@@ -85,7 +98,7 @@ export function ErrorDiagnosisStrip({
                 : STEP_LABEL[step]}
           </button>
         ))}
-      </div>
-    </div>
+      </NoticeActions>
+    </NoticeMessage>
   );
 }

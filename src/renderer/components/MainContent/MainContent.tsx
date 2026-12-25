@@ -2,12 +2,19 @@ import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
 import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../../shared/run-outcome";
 import { isEventWaitMessage } from "../../../shared/event-wait-message";
+import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
+import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
+import type { TaskStatusNotice } from "../TaskStatusStrip";
 import { GoalEvidencePanel } from "./GoalEvidencePanel";
 import { canSaveCompletedTaskAsSkill } from "../../../shared/completed-task-skill";
 import { TaskComputerPanel } from "../TaskComputerPanel";
 import {
+  RotateCw,
+  Monitor,
+  CircleStop,
+  CirclePause,
   Archive as ArchiveIcon,
   ArrowUp,
   Bug,
@@ -5069,31 +5076,60 @@ function MainContentComponent({
   const pastedTextNoticeActive =
     pastedTextNotice !== null &&
     pendingAttachments.some((attachment) => attachment.id === pastedTextNotice.attachmentId);
+  const voiceNotice = showVoiceNotConfigured && (
+    <TaskNotice tone="warning" icon={<Mic />} onDismiss={() => setShowVoiceNotConfigured(false)}>
+      <NoticeMessage
+        title="Voice input isn't set up"
+        detail="Choose a speech provider to dictate messages."
+      >
+        <NoticeActions>
+          <button
+            type="button"
+            className="notice-btn primary"
+            onClick={() => {
+              setShowVoiceNotConfigured(false);
+              onOpenSettings?.("voice");
+            }}
+          >
+            Open Voice Settings
+          </button>
+        </NoticeActions>
+      </NoticeMessage>
+    </TaskNotice>
+  );
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
       <div className="attachment-panel">
-        {attachmentError && <div className="attachment-error">{attachmentError}</div>}
+        {attachmentError && (
+          <TaskNotice tone="danger">
+            <NoticeMessage title={attachmentError} role="alert" />
+          </TaskNotice>
+        )}
         {pastedTextNoticeActive && pastedTextNotice && (
-          <div className="attachment-paste-notice">
-            <span>Long paste added as a file.</span>
-            <button
-              type="button"
-              disabled={isUploadingAttachments}
-              onClick={() => {
-                handleRemoveAttachment(pastedTextNotice.attachmentId);
-                // Through the draft too, or the draft store puts the old text back.
-                pendingProgrammaticResizeRef.current = true;
-                const nextValue = appendPastedText(inputValue, pastedTextNotice.text);
-                setInputValue(nextValue);
-                recordDraftMutation(onDraftValueChange?.(nextValue));
-                setPastedTextNotice(null);
-                window.setTimeout(() => promptInputRef.current?.focus(), 0);
-              }}
-            >
-              Put it in the message instead
-            </button>
-          </div>
+          <TaskNotice tone="neutral" icon={<FileText />}>
+            <NoticeMessage title="Long paste added as a file" role="status">
+              <NoticeActions>
+                <button
+                  type="button"
+                  className="notice-btn"
+                  disabled={isUploadingAttachments}
+                  onClick={() => {
+                    handleRemoveAttachment(pastedTextNotice.attachmentId);
+                    // Through the draft too, or the draft store puts the old text back.
+                    pendingProgrammaticResizeRef.current = true;
+                    const nextValue = appendPastedText(inputValue, pastedTextNotice.text);
+                    setInputValue(nextValue);
+                    recordDraftMutation(onDraftValueChange?.(nextValue));
+                    setPastedTextNotice(null);
+                    window.setTimeout(() => promptInputRef.current?.focus(), 0);
+                  }}
+                >
+                  Put it in the message instead
+                </button>
+              </NoticeActions>
+            </NoticeMessage>
+          </TaskNotice>
         )}
         {pendingAttachments.length > 0 && (
           <div className="attachment-list">
@@ -8480,6 +8516,7 @@ function MainContentComponent({
 
             {/* Input Area */}
             {renderAttachmentPanel()}
+            <div className="task-notices">{voiceNotice}</div>
             <div
               className={`welcome-input-container cli-input-container ${isDraggingFiles ? "drag-over" : ""}`}
               onDragOver={handleDragOver}
@@ -8487,49 +8524,6 @@ function MainContentComponent({
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
             >
-              {showVoiceNotConfigured && (
-                <div className="voice-not-configured-banner">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                  <span>Voice input is not configured.</span>
-                  <button
-                    className="voice-settings-link"
-                    onClick={() => {
-                      setShowVoiceNotConfigured(false);
-                      onOpenSettings?.("voice");
-                    }}
-                  >
-                    Open Voice Settings
-                  </button>
-                  <button
-                    className="voice-banner-close"
-                    onClick={() => setShowVoiceNotConfigured(false)}
-                    title="Dismiss"
-                  >
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="M18 6L6 18M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              )}
               {renderModeSuggestionBar()}
               <div
                 className="cli-input-wrapper"
@@ -9532,6 +9526,177 @@ function MainContentComponent({
         )
       : header;
 
+  const runOutcome = classifyRunOutcome(task);
+  const needsReconcile = runOutcome.nextAction === "reconcile";
+  // What the task's state asks of the person. One card says it, in place of the status strip.
+  const statusNotice = ((): TaskStatusNotice | undefined => {
+    if (task.status === "failed") {
+      return {
+        tone: "danger",
+        message: (
+          <ErrorDiagnosisStrip
+            facts={latestErrorFacts}
+            taskId={task.id}
+            // Checking first matters more than the general advice in these two cases.
+            guidance={
+              needsReconcile || runOutcome.nextAction === "retry_verification"
+                ? taskStatusStripModel.phaseLabel
+                : undefined
+            }
+            reason={failureReasonForDisplay(taskStatusStripModel.failureLabel ?? "")}
+            alert
+            canRetry={!remoteSession && !canRetryVerification(task) && !needsReconcile}
+          />
+        ),
+      };
+    }
+    if (
+      task.status === "paused" &&
+      !pauseInStrip &&
+      !followUpHold &&
+      !hasActiveStructuredInputRequest
+    ) {
+      const goesOnByItself = effectivePauseReasonCode === AWAITING_EVENT_REASON;
+      return {
+        tone: goesOnByItself ? "neutral" : "warning",
+        icon: goesOnByItself ? <Hourglass /> : <CirclePause />,
+        message: (
+          <TaskPauseBanner
+            waitingFor={goesOnByItself ? taskStatusStripModel.phaseLabel : undefined}
+            message={effectivePauseMessage}
+            messageInConversation={pauseMessageInChat}
+            reasonCode={effectivePauseReasonCode}
+            markdownComponents={markdownComponents}
+            onStopTask={onWrapUpTask ?? onStopTask}
+            onResumeTask={remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)}
+            onOpenAccessProfilePicker={remoteSession ? undefined : handleOpenAccessProfilePicker}
+            onContinueWithoutCommands={
+              remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
+            }
+          />
+        ),
+      };
+    }
+    if (
+      task.status === "blocked" &&
+      (isBotHandoffWaiting ||
+        remoteSession ||
+        isReplayMode ||
+        (!hasActiveStructuredInputRequest && !needsReconcile))
+    ) {
+      const awaitingApproval = task.terminalStatus === "awaiting_approval";
+      return {
+        tone: "warning",
+        icon: isBotHandoffWaiting ? <Hourglass /> : undefined,
+        message: (
+          <NoticeMessage
+            className="task-status-banner-blocked"
+            title={
+              isBotHandoffWaiting
+                ? "Waiting on a teammate"
+                : awaitingApproval
+                  ? "Blocked - needs approval"
+                  : task.terminalStatus === "awaiting_verification"
+                    ? "Verifying before completion"
+                    : "Blocked - waiting on you"
+            }
+            detail={
+              isBotHandoffWaiting
+                ? "The conversation will continue when the teammate replies."
+                : awaitingApproval && latestApprovalEvent?.payload?.approval?.description
+            }
+          />
+        ),
+      };
+    }
+    if (shouldShowCancelledTaskBanner({ taskStatus: task.status, isBotConversation })) {
+      return {
+        tone: "neutral",
+        icon: <CircleStop />,
+        message: (
+          <NoticeMessage
+            className="task-status-banner-cancelled"
+            title="Cancelled"
+            detail={
+              needsReconcile
+                ? "The task stopped. A change still needs to be checked."
+                : "The task stopped."
+            }
+          />
+        ),
+      };
+    }
+    if (task.status === "interrupted" && !needsReconcile) {
+      if (!remoteSession) {
+        return {
+          tone: "neutral",
+          icon: <RotateCw />,
+          message: (
+            <SessionProgressCard
+              key={`session-recovery:${task.id}`}
+              task={task}
+              onSelectTask={onSelectTask}
+              refreshKey={events.length}
+              messageOnly
+            />
+          ),
+        };
+      }
+      if (task.terminalStatus === "resume_available") {
+        return {
+          tone: "neutral",
+          icon: <RotateCw />,
+          message: (
+            <NoticeMessage
+              title="Resume available"
+              detail="The task stopped before finishing, but its progress and outputs were preserved."
+            />
+          ),
+        };
+      }
+    }
+    if (
+      task.status === "completed" &&
+      task.terminalStatus === "needs_user_action" &&
+      !needsReconcile &&
+      (task.outcomeReason === "review_before_replay" || showPersistentNeedsUserActionBanner)
+    ) {
+      const verificationMessage = latestCompletionEvent?.payload?.verificationMessage;
+      return {
+        tone: "warning",
+        message: (
+          <NoticeMessage
+            className="task-status-banner-blocked"
+            title="Needs attention"
+            detail={
+              task.outcomeReason !== "review_before_replay" &&
+              typeof verificationMessage === "string" &&
+              verificationMessage.trim().length > 0
+                ? verificationMessage
+                : describeOutcomeFollowUp(task, runOutcome)
+            }
+          />
+        ),
+      };
+    }
+    if (
+      showTaskStrip &&
+      taskStatusStripModel.state === "completed" &&
+      runOutcome.kind === "partial"
+    ) {
+      return {
+        tone: "warning",
+        message: (
+          <NoticeMessage
+            title={runOutcome.label}
+            detail={describeOutcomeFollowUp(task, runOutcome)}
+          />
+        ),
+      };
+    }
+    return undefined;
+  })();
+
   // Task view
   const taskView = (
     <div
@@ -10416,11 +10581,6 @@ function MainContentComponent({
         <ModelGalleryHost />
       </SurfaceActionProvider>
 
-      {headerActionError && (
-        <div className="task-header-action-error" role="alert">
-          {headerActionError}
-        </div>
-      )}
       {saveSkillTaskId && saveSkillTaskId === task?.id && (
         <SaveTaskAsSkillDialog
           key={saveSkillTaskId}
@@ -10477,6 +10637,69 @@ function MainContentComponent({
               </svg>
             </button>
           )}
+        {/* Notices stand above the composer, each as its own card. */}
+        <div className="task-notices">
+          {headerActionError && (
+            <TaskNotice tone="danger">
+              <NoticeMessage title="That didn't work" detail={headerActionError} role="alert" />
+            </TaskNotice>
+          )}
+          {remoteSession && (
+            <TaskNotice tone="info" icon={<Monitor />}>
+              <NoticeMessage
+                title="Remote session view"
+                detail={`You are inspecting the live task history from ${remoteSession.deviceName}, not the current device.`}
+              />
+            </TaskNotice>
+          )}
+          {routineCreationNotice?.taskId === task.id && (
+            <TaskNotice tone="success">
+              <NoticeMessage
+                title="Automation created"
+                detail={`${routineCreationNotice.name} is saved with ${routineCreationNotice.triggerSummary}.`}
+                role="status"
+              >
+                <NoticeActions>
+                  <button
+                    type="button"
+                    className="notice-btn primary"
+                    disabled={!onViewRoutine || !routineCreationNotice.routineId}
+                    title={
+                      !onViewRoutine ? "Automation Library navigation is unavailable." : undefined
+                    }
+                    onClick={() => {
+                      if (routineCreationNotice.routineId)
+                        onViewRoutine?.(routineCreationNotice.routineId);
+                    }}
+                  >
+                    View
+                  </button>
+                </NoticeActions>
+              </NoticeMessage>
+            </TaskNotice>
+          )}
+          {voiceNotice}
+          {!remoteSession && !isReplayMode && (
+            <RunRecoveryPanel
+              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
+              task={task}
+              onChanged={onTasksChanged}
+            />
+          )}
+          {statusNotice && !showTaskStrip && (
+            <TaskNotice tone={statusNotice.tone} icon={statusNotice.icon}>
+              {statusNotice.message}
+            </TaskNotice>
+          )}
+          {!remoteSession && typeof window.electronAPI?.getQueuedTaskInputs === "function" && (
+            <QueuedMessagesPanel
+              // Sibling keys must differ: the recovery card above is keyed by this task too.
+              key={`queued-messages:${task.id}`}
+              taskId={task.id}
+              onChanged={onTasksChanged}
+            />
+          )}
+        </div>
         {renderAttachmentPanel()}
         {buildChangesOpen && isBuildTaskView && (
           <Suspense fallback={null}>
@@ -10494,30 +10717,18 @@ function MainContentComponent({
             />
           </Suspense>
         )}
-        {/* The run's status sits above the composer as its own bar. The wrapper tucks
-            under the composer with a negative margin, so render it only when the strip
-            shows; an empty wrapper lifts the composer under the footer fade. */}
+        {/* The run's status: a card above the composer. Empty, its margin would leave a gap. */}
         {showTaskStrip && (
           <div
             className={`composer-status-strip${
-              hasActiveStructuredInputRequest ? " composer-status-strip-asking" : ""
+              hasActiveStructuredInputRequest && !statusNotice
+                ? " composer-status-strip-asking"
+                : ""
             }`}
           >
             <TaskStatusStrip
               asking={hasActiveStructuredInputRequest}
-              failureDiagnosis={
-                task && task.status === "failed" ? (
-                  <ErrorDiagnosisStrip
-                    facts={latestErrorFacts}
-                    taskId={task.id}
-                    canRetry={
-                      !remoteSession &&
-                      !canRetryVerification(task) &&
-                      classifyRunOutcome(task).nextAction !== "reconcile"
-                    }
-                  />
-                ) : undefined
-              }
+              notice={statusNotice}
               model={taskStatusStripModel}
               activityGroups={statusTaskEventUi.activityGroups}
               outcomeMetrics={statusTaskEventUi.outcomeMetrics}
@@ -10621,205 +10832,6 @@ function MainContentComponent({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {routineCreationNotice?.taskId === task.id && (
-            <div className="task-automation-created-response" role="status">
-              <div>
-                <strong>Automation created</strong>
-                <span>
-                  {routineCreationNotice.name} is saved with {routineCreationNotice.triggerSummary}.
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={!onViewRoutine || !routineCreationNotice.routineId}
-                title={!onViewRoutine ? "Automation Library navigation is unavailable." : undefined}
-                onClick={() => {
-                  if (routineCreationNotice.routineId)
-                    onViewRoutine?.(routineCreationNotice.routineId);
-                }}
-              >
-                View
-              </button>
-            </div>
-          )}
-          {showVoiceNotConfigured && (
-            <div className="voice-not-configured-banner">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-              <span>Voice input is not configured.</span>
-              <button
-                className="voice-settings-link"
-                onClick={() => {
-                  setShowVoiceNotConfigured(false);
-                  onOpenSettings?.("voice");
-                }}
-              >
-                Open Voice Settings
-              </button>
-              <button
-                className="voice-banner-close"
-                onClick={() => setShowVoiceNotConfigured(false)}
-                title="Dismiss"
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-          )}
-          {remoteSession && (
-            <div className="task-status-banner task-status-banner-remote">
-              <div className="task-status-banner-content">
-                <strong>Remote session view</strong>
-                <span className="task-status-banner-detail">
-                  You are inspecting the live task history from {remoteSession.deviceName}, not the
-                  current device.
-                </span>
-              </div>
-            </div>
-          )}
-          {task.status === "paused" &&
-            !pauseInStrip &&
-            !followUpHold &&
-            !hasActiveStructuredInputRequest && (
-              <TaskPauseBanner
-                message={effectivePauseMessage}
-                messageInConversation={pauseMessageInChat}
-                reasonCode={effectivePauseReasonCode}
-                markdownComponents={markdownComponents}
-                onStopTask={onWrapUpTask ?? onStopTask}
-                onResumeTask={
-                  remoteSession ? undefined : () => window.electronAPI.resumeTask(task.id)
-                }
-                onOpenAccessProfilePicker={
-                  remoteSession ? undefined : handleOpenAccessProfilePicker
-                }
-                onContinueWithoutCommands={
-                  remoteSession ? undefined : onContinueWithoutCommandsForPausedTask
-                }
-              />
-            )}
-          {task.status === "blocked" &&
-            (isBotHandoffWaiting ||
-              remoteSession ||
-              isReplayMode ||
-              (!hasActiveStructuredInputRequest &&
-                classifyRunOutcome(task).nextAction !== "reconcile")) && (
-              <div className="task-status-banner task-status-banner-blocked">
-                <div className="task-status-banner-content">
-                  <strong>
-                    {isBotHandoffWaiting
-                      ? "Waiting on a teammate"
-                      : task.terminalStatus === "awaiting_approval"
-                        ? "Blocked - needs approval"
-                        : task.terminalStatus === "awaiting_verification"
-                          ? "Verifying before completion"
-                          : "Blocked - waiting on you"}
-                  </strong>
-                  {isBotHandoffWaiting ? (
-                    <span className="task-status-banner-detail">
-                      The conversation will continue when the teammate replies.
-                    </span>
-                  ) : (
-                    latestApprovalEvent?.payload?.approval?.description &&
-                    task.terminalStatus === "awaiting_approval" && (
-                      <span className="task-status-banner-detail">
-                        {latestApprovalEvent.payload.approval.description}
-                      </span>
-                    )
-                  )}
-                </div>
-              </div>
-            )}
-          {shouldShowCancelledTaskBanner({
-            taskStatus: task.status,
-            isBotConversation,
-          }) && (
-            <div className="task-status-banner task-status-banner-cancelled">
-              <div className="task-status-banner-content">
-                <strong>Cancelled</strong>
-                <span className="task-status-banner-detail">
-                  {classifyRunOutcome(task).nextAction === "reconcile"
-                    ? "The task stopped. A change still needs to be checked."
-                    : "The task stopped."}
-                </span>
-              </div>
-            </div>
-          )}
-          {!remoteSession && !isReplayMode && (
-            <RunRecoveryPanel
-              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
-              task={task}
-              onChanged={onTasksChanged}
-            />
-          )}
-          {!remoteSession &&
-          task.status === "interrupted" &&
-          classifyRunOutcome(task).nextAction !== "reconcile" ? (
-            <SessionProgressCard
-              key={`session-recovery:${task.id}`}
-              task={task}
-              onSelectTask={onSelectTask}
-              refreshKey={events.length}
-            />
-          ) : (
-            task.status === "interrupted" &&
-            task.terminalStatus === "resume_available" &&
-            classifyRunOutcome(task).nextAction !== "reconcile" && (
-              <div className="task-status-banner task-status-banner-paused">
-                <div className="task-status-banner-content">
-                  <strong>Resume available</strong>
-                  <span className="task-status-banner-detail">
-                    The task stopped before finishing, but its progress and outputs were preserved.
-                  </span>
-                </div>
-              </div>
-            )
-          )}
-          {task.status === "completed" &&
-            task.terminalStatus === "needs_user_action" &&
-            classifyRunOutcome(task).nextAction !== "reconcile" &&
-            (task.outcomeReason === "review_before_replay" ||
-              showPersistentNeedsUserActionBanner) && (
-              <div className="task-status-banner task-status-banner-blocked">
-                <div className="task-status-banner-content">
-                  <strong>Needs attention</strong>
-                  <span className="task-status-banner-detail">
-                    {task.outcomeReason !== "review_before_replay" &&
-                    typeof latestCompletionEvent?.payload?.verificationMessage === "string" &&
-                    latestCompletionEvent.payload.verificationMessage.trim().length > 0
-                      ? latestCompletionEvent.payload.verificationMessage
-                      : describeOutcomeFollowUp(task, classifyRunOutcome(task))}
-                  </span>
-                </div>
-              </div>
-            )}
-          {!remoteSession && typeof window.electronAPI?.getQueuedTaskInputs === "function" && (
-            <QueuedMessagesPanel
-              // Sibling keys must differ: the recovery card above is keyed by this task too.
-              key={`queued-messages:${task.id}`}
-              taskId={task.id}
-              onChanged={onTasksChanged}
-            />
-          )}
           {quotedAssistantMessage && (
             <div className="composer-quoted-assistant">
               <div className="composer-quoted-assistant-copy">

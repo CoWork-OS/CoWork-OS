@@ -48,11 +48,13 @@ export function buildPauseBannerPreview(
   }
 
   const collapsedText = collapseWhitespace(fullText);
-  const paragraphs = fullText
-    .split(/\n\s*\n/u)
-    .map((paragraph) => collapseWhitespace(paragraph))
-    .filter(Boolean);
-  const firstParagraph = paragraphs[0] ?? collapsedText;
+  const blocks = fullText.split(/\n\s*\n/u).filter((block) => block.trim());
+  const paragraphs = blocks.map((block) => collapseWhitespace(block));
+  // A heading on its own line says little; the text under it does.
+  const firstParagraph =
+    paragraphs[blocks.findIndex((block) => !/^\s*#{1,6}\s[^\n]*$/u.test(block))] ??
+    paragraphs[0] ??
+    collapsedText;
   const sentenceSummary = buildSentenceSummary(firstParagraph, maxChars);
   const summary = sentenceSummary || truncateWithEllipsis(firstParagraph, maxChars);
   const showDetails =

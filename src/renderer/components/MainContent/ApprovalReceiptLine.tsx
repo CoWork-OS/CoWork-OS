@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { Check, ChevronRight, X } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleX } from "lucide-react";
 import type { ApprovalReceipt } from "../../utils/approval-receipts";
+import { ACTIVITY_ICON_SIZE, ACTIVITY_ICON_STROKE } from "../timeline/activity-icons";
 import "./approval-receipt.css";
 
 /**
@@ -11,12 +12,12 @@ export function ApprovalReceiptLine({ receipt }: { receipt: ApprovalReceipt }) {
   const [open, setOpen] = useState(false);
   const detailId = `approval-receipt-${useId().replace(/:/g, "")}`;
   const hasDetail = Boolean(receipt.detail || receipt.preview || receipt.reply);
-  const Glyph = receipt.outcome === "approved" ? Check : X;
+  const Glyph = receipt.outcome === "approved" ? CircleCheck : CircleX;
 
   const line = (
     <>
       <span className="approval-receipt-glyph" aria-hidden="true">
-        <Glyph size={11} strokeWidth={2.5} />
+        <Glyph size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} />
       </span>
       <span className="approval-receipt-label">{receipt.label}</span>
       <span className="approval-receipt-separator" aria-hidden="true">

@@ -79,7 +79,7 @@ describe("cli-agent-detection", () => {
     });
 
     expect(isCliAgentChildTask(task)).toBe(true);
-    expect(resolveCliAgentType(task)).toBe("claude-acpx");
+    expect(resolveCliAgentType(task)).toBe("claude-code");
   });
 
   it("falls back to legacy Claude CLI command detection", () => {
@@ -121,11 +121,11 @@ describe("cli-agent-detection", () => {
     });
   });
 
-  it("returns Claude display metadata for acpx-backed tasks", () => {
-    expect(getCliAgentDisplayInfo("claude-acpx")).toEqual({
+  it("names the runtime without ACP for Claude Code tasks", () => {
+    expect(getCliAgentDisplayInfo("claude-code")).toEqual({
       icon: "🧠",
-      name: "Claude",
-      badge: "Claude via ACP",
+      name: "Claude Code",
+      badge: "Claude Code",
       color: "#8b5cf6",
     });
   });

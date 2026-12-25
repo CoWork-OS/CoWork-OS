@@ -103,6 +103,14 @@ export class AcpxRuntimeUnavailableError extends Error {
   }
 }
 
+/**
+ * acpx reaches Claude Code through a separately downloaded adapter. CoWork runs only the person's
+ * own installed program (claude-code/runner.ts), so there is no way from here to that adapter.
+ */
+function assertNotClaudeCode(agent: ExternalRuntimeConfig["agent"]): void {
+  if (agent === "claude") throw new Error("Claude Code does not run through acpx.");
+}
+
 export function getAcpxSessionName(taskId: string): string {
   return `cowork-${taskId}`;
 }
@@ -161,6 +169,7 @@ export function acpxAgentSelector(
 ): string[] {
   if (!agent || normalizeExternalRuntimeAgent(agent) !== agent)
     throw new Error("Missing or unsupported ACP agent.");
+  assertNotClaudeCode(agent);
   if (agent !== "hermes") return [agent];
   const command = resolveHermesCommand();
   if (!command) {
@@ -473,6 +482,7 @@ export class AcpxRuntimeRunner {
       emitEvent: (type: string, payload: Record<string, unknown>) => void;
     },
   ) {
+    assertNotClaudeCode(input.runtimeConfig.agent);
     this.sessionName = getAcpxSessionName(input.taskId);
   }
 

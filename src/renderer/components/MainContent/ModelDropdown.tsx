@@ -15,6 +15,7 @@ import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { ChevronRight, Sparkles } from "lucide-react";
 import { getLLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
+import { ClaudeCodeOption, type ClaudeCodeChoice } from "../ClaudeCodeComposer";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 
@@ -41,6 +42,7 @@ interface QuickModelPickerProps {
   reasoningEffortOptions: ReasoningEffortOption[];
   onReasoningEffortChange: (reasoningEffort: LLMReasoningEffort) => void;
   onOpenAdvanced: () => void;
+  children?: React.ReactNode;
 }
 
 function QuickModelPicker({
@@ -53,6 +55,7 @@ function QuickModelPicker({
   reasoningEffortOptions,
   onReasoningEffortChange,
   onOpenAdvanced,
+  children,
 }: QuickModelPickerProps) {
   const isCalm = useIsCalmTheme();
   const effortRef = useRef<HTMLInputElement>(null);
@@ -165,6 +168,7 @@ function QuickModelPicker({
         <strong>Custom</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
+      {children}
     </div>
   );
 }
@@ -184,6 +188,8 @@ export interface ModelDropdownProps {
     reasoningEffort?: LLMReasoningEffort;
   }) => void;
   onOpenSettings?: (tab?: SettingsTab) => void;
+  /** Set while the person may run a new session in their own Claude Code instead of a model. */
+  claudeCode?: ClaudeCodeChoice;
 }
 
 export function ModelDropdown({
@@ -196,6 +202,7 @@ export function ModelDropdown({
   align = "left",
   onModelChange,
   onOpenSettings,
+  claudeCode,
 }: ModelDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [pickerView, setPickerView] = useState<ModelPickerView>("quick");
@@ -289,6 +296,7 @@ export function ModelDropdown({
     currentProviderModels.find((model) => model.key === selectedModel) ||
     models.find((model) => model.key === selectedModel);
   const selectedModelLabel = selectedModelInfo?.displayName || selectedModel || "Select Model";
+  const claudeCodeChosen = claudeCode?.chosen === true;
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
@@ -355,6 +363,7 @@ export function ModelDropdown({
             ? "medium"
             : reasoningEfforts[0];
 
+    if (claudeCodeChosen) claudeCode?.onChoose(false);
     onModelChange({
       providerType,
       modelKey,
@@ -383,8 +392,16 @@ export function ModelDropdown({
         ref={triggerRef}
         type="button"
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
-        title={`${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`}
-        aria-label={`Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`}
+        title={
+          claudeCodeChosen
+            ? "This session will run in your own Claude Code"
+            : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
+        }
+        aria-label={
+          claudeCodeChosen
+            ? "Change model source, currently Claude Code"
+            : `Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`
+        }
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={() => {
@@ -415,8 +432,10 @@ export function ModelDropdown({
             <path d="M18 14l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z" />
           </svg>
         )}
-        <span className="model-label-text">{selectedModelLabel}</span>
-        {effectiveReasoningEffort && (
+        <span className="model-label-text">
+          {claudeCodeChosen ? "Claude Code" : selectedModelLabel}
+        </span>
+        {effectiveReasoningEffort && !claudeCodeChosen && (
           <span className="model-selector-effort">
             {
               reasoningEffortOptions.find((option) => option.value === effectiveReasoningEffort)
@@ -457,7 +476,11 @@ export function ModelDropdown({
                 })
               }
               onOpenAdvanced={() => setPickerView("advanced")}
-            />
+            >
+              {claudeCode && (
+                <ClaudeCodeOption choice={claudeCode} onPicked={closeAndRestoreFocus} />
+              )}
+            </QuickModelPicker>
           ) : (
             <ModelSourcePicker
               providers={configuredProviders}

@@ -1,0 +1,121 @@
+/**
+ * Settings > AI > Claude Code and the composer's Claude Code choice. The window can turn the
+ * runtime on or off, ask for a status check and read the plan limits. It never receives account
+ * details, paths or tokens, and it cannot sign in: the person does that in their own terminal.
+ */
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { z } from "zod";
+import {
+  CLAUDE_CODE_IPC_CHANNELS,
+  type ClaudeCodeState,
+  type ClaudeCodeStatus,
+} from "../../shared/claude-code-runtime";
+import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
+import { checkClaudeStatus } from "../agent/claude-code/status";
+import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
+import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
+import { validateInput } from "../utils/validation";
+
+const enabledSchema = z.discriminatedUnion("enabled", [
+  z.object({ enabled: z.literal(true), acceptedDisclosureVersion: z.number().int() }).strict(),
+  z.object({ enabled: z.literal(false) }).strict(),
+]);
+const limitsSchema = z.object({ refresh: z.boolean() }).strict();
+
+export interface ClaudeCodeIpcDeps {
+  getMainWindow: () => BrowserWindow | null;
+  checkStatus?: () => Promise<ClaudeCodeStatus>;
+}
+
+/** Whether a request came from the app's own window, not from a page or frame inside it. */
+export function isMainWindowSender(
+  event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">,
+  window: BrowserWindow | null,
+): boolean {
+  return Boolean(
+    window &&
+    !window.isDestroyed() &&
+    window.webContents === event.sender &&
+    event.senderFrame === window.webContents.mainFrame,
+  );
+}
+
+export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
+  const checkStatus = deps.checkStatus ?? checkClaudeStatus;
+  let status: ClaudeCodeStatus | null = null;
+  let checking: Promise<ClaudeCodeStatus> | null = null;
+
+  const state = (): ClaudeCodeState => ({
+    enabled: ClaudeCodeSettingsManager.isEnabled(),
+    status,
+    limits: claudeCodeUsageLimits.get(),
+  });
+
+  const check = async (): Promise<ClaudeCodeStatus> => {
+    checking ??= checkStatus().finally(() => {
+      checking = null;
+    });
+    const next = await checking;
+    // Figures of one sign-in must not be shown for another.
+    if (status && (status.signedIn !== next.signedIn || status.method !== next.method)) {
+      claudeCodeUsageLimits.reset();
+    }
+    status = next;
+    return next;
+  };
+
+  const handle = <T>(
+    channel: string,
+    rate: (typeof RATE_LIMIT_CONFIGS)[keyof typeof RATE_LIMIT_CONFIGS],
+    action: (raw: unknown) => T | Promise<T>,
+  ) => {
+    rateLimiter.configure(channel, rate);
+    ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
+      if (!isMainWindowSender(event, deps.getMainWindow())) {
+        throw new Error("Claude Code can only be set up in the main window.");
+      }
+      if (!rateLimiter.check(channel)) throw new Error("Rate limit exceeded. Try again shortly.");
+      return action(raw);
+    });
+  };
+
+  claudeCodeUsageLimits.setListener((limits) => {
+    const window = deps.getMainWindow();
+    if (window && !window.isDestroyed()) {
+      window.webContents.send(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
+    }
+  });
+
+  // While the runtime is off, nothing of Claude Code is started for the composer.
+  handle(CLAUDE_CODE_IPC_CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, async () => {
+    if (!status && ClaudeCodeSettingsManager.isEnabled()) await check();
+    return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS, RATE_LIMIT_CONFIGS.standard, async () => {
+    await check();
+    return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, RATE_LIMIT_CONFIGS.standard, (raw) => {
+    const input = validateInput(enabledSchema, raw, "Claude Code setting");
+    if (input.enabled) {
+      ClaudeCodeSettingsManager.enable(input.acceptedDisclosureVersion);
+    } else {
+      ClaudeCodeSettingsManager.disable();
+      claudeCodeUsageLimits.reset();
+    }
+    return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, RATE_LIMIT_CONFIGS.standard, async (raw) => {
+    const { refresh } = validateInput(limitsSchema, raw, "Claude Code limits");
+    if (ClaudeCodeSettingsManager.isEnabled()) {
+      const current = status ?? (await check());
+      if (current.supported && current.signedIn) {
+        await claudeCodeUsageLimits.refresh(refresh ? "person" : "automatic");
+      }
+    }
+    return claudeCodeUsageLimits.get();
+  });
+}

@@ -37,6 +37,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 | Personal apps (`src/electron/personal-apps/`) | `node scripts/qa/personal-apps-smoke.mjs` | An app can be made, opened and used |
 | Saved logins in the browser | `node scripts/qa/private-browser-vault-smoke.mjs` | Logins are filled only after approval |
 | Approvals, permissions, tool policy (`src/electron/security/`) | `node scripts/qa/approval-boundary-smoke.cjs` and `npm run qa:security:harness` | Nothing runs without the approval it needs |
+| Claude Code sessions (`src/electron/agent/claude-code/`) | `node scripts/qa/local-agent-cli-smoke.mjs`, and with `--long-wait` for a card left open for 5.5 minutes | The installed Claude Code asks before it acts and can't skip a card. Uses a temporary configuration, a dummy key and a local model; skips when Claude Code is not installed |
 | Connector approvals, pausing, recovery | `node scripts/qa/connector-approval-smoke.cjs`, `node scripts/qa/connector-pause-smoke.cjs`, `node scripts/qa/external-pause-smoke.cjs`, `node scripts/qa/record-recovery-smoke.cjs` | Writes are approved, stop when paused and are not repeated |
 | Database workers, async database code (`src/electron/database/`) | `node scripts/qa/database-worker-smoke.mjs` | The workers start in the desktop, daemon and CLI builds |
 | File search and indexing | `node scripts/qa/file-discovery-smoke.cjs` | File discovery works in all three builds |

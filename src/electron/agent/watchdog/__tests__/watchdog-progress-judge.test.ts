@@ -104,6 +104,19 @@ describe("heuristicJudgement", () => {
 });
 
 describe("createModelProgressJudge", () => {
+  it("judges a Claude Code session without asking any model", async () => {
+    const resolveModel = vi.fn();
+    const agentConfig = { externalRuntime: { agent: "claude" } } as Task["agentConfig"];
+    const result = await createModelProgressJudge({ resolveModel })({
+      task: { ...task, agentConfig },
+      events: loopingEvents,
+      runningForMs: 20 * 60_000,
+      driftStrikes: 1,
+    });
+    expect(result.judge).toBe("heuristic");
+    expect(resolveModel).not.toHaveBeenCalled();
+  });
+
   it("asks the cheap model with the original request, signals and events", async () => {
     const createMessage = vi.fn(async () => ({
       content: [

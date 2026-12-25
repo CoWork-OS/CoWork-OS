@@ -11,6 +11,7 @@ import type { AccessProfileId } from "../../../shared/access-profiles";
 export type SettingsTab =
   | "appearance"
   | "llm"
+  | "claudecode"
   | "search"
   | "telegram"
   | "slack"

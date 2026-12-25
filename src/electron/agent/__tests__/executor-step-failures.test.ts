@@ -3446,11 +3446,15 @@ relationship_memory:
       expect(step.status, String(step.error)).toBe("completed");
     });
 
-    it("still misses a downloaded file that is not in the workspace", async () => {
-      const { executor: gpuExecutor } = createGpuExecutor([textResponse("The film looks fine.")]);
+    it.each([
+      "Verify the final PDF about remote work is readable",
+      "Compare docs/gpu-guide.md with the source and list gaps",
+      "Verify the video file rendered on the GPU machine was saved for the user",
+    ])("still misses a file that is not in the workspace: %s", async (description) => {
+      const { executor: gpuExecutor } = createGpuExecutor([textResponse("OK")]);
       const step: Any = {
         id: "check-film",
-        description: "Verify the file out/marble.mp4 downloaded from the GPU machine",
+        description,
         kind: "verification",
         outputs: [],
         requiredTools: [],

@@ -29311,7 +29311,9 @@ You are continuing a previous conversation. The context from the previous conver
     return (
       step.outputs?.length === 0 &&
       !/\b(?:download(?:ed|s)?|local(?:ly)?|workspace)\b/i.test(description) &&
-      (/\b(?:gpu|remote|ssh)\b/i.test(description) ||
+      (/\b(?:gpu|remote|uzak) (?:machine|computer|server|host|box|makine|sunucu|bilgisayar)/i.test(
+        description,
+      ) ||
         (step.requiredTools ?? []).some((toolName) => toolName.startsWith("gpu_")))
     );
   }
@@ -41731,7 +41733,12 @@ Return ONLY a JSON object:
       if (
         stepContract.verificationMode === "artifact_file" &&
         (verificationPathDecisions.length === 0
-          ? !this.stepLeavesFilesRemote(step)
+          ? !(
+              this.stepLeavesFilesRemote(step) &&
+              [...toolsBeforeWait, ...successfulToolNames].some((toolName) =>
+                toolName.startsWith("gpu_"),
+              )
+            )
           : requiresArtifactFileVerification) &&
         ((!artifactPresenceSatisfied && !mutationSatisfied) || !requiredArtifactExtensionsSatisfied)
       ) {

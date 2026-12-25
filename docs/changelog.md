@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A step that only reads an image no longer has to use `read_file`, which cannot open one. Such a step could not be completed however the task went. `read_file` now also points to `analyze_image` when it refuses an image.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
 - A deliverable of a less common type, such as `merged_users.parquet`, now counts as saved output when a command wrote it. Tasks that produced one were reported with "I could not verify a saved output from this turn".
+- A finished task is no longer reported as "Partly done" because an early look-up step failed, for example when it tried a command that isn't installed. Once a later check of the work passes, including a recheck after a repair, the failed look-up no longer counts.
+- A step check now accepts a program or other file without an extension, such as `/app/sqlite/sqlite3`. It was called missing even when the check had just run it.
 
 - Short questions in **Ask** can start faster and cost less on local models and other routes that reuse a cached prompt. The folder path, completed-task count, recent projects and memories recalled for a message now come after the fixed instructions; before, any change to them made the model read most of the prompt again.
 

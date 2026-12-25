@@ -282,6 +282,16 @@ export function isArtifactPathLikeToken(text: string): boolean {
   return hasSeparator && !hasWhitespace;
 }
 
+/**
+ * Absolute paths written without a file extension, such as a compiled program
+ * ("/app/sqlite/sqlite3"). Relative ones are left out: "read/write" is not a path.
+ */
+export function extractExtensionlessAbsolutePaths(text: string): string[] {
+  const matches = String(text || "").matchAll(/(?:^|[\s"'`(])(\/[\w@%+.~/-]*[\w-])/g);
+  const paths = new Set(Array.from(matches, (match) => match[1]));
+  return Array.from(paths).filter((candidate) => path.posix.extname(candidate) === "");
+}
+
 export function extractArtifactPathCandidates(text: string): string[] {
   const source = String(text || "");
   if (!source.trim()) return [];

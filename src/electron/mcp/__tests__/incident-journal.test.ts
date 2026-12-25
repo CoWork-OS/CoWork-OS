@@ -114,7 +114,17 @@ describe("incident journal", () => {
     expect((await store.incident(scope))!.entries[0].reviews).toHaveLength(1);
   });
   it("pages every call without duplicates", async () => {
-    for (let i = 0; i < 206; i++) send(String(i)).finish(true);
+    send("first").finish(true);
+    // Copy the other 205 calls in one commit. Sending each one takes about 1,600 disk
+    // syncs, and a single slow one makes that send miss its deadline.
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+        INSERT INTO calls(id,workspaceId,serverId,taskId,attemptId,tool,started,pid,state,observed)
+        SELECT id||'-'||i,workspaceId,serverId,taskId,attemptId,tool,started,pid,state,observed FROM calls,n`);
+    } finally {
+      db.close();
+    }
     store.pause(scope, "first", []);
     const page = (await store.incident(scope))!;
     const rest = (await store.incident({ ...scope, revision: 1, after: page.next }))!;

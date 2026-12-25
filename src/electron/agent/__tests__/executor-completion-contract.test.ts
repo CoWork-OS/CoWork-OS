@@ -3316,6 +3316,36 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     expect(executor.daemon.failTask).not.toHaveBeenCalled();
   });
 
+  it("does not count a requested video that was left on the GPU machine", async ({
+    onTestFinished,
+  }) => {
+    const executor = createExecuteHarness({
+      title: "Marble film",
+      prompt: "Render the marble film on my GPU machine and save it as final.mp4.",
+      lastOutput: "The film is rendered. final.mp4 is on the GPU machine.",
+      createdFiles: [],
+      planStepDescription: "Render the marble film on the GPU machine",
+    });
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-remote-film-"));
+    onTestFinished(() => fs.rmSync(workspace, { recursive: true, force: true }));
+    const runtime = executor as Any;
+    runtime.workspace.path = workspace;
+    const completeStep = runtime.executePlan;
+    runtime.executePlan = vi.fn(async () => {
+      runtime.plan.steps[0].outputs = [];
+      await completeStep.call(runtime);
+    });
+    runtime.toolResultMemory = [{ tool: "gpu_run_command", summary: "final.mp4 written" }];
+    runtime.successfulToolUsageCounts = new Map([["gpu_run_command", 1]]);
+
+    await runtime.execute();
+
+    expect(executor.daemon.completeTask).not.toHaveBeenCalled();
+    expect(executor.daemon.failTask.mock.calls[0]?.[1]).toContain(
+      "expected an output artifact (.mp4)",
+    );
+  });
+
   it("allows watch/skip recommendation tasks without creating an artifact when no file is generated", async () => {
     const executor = createExecuteHarness({
       title: "Video review",

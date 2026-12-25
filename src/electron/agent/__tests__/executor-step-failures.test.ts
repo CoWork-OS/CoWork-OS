@@ -3403,6 +3403,28 @@ relationship_memory:
       expect(step.error).toContain("written artifact");
     });
 
+    it("finishes without a download when its files stay on the machine", async () => {
+      const { executor: gpuExecutor, calls } = createGpuExecutor([
+        toolUseResponse("gpu_run_command", { command: "make marble_preview && ls -l" }),
+        textResponse("marble_preview is built on the machine and runs."),
+      ]);
+      const step: Any = {
+        id: "build",
+        description:
+          "Build marble_preview on the GPU machine and render frames/test-01.exr there with it",
+        kind: "primary",
+        outputs: [],
+        requiredTools: ["gpu_run_command"],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+      expect(calls).toEqual(["gpu_run_command"]);
+      const logged = gpuExecutor.daemon.logEvent.mock.calls.map((call: Any[]) => call[1]);
+      expect(logged).not.toContain("step_contract_escalated");
+    });
+
     it("is not pushed or failed while its job is waited for", async () => {
       const { executor: gpuExecutor } = createGpuExecutor([
         toolUseResponse("gpu_job_start", { command: "./render" }),

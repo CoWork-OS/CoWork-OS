@@ -6,8 +6,13 @@ export type NewPlanStep = { description: string } & PlanStepFields;
 
 const MAX_LIST_ENTRIES = 24;
 
+// The step is held until its outputs exist on this computer, so a file that is only needed on a
+// remote machine must not be listed: the agent would have to download it to finish the step.
 const OUTPUTS_DESCRIPTION =
-  "Workspace paths of every file this step creates or changes. Use [] when it changes no file. Never list files it only reads.";
+  "Workspace paths, on the user's computer, of every file this step creates or changes there. " +
+  "A file that stays on a GPU machine or another remote computer (a program built there, frames, checkpoints) is not an output: name it in the description instead. " +
+  "A file the user is to receive is an output of the step that downloads it. " +
+  "Use [] when no workspace file changes. Never list files it only reads.";
 const REQUIRED_TOOLS_DESCRIPTION =
   "Exact names of tools the step cannot succeed without; the step fails if one is never used. Use [] when several tools could do the job.";
 

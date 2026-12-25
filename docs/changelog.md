@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compile_latex` now works on a computer without an OS sandbox, such as a plain Linux container, when the task runs in Full access. There the agent could already run `pdflatex` itself without a sandbox. Other access profiles still refuse, and the message now says why and what to do instead. Before, it refused everywhere and the agent kept retrying.
 - A step check now sees a requested file that a command wrote, such as `openssl ... > verification.txt`, instead of calling it missing and reporting the task as "Partly done".
 - A deliverable of a less common type, such as `merged_users.parquet`, now counts as saved output when a command wrote it. Tasks that produced one were reported with "I could not verify a saved output from this turn".
 

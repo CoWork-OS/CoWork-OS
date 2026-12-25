@@ -904,6 +904,7 @@ Notes:
 
 - Engine priority is `tectonic`, then `latexmk`, `xelatex`, `lualatex`, and `pdflatex`.
 - Paths are restricted to the active workspace.
+- "compile_latex cannot run here" means the computer has no OS sandbox (Windows, or Linux without Docker) and the task isn't in Full access. Install Docker, or use Full access on macOS or Linux. On Windows without Docker the tool never runs, and the agent can compile with `run_command`.
 - A failed compile should still keep the editable `.tex` source as the durable artifact.
 - Successful compiles show a paired artifact workbench with Summary, `.tex source`, and PDF tabs.
 

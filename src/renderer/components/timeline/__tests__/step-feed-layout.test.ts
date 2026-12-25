@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 
 const cssPath = fileURLToPath(new URL("../../MainContent/main-content.css", import.meta.url));
 const timelineCss = readFileSync(cssPath, "utf8");
+const receiptCss = readFileSync(
+  fileURLToPath(new URL("../../MainContent/approval-receipt.css", import.meta.url)),
+  "utf8",
+);
 
 describe("StepFeed layout styles", () => {
   it("reserves a dedicated column for the step timestamp", () => {
@@ -52,7 +56,30 @@ describe("StepFeed layout styles", () => {
 
   it("renders action block activity icons as compact line glyphs", () => {
     expect(timelineCss).toMatch(/\.action-block-kind-icon\s*\{[\s\S]*width:\s*20px;/);
-    expect(timelineCss).toMatch(/\.action-block-kind-icon svg\s*\{[\s\S]*width:\s*16px;/);
     expect(timelineCss).toMatch(/\.action-block-kind-icon svg\s*\{[\s\S]*color:\s*currentColor;/);
+  });
+
+  it("keeps the icon of every activity row no larger than the text the rows share", () => {
+    const px = (name: string) =>
+      Number(timelineCss.match(new RegExp(`--cw-transcript-${name}: ([\\d.]+)px;`))?.[1]);
+    expect(px("icon-size")).toBeGreaterThan(0);
+    expect(px("icon-size")).toBeLessThanOrEqual(px("activity-size"));
+
+    const iconSize = /width: var\(--cw-transcript-icon-size\);/;
+    const textSize = /font-size: var\(--cw-transcript-activity-size\);/;
+    // The last rule for a selector is the one that applies.
+    const lastRule = (css: string, selector: string) => {
+      const start = css.lastIndexOf(`\n${selector} {`);
+      expect(start, selector).toBeGreaterThan(-1);
+      return css.slice(start, css.indexOf("}", start));
+    };
+    expect(lastRule(timelineCss, ".action-block-kind-icon")).toMatch(iconSize);
+    expect(
+      lastRule(timelineCss, ".timeline-event.step-feed-card .event-indicator-icon > svg"),
+    ).toMatch(iconSize);
+    expect(lastRule(receiptCss, ".approval-receipt-glyph")).toMatch(iconSize);
+    expect(lastRule(timelineCss, ".step-feed-card .event-title")).toMatch(textSize);
+    expect(lastRule(timelineCss, ".agent-roster-row")).toMatch(textSize);
+    expect(lastRule(receiptCss, ".approval-receipt")).toMatch(textSize);
   });
 });

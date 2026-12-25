@@ -3842,7 +3842,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
   overflow: visible;
   border-radius: 0;
   width: 100%;
@@ -3852,8 +3852,8 @@
   border: none;
   background: transparent;
   color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: 13px;
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
   font-weight: 400;
   text-align: left;
 }
@@ -5286,8 +5286,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .action-block-kind-icon svg {
-  width: 16px;
-  height: 16px;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
   color: currentColor;
 }
 
@@ -12871,8 +12871,8 @@ button.collab-timeline-thought-agent:hover {
 /* The kind icon and the richer CoWork summary/counts are kept, just demoted
    so the header reads as the reference's single quiet line. */
 .action-block-kind-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
   color: var(--color-text-muted);
 }
 
@@ -13093,7 +13093,7 @@ button.collab-timeline-thought-agent:hover {
 /* --- Agent activity rows ------------------------------------------------ */
 
 .timeline-event.step-feed-card {
-  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-columns: var(--cw-transcript-icon-size) minmax(0, 1fr);
   gap: 8px;
   padding: 3px 0;
   align-items: start;
@@ -13103,18 +13103,19 @@ button.collab-timeline-thought-agent:hover {
   display: inline-flex;
   align-self: start;
   min-height: 0;
-  height: 21px;
+  /* One line of the title, so the icon is centred on it. */
+  height: calc(var(--cw-transcript-activity-size) * 1.5);
 }
 
 /* As wide as its icon, so it lines up with the icons of the rows that head a group. */
 .timeline-event.step-feed-card .event-indicator {
-  --timeline-indicator-size: 16px;
+  --timeline-indicator-size: var(--cw-transcript-icon-size);
 }
 
 /* Flat glyph, not a bordered chip. */
 .step-feed-card .event-indicator-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
   border: none;
   border-radius: 0;
   background: transparent;
@@ -13131,8 +13132,8 @@ button.collab-timeline-thought-agent:hover {
 
 /* Outranks the density rule that shrinks chip icons. */
 .timeline-event.step-feed-card .event-indicator-icon > svg {
-  width: 16px;
-  height: 16px;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
 }
 
 .step-feed-card .event-header {
@@ -13167,9 +13168,9 @@ button.collab-timeline-thought-agent:hover {
 /* Single quiet line that truncates, with the chevron hugging the text. */
 .step-feed-card .event-title {
   flex: 0 1 auto;
-  font-family: var(--font-ui);
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
+  line-height: 1.5;
   color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -15314,7 +15315,8 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
    Transcript type scale
    User turns, assistant prose and agent activity share one family. User and
    assistant text share the body size; activity rows and the turn header sit
-   one step below, with durations and counts one step below that.
+   one step below, with durations and counts one step below that. An activity
+   row's icon is no taller than its text.
    ========================================================================== */
 
 :root {
@@ -15323,6 +15325,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   --cw-transcript-body-size: 15px;
   --cw-transcript-activity-size: 14px;
   --cw-transcript-meta-size: 13px;
+  --cw-transcript-icon-size: 13px;
 }
 
 /* Outranks the generic 13px `.chat-message.user-message .chat-bubble` rule. */

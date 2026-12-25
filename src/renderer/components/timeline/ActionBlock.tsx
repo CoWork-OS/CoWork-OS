@@ -6,7 +6,6 @@ import { VirtualizedActivityList } from "./VirtualizedActivityList";
 
 import { isToolBatchLabel } from "../../../shared/timeline-v2";
 import {
-  ACTIVITY_ICON_SIZE,
   ACTIVITY_ICON_STROKE,
   ACTIVITY_ICONS,
   activityIconKindForLabel,
@@ -193,11 +192,7 @@ export function ActionBlock({
           id={`action-block-toggle-${blockId}`}
         >
           <span className={`action-block-kind-icon kind-${shownKind}`} title={activityIconLabel}>
-            <ActivityIcon
-              size={ACTIVITY_ICON_SIZE}
-              strokeWidth={ACTIVITY_ICON_STROKE}
-              aria-hidden="true"
-            />
+            <ActivityIcon strokeWidth={ACTIVITY_ICON_STROKE} aria-hidden="true" />
           </span>
           {minimal ? (
             <span

@@ -1942,9 +1942,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     };
     planner.plan = { description: "Plan", steps: [] };
     planner.emitEvent = vi.fn();
-    planner.suggestAlignedReplacementSteps = vi
-      .fn()
-      .mockResolvedValue([{ description: "Replacement step for the workshop plan" }]);
+    planner.findMisalignedSteps = vi.fn().mockResolvedValue([]);
     const longStep: Any = {
       id: "2",
       description: Array.from({ length: 95 }, (_, index) => `word${index}`).join(" "),
@@ -1961,7 +1959,7 @@ describe("TaskExecutor executeStep failure handling", () => {
     const revisedStep = { ...longStep, id: "revised-1791477497086-0" };
     expect(await planner.maybeRealignLowAlignmentStep(revisedStep)).toBe(false);
     expect(await planner.maybeDecomposeComplexStep(0, revisedStep)).toBe(false);
-    expect(planner.suggestAlignedReplacementSteps).not.toHaveBeenCalled();
+    expect(planner.findMisalignedSteps).not.toHaveBeenCalled();
   });
 
   it("gives the last visible step of a chat-only plan every earlier section to assemble", () => {
@@ -3534,6 +3532,42 @@ relationship_memory:
       }),
     );
   });
+
+  it.each([
+    ["strict", [{ stepId: "1", reason: "Left the universe", replacements: [] }], 1],
+    ["strict", [], 0],
+    ["balanced", [{ stepId: "1", reason: "Left the universe", replacements: [] }], 0],
+  ])(
+    "under the %s policy, findings %j after a step add %i recovery steps",
+    async (policy, findings, added) => {
+      executor = createExecutorWithStubs([], {});
+      const step: Any = { id: "1", description: "Draft chapter one", status: "pending" };
+      (executor as Any).task.agentConfig = { stepIntentAlignmentPolicy: policy };
+      (executor as Any).plan = { description: "Plan", steps: [step] };
+      (executor as Any).planRevisionCount = 0;
+      (executor as Any).maxPlanRevisions = 5;
+      (executor as Any).preflightWorkspaceCheck = vi.fn().mockReturnValue(false);
+      (executor as Any).maybeRealignLowAlignmentStep = vi.fn().mockResolvedValue(false);
+      (executor as Any).maybeDecomposeComplexStep = vi.fn().mockResolvedValue(false);
+      (executor as Any).buildObservedStepAlignmentText = vi.fn().mockReturnValue("Wrote a chapter");
+      (executor as Any).findMisalignedSteps = vi.fn().mockResolvedValue(findings);
+      (executor as Any).executeStep = vi.fn(async (current: Any) => {
+        current.status = "completed";
+      });
+      const revise = vi.fn().mockReturnValue(true);
+      (executor as Any).requestPlanRevision = revise;
+
+      await (executor as Any).executePlan();
+
+      const drift = revise.mock.calls.filter(
+        (call) => call[1] === "post_execution_step_intent_drift",
+      );
+      expect(drift).toHaveLength(added);
+      expect((executor as Any).findMisalignedSteps).toHaveBeenCalledTimes(
+        policy === "strict" ? 1 : 0,
+      );
+    },
+  );
 
   it("does not render internal user-action reason codes as pause messages", async () => {
     executor = createExecutorWithStubs([], {});

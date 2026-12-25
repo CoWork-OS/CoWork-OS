@@ -11,6 +11,7 @@ import {
   preserveLexicalMacAlias,
   resolveAccessControlledPath,
 } from "../../security/access-profile-paths";
+import { mayCompileWithoutSandbox } from "../../security/unsandboxed-compiler-policy";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 
@@ -51,6 +52,11 @@ const ENGINE_ORDER: LatexEngine[] = ["tectonic", "latexmk", "xelatex", "lualatex
 const COMPILE_TIMEOUT_MS = 120_000;
 const COMPILE_MAX_BUFFER = 1024 * 1024;
 const MAX_DIAGNOSTIC_CHARS = 8_000;
+const NO_SANDBOX_ERROR =
+  "compile_latex cannot run here: this computer has no OS sandbox (macOS sandbox or Docker), and " +
+  "compiling without one is allowed only in Full access on macOS and Linux. Retrying will not help. " +
+  "If run_command is available, compile the .tex file with it, for example with pdflatex. " +
+  "Otherwise keep the .tex source and tell the user.";
 
 function matchesAuthorizedPath(requestedPath: string, canonicalPath: string): boolean {
   // macOS exposes /var and /tmp through fixed system aliases. Accept only
@@ -293,10 +299,12 @@ export async function compileLatex(params: CompileLatexParams): Promise<CompileL
       },
     };
     sandbox = await (params.sandboxFactory || createSandbox)(sandboxWorkspace);
-    if (sandbox.type === "none") {
-      throw new Error(
-        "LaTeX compilation requires an OS process sandbox; refusing unsandboxed execution",
-      );
+    // The engine is started through /usr/bin/env, which Windows does not have.
+    if (
+      sandbox.type === "none" &&
+      (process.platform === "win32" || !mayCompileWithoutSandbox(workspacePath, permissions))
+    ) {
+      throw new Error(NO_SANDBOX_ERROR);
     }
     const execImpl: ExecFileLike = async (command, args, options) => {
       const result = await sandbox!.execute(command, args, {
@@ -306,6 +314,8 @@ export async function compileLatex(params: CompileLatexParams): Promise<CompileL
         allowNetwork: false,
         privateDocumentWorkspace: true,
         envPassthrough: ["PATH", "LANG"],
+        // latexmk runs the engine as a child, which a timeout must stop too.
+        detached: true,
       });
       if (result.exitCode !== 0 || result.killed || result.timedOut || result.error) {
         throw Object.assign(new Error(result.error || "LaTeX sandbox command failed"), {

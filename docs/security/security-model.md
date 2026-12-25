@@ -206,6 +206,7 @@ When sandboxing unavailable:
 - Environment variable filtering
 - Restricted agent shell/code execution fails closed rather than falling back to an unsandboxed process
 - Only when admin policy allows `allowUnsandboxedShell` (the default) and does not set `requireSandboxForShell` can the user approve an individual `run_command` to run unsandboxed; that approval is always explicit and never auto-approved
+- `compile_latex` runs unsandboxed only in Full access on macOS and Linux, under the same two admin settings; elsewhere it is refused
 
 ## Filesystem Protection
 

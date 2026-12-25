@@ -123,6 +123,12 @@ as Perl, and that directory holds the agent-authored `.tex` file. `compile_latex
 now passes `-norc`, and `-no-shell-escape` for every engine, so neither a
 resource file nor `\write18` inside the document can run commands.
 
+Without an OS sandbox the tool runs only in Full access, on macOS and Linux, where
+`run_command` already starts the same programs unsandboxed. The flags above still apply and the
+app's environment variables are left out, but a document can then read files outside the
+workspace, and LuaLaTeX can also write and delete them. Path or domain rules, networking off,
+`requireSandboxForShell: true` and `allowUnsandboxedShell: false` each keep it refused.
+
 ## Network boundaries
 
 ### Agent fetches cannot reach internal addresses

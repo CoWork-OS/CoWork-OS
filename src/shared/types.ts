@@ -3168,6 +3168,8 @@ export interface Task {
     toolCalls: number;
     webSearchCalls: number;
     duplicatesBlocked: number;
+    /** Calls refused by the per-minute limit; absent on tasks saved before it was counted. */
+    rateLimitBlocked?: number;
   };
   continuationCount?: number;
   continuationWindow?: number;

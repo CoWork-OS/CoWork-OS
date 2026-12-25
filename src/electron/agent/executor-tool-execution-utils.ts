@@ -1123,16 +1123,32 @@ export function buildDuplicateCallSuggestion(duplicateCheck: {
   return "Use the result of the earlier identical call, or change the inputs if you need something different.";
 }
 
+/** The `tool_blocked` reason for a call the deduplicator refused. */
+export function getBlockedCallReason(duplicateCheck: {
+  kind?: "exact" | "semantic" | "rate_limit";
+}): "rate_limit_exceeded" | "duplicate_call" {
+  return duplicateCheck.kind === "rate_limit" ? "rate_limit_exceeded" : "duplicate_call";
+}
+
 export function buildDuplicateToolResult(opts: {
   toolName: string;
   toolUseId: string;
-  duplicateCheck: { reason?: string; cachedResult?: string };
+  duplicateCheck: {
+    reason?: string;
+    cachedResult?: string;
+    kind?: "exact" | "semantic" | "rate_limit";
+  };
   isIdempotentTool: (toolName: string) => boolean;
   suggestion: string;
   sanitizeToolResult?: (toolName: string, resultText: string) => string;
   /** Keeps what truncation omits from a served cached result (tool_result_read). */
   spill?: ToolResultSpillSink;
-}): { toolResult: LLMToolResult; hasDuplicateAttempt: boolean } {
+}): {
+  toolResult: LLMToolResult;
+  hasDuplicateAttempt: boolean;
+  hasRateLimitedAttempt: boolean;
+} {
+  const rateLimited = opts.duplicateCheck.kind === "rate_limit";
   const reason =
     typeof opts.duplicateCheck.reason === "string" && opts.duplicateCheck.reason.trim()
       ? opts.duplicateCheck.reason
@@ -1157,6 +1173,7 @@ export function buildDuplicateToolResult(opts: {
         ),
       },
       hasDuplicateAttempt: false,
+      hasRateLimitedAttempt: false,
     };
   }
 
@@ -1167,11 +1184,12 @@ export function buildDuplicateToolResult(opts: {
       content: JSON.stringify({
         error: reason,
         suggestion: opts.suggestion,
-        duplicate: true,
+        ...(rateLimited ? { rate_limited: true } : { duplicate: true }),
       }),
       is_error: true,
     },
-    hasDuplicateAttempt: true,
+    hasDuplicateAttempt: !rateLimited,
+    hasRateLimitedAttempt: rateLimited,
   };
 }
 

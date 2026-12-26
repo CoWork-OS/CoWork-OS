@@ -99,6 +99,12 @@ export class SessionMembershipService {
     return this.clientPrincipals.get(clientId) || this.getLocalPrincipal().principalId;
   }
 
+  /** True for a window that accepted a session invite, so it acts as someone else. */
+  isGuestClient(clientId: number): boolean {
+    const principalId = this.clientPrincipals.get(clientId);
+    return principalId !== undefined && principalId !== this.getLocalPrincipal().principalId;
+  }
+
   async principalDetailsForClient(
     clientId: number,
   ): ReturnType<MembershipUnits["principalDetails"]> {

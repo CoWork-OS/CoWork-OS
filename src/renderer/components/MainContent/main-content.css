@@ -8196,6 +8196,21 @@ button.collab-timeline-thought-agent:hover {
   -webkit-overflow-scrolling: touch;
 }
 
+.markdown-content .markdown-table-wrapper {
+  box-sizing: border-box;
+  margin: 16px 0;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.markdown-content > .markdown-table-wrapper:first-child {
+  margin-top: 0;
+}
+
+.markdown-content > .markdown-table-wrapper:last-child {
+  margin-bottom: 0;
+}
+
 /* Fit the container and let cells wrap. A max-content table sized every column
    to its longest unwrapped cell, which pushed later columns out of view. Wide
    tables whose cells cannot shrink further still scroll inside the wrapper. */
@@ -8206,45 +8221,44 @@ button.collab-timeline-thought-agent:hover {
 .markdown-content table {
   width: 100%;
   border-collapse: collapse;
-  margin: 12px 0;
-  font-size: 13px;
+  font-size: calc(1em - 1px);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown-content .markdown-table-wrapper > table {
-  width: 100%;
+  margin: 0;
+}
+
+.markdown-content :is(th, td) {
+  padding: 9px 14px;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .markdown-content thead {
-  background: var(--color-bg-secondary);
+  background: color-mix(in srgb, var(--color-text) 3%, transparent);
 }
 
 .markdown-content th {
-  padding: 10px 12px;
-  text-align: left;
-  font-weight: 600;
-  color: var(--color-text);
-  border-bottom: 2px solid var(--color-border);
-  min-width: 7em;
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: break-word;
+  min-width: 6.5em;
+  padding-block: 8px;
+  vertical-align: bottom;
+  color: var(--color-text-secondary);
+  font-size: 0.9em;
+  font-weight: 500;
 }
 
 .markdown-content td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  color: var(--color-text-secondary);
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: break-word;
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
 }
 
-.markdown-content tr:hover {
-  background: var(--color-bg-hover);
-}
-
-.markdown-content tbody tr:last-child td {
-  border-bottom: none;
+.markdown-content tbody tr:hover {
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
 }
 
 /* Scrollable event details for large outputs */
@@ -15625,9 +15639,8 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 }
 @container (max-width: 540px) {
   .chat-message.assistant-message .markdown-content .markdown-table-wrapper :is(td, th) {
-    padding: 8px 6px;
-    min-width: 5em;
-    font-variant-numeric: tabular-nums;
+    padding: 8px;
+    min-width: 4.5em;
   }
   .turn-outputs {
     gap: 6px;

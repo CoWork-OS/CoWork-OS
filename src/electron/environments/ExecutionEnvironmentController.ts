@@ -16,7 +16,8 @@ import {
 import { isSpaceRelativePath } from "../../shared/space-sandbox";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { ComputerViewService } from "../computer-use/computer-view-service";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
+import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
+import { botDesktopDeps } from "../computer-use/host-desktops";
 import { getUserDataDir } from "../utils/user-data-dir";
 import { loadPolicies } from "../admin/policies";
 import { canEnableSubprocessNetwork } from "../security/subprocess-network-policy";
@@ -163,13 +164,7 @@ export class ExecutionEnvironmentController {
         try {
           BotDesktopManager.getInstance();
         } catch {
-          BotDesktopManager.configure({
-            dataDir: getUserDataDir,
-            resourcesDir: findBotDesktopResources,
-            desktopHostFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopHost,
-            desktopGroupFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopGroup,
-            desktopNetworkFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopNetwork,
-          });
+          BotDesktopManager.configure(botDesktopDeps(this.daemon, getUserDataDir));
         }
       }
       this.backend = this.backendFactory(binding.selection);

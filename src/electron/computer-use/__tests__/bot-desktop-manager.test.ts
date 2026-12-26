@@ -424,10 +424,10 @@ describe("BotDesktopManager", () => {
     });
     const status = await BotDesktopManager.getInstance().getStatus("bot-1");
     expect(status.state).toBe("unavailable");
-    expect(status.reason).toMatch(/Docker Desktop or Podman/);
+    expect(status.reason).toMatch(/Docker( Desktop)? or Podman/);
     await expect(
       BotDesktopManager.getInstance().withDesktop("bot-1", async () => undefined),
-    ).rejects.toThrow(/Docker Desktop or Podman/);
+    ).rejects.toThrow(/Docker( Desktop)? or Podman/);
   });
 
   describe("on your own server", () => {

@@ -125,7 +125,7 @@ CoWork used to run Claude Code through the acpx adapter. That route is gone for 
 Settings shows how much of your 5-hour, weekly and per-model weekly limits is used, when each resets, and whether extra usage is on. A Claude Code session shows the fullest limit as a small ring under the message box; click it for all of them. The ring changes color when a limit is close, reached, or when extra usage is being billed.
 
 - **Source.** The structured report behind Claude Code's `/usage` command, and the limit notices it sends during a turn. Anthropic marks the report as experimental, so it can change or disappear.
-- **How often.** When you open the Claude Code settings, after a turn, and when you choose **Refresh**. Automatic reads are at least five minutes apart, there is no polling, and failures wait longer each time.
+- **How often.** When you open the Claude Code settings or a Claude Code session, every ten minutes while that session is on screen, after a turn, and when you choose **Refresh**. Automatic reads are at least five minutes apart, and failures wait longer each time.
 - **Cost.** `/usage` makes no model call. CoWork checks that on every read and stops asking if a version ever makes one.
 - **What is kept.** Percentages, the name of each limit, reset times and the state of extra usage, in memory only.
 - **What it means.** The figures are Claude Code's own, include your use outside CoWork, and may lag. CoWork only shows them. It never uses them to change your account, model or runtime.

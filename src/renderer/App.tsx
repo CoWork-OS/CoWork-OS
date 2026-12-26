@@ -4708,7 +4708,9 @@ export function App() {
     setSessionAutoApproveAll(true);
 
     // Persist to main process so it survives HMR / renderer state resets
-    void window.electronAPI.setSessionAutoApprove(true);
+    void window.electronAPI
+      .setSessionAutoApprove(true)
+      .catch((error) => console.error("Failed to save session auto-approve:", error));
 
     setComputerUseAppGrantApproval(null);
     setGenericApproval(null);

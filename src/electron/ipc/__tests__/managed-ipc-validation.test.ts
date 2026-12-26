@@ -42,7 +42,9 @@ describe("managed IPC ID validation", () => {
   });
 
   describe("handlers", () => {
-    const source = fs.readFileSync(path.join(__dirname, "..", "handlers.ts"), "utf8");
+    const source = ["handlers.ts", "managed-session-handlers.ts"]
+      .map((file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8"))
+      .join("\n");
 
     it.each(Object.entries(MANAGED_ID_HANDLERS))(
       "%s validates its ID before calling the service",

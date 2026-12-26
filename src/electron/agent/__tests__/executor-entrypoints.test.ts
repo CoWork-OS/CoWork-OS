@@ -90,6 +90,27 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(Object.prototype.hasOwnProperty.call(forwarded, "botContained")).toBe(false);
   });
 
+  it("offers get_orchestration_status once a batch leaves tasks waiting to start", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.recordWebEvidence = vi.fn();
+    executor.summarizeToolResult = vi.fn();
+    executor.recordSubAgentReports = vi.fn();
+    executor.addCrossStepEvidence = vi.fn();
+    const offerTool = vi.fn();
+    executor.getSessionRuntime = () => ({ offerTool });
+
+    executor.recordToolResult("orchestrate_agents", { success: true, results: [], run_id: "r1" });
+    expect(offerTool).not.toHaveBeenCalled();
+
+    executor.recordToolResult("orchestrate_agents", {
+      success: false,
+      results: [],
+      run_id: "r1",
+      queued: 1,
+    });
+    expect(offerTool).toHaveBeenCalledWith("get_orchestration_status");
+  });
+
   it("catches saved CSV arithmetic through real mutation/read hooks and prevents clean completion", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.workspace = { path: "/workspace" };

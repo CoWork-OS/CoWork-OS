@@ -13,6 +13,7 @@ export const SUB_AGENT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrate_agents",
   "wait_for_agent",
   "get_agent_status",
+  "get_orchestration_status",
 ]);
 
 const STARTS_SUB_AGENTS: ReadonlySet<string> = new Set(["spawn_agent", "orchestrate_agents"]);

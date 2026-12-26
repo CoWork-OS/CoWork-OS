@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The agent can check on a group of sub-agents with `get_orchestration_status`. CoWork pointed it to that tool when some of them were still waiting to start, but every call failed; it is now offered to the agent at that moment and works. Mentioning Gmail in a task, and the example in **Settings > Integrations > Connectors > Gmail**, now name the Gmail tool that exists, `gmail_action`, instead of several that don't.
 - Compiling a document with LuaLaTeX on macOS takes about two seconds instead of about twenty from the second compile on. CoWork indexed all installed fonts again for every compile; it now does so once, and again when TeX or the system fonts change. Each compile works on its own copy, so a document cannot change what a later one uses.
 - In the left sidebar, sessions with a second line, such as **Needs you** or **Running**, no longer touch each other. In the Calm visual style, the filter icon is no longer covered by a count, sub-agent counts line up with the other buttons on the right edge, and **Recent** lists up to eight sessions instead of five while no project is in the sidebar.
 - A session started from a channel message with files is no longer named after the "Attachments saved to workspace" note that CoWork adds for the agent.

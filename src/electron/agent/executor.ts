@@ -27101,6 +27101,11 @@ You are continuing a previous conversation. The context from the previous conver
       }
     }
 
+    // The result of a batch with tasks still waiting names this tool, which is deferred.
+    if (toolName === "orchestrate_agents" && result?.queued > 0) {
+      this.getSessionRuntime().offerTool("get_orchestration_status");
+    }
+
     // Track file reads regardless of whether we generated a compact summary.
     if (toolName === "read_file" || toolName === "read_files") {
       this.trackFileRead(toolName, result, input);

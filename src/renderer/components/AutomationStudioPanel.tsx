@@ -649,6 +649,7 @@ export default function AutomationStudioPanel({
   async function runLibraryItem(item: AutomationLibraryItem) {
     if (!item.actions.run.supported) return;
     setBusy(`run:${item.key}`);
+    setNotice(null);
     setError(null);
     try {
       if (item.kind === "prompt" || item.kind === "structured") {
@@ -656,7 +657,11 @@ export default function AutomationStudioPanel({
         if (!latest) throw new Error("This Routine no longer exists. Refresh the Library.");
         if (item.kind === "structured" && !latest.activeWorkflowVersionId)
           throw new Error("This structured flow has no active version.");
-        await window.electronAPI.runRoutineNow(item.id);
+        const run = await window.electronAPI.runRoutineNow(item.id);
+        if (!run)
+          throw new Error(
+            "The routine did not start. Check that its triggers are on, then try again.",
+          );
       } else if (item.kind === "cron") {
         const result = await window.electronAPI.runCronJob(item.id, "force");
         if (!result.ok || !result.ran)

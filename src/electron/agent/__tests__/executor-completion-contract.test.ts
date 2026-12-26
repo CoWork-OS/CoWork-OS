@@ -24,6 +24,7 @@ import {
   responseIsStructuredRecommendation,
   responseLooksOperationalOnly,
   responseHasExecutionReportEvidenceSignal,
+  inferRequiredArtifactExtensions,
 } from "../executor-completion-utils";
 
 describe("a sample command's redirect", () => {
@@ -44,6 +45,34 @@ describe("a sample command's redirect", () => {
   it("keeps a redirect the user asks us to run", () => {
     const prompt = "Run the importer and save its output to out.json.";
     expect(extractExplicitOutputExtensions("Task", prompt)).toEqual([".json"]);
+  });
+
+  it.each([
+    ["Write convert.py. Usage: `python convert.py in.csv > out.csv`.", [".py"]],
+    ["Write a script. It is run as `uv run convert.py data.json > out.txt`.", [".py"]],
+    ["Write a minifier. Example: `cat app.js | python3 -u minify.py > app.txt`.", [".js", ".py"]],
+  ])("asks only for the script in: %s", (prompt, extensions) => {
+    // The app names a task after the first 50 characters of the request.
+    for (const title of ["Task", `${prompt.slice(0, 50)}...`]) {
+      expect(extractExplicitOutputRequirements(title, prompt).paths).toEqual([]);
+      expect(extractExplicitOutputExtensions(title, prompt)).toEqual([]);
+      expect(inferRequiredArtifactExtensions(title, prompt)).toEqual(extensions);
+    }
+  });
+
+  it.each([
+    ["Write convert.py. Usage: `python convert.py a.txt > b.txt`. Save notes to notes.md.", ".md"],
+    ["Save the result to out.json, for example with `node a.js > out.json`.", ".json"],
+    ["Save the report as `<project name>.md`.", ".md"],
+    ["Add an `--example` flag and create demo.csv.", ".csv"],
+    ["Export the users table to CSV by running `psql -c q > users.csv`.", ".csv"],
+    ["Write totals.py and run it with `python totals.py > totals.csv`.", ".csv"],
+    ["Run `python convert.py in.csv > out.csv` and report the totals.", ".csv"],
+    ["Put the totals in export.csv.", ".csv"],
+    ["Let's create a budget.xlsx for our trip and include everyone's flights.", ".xlsx"],
+  ])("still asks for the file in: %s", (prompt, extension) => {
+    const title = `${prompt.slice(0, 50)}...`;
+    expect(inferRequiredArtifactExtensions(title, prompt)).toContain(extension);
   });
 });
 

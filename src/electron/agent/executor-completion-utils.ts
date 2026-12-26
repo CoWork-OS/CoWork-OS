@@ -8,6 +8,7 @@ import {
   CANONICAL_ARTIFACT_PATH_REGEX,
   descriptionCreatesFormatArtifact,
   extractArtifactExtensionsFromText,
+  SAMPLE_COMMAND_REDIRECT_REGEX,
 } from "./step-contract";
 import {
   canonicalizeToolName,
@@ -52,8 +53,13 @@ function promptForArtifactIntent(
   taskPrompt: string,
   preserveCase = false,
 ): string {
+  // A title is often the start of the request. Leave out a command it was cut off in.
+  const title =
+    taskTitle?.split("`").length % 2 === 0
+      ? taskTitle.slice(0, taskTitle.lastIndexOf("`"))
+      : taskTitle;
   const request = artifactRequestClauses(
-    `${taskTitle}\n${normalizePromptForContracts(taskPrompt)}`.replace(
+    `${title}\n${normalizePromptForContracts(taskPrompt)}`.replace(
       NEGATED_ARTIFACT_CLAUSE_REGEX,
       " ",
     ),
@@ -545,8 +551,20 @@ export function extractExplicitOutputRequirements(taskTitle: string, taskPrompt:
   // extension dots are followed by an alphanumeric character.
   const creationClausePattern =
     /\b(?:create|make|generate|produce|write|save|export|draft|build|prepare|render|convert)\b(?:[^.!?\n]|\.(?=[A-Za-z0-9])){0,160}/gi;
+  // A verb inside a sample command is no order: "Usage: `python convert.py in.csv > out.csv`".
+  const samples = [...prompt.matchAll(SAMPLE_COMMAND_REDIRECT_REGEX)].map((sample) => ({
+    start: sample.index + sample[0].indexOf("`"),
+    end: sample.index + sample[0].length,
+  }));
   match = creationClausePattern.exec(prompt);
   while (match) {
+    const { index } = match;
+    const sample = samples.find(({ start, end }) => index > start && index < end);
+    if (sample) {
+      creationClausePattern.lastIndex = sample.end;
+      match = creationClausePattern.exec(prompt);
+      continue;
+    }
     const clause = stripInputFileReferences(match[0] || "");
     // Quoted destinations may contain spaces and non-ASCII characters. Match
     // them as a whole before trying the bare filename pattern.

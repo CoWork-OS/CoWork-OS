@@ -22,7 +22,9 @@
 //   profile    folder of the throwaway profile
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
 //              message with tool_calls; `model.requests` lists what the app sent
-//   relaunch() quits and starts the app again on the same profile; returns the new { page, app }
+//   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
+//              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
+//              `whileClosed` runs before it starts again
 //
 // Options: --sessions=1 (how many finished sessions to start with, 0 for an empty app),
 // --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
@@ -31,6 +33,7 @@
 // The window stays hidden, no account or real profile is used, and nothing leaves the machine
 // unless a step does it.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -325,10 +328,18 @@ async function main() {
     });
     await open();
     if (sessions) await current.page.locator("[data-task-id]").first().waitFor();
-    const relaunch = async () => {
-      // Quitting right after a session finishes can bring it back as one to resume.
-      await delay(1000);
-      await closeDisposableDesktop(current.app);
+    const relaunch = async ({ crash = false, whileClosed } = {}) => {
+      if (crash) {
+        const child = current.app.process();
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+      } else {
+        // Quitting right after a session finishes can bring it back as one to resume.
+        await delay(1000);
+        await closeDisposableDesktop(current.app);
+      }
+      await whileClosed?.();
       return open();
     };
     try {

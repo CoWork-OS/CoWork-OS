@@ -1,13 +1,17 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import type Database from "better-sqlite3";
 import { serviceStatements } from "../database/service-statements";
 
-import { TEMP_WORKSPACE_ID_PREFIX } from "../../shared/types";
+import { TEMP_WORKSPACE_ID_PREFIX, TEMP_WORKSPACE_ROOT_DIR_NAME } from "../../shared/types";
+import { getUserDataDir } from "./user-data-dir";
 
 export interface TempWorkspacePruneOptions {
   db: Database.Database;
   tempWorkspaceRoot: string;
+  /** Folders made there by an earlier version are pruned by the same limits. */
+  legacyTempWorkspaceRoot?: string;
   currentWorkspaceId?: string;
   protectedWorkspaceIds?: string[];
   dryRun?: boolean;
@@ -164,6 +168,59 @@ export function ensureTempWorkspaceDirectoryPathSync(
   return ensureTempWorkspaceDirectorySync(resolvedRoot, path.basename(resolvedWorkspacePath));
 }
 
+/**
+ * Where sessions without a folder of their own work. It is in CoWork's data folder, because the
+ * system empties its temporary folder on a restart, and with it hours of a session's work.
+ */
+export function getTempWorkspaceRoot(): string {
+  return path.join(getUserDataDir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
+}
+
+/** Where earlier versions made these folders. Existing sessions stay there while they last. */
+export function getLegacyTempWorkspaceRoot(): string {
+  return path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
+}
+
+export function isTempWorkspacePath(candidatePath: string): boolean {
+  const resolved = path.resolve(candidatePath);
+  return [getTempWorkspaceRoot(), getLegacyTempWorkspaceRoot()].some(
+    (root) => resolved === path.resolve(root) || isSafeTempSubPath(resolved, root),
+  );
+}
+
+/**
+ * Make sure a saved temp workspace has its folder, and return the path. A folder in the system's
+ * temporary folder is used while it exists. When it is gone, or the path is from another profile
+ * or computer, a new one is made in this profile's data folder.
+ */
+export function ensureSavedTempWorkspaceDirectorySync(workspacePath: string): string {
+  const root = getTempWorkspaceRoot();
+  const legacyRoot = getLegacyTempWorkspaceRoot();
+  const resolved = path.resolve(workspacePath);
+  if (path.dirname(resolved) === path.resolve(root)) {
+    return ensureTempWorkspaceDirectoryPathSync(root, resolved);
+  }
+  if (isSafeExistingTempDirectory(resolved, legacyRoot)) {
+    return ensureTempWorkspaceDirectoryPathSync(legacyRoot, resolved);
+  }
+  return ensureTempWorkspaceDirectorySync(root, path.basename(resolved));
+}
+
+/**
+ * Make the missing folder of a saved session again, in the same place: Claude Code finds a
+ * conversation by the folder it ran in. Returns whether it was missing.
+ */
+export function recreateMissingTempWorkspaceDirectorySync(workspacePath: string): boolean {
+  if (fs.existsSync(workspacePath)) return false;
+  const parent = path.dirname(path.resolve(workspacePath));
+  const root = [getTempWorkspaceRoot(), getLegacyTempWorkspaceRoot()].find(
+    (candidate) => path.resolve(candidate) === parent,
+  );
+  if (!root) return false;
+  ensureTempWorkspaceDirectoryPathSync(root, workspacePath);
+  return true;
+}
+
 export function createUniqueScopedTempWorkspaceDirectorySync(
   tempWorkspaceRoot: string,
   scope: string,
@@ -246,7 +303,11 @@ export async function pruneTempWorkspaces(
     Math.min(hardLimit, options.targetAfterPrune ?? DEFAULT_TARGET_AFTER_PRUNE),
   );
 
-  const resolvedRoot = ensureTempWorkspaceRootSync(options.tempWorkspaceRoot);
+  const roots = [ensureTempWorkspaceRootSync(options.tempWorkspaceRoot)];
+  if (options.legacyTempWorkspaceRoot) roots.push(path.resolve(options.legacyTempWorkspaceRoot));
+  const isPrunableDirectory = (candidatePath: string) =>
+    roots.some((root) => isSafeExistingTempDirectory(candidatePath, root));
+  const listDirectories = () => roots.flatMap((root) => listTempDirectories(root));
 
   const rows = await sql.unit("tempWorkspace_tempWorkspaceRows", []);
   const taskReferencedWorkspaceIds = new Set(
@@ -322,7 +383,7 @@ export async function pruneTempWorkspaces(
     }
 
     candidateWorkspaceIds.add(workspaceId);
-    if (row.path && isSafeExistingTempDirectory(row.path, resolvedRoot)) {
+    if (row.path && isPrunableDirectory(row.path)) {
       candidateDirPaths.add(path.resolve(row.path));
     }
     if (dryRun) {
@@ -330,7 +391,7 @@ export async function pruneTempWorkspaces(
     }
 
     try {
-      if (row.path && isSafeExistingTempDirectory(row.path, resolvedRoot)) {
+      if (row.path && isPrunableDirectory(row.path)) {
         fs.rmSync(row.path, { recursive: true, force: true });
         removedDirs += 1;
       }
@@ -361,7 +422,7 @@ export async function pruneTempWorkspaces(
   const workspaceIdsByPath = new Map<string, string[]>();
   for (const row of rowsAfterDbPrune) {
     const resolvedPath = path.resolve(row.path);
-    if (!isSafeExistingTempDirectory(resolvedPath, resolvedRoot)) continue;
+    if (!isPrunableDirectory(resolvedPath)) continue;
     protectedPaths.add(resolvedPath);
     const existing = workspaceIdsByPath.get(resolvedPath) ?? [];
     existing.push(row.id);
@@ -369,7 +430,7 @@ export async function pruneTempWorkspaces(
   }
 
   const deleteDirectoryAndStaleRows = async (directoryPath: string): Promise<boolean> => {
-    if (!isSafeExistingTempDirectory(directoryPath, resolvedRoot)) return false;
+    if (!isPrunableDirectory(directoryPath)) return false;
 
     const workspaceIds = workspaceIdsByPath.get(directoryPath) ?? [];
     if (dryRun) {
@@ -427,7 +488,7 @@ export async function pruneTempWorkspaces(
   // Filesystem-level cleanup pass:
   // 1) remove stale orphan dirs by age
   // 2) enforce hard folder cap even when DB rows don't reflect all on-disk dirs
-  const directories = listTempDirectories(resolvedRoot);
+  const directories = listDirectories();
   const orphanDirectories = directories.filter((entry) => !protectedPaths.has(entry.path));
 
   for (const entry of orphanDirectories) {
@@ -437,7 +498,7 @@ export async function pruneTempWorkspaces(
     }
   }
 
-  const directoriesAfterAgePrune = listTempDirectories(resolvedRoot).filter(
+  const directoriesAfterAgePrune = listDirectories().filter(
     (entry) => !dryRun || !candidateDirPaths.has(entry.path),
   );
   let remainingDirCount = directoriesAfterAgePrune.length;

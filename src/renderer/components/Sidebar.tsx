@@ -3820,7 +3820,7 @@ function SidebarComponent({
                 <div className="sidebar-panel-search">
                   <label className="sidebar-sessions-search">
                     <span className="sidebar-search-icon-slot" aria-hidden="true">
-                      <Search size={18} strokeWidth={1.75} />
+                      <Search size={16} strokeWidth={1.75} />
                     </span>
                     <input
                       ref={sessionSearchInputRef}

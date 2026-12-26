@@ -116,10 +116,7 @@ export function QueuedMessagesPanel({
       className="queued-messages-panel"
       label="Queued messages"
     >
-      <NoticeMessage
-        title="Queued messages"
-        detail={items.length > 0 && "Changes reach the agent before this message starts."}
-      >
+      <NoticeMessage title="Queued messages">
         {items.length > 0 && (
           <div className="queued-messages-list">
             {items.map((item) => (
@@ -129,6 +126,7 @@ export function QueuedMessagesPanel({
                 <button
                   type="button"
                   className="notice-btn"
+                  title="Your change reaches the agent before this message starts."
                   disabled={saving || Boolean(edit)}
                   onClick={() => {
                     setEdit({ item, text: item.message });

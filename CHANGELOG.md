@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed task now shows one card above the message box instead of three stacked notices. It says in plain words what happened and which steps are unfinished, offers **Try again**, and keeps the original error under **Details**.
 - Plans now state each step's type, the files it changes and the tools it needs. Before, the app guessed the tools from the wording of the step, which depended on English phrasing.
 - Diagrams now use Mermaid 13. It draws them faster and checks every diagram the agent makes for mistakes before showing it; before, most kinds were shown unchecked. Diagrams that ask for the ELK layout or the hand-drawn look now use the standard ones. A diagram keeps the colours of the app's light or dark theme even when it names another Mermaid theme.
+- Sizes around a task are balanced. In the Calm visual style, the message box is 50px tall for one line instead of 70px, its text is the size of the replies, and its buttons stay beside the last line when you write several. Buttons in every message box are one size, icons fit the text beside them, a queued message takes one line under its title, and **New session** and **Filter sessions** match the other sidebar rows.
 
 ### Removed
 

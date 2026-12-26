@@ -16,7 +16,7 @@
 
 .notice-title {
   color: var(--color-text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 20px;
 }
@@ -116,19 +116,19 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0 12px;
-  padding: 14px 14px 14px 16px;
+  padding: 12px 14px 12px 16px;
 }
 
 /* Centred on the title's 20px line. */
 .task-notice-icon {
   display: flex;
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--color-text-muted);
 }
 
 .task-notice-icon svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .tone-danger > .task-notice-icon {
@@ -202,7 +202,7 @@
 
 /* Details open under the message, in line with its text. */
 .task-notice-card .task-status-drawer {
-  padding: 0 16px 14px 46px;
+  padding: 0 16px 12px 44px;
   border-bottom: 0;
 }
 

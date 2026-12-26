@@ -7048,6 +7048,39 @@ relationship_memory:
     expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(1);
   });
 
+  // Live 2026-12-26: the plan wanted the reviewer who had asked for a correction to approve it too.
+  // Another reviewer did, and the final check failed finished work for a rule nobody had set.
+  it.each([
+    ["OK\nThe new frame was approved.", "completed"],
+    ["FAIL_BLOCKING\nThe last review found the new frame faulty.", "failed"],
+  ])(
+    "holds a check to the request and not to rules only the plan added: %s",
+    async (reply, end) => {
+      let context = "";
+      const runner = createExecutorWithLLMHandler((messages) => {
+        context ||= String(messages?.[0]?.content || "");
+        return textResponse(reply);
+      }) as Any;
+      const request =
+        "A third sub-agent reviews the frame. Apply its correction and have it checked.";
+      runner.task.rawPrompt = runner.task.prompt = runner.lastUserMessage = request;
+      const step: Any = {
+        id: "1",
+        description: "Verify that the third sub-agent itself approved the corrected frame",
+        kind: "verification",
+        status: "pending",
+      };
+      runner.plan = { description: "Plan", steps: [step] };
+
+      await runner.executeStep(step);
+
+      expect(step.status, String(step.error || "")).toBe(end);
+      expect(context).toContain(`Task context: ${request}`);
+      expect(context).toContain("When the user's request sets no such rule");
+      expect(context).toContain("a review that found the final version faulty");
+    },
+  );
+
   it("passes what a check measured on to the step that writes the final message", async () => {
     const contexts: string[] = [];
     const replies = ["OK\n440 words; all 6 headings covered.", "summary.md is ready (440 words)."];

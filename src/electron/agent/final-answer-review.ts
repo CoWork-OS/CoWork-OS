@@ -23,7 +23,8 @@ export const FINAL_ANSWER_REVIEW_SYSTEM_PROMPT =
   "- the evidence shows the work could not have been done, because a source the request names was never read or a required tool never ran, and the answer reports a result anyway.\n" +
   "Everything else is MET. An answer that reports a true finding, including a negative one, is MET. " +
   "A caveat about future work, a limitation the request did not ask about, and a correct result that is smaller than hoped for are all MET. " +
-  "A check the agent ran on its own output is not evidence of a shortfall. When in doubt, answer MET.\n" +
+  "A check the agent ran on its own output is not evidence of a shortfall. " +
+  "The list of files can be incomplete, so a file that is not on it is not evidence that the file is missing. When in doubt, answer MET.\n" +
   "Your first line is exactly MET or NOT_MET. After NOT_MET, write one short line, in plain words and without file paths, saying what the delivered work does not do. " +
   "That line is shown to the user.";
 
@@ -41,6 +42,7 @@ export interface FinalAnswerReviewInput {
 const MAX_REQUEST_CHARS = 4000;
 const MAX_ANSWER_CHARS = 6000;
 const MAX_LIST_ENTRIES = 6;
+const MAX_FILES = 20;
 const MAX_LIST_ENTRY_CHARS = 200;
 /** The shortfall line is shown to the user, so it stays one sentence long. */
 const MAX_SHORTFALL_CHARS = 300;
@@ -50,16 +52,16 @@ function clip(text: unknown, maxChars: number): string {
   return value.length > maxChars ? `${value.slice(0, maxChars - 1).trimEnd()}…` : value;
 }
 
-function clipList(entries: string[] | undefined): string[] {
+function clipList(entries: string[] | undefined, maxEntries = MAX_LIST_ENTRIES): string[] {
   return Array.from(new Set((entries || []).map((entry) => String(entry || "").trim())))
     .filter((entry) => entry.length > 0)
-    .slice(0, MAX_LIST_ENTRIES)
+    .slice(0, maxEntries)
     .map((entry) => clip(entry.replace(/\s+/g, " "), MAX_LIST_ENTRY_CHARS));
 }
 
 export function buildFinalAnswerReviewPrompt(input: FinalAnswerReviewInput): string {
   const toolFailures = clipList(input.toolFailures);
-  const files = clipList(input.files);
+  const files = clipList(input.files, MAX_FILES);
   return [
     `REQUEST:\n${clip(input.request, MAX_REQUEST_CHARS)}`,
     `ANSWER TO BE DELIVERED:\n${clip(input.answer, MAX_ANSWER_CHARS)}`,
@@ -67,8 +69,8 @@ export function buildFinalAnswerReviewPrompt(input: FinalAnswerReviewInput): str
       ? `TOOLS THAT FAILED OR REFUSED DURING THE RUN:\n${toolFailures.map((entry) => `- ${entry}`).join("\n")}`
       : "",
     files.length > 0
-      ? `FILES THE RUN CREATED OR CHANGED:\n${files.map((entry) => `- ${entry}`).join("\n")}`
-      : "FILES THE RUN CREATED OR CHANGED: none",
+      ? `FILES THE RUN CREATED OR CHANGED (may be incomplete):\n${files.map((entry) => `- ${entry}`).join("\n")}`
+      : "FILES THE RUN CREATED OR CHANGED: none recorded",
   ]
     .filter(Boolean)
     .join("\n\n");

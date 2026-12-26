@@ -342,6 +342,8 @@ export function isUserFacingProgressMessage(message: string): boolean {
 export interface AgentReasoningPanelState {
   activeStreamText: string;
   isStreaming: boolean;
+  /** The text only says what is going on ("Thinking for 20 s"); it is not the model's own. */
+  isActivity?: boolean;
 }
 
 export function cleanAgentReasoningText(text: string): string {
@@ -371,6 +373,7 @@ export function deriveAgentReasoningPanelState(args: {
 
   let activeStreamText = "";
   let isStreaming = false;
+  let isActivity = false;
   for (let index = args.events.length - 1; index >= 0; index -= 1) {
     const event = args.events[index];
     if (event.taskId !== args.taskId) continue;
@@ -393,12 +396,13 @@ export function deriveAgentReasoningPanelState(args: {
       if (cleaned && !/^thinking(?:\.\.\.)?$/i.test(cleaned)) {
         activeStreamText = cleaned;
         isStreaming = event.payload?.streaming === true;
+        isActivity = event.payload?.activity === true;
       }
     }
     break;
   }
 
-  return { activeStreamText, isStreaming };
+  return { activeStreamText, isStreaming, ...(isActivity ? { isActivity } : {}) };
 }
 
 export function hasAgentReasoningPanelContent(state: AgentReasoningPanelState): boolean {

@@ -111,6 +111,11 @@ export interface PermissionEngineRequest {
   trustedLocalComputerUse?: boolean;
   /** Host-resolved routing to the task's isolated browser, never a tool input flag. */
   trustedTaskComputer?: boolean;
+  /**
+   * Set by requestApproval for an external runtime, never by a tool: what needs consent stays a
+   * question in Full access. requestApproval refuses it when nobody can answer a card.
+   */
+  askInFullAccess?: boolean;
 }
 
 type PermissionFacts = {
@@ -892,7 +897,8 @@ export class PermissionEngine {
     // including in Full access: a desktop task can ask the user, while a headless task
     // without an approval channel remains blocked.
     const exportConsent = isExplicitExportConsentRequest(facts.toolName, request.approvalType);
-    const deniedByNever = never && result.decision === "ask" && !exportConsent;
+    const deniedByNever =
+      never && result.decision === "ask" && !exportConsent && request.askInFullAccess !== true;
     const decision = deniedByNever ? "deny" : result.decision;
     const reason = deniedByNever
       ? {

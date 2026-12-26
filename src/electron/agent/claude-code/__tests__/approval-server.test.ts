@@ -122,6 +122,35 @@ describe("Claude Code approval server", () => {
     });
   });
 
+  it("answers the hook of auto mode only when asked to, and refuses when it can't decide", async () => {
+    const event = {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+    };
+    expect(
+      (await send(server, event, { path: "/hook" }).catch(() => ({ status: 404 }))).status,
+    ).toBe(404);
+    const onHook = vi.fn();
+    const other = await startApprovalServer(decide as unknown as DecideRequest, { onHook });
+    const answer = async (more = {}) =>
+      JSON.parse((await send(other, { ...event, ...more }, { path: "/hook" })).body);
+    onHook.mockResolvedValue({ decision: null });
+    expect(await answer()).toEqual({});
+    onHook.mockResolvedValue({ decision: "deny", reason: "no" });
+    expect(await answer()).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "no" },
+    });
+    expect(await answer({ hook_event_name: "UserPromptSubmit" })).toEqual({});
+    onHook.mockRejectedValue(new Error("broken"));
+    expect(await answer()).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const headers = { authorization: "Bearer x" };
+    const stranger = await send(other, event, { path: "/hook", headers }).catch(() => null);
+    if (stranger) expect(stranger.status).toBe(401);
+    expect(onHook).toHaveBeenCalledTimes(4);
+    await other.close();
+  });
+
   it("answers nothing after it is closed", async () => {
     await server.close();
     await expect(send(server, call({}))).rejects.toThrow();

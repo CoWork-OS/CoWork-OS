@@ -397,15 +397,21 @@ import { fitComposerMenuHeight, fitComposerMenuWidth } from "./composer-menu-fit
 import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
-import { ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
+import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
+import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
+  describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
-import { useClaudeCodeState } from "../../claude-code/use-claude-code";
+import { saveClaudeCodeNewSession, useClaudeCodeState } from "../../claude-code/use-claude-code";
 import {
+  CLAUDE_CODE_NOTICE_CHANGED_MESSAGE,
   CLAUDE_CODE_RUNTIME_CONFIG,
   isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeNewSession,
+  type ClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
 
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
@@ -749,6 +755,8 @@ interface MainContentProps {
   /** Opens the right panel scrolled to its Subagents section. */
   onViewSubAgents?: () => void;
   onTasksChanged?: () => void | Promise<void>;
+  /** A task the main process changed at this view's request. */
+  onTaskUpdated?: (task: Task) => void;
   onOpenSpreadsheetArtifact?: (path: string) => void;
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
@@ -1035,6 +1043,7 @@ function MainContentComponent({
   onViewTaskOutputs,
   onViewSubAgents,
   onTasksChanged,
+  onTaskUpdated,
   onOpenSpreadsheetArtifact,
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
@@ -1519,22 +1528,67 @@ function MainContentComponent({
     },
     [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
   );
-  // The person's own Claude Code, chosen for one new session at a time.
+  // The person's own Claude Code. The last choice stays for the next new session.
   const claudeCodeState = useClaudeCodeState();
+  const openClaudeCodeSettings = onOpenSettings ? () => onOpenSettings("claudecode") : undefined;
   const claudeCodeProblem = newLocalWorkspaceId
     ? describeClaudeCodeOffer(claudeCodeState)
     : undefined;
-  const [claudeCodeRequested, setClaudeCodeRequested] = useState(false);
-  const claudeCodeChosen = claudeCodeRequested && claudeCodeProblem !== undefined;
+  const claudeCodeOptions: ClaudeCodeOptions = claudeCodeState?.newSession ?? {};
+  const claudeCodeChosen =
+    claudeCodeState?.newSession.chosen === true && claudeCodeProblem !== undefined;
+  // Picking a model there changes two things in one click; the second must see the first.
+  const claudeCodeStateRef = useRef(claudeCodeState);
+  claudeCodeStateRef.current = claudeCodeState;
+  const changeClaudeCodeNewSession = (change: Partial<ClaudeCodeNewSession>) => {
+    if (!claudeCodeStateRef.current) return;
+    claudeCodeStateRef.current = saveClaudeCodeNewSession(claudeCodeStateRef.current, change);
+  };
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
       : {
           chosen: claudeCodeChosen,
           problem: claudeCodeProblem,
-          onChoose: setClaudeCodeRequested,
+          onChoose: (chosen: boolean) => changeClaudeCodeNewSession({ chosen }),
+          onOpenSettings: openClaudeCodeSettings,
+          options: claudeCodeOptions,
+          onOptionsChange: ({ model, effort }: ClaudeCodeOptions) =>
+            changeClaudeCodeNewSession({ model, effort }),
         };
   const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
+  const saveSessionClaudeCodeOptions = async ({ model, effort }: ClaudeCodeOptions) => {
+    if (!task) return;
+    const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
+      taskId: task.id,
+      model,
+      effort,
+    });
+    if (!updated) throw new Error("The choice was not saved. Try again.");
+    onTaskUpdated?.(updated);
+  };
+  // A session on one of CoWork's own models can move to Claude Code, and back.
+  const sessionClaudeCodeProblem =
+    task &&
+    !isBrowserHost &&
+    !remoteSession &&
+    !task.parentTaskId &&
+    !task.agentConfig?.externalRuntime &&
+    !task.agentConfig?.botConversation
+      ? describeClaudeCodeOffer(claudeCodeState)
+      : undefined;
+  const sessionClaudeCodeChoice =
+    sessionClaudeCodeProblem === undefined
+      ? undefined
+      : {
+          chosen: false,
+          problem: sessionClaudeCodeProblem,
+          onChoose: () => {},
+          onOpenSettings: openClaudeCodeSettings,
+          options: claudeCodeOptions,
+          onOptionsChange: saveSessionClaudeCodeOptions,
+          session: { error: "" },
+        };
   const startComposerTask = useCallback(
     async (
       title: string,
@@ -1913,6 +1967,11 @@ function MainContentComponent({
     approvalPromptsEnabled,
   );
   const selectedAccessProfileLabel = selectedAccessProfile.label;
+  /** The same choices stay in the menu; with Claude Code they set its own permission mode. */
+  const describeAccess = (profile: AccessProfileDefinition): string =>
+    claudeCodeChosen || runsClaudeCode
+      ? describeClaudeCodeAccess(profile)
+      : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
   const profileConstraintNotice = useMemo(() => {
     const notices: string[] = [];
     if (selectedProfileId && selectedAccessProfile.label === "Unavailable access profile") {
@@ -5142,9 +5201,11 @@ function MainContentComponent({
   // Said before sending, so the draft stays put. The main process refuses the same cases.
   const claudeCodeDraftProblem =
     claudeCodeChosen || runsClaudeCode
-      ? (claudeCodeChosen && claudeCodeProblem) ||
+      ? // While the first check runs, sending is fine: the main process checks again.
+        (claudeCodeChosen && claudeCodeState?.status && claudeCodeProblem) ||
+        (claudeCodeState?.noticeChanged && CLAUDE_CODE_NOTICE_CHANGED_MESSAGE) ||
         describeClaudeCodeDraftProblem({
-          fullAccess: selectedAccessProfile.sandbox === "danger-full-access",
+          access: selectedAccessProfile,
           mode: selectedInteractionMode,
           collaborative: !task && collaborativeModeEnabled,
           autonomous: !task && autonomousModeEnabled,
@@ -5160,12 +5221,23 @@ function MainContentComponent({
       <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
     </TaskNotice>
   ) : null;
-  const claudeCodeChip = runsClaudeCode ? (
-    <ClaudeCodeRuntimeChip
-      state={claudeCodeState}
-      onOpenSettings={onOpenSettings ? () => onOpenSettings("claudecode") : undefined}
-    />
-  ) : null;
+  const claudeCodeDropdown =
+    runsClaudeCode && task ? (
+      <ClaudeCodeSessionDropdown
+        key={task.id}
+        models={availableModels}
+        selectedModel={selectedModel}
+        selectedProvider={selectedProvider}
+        selectedReasoningEffort={selectedReasoningEffort}
+        providers={availableProviders}
+        onModelChange={onModelChange}
+        onOpenSettings={onOpenSettings}
+        variant={uiDensity === "focused" ? "label" : "button"}
+        align={uiDensity === "focused" ? "right" : "left"}
+        options={task.agentConfig?.externalRuntime ?? {}}
+        onOptionsChange={saveSessionClaudeCodeOptions}
+      />
+    ) : null;
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
@@ -5882,7 +5954,14 @@ function MainContentComponent({
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
-            ...(claudeCodeChosen ? { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } } : {}),
+            ...(claudeCodeChosen
+              ? {
+                  externalRuntime: withClaudeCodeOptions(
+                    CLAUDE_CODE_RUNTIME_CONFIG,
+                    claudeCodeOptions,
+                  ),
+                }
+              : {}),
           },
           ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -5916,7 +5995,6 @@ function MainContentComponent({
           return next;
         });
         // Reset task mode state
-        setClaudeCodeRequested(false);
         setAutonomousModeEnabled(false);
         setCollaborativeModeEnabled(false);
         setChronicleEnabledForTask(true);
@@ -8138,7 +8216,7 @@ function MainContentComponent({
     options: [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].map((profile) => ({
       id: profile.id,
       label: profile.label || getAccessProfileLabel(profile.id),
-      description: getAccessProfilePresentation(profile, approvalPromptsEnabled).description,
+      description: describeAccess(profile),
       danger: profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     })),
     onSelect: (id) => handlePermissionProfileSelect(id as AccessProfileId),
@@ -8767,10 +8845,6 @@ function MainContentComponent({
                         aria-label="Permission access profiles"
                       >
                         {BUILTIN_ACCESS_PROFILES.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8783,7 +8857,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               {profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess ? (
                                 <ShieldAlert size={16} aria-hidden="true" />
@@ -8802,10 +8876,6 @@ function MainContentComponent({
                           <div className="permission-access-custom-label">Custom profiles</div>
                         )}
                         {accessProfiles.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8818,7 +8888,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               <SlidersHorizontal size={16} aria-hidden="true" />
                               <span className="permission-access-option-copy">
@@ -11011,8 +11081,8 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && <ContextMeter usage={contextUsage} />}
-              {uiDensity === "focused" && runsClaudeCode && claudeCodeChip}
+              {contextUsage && !runsClaudeCode && <ContextMeter usage={contextUsage} />}
+              {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
                   models={availableModels}
@@ -11022,6 +11092,7 @@ function MainContentComponent({
                   providers={availableProviders}
                   onModelChange={onModelChange}
                   onOpenSettings={onOpenSettings}
+                  claudeCode={sessionClaudeCodeChoice}
                   variant="label"
                   align="right"
                 />
@@ -11106,7 +11177,7 @@ function MainContentComponent({
             {uiDensity !== "focused" && (
               <>
                 {runsClaudeCode ? (
-                  claudeCodeChip
+                  claudeCodeDropdown
                 ) : (
                   <ModelDropdown
                     models={availableModels}
@@ -11116,6 +11187,7 @@ function MainContentComponent({
                     providers={availableProviders}
                     onModelChange={onModelChange}
                     onOpenSettings={onOpenSettings}
+                    claudeCode={sessionClaudeCodeChoice}
                   />
                 )}
                 <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
@@ -11218,6 +11290,7 @@ function MainContentComponent({
                 />
               </div>
             )}
+            {runsClaudeCode && <ClaudeCodeLimitRing state={claudeCodeState} />}
             <div className="input-status-domain-wrap" ref={domainDropdownRef}>
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, Search, Settings2 } from "lucide-react";
 import type {
   LLMModelInfo,
@@ -9,6 +9,8 @@ import type {
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { getModelDetail } from "../../utils/model-detail";
+import type { ClaudeCodeChoice } from "../ClaudeCodeComposer";
+import { ClaudeCodeSource } from "./ClaudeCodeSource";
 import "./model-source-picker.css";
 
 interface ReasoningOption {
@@ -34,6 +36,8 @@ interface ModelSourcePickerProps {
   onBack: () => void;
   onClose: () => void;
   onManageSources: () => void;
+  /** Set while the person's own Claude Code can run this session. */
+  claudeCode?: ClaudeCodeChoice;
 }
 
 /**
@@ -55,14 +59,16 @@ export function ModelSourcePicker({
   onBack,
   onClose,
   onManageSources,
+  claudeCode,
 }: ModelSourcePickerProps) {
   const [browsingProvider, setBrowsingProvider] = useState<LLMProviderType>(selectedProvider);
+  const [browsingClaudeCode, setBrowsingClaudeCode] = useState(false);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     searchRef.current?.focus();
-  }, [browsingProvider]);
+  }, [browsingProvider, browsingClaudeCode]);
 
   // The source in use comes first.
   const orderedProviders = [
@@ -86,10 +92,29 @@ export function ModelSourcePicker({
   const isBrowsingCurrent = modelInUse && browsingProvider === selectedProvider;
 
   const browse = (providerType: LLMProviderType) => {
+    setBrowsingClaudeCode(false);
     setBrowsingProvider(providerType);
     setSearch("");
     onLoadProvider(providerType);
   };
+
+  // Beside the source in use, so it is in view however many sources are set up.
+  const claudeCodeTab = claudeCode && (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={browsingClaudeCode}
+      className={`msp-source${browsingClaudeCode ? " active" : ""}`}
+      onClick={() => setBrowsingClaudeCode(true)}
+      title="The Claude Code installed on this computer, with its own sign-in"
+    >
+      <span className="msp-source-icon" aria-hidden="true">
+        <LLMProviderIcon provider="claude-code" size={14} />
+      </span>
+      <span>Claude Code</span>
+      {claudeCode.chosen && <span className="msp-source-dot" aria-label="in use" />}
+    </button>
+  );
 
   return (
     <div className="model-dropdown-panel msp" role="dialog" aria-label="Choose a model">
@@ -115,129 +140,140 @@ export function ModelSourcePicker({
         </button>
       </div>
 
-      {providers.length > 1 && (
+      {(providers.length > 1 || claudeCode) && (
         <div className="msp-sources" role="tablist" aria-label="Model sources">
-          {orderedProviders.map((provider) => {
-            const active = provider.type === browsingProvider;
+          {claudeCode?.chosen && claudeCodeTab}
+          {orderedProviders.map((provider, index) => {
+            const active = !browsingClaudeCode && provider.type === browsingProvider;
             return (
-              <button
-                key={provider.type}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`msp-source${active ? " active" : ""}`}
-                onClick={() => browse(provider.type)}
-                title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
-              >
-                <span className="msp-source-icon" aria-hidden="true">
-                  <LLMProviderIcon provider={provider.type} size={14} />
-                </span>
-                <span>{provider.name}</span>
-                {modelInUse && provider.type === selectedProvider && (
-                  <span className="msp-source-dot" aria-label="in use" />
-                )}
-              </button>
+              <Fragment key={provider.type}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`msp-source${active ? " active" : ""}`}
+                  onClick={() => browse(provider.type)}
+                  title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
+                >
+                  <span className="msp-source-icon" aria-hidden="true">
+                    <LLMProviderIcon provider={provider.type} size={14} />
+                  </span>
+                  <span>{provider.name}</span>
+                  {modelInUse && provider.type === selectedProvider && (
+                    <span className="msp-source-dot" aria-label="in use" />
+                  )}
+                </button>
+                {index === 0 && !claudeCode?.chosen && claudeCodeTab}
+              </Fragment>
             );
           })}
         </div>
       )}
 
-      <label className="msp-search">
-        <Search size={15} aria-hidden="true" />
-        <input
-          ref={searchRef}
-          type="text"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && query && filteredModels[0]) {
-              event.preventDefault();
-              onSelectModel(browsingProvider, filteredModels[0].key, filteredModels[0]);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              onClose();
-            }
-          }}
-          placeholder={`Search ${browsingLabel} models`}
-          aria-label={`Search ${browsingLabel} models`}
-        />
-        <span className="msp-search-count">{filteredModels.length}</span>
-      </label>
+      {claudeCode && browsingClaudeCode ? (
+        <ClaudeCodeSource choice={claudeCode} onPicked={onClose} />
+      ) : (
+        <>
+          <label className="msp-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="text"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && query && filteredModels[0]) {
+                  event.preventDefault();
+                  onSelectModel(browsingProvider, filteredModels[0].key, filteredModels[0]);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  onClose();
+                }
+              }}
+              placeholder={`Search ${browsingLabel} models`}
+              aria-label={`Search ${browsingLabel} models`}
+            />
+            <span className="msp-search-count">{filteredModels.length}</span>
+          </label>
 
-      <div
-        className="msp-list"
-        role={!loadState && filteredModels.length > 0 ? "listbox" : undefined}
-        aria-label={!loadState && filteredModels.length > 0 ? `${browsingLabel} models` : undefined}
-      >
-        {loadState === "loading" ? (
-          <div className="msp-empty" role="status">
-            Loading models…
-          </div>
-        ) : loadState === "error" ? (
-          <div className="msp-empty">
-            <p role="alert">Could not load models.</p>
-            <button
-              type="button"
-              className="button-secondary"
-              onClick={() => onLoadProvider(browsingProvider)}
-            >
-              Retry
-            </button>
-          </div>
-        ) : filteredModels.length === 0 ? (
-          <div className="msp-empty">
-            {query ? `No models match “${search.trim()}”` : "No models available"}
-          </div>
-        ) : (
-          filteredModels.map((model) => {
-            const selected = isBrowsingCurrent && model.key === selectedModel;
-            const detail = getModelDetail(model);
-            return (
-              <button
-                key={model.key}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`msp-model${selected ? " selected" : ""}`}
-                onClick={() => onSelectModel(browsingProvider, model.key, model)}
-                title={model.key}
-              >
-                <span className="msp-model-copy">
-                  <span className="msp-model-name">{model.displayName}</span>
-                  {detail && <span className="msp-model-detail">{detail}</span>}
-                </span>
-                {selected && <Check size={15} className="msp-model-check" aria-hidden="true" />}
-              </button>
-            );
-          })
-        )}
-      </div>
-
-      {isBrowsingCurrent && reasoningOptions.length > 1 && (
-        <div className="msp-footer">
-          <span className="msp-reasoning-label" id="msp-reasoning-label">
-            Reasoning depth
-          </span>
           <div
-            className="msp-reasoning-options"
-            role="radiogroup"
-            aria-labelledby="msp-reasoning-label"
+            className="msp-list"
+            role={!loadState && filteredModels.length > 0 ? "listbox" : undefined}
+            aria-label={
+              !loadState && filteredModels.length > 0 ? `${browsingLabel} models` : undefined
+            }
           >
-            {reasoningOptions.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={option.value === selectedReasoningEffort}
-                className={`msp-reasoning-option${option.value === selectedReasoningEffort ? " active" : ""}`}
-                onClick={() => onReasoningEffortChange(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
+            {loadState === "loading" ? (
+              <div className="msp-empty" role="status">
+                Loading models…
+              </div>
+            ) : loadState === "error" ? (
+              <div className="msp-empty">
+                <p role="alert">Could not load models.</p>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => onLoadProvider(browsingProvider)}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : filteredModels.length === 0 ? (
+              <div className="msp-empty">
+                {query ? `No models match “${search.trim()}”` : "No models available"}
+              </div>
+            ) : (
+              filteredModels.map((model) => {
+                const selected = isBrowsingCurrent && model.key === selectedModel;
+                const detail = getModelDetail(model);
+                return (
+                  <button
+                    key={model.key}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`msp-model${selected ? " selected" : ""}`}
+                    onClick={() => onSelectModel(browsingProvider, model.key, model)}
+                    title={model.key}
+                  >
+                    <span className="msp-model-copy">
+                      <span className="msp-model-name">{model.displayName}</span>
+                      {detail && <span className="msp-model-detail">{detail}</span>}
+                    </span>
+                    {selected && <Check size={15} className="msp-model-check" aria-hidden="true" />}
+                  </button>
+                );
+              })
+            )}
           </div>
-        </div>
+
+          {isBrowsingCurrent && reasoningOptions.length > 1 && (
+            <div className="msp-footer">
+              <span className="msp-reasoning-label" id="msp-reasoning-label">
+                Reasoning depth
+              </span>
+              <div
+                className="msp-reasoning-options"
+                role="radiogroup"
+                aria-labelledby="msp-reasoning-label"
+              >
+                {reasoningOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={option.value === selectedReasoningEffort}
+                    className={`msp-reasoning-option${option.value === selectedReasoningEffort ? " active" : ""}`}
+                    onClick={() => onReasoningEffortChange(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

@@ -15,7 +15,12 @@ import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { Check, ChevronRight } from "lucide-react";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
-import { ClaudeCodeOption, type ClaudeCodeChoice } from "../ClaudeCodeComposer";
+import {
+  ClaudeCodeOption,
+  ClaudeCodeOptionsPicker,
+  type ClaudeCodeChoice,
+} from "../ClaudeCodeComposer";
+import { describeClaudeCodeOptions } from "../../claude-code/options";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 
@@ -48,10 +53,9 @@ interface QuickModelPickerProps {
   onOpenAdvanced: () => void;
   /** Set while Claude Code can be picked in place of the model. */
   claudeCode?: ClaudeCodeChoice;
-  onPicked: () => void;
 }
 
-export function QuickModelPicker({
+function QuickModelPicker({
   providerType,
   providerLabel,
   accessLabel,
@@ -62,9 +66,7 @@ export function QuickModelPicker({
   onReasoningEffortChange,
   onOpenAdvanced,
   claudeCode,
-  onPicked,
 }: QuickModelPickerProps) {
-  const claudeCodeChosen = claudeCode?.chosen === true;
   const isCalm = useIsCalmTheme();
   const effortRef = useRef<HTMLInputElement>(null);
   const customRef = useRef<HTMLButtonElement>(null);
@@ -117,27 +119,12 @@ export function QuickModelPicker({
       role="dialog"
       aria-label={`${providerLabel} model and reasoning controls (${accessLabel})`}
     >
-      {claudeCodeChosen ? (
-        <button
-          type="button"
-          className="model-quick-model-copy model-quick-use-model"
-          aria-label={`Use ${selectedModelLabel} instead of Claude Code`}
-          onClick={() => {
-            claudeCode?.onChoose(false);
-            onPicked();
-          }}
-        >
-          {modelCopy}
-        </button>
-      ) : (
-        <div className="model-quick-model-copy">
-          {modelCopy}
-          {claudeCode && <Check size={15} aria-label="In use" />}
-        </div>
-      )}
+      <div className="model-quick-model-copy">
+        {modelCopy}
+        {claudeCode && <Check size={15} aria-label="In use" />}
+      </div>
 
-      {/* Claude Code picks its own model and effort, so the slider would change nothing there. */}
-      {claudeCodeChosen ? null : reasoningEffortOptions.length > 0 ? (
+      {reasoningEffortOptions.length > 0 ? (
         <div className="model-quick-effort-control" aria-label="Reasoning effort">
           <div
             className={`model-quick-effort-shell ${isEffortLocked ? "disabled" : ""}`}
@@ -205,7 +192,71 @@ export function QuickModelPicker({
         <strong>Custom</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
-      {claudeCode && <ClaudeCodeOption choice={claudeCode} onPicked={onPicked} />}
+      {claudeCode && <ClaudeCodeOption choice={claudeCode} />}
+    </div>
+  );
+}
+
+/** The quick controls while Claude Code is picked: its own model and reasoning. */
+export function ClaudeCodeQuickPanel({
+  claudeCode,
+  modelLabel,
+  onUseModel,
+  onOpenAdvanced,
+}: {
+  claudeCode: ClaudeCodeChoice;
+  /** The CoWork model a new session goes back to. */
+  modelLabel: string;
+  onUseModel: () => void;
+  onOpenAdvanced: () => void;
+}) {
+  return (
+    <div
+      className="model-dropdown-panel model-quick-panel claude-code-quick"
+      role="dialog"
+      aria-label="Claude Code model and reasoning"
+    >
+      <div className="model-quick-model-copy">
+        <span className="model-quick-model-text">
+          <strong>Claude Code</strong>
+          <span className="model-quick-model-detail">
+            {claudeCode.session
+              ? "Changes apply from your next message"
+              : "Runs this session with its own sign-in"}
+          </span>
+        </span>
+      </div>
+      <ClaudeCodeOptionsPicker
+        options={claudeCode.options}
+        onChange={(options) => {
+          // A failed save is shown below, by the session that owns it.
+          void Promise.resolve(claudeCode.onOptionsChange(options)).catch(() => {});
+        }}
+      />
+      {claudeCode.session?.error && (
+        <p className="claude-code-warning" role="alert">
+          {claudeCode.session.error}
+        </p>
+      )}
+      {claudeCode.session ? (
+        <p className="claude-code-switch-note">
+          Another provider gets this conversation with your next message and works in CoWork, with
+          the access set here.
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="model-quick-custom"
+          aria-label={`Use ${modelLabel} instead of Claude Code`}
+          onClick={onUseModel}
+        >
+          <strong>Use {modelLabel} instead</strong>
+        </button>
+      )}
+      <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
+        <strong>Use another provider</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -225,7 +276,7 @@ export interface ModelDropdownProps {
     reasoningEffort?: LLMReasoningEffort;
   }) => void;
   onOpenSettings?: (tab?: SettingsTab) => void;
-  /** Set while the person may run a new session in their own Claude Code instead of a model. */
+  /** Set while the person may run this session in their own Claude Code instead of a model. */
   claudeCode?: ClaudeCodeChoice;
 }
 
@@ -442,7 +493,7 @@ export function ModelDropdown({
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
         title={
           claudeCodeChosen
-            ? "This session will run in your own Claude Code"
+            ? "This session runs in your own Claude Code"
             : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
         }
         aria-label={
@@ -467,6 +518,11 @@ export function ModelDropdown({
         <span className="model-label-text" hidden={claudeCodeChosen}>
           {claudeCodeChosen ? null : selectedModelLabel}
         </span>
+        {claudeCodeChosen && describeClaudeCodeOptions(claudeCode.options) && (
+          <span className="model-selector-effort">
+            {describeClaudeCodeOptions(claudeCode.options)}
+          </span>
+        )}
         {effectiveReasoningEffort && !claudeCodeChosen && (
           <span className="model-selector-effort">
             {
@@ -491,7 +547,17 @@ export function ModelDropdown({
         <div
           className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}${opensDown ? " opens-down" : ""}`}
         >
-          {pickerView === "quick" ? (
+          {pickerView === "quick" && claudeCodeChosen ? (
+            <ClaudeCodeQuickPanel
+              claudeCode={claudeCode}
+              modelLabel={selectedModelLabel}
+              onUseModel={() => {
+                claudeCode.onChoose(false);
+                closeAndRestoreFocus();
+              }}
+              onOpenAdvanced={() => setPickerView("advanced")}
+            />
+          ) : pickerView === "quick" ? (
             <QuickModelPicker
               providerType={selectedProvider}
               providerLabel={currentProviderLabel}
@@ -508,8 +574,7 @@ export function ModelDropdown({
                 })
               }
               onOpenAdvanced={() => setPickerView("advanced")}
-              claudeCode={claudeCode}
-              onPicked={closeAndRestoreFocus}
+              claudeCode={claudeCode?.session ? undefined : claudeCode}
             />
           ) : (
             <ModelSourcePicker
@@ -518,9 +583,13 @@ export function ModelDropdown({
               selectedModel={selectedModel}
               modelInUse={!claudeCodeChosen}
               selectedReasoningEffort={effectiveReasoningEffort}
-              reasoningOptions={reasoningEffortOptions.filter((option) =>
-                selectedReasoningEfforts.includes(option.value),
-              )}
+              reasoningOptions={
+                claudeCodeChosen
+                  ? []
+                  : reasoningEffortOptions.filter((option) =>
+                      selectedReasoningEfforts.includes(option.value),
+                    )
+              }
               modelsByProvider={providerModelCache}
               providerLoads={providerLoads}
               onLoadProvider={(providerType) => void loadProviderModels(providerType)}
@@ -535,6 +604,7 @@ export function ModelDropdown({
               onBack={() => setPickerView("quick")}
               onClose={closeAndRestoreFocus}
               onManageSources={handleOpenProviders}
+              claudeCode={claudeCode}
             />
           )}
         </div>

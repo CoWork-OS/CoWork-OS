@@ -1,6 +1,6 @@
 /**
  * The check every Claude Code turn passes in the main process before anything starts. The access
- * profile is checked separately, by assertAcpxExecutionAuthority, on every turn as well.
+ * profile is checked separately, by resolveClaudeCodeAccess, on every turn as well.
  */
 import type { Task } from "../../../shared/types";
 import { isHeadlessMode } from "../../utils/runtime-mode";
@@ -11,12 +11,13 @@ import { ClaudeCodeSettingsManager } from "./settings";
 
 export type ClaudeCodeTurn =
   | { kind: "initial" }
+  | { kind: "resume" }
   | { kind: "follow_up"; message: string; messageId?: string; fromPerson: boolean };
 
 export interface AdmissionDeps {
   isEnabled?: () => boolean;
   headless?: () => boolean;
-  permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage">;
+  permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage" | "takeResume">;
 }
 
 export function admitClaudeCodeTurn(
@@ -33,13 +34,19 @@ export function admitClaudeCodeTurn(
           parentTaskId: task.parentTaskId,
           prompt: task.rawPrompt || task.userPrompt || task.prompt,
         })
-      : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
+      : turn.kind === "resume"
+        ? permits.takeResume(task.id)
+        : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
 
   if (!(deps.isEnabled ?? ClaudeCodeSettingsManager.isEnabled.bind(ClaudeCodeSettingsManager))()) {
     throw claudeCodeErrors.disabled();
   }
   if ((deps.headless ?? isHeadlessMode)() || !permitted) throw claudeCodeErrors.notPersonStarted();
+  assertClaudeCodeMode(task);
+}
 
+/** Refuses every kind of task whose limits CoWork can't enforce on Claude Code. */
+export function assertClaudeCodeMode(task: Task): void {
   const config = task.agentConfig;
   // CoWork's own guess from the wording of a prompt is not a limit the person set.
   const chosenMode = config?.executionModeSource === "strategy" ? undefined : config?.executionMode;

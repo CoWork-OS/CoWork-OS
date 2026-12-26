@@ -256,7 +256,12 @@ describe("AgentDaemon structured input requests", () => {
         undefined,
         undefined,
         // The reply was typed on this task's approval card.
-        { deliveryMode: "follow_up", messageSource: "user", textProvenance: "user_typed" },
+        {
+          deliveryMode: "follow_up",
+          messageSource: "user",
+          messageId: expect.any(String),
+          textProvenance: "user_typed",
+        },
       );
     } else {
       expect(daemonLike.sendMessage).not.toHaveBeenCalled();

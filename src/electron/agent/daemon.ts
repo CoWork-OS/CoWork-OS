@@ -246,7 +246,24 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
-import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  HELD_AFTER_RESTART_MESSAGE,
+  SENT_IN_WINDOW_FIELD,
+  messagesAtRestart,
+  type MessagesAtRestart,
+} from "./claude-code/resume";
+import {
+  CLAUDE_CODE_EFFORT_LABELS,
+  CLAUDE_CODE_MODEL_LABELS,
+  CLAUDE_CODE_RUNTIME_CONFIG,
+  isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeOptions,
+} from "../../shared/claude-code-runtime";
+import { assertClaudeCodeMode } from "./claude-code/admission";
+import { claudeCodeErrors } from "./claude-code/errors";
+import { ClaudeCodeSettingsManager } from "./claude-code/settings";
+import { ENTERED_CLAUDE_CODE_FIELD } from "./claude-code/history";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
 import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
@@ -785,6 +802,7 @@ const RESUME_STATE_EVENT_TYPES = [
 ] as const;
 const MAX_RESUME_TAIL_EVENTS = 200;
 const MAX_RESUME_PLAN_STATE_EVENTS = 400;
+const MAX_RESUME_RETURN_LOOKUP = 500;
 
 // Memory management constants
 const MAX_CACHED_EXECUTORS = 2; // Maximum number of completed task executors to keep in memory
@@ -3467,7 +3485,10 @@ export class AgentDaemon extends EventEmitter {
                 })),
               );
         const recovery = orphanedTaskRecovery({
-          hasSavedState: Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
+          hasSavedState:
+            // Claude Code keeps the conversation itself.
+            isClaudeCodeRuntime(task.agentConfig) ||
+            Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
           resumesOnStartup: this.shouldResumeTaskOnStartup(task),
           task,
         });
@@ -3876,16 +3897,7 @@ export class AgentDaemon extends EventEmitter {
     // Delete the marked executors
     for (const taskId of toDelete) {
       console.log(`[AgentDaemon] Cleaning up cached executor for task ${taskId}`);
-      // Release any MCP server connections held by this executor to prevent process leaks
-      try {
-        void MCPClientManager.getInstance()
-          ?.releaseForExecutor(taskId)
-          .catch(() => {
-            // Ignore release failures during cache cleanup.
-          });
-      } catch {
-        // Ignore — MCPClientManager may not be initialized
-      }
+      this.releaseExecutorConnections(taskId);
       this.activeTasks.delete(taskId);
     }
 
@@ -4133,7 +4145,9 @@ export class AgentDaemon extends EventEmitter {
       // slot now held by this queue entry, including for rows saved by older hosts.
       if (
         task.status === "queued" &&
-        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id)
+        (this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id) ||
+          // The person's Resume had to wait for a free slot.
+          (isClaudeCodeRuntime(task.agentConfig) && claudeCodeTurnPermits.hasResume(task.id)))
       ) {
         if (
           !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
@@ -4814,6 +4828,14 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
+    const runsInClaudeCode = isClaudeCodeRuntime(currentTask.agentConfig);
+    if (runsInClaudeCode && !claudeCodeTurnPermits.hasResume(task.id)) {
+      // Only the person may start it, so it waits, interrupted, for their Resume.
+      this.updateTask(task.id, { error: HELD_AFTER_RESTART_MESSAGE });
+      this.finishQueueSlotIfTracked(task.id);
+      return;
+    }
+
     const workspace = this.workspaceRepo.findById(task.workspaceId);
     if (!workspace) {
       throw new Error(`Workspace ${task.workspaceId} not found - cannot resume task`);
@@ -4859,7 +4881,9 @@ export class AgentDaemon extends EventEmitter {
       recoveredBotHandoff?.messageSource === "user" ? undefined : hasPlan,
       events,
     );
+    // Claude Code's own conversation records what it already did.
     if (
+      !runsInClaudeCode &&
       this.attemptStore.hasUncheckpointedEffect(
         task.id,
         task.runId ?? task.id,
@@ -4904,6 +4928,7 @@ export class AgentDaemon extends EventEmitter {
     // yet. Let resumeAfterInterruption replay that exact handoff instead of
     // falling back to the bot persona's synthetic starter prompt.
     if (
+      !runsInClaudeCode &&
       shouldRestartInterruptedTask({
         hasSnapshot,
         hasPlan: Boolean(hasPlan),
@@ -8978,7 +9003,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** Resume only the paused generation the person saw. A separate command retries verification. */
-  async resumeTask(taskId: string): Promise<boolean> {
+  async resumeTask(taskId: string, options?: { byPerson?: boolean }): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
     const task = this.taskRepo.findById(taskId);
     if (task?.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
@@ -9018,10 +9043,12 @@ export class AgentDaemon extends EventEmitter {
       return false;
     const interrupted = this.taskRepo.findById(taskId);
     if (interrupted?.status !== "interrupted") return false;
+    if (options?.byPerson) claudeCodeTurnPermits.permitResume(taskId);
     try {
       await this.resumeInterruptedTask(interrupted);
       return this.taskRepo.findById(taskId)?.outcomeReason !== "review_before_replay";
     } catch (error) {
+      claudeCodeTurnPermits.takeResume(taskId);
       if (task.status === "paused" && !this.interruptedDiscards?.has(taskId))
         this.commitRunTransition(interrupted, { status: "paused" }, "task_paused", {
           message: "The saved task could not be restored.",
@@ -9641,6 +9668,7 @@ export class AgentDaemon extends EventEmitter {
     }
     let evaluation = PermissionEngine.evaluate({
       trustedLocalComputerUse,
+      askInFullAccess: details?.askInFullAccess === true,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -10014,6 +10042,8 @@ export class AgentDaemon extends EventEmitter {
       {
         ...(opts.details && typeof opts.details === "object" ? opts.details : {}),
         tool: opts.toolName,
+        // Only requestApproval sets this (see its option).
+        askInFullAccess: undefined,
       },
       opts.allowPersistence !== false,
     );
@@ -11003,14 +11033,17 @@ export class AgentDaemon extends EventEmitter {
       .find(Boolean);
     if (!reply || typeof (this as Any).sendMessage !== "function") return;
     const message = buildApprovalReplyMessage(reply);
-    if (response.origin === "desktop") claudeCodeTurnPermits.permitMessage(taskId, message);
+    const messageId = crypto.randomUUID();
+    if (response.origin === "desktop") {
+      claudeCodeTurnPermits.permitMessage(taskId, message, messageId);
+    }
     void this.sendMessage(
       taskId,
       message,
       undefined,
       undefined,
       // The person answering this task's approval card typed the reply.
-      { deliveryMode: "follow_up", messageSource: "user", ...USER_TYPED_FOLLOW_UP },
+      { deliveryMode: "follow_up", messageSource: "user", messageId, ...USER_TYPED_FOLLOW_UP },
     ).catch((error) => {
       log.warn(`Could not deliver the approval reply to task ${taskId}:`, error);
     });
@@ -16660,6 +16693,13 @@ export class AgentDaemon extends EventEmitter {
       };
     }
 
+    // No saved state holds what another runtime said, so everything said is read instead.
+    const returned = this.eventRepo
+      .findByTaskIdAndTypes(taskId, ["log"], MAX_RESUME_RETURN_LOOKUP)
+      .findLast((event) => event.payload?.leftExternalRuntime === true);
+    const orderOf = (event: TaskEvent) => Number(event.seq ?? event.ts ?? event.timestamp) || 0;
+    if (returned && (!snapshot || orderOf(returned) > orderOf(snapshot))) boundaryCursor = null;
+
     const tailEvents = boundaryCursor
       ? this.eventRepo.findReplayTailAfterCursor(
           taskId,
@@ -16674,17 +16714,16 @@ export class AgentDaemon extends EventEmitter {
         );
     const events = [
       ...(snapshot ? [snapshot] : []),
+      ...(returned ? [returned] : []),
       ...planDefinitionEvents,
       ...planStateEvents,
       ...tailEvents,
     ];
     const uniqueEvents = Array.from(
       new Map(events.map((event) => [event.eventId || event.id, event])).values(),
-    ).sort((a, b) => {
-      const aOrder = Number(a.seq ?? a.ts ?? a.timestamp) || 0;
-      const bOrder = Number(b.seq ?? b.ts ?? b.timestamp) || 0;
-      return aOrder - bOrder || a.timestamp - b.timestamp || a.id.localeCompare(b.id);
-    });
+    ).sort(
+      (a, b) => orderOf(a) - orderOf(b) || a.timestamp - b.timestamp || a.id.localeCompare(b.id),
+    );
     log.info("[TaskResumeReplay]", {
       taskId,
       source: checkpoint ? "checkpoint" : snapshot ? "snapshot" : "legacy_bounded",
@@ -17367,15 +17406,20 @@ export class AgentDaemon extends EventEmitter {
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
+    // Picking a model in a Claude Code session is the only way it leaves that runtime.
+    const leavesClaudeCode = isClaudeCodeRuntime(task.agentConfig);
+    if (leavesClaudeCode) this.dropIdleExecutor(taskId);
     // Model options describe the model the task is leaving.
     const {
       llmProfileForced: _forced,
       modelOptions: _modelOptions,
+      externalRuntime,
       ...agentConfig
     } = task.agentConfig || {};
     this.taskRepo.update(taskId, {
       agentConfig: {
         ...agentConfig,
+        ...(externalRuntime && !leavesClaudeCode ? { externalRuntime } : {}),
         providerType: selection.providerType,
         modelKey: selection.modelKey,
         modelPinned: true,
@@ -17391,8 +17435,82 @@ export class AgentDaemon extends EventEmitter {
       message: `Model for this conversation set to ${selection.providerType}/${selection.modelKey}.`,
       providerType: selection.providerType,
       modelKey: selection.modelKey,
+      // Tells the next executor that no saved state holds this conversation, only its events.
+      ...(leavesClaudeCode ? { leftExternalRuntime: true } : {}),
     });
     return updatedTask;
+  }
+
+  /** The next message then builds a new executor from the task's saved settings and events. */
+  private dropIdleExecutor(taskId: string): void {
+    const cached = this.activeTasks.get(taskId);
+    if (!cached) return;
+    if (cached.executor.isRunning) {
+      throw new Error("This session is still working. Stop it or wait, then switch.");
+    }
+    this.releaseExecutorConnections(taskId);
+    this.activeTasks.delete(taskId);
+  }
+
+  /** Releases any MCP server connections held by this executor to prevent process leaks. */
+  private releaseExecutorConnections(taskId: string): void {
+    try {
+      void MCPClientManager.getInstance()
+        ?.releaseForExecutor(taskId)
+        .catch(() => {
+          // Ignore release failures during cache cleanup.
+        });
+    } catch {
+      // Ignore — MCPClientManager may not be initialized
+    }
+  }
+
+  /**
+   * The model and effort of a Claude Code session, from its next message on. A session that runs
+   * on one of CoWork's own models moves into Claude Code. That only changes its settings: every
+   * turn still has to pass admitClaudeCodeTurn and the access check before anything starts.
+   */
+  setClaudeCodeOptions(taskId: string, options: ClaudeCodeOptions): Task {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) throw new Error(`Task ${taskId} not found`);
+    const current = task.agentConfig?.externalRuntime;
+    const enters = !isClaudeCodeRuntime(task.agentConfig);
+    if (enters) {
+      if (current || task.parentTaskId || this.isSideChatTask(task)) {
+        throw new Error("This session can't move to Claude Code. Start a new one for it.");
+      }
+      if (!ClaudeCodeSettingsManager.isEnabled()) throw claudeCodeErrors.disabled();
+      assertClaudeCodeMode(task);
+      this.dropIdleExecutor(taskId);
+    }
+    // Claude Code has its own model; the one the session leaves must not linger.
+    const {
+      providerType: _provider,
+      modelKey: _model,
+      modelPinned: _pinned,
+      modelOptions: _modelOptions,
+      llmProfileForced: _forced,
+      ...kept
+    } = task.agentConfig || {};
+    const agentConfig: AgentConfig = {
+      ...(enters ? kept : task.agentConfig),
+      externalRuntime: withClaudeCodeOptions(current ?? CLAUDE_CODE_RUNTIME_CONFIG, options),
+    };
+    this.taskRepo.update(taskId, { agentConfig });
+    const cached = this.activeTasks.get(taskId);
+    if (cached) {
+      cached.executor.updateTaskAgentConfig(agentConfig);
+      cached.lastAccessed = Date.now();
+    }
+    const model = options.model ? CLAUDE_CODE_MODEL_LABELS[options.model] : "default";
+    const effort = options.effort ? CLAUDE_CODE_EFFORT_LABELS[options.effort] : "default";
+    this.logEvent(taskId, "log", {
+      message: enters
+        ? `This session continues in Claude Code (model ${model}, reasoning ${effort}).`
+        : `Claude Code model set to ${model}, reasoning to ${effort}.`,
+      ...(enters ? { [ENTERED_CLAUDE_CODE_FIELD]: true } : {}),
+    });
+    return { ...task, agentConfig };
   }
 
   /**
@@ -21031,6 +21149,7 @@ export class AgentDaemon extends EventEmitter {
         deliveryMode,
         ...(waitForTurn ? { waitForTurn: true } : {}),
         ...(durableQueueReceipt ? { deliveryStatus: "queued" } : {}),
+        ...this.windowMessageMark(effectiveTask, message, effectiveOptions?.messageId),
         acceptedAt,
         queuedAt: acceptedAt,
         ...(effectiveOptions?.senderTaskId ? { senderTaskId: effectiveOptions.senderTaskId } : {}),
@@ -21138,6 +21257,7 @@ export class AgentDaemon extends EventEmitter {
               deliveryStatus: "started",
               status: "started",
               startedAt,
+              ...this.windowMessageMark(effectiveTask, message, directUserFollowUpId),
             }
           : {}),
         ...(effectiveOptions?.messageSource
@@ -22198,6 +22318,29 @@ export class AgentDaemon extends EventEmitter {
     }
     await this.timelineRowsCommitted(taskId);
     return true;
+  }
+
+  /**
+   * A person's Resume of a Claude Code session carries the interrupted message itself, so its
+   * receipt is closed first: recovery must not send the same message a second time. Read from
+   * the stored rows, because getTaskEvents leaves the receipts out.
+   */
+  async takeMessagesAtRestart(taskId: string): Promise<MessagesAtRestart> {
+    const found = messagesAtRestart(readDurableTaskEvents(this, taskId, "user_message"));
+    const messageId = found.interrupted?.messageId;
+    if (messageId && this.isQueuedUserFollowUpProviderDispatchRecoverable(taskId, messageId)) {
+      await this.markQueuedUserFollowUpProviderDispatchStarted(taskId, messageId);
+      await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
+    }
+    return found;
+  }
+
+  /** Marks a stored message as the person's own, so that their Resume can still send it. */
+  private windowMessageMark(task: Task, message: string, messageId?: string) {
+    return isClaudeCodeRuntime(task.agentConfig) &&
+      claudeCodeTurnPermits.hasMessage(task.id, message, messageId)
+      ? { [SENT_IN_WINDOW_FIELD]: true }
+      : {};
   }
 
   /** Mark the persisted queue receipt once the worker has incorporated it. */

@@ -28,6 +28,8 @@ export function currentLimitNotice(
 export interface ClaudeCodeLimitSummary {
   text: string;
   tone: "normal" | "warning";
+  /** Used share of the fullest current limit, 0 to 100. */
+  percent: number;
 }
 
 /** One short line for a task, or null when nothing was reported. Never a made-up number. */
@@ -35,23 +37,32 @@ export function summarizeClaudeCodeLimits(
   limits: ClaudeCodeLimits,
   now = Date.now(),
 ): ClaudeCodeLimitSummary | null {
-  const notice = currentLimitNotice(limits, now);
-  const reset = notice?.resetsAt ? `, resets ${formatLimitTime(notice.resetsAt, now)}` : "";
-  const which = notice?.window ?? "Plan limit";
-  if (notice?.usingExtraUsage)
-    return { text: "Using extra usage, billed separately", tone: "warning" };
-  if (notice?.status === "rejected") return { text: `${which} reached${reset}`, tone: "warning" };
-  if (notice?.status === "allowed_warning") {
-    return { text: `${which} almost reached${reset}`, tone: "warning" };
-  }
   // Figures of a window that has reset since they were read are out of date.
   const current = limits.windows.filter(
     (window) => window.resetsAt === undefined || window.resetsAt > now,
   );
+  const percent = Math.max(0, ...current.map((window) => window.percent));
+  const notice = currentLimitNotice(limits, now);
+  const reset = notice?.resetsAt ? `, resets ${formatLimitTime(notice.resetsAt, now)}` : "";
+  const which = notice?.window ?? "Plan limit";
+  if (notice?.usingExtraUsage)
+    return { text: "Using extra usage, billed separately", tone: "warning", percent: 100 };
+  if (notice?.status === "rejected") {
+    return { text: `${which} reached${reset}`, tone: "warning", percent: 100 };
+  }
+  if (notice?.status === "allowed_warning") {
+    // The notice can be newer than the figures, so the ring never looks less than nearly full.
+    return {
+      text: `${which} almost reached${reset}`,
+      tone: "warning",
+      percent: Math.max(percent, 90),
+    };
+  }
   if (current.length === 0) return null;
   const fullest = current.reduce((most, window) => (window.percent > most.percent ? window : most));
   return {
     text: `${claudeCodeLimitLabel(fullest)} ${Math.round(fullest.percent)}% used`,
     tone: current.some((window) => window.severity !== "normal") ? "warning" : "normal",
+    percent,
   };
 }

@@ -1872,6 +1872,34 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     },
   );
 
+  it("answers an external runtime by the Full access rules, without a card", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = (daemon as Any).evaluatePermissionRequest;
+    const request = () =>
+      AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test" },
+        { allowAutoApprove: true, noStandingApproval: true, askInFullAccess: true },
+      );
+    const answer = async (decision: string) => {
+      const evaluation = { decision, reason: { type: "mode", summary: decision } };
+      (daemon as Any).evaluatePermissionRequest = vi.fn(async (...args: Any[]) => ({
+        ...(await evaluate.apply(daemon, args)),
+        evaluation,
+      }));
+      return request();
+    };
+    expect(await answer("allow")).toBe(true);
+    expect(await answer("deny")).toBe(false);
+    expect(daemon.requestAssistantApproval).not.toHaveBeenCalled();
+    await answer("ask");
+    expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
+  });
+
   it("asks again for an external runtime's action even when an earlier yes was stored", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

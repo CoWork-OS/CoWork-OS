@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { SessionFolderContext } from "../../utils/preview-files";
 import { rememberPicture, rememberPictureSize } from "../../utils/shown-pictures";
 import { InlineImagePreview } from "../InlineImagePreview";
 import { OutputThumbnailStrip } from "../MainContent/OutputThumbnailStrip";
@@ -34,4 +35,18 @@ describe("a picture whose row is drawn anew", () => {
     expect(html).toContain('width="1100" height="600"');
     expect(html).not.toContain("Loading");
   });
+
+  it.each(Object.entries(views))(
+    "is not another session's while the folder isn't its own: %s",
+    (name, view) => {
+      const path = `other-${name}.png`;
+      rememberPicture(path, "/work", { fileType: "image", content: SRC } as never);
+      for (const value of ["pending", "missing"] as const) {
+        const html = renderToStaticMarkup(
+          createElement(SessionFolderContext.Provider, { value }, view(path)),
+        );
+        expect(html).not.toContain("<img");
+      }
+    },
+  );
 });

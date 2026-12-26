@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext } from "react";
 import type { FileViewerResult } from "../../electron/preload";
+import { recallPicture } from "./shown-pictures";
 
 /**
  * Whether the folder previews are given is the open session's own.
@@ -47,4 +48,11 @@ export function usePreviewFileReader(): ReadPreviewFile {
     },
     [folder],
   );
+}
+
+const recallNothing: typeof recallPicture = () => undefined;
+
+/** Pictures are remembered by folder and path, so another session's folder can hold a namesake. */
+export function usePictureRecall(): typeof recallPicture {
+  return useContext(SessionFolderContext) === "ready" ? recallPicture : recallNothing;
 }

@@ -77,11 +77,7 @@ export function ClaudeCodeRuntimeChip({
       disabled={!onOpenSettings}
     >
       <LLMProviderIcon provider="claude-code" size={14} />
-      {summary ? (
-        <span className="claude-code-chip-limit">{summary.text}</span>
-      ) : (
-        <span className="claude-code-chip-name">Claude Code</span>
-      )}
+      {summary && <span className="claude-code-chip-limit">{summary.text}</span>}
     </button>
   );
 }

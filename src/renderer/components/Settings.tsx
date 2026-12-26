@@ -35,7 +35,6 @@ import {
   Mic,
   Layers,
   Search,
-  SquareTerminal,
   MessageCircle,
   Send,
   Hash,
@@ -9775,7 +9774,7 @@ export function Settings({
                       className={`more-channels-tab ${activeAIModelsSubTab === "claude" ? "active" : ""}`}
                       onClick={() => setActiveAIModelsSubTab("claude")}
                     >
-                      <SquareTerminal {...S} />
+                      <LLMProviderIcon provider="claude-code" />
                       <span>Claude Code</span>
                     </button>
                     <button

@@ -232,8 +232,9 @@ A desktop window that accepts a session invite acts as the invited person until 
 - Listed channels check the caller's membership of the session themselves, or read and change nothing of the owner's. Some are listed only for certain requests, such as reading a file by the ID of a shared session's output.
 - A contributor can send messages and answer approvals once or for the shared session. The access settings sent with a guest's message are ignored, and lasting approval rules are refused.
 - Guests see only the folders that hold a session shared with them.
+- Events the main process pushes to a guest window are dropped unless `src/electron/security/guest-event-allowlist.ts` names them. The check (`src/electron/security/guest-event-gate.ts`) sits in `webContents.send`. Session events are delivered only while the guest may view that session, and membership is checked after each event is raised, so removing a member stops them.
 
-The gate covers calls from the window. It does not filter events the main process sends to it. `src/electron/security/__tests__/guest-ipc-gate.test.ts` tests this boundary.
+`src/electron/security/__tests__/guest-ipc-gate.test.ts` and `src/electron/security/__tests__/guest-event-gate.test.ts` test this boundary.
 
 ## Network Boundary
 

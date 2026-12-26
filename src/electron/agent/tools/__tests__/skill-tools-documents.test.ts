@@ -16,6 +16,14 @@ vi.mock("../../../utils/codex-artifact-tool-runtime", () => ({
   resolveCodexArtifactToolRuntime: vi.fn(async () => null),
 }));
 
+// Review a slow PDF instead of giving up after 5.5 seconds; a busy machine can need longer.
+vi.mock("../../../utils/bounded-pdf-parser", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/bounded-pdf-parser")>();
+  const extract: typeof actual.extractPdfPageTextBounded = (bytes, options, limits) =>
+    actual.extractPdfPageTextBounded(bytes, options, { ...limits, deadlineMs: 25_000 });
+  return { ...actual, extractPdfPageTextBounded: extract };
+});
+
 const tempDirs: string[] = [];
 
 function makeWorkspace(): Workspace {
@@ -65,7 +73,12 @@ describe("SkillTools document results", () => {
       });
       session.recordWrite(doc, 0);
       session.recordWrite(pdf, 0);
+      // Only reviewed files are protected, and a review stops after 8.5 seconds. Hold the clock
+      // so that a busy machine still reviews both.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
       expect(await session.reviewPending(true)).toContain("Check now");
+      clock.mockRestore();
+      expect(session.current().map((review) => review.limit)).toEqual([undefined, undefined]);
       logEvent.mockClear();
       const builder = (tools as Any).documentBuilder;
       const generate = builder.create.bind(builder);

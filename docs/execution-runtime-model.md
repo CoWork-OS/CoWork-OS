@@ -420,6 +420,11 @@ missing result or blocking verdict withholds success. If the work otherwise pass
 can run the read-only verification again on the same run. A clean retry never reproduces the
 original operation. See [recovery actions](work-session-model.md#recovery-actions).
 
+The time limit of the final check follows the files it has to look at: 5 minutes, plus more for each
+picture, video, PDF, Office document and other file, up to 15 minutes. A check that makes no progress for
+150 seconds ends earlier. Time in the queue does not count, and an open
+question to you is not taken for standing still. The rules are in `src/electron/agent/runtime/verification-scope.ts`.
+
 ### Checklist reminders
 
 `task_list_create` and `task_list_update` can append an immediate reminder directly to the tool result when:

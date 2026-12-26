@@ -20,7 +20,7 @@ describe("deleting the session's own temporary files", () => {
     fs.symlinkSync(outside, path.join(root, "film/linked"));
     fs.mkdirSync(path.join(root, ".cowork/uploads"), { recursive: true });
     fs.writeFileSync(path.join(root, ".cowork/uploads/photo.jpg"), "x");
-    // A file from before the session, as `mv` leaves it.
+    // A file from before the session, as `mv` leaves it. Linux keeps its creation time as it is.
     fs.mkdirSync(path.join(root, "film/pics"));
     fs.writeFileSync(path.join(root, "film/pics/old.jpg"), "x");
     fs.utimesSync(path.join(root, "film/pics/old.jpg"), 1, 1);

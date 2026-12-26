@@ -3,6 +3,7 @@ import {
   isAlternateSendChord,
   isBackgroundSendChord,
   isRunningSendMode,
+  runningSendPlaceholder,
   shouldWaitForTurn,
 } from "../running-send";
 
@@ -71,5 +72,20 @@ describe("isRunningSendMode", () => {
     expect(isRunningSendMode("queue")).toBe(true);
     expect(isRunningSendMode("later")).toBe(false);
     expect(isRunningSendMode(undefined)).toBe(false);
+  });
+});
+
+describe("runningSendPlaceholder", () => {
+  it("names what the other Enter does, with the platform's key", () => {
+    const base = { mode: "steer", isMac: true, alwaysQueues: false } as const;
+    expect(runningSendPlaceholder(base)).toBe("⌘↵ to queue");
+    expect(runningSendPlaceholder({ ...base, isMac: false })).toBe("Ctrl+Enter to queue");
+    expect(runningSendPlaceholder({ ...base, mode: "queue" })).toBe("⌘↵ to steer");
+  });
+
+  it("says queue in a session that queues every message", () => {
+    expect(runningSendPlaceholder({ mode: "queue", isMac: true, alwaysQueues: true })).toBe(
+      "⌘↵ to queue",
+    );
   });
 });

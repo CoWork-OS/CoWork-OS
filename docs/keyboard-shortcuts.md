@@ -122,6 +122,8 @@ While the agent is working, a message you send can go three ways ([watch it (28 
 
 Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send.
 
+While the agent works, the empty message box names the other way: **⌘↵ to queue** (**Ctrl+Enter to queue** on Windows and Linux), or **to steer** when Enter is set to send after the run.
+
 Messages keep the order you sent them: anything you send after a message that waits for the run also waits behind it.
 
 A background session works in the same workspace folder with the same access as this one, so the two can change the same files at once; give them separate work. It takes text only: send attachments in this session, or remove them first. Slash commands always run here.

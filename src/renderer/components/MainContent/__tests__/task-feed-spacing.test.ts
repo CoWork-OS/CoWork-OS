@@ -84,6 +84,24 @@ describe("getMidTurnReplyEventIds", () => {
     ].map((value) => ({ kind: "event", event: value }));
     expect([...getMidTurnReplyEventIds(items)]).toEqual(["a1"]);
   });
+
+  it("picks a reply that a stop or more work follows, before the next reply arrives", () => {
+    const item = (value: TaskEvent) => ({ kind: "event", event: value });
+    const reply = item(event("a1", "assistant_message", { message: "Still running." }));
+    const stop = item(event("stop", "task_interrupted"));
+    const resume = item(event("resume", "task_resumed", { stoppedForMs: 33_000 }));
+    const file = item(event("file", "file_created", { path: "a.txt" }));
+    const next = item(event("u1", "user_message", { message: "Go on." }));
+    const block = { kind: "action_block" };
+    const picked = (...items: Array<{ kind: string; event?: TaskEvent }>) => [
+      ...getMidTurnReplyEventIds(items),
+    ];
+    expect(picked(reply, stop)).toEqual(["a1"]);
+    expect(picked(reply, stop, resume, block)).toEqual(["a1"]);
+    expect(picked(reply, file, block)).toEqual(["a1"]);
+    expect(picked(reply, file)).toEqual([]);
+    expect(picked(reply, next, block)).toEqual([]);
+  });
 });
 
 describe("getStepMessageEventIds with answered approvals", () => {

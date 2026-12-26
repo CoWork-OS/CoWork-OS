@@ -41,7 +41,7 @@ describe("the recorded tool results of a run", () => {
     ]).forReview("run");
     expect(entry.result).toContain("stdout: start");
     expect(entry.result).toContain("all 144 frames done");
-    expect(entry.result.length).toBeLessThan(420);
+    expect(entry.result.length).toBeLessThan(620);
   });
 
   it("shows the latest result of a repeated call, and only this run's", () => {
@@ -91,5 +91,54 @@ describe("the recorded tool results of a run", () => {
     expect(outcomes.forReview("run")).toMatchObject([
       { outcome: "reported", result: "Both frames are fine." },
     ]);
+  });
+
+  it("leaves out the agent's own words that a recall brings back", () => {
+    const recalled = { results: [{ snippet: "assistant: everything is done" }] };
+    expect(outcomesOf(["context_recall", { query: "done" }, recalled]).forReview("run")).toEqual(
+      [],
+    );
+  });
+
+  it("keeps a sub-agent at the step where it ended, with its instructions and its report", () => {
+    const outcomes = new RunToolOutcomes();
+    const record = (stepId: string, tool: string, input: Any, result: Any) =>
+      outcomes.record({
+        runId: "run",
+        stepId,
+        tool,
+        input,
+        result,
+        succeeded: result.success !== false,
+      });
+    const status = (fields: Any) => ({ agents: [{ task_id: "child", title: "Check", ...fields }] });
+    const refused = { success: false, task_id: "child", title: "Check", status: "error" };
+    const report = {
+      success: true,
+      id: "child",
+      status: "completed",
+      completedAt: "2026-01-01T00:00:00Z",
+    };
+    record("repair", "spawn_agent", { wait: true, prompt: "Look at both frames." }, refused);
+    record("repair", "analyze_image", { path: "a.png" }, { success: true, text: "A lake." });
+    record(
+      "repair",
+      "task_get",
+      { taskId: "child" },
+      { ...report, terminalStatus: "partial_success", summary: "PASS: rain is visible." },
+    );
+    record("repair", "task_get", { taskId: "other" }, { ...report, id: "other", summary: "Mine." });
+    const entry = {
+      stepId: "repair",
+      tool: "sub-agent",
+      outcome: "partial_success",
+      call: "Check: Look at both frames.",
+      result: "PASS: rain is visible.",
+    };
+    expect(outcomes.forReview("run")).toMatchObject([entry, { tool: "analyze_image" }]);
+
+    record("recheck", "get_agent_status", {}, status({ status: "completed" }));
+    outcomes.recordSubAgentMessage("run", "recheck", "child", "Report again.");
+    expect(outcomes.forReview("run")).toMatchObject([entry, { tool: "analyze_image" }]);
   });
 });

@@ -31621,19 +31621,26 @@ You are continuing a previous conversation. The context from the previous conver
       stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
     });
     if (!written.satisfied) return null;
-    const onDisk = written.matchedTargets.every((target) => {
-      const file =
-        this.findArtifactMutationLedgerEntryForTargetPath(target)?.entry.evidence.reported_path;
+    const writes = written.matchedTargets.map(
+      (target) => this.findArtifactMutationLedgerEntryForTargetPath(target)?.entry,
+    );
+    const onDisk = writes.every((write) => {
+      const file = write?.evidence.reported_path;
       return Boolean(file) && fs.existsSync(path.resolve(this.workspace.path, file!));
     });
     if (!onDisk) return null;
 
     const runId = this.task.runId ?? this.task.id;
+    // Files that came back from the machine show the work, whether or not it ran in the background.
+    const ranOnMachine =
+      writes.every((write) => write?.evidence.canonical_tool === "gpu_download") &&
+      this.runToolOutcomes?.succeededIn(runId, repair.id, "gpu_run_command");
     const redone = Array.from(stepContract.requiredTools).every(
       (tool) =>
         // The files themselves show that they were written, whichever tool did it.
         tool === "write_file" ||
         tool === "edit_file" ||
+        (ranOnMachine && (tool === "gpu_job_start" || tool === "gpu_job_wait")) ||
         this.isWaivableLookupTool(tool, new Set()) ||
         this.runToolOutcomes?.succeededIn(runId, repair.id, tool),
     );

@@ -87,7 +87,8 @@ export type OutcomeReview = { delivered: boolean; reason: string };
 const MAX_STEPS = 20;
 const MAX_COMMANDS = 12;
 const MAX_FILES = 20;
-const MAX_TOOL_RESULTS = 20;
+/** Room for all results together; the oldest calls of the busiest tools give way first. */
+const MAX_TOOL_RESULTS_CHARS = 12_000;
 
 function clip(text: unknown, maxChars: number): string {
   const value = String(text || "").trim();
@@ -105,16 +106,22 @@ function section(title: string, entries: string[]): string {
 /** The latest results, but no tool crowds out the others: each one's newest comes first. */
 function pickToolResults(results: OutcomeReviewToolResult[]): OutcomeReviewToolResult[] {
   const seen = new Map<string, number>();
-  return results
-    .map((entry, index) => ({ entry, index }))
+  const ranked = results
+    .map((entry, index) => ({ entry, index, rank: 0 }))
     .reverse()
     .map((item) => {
-      const rank = seen.get(item.entry.tool) ?? 0;
+      // Each sub-agent did other work, so none of them is an older call of the same thing.
+      const rank = item.entry.tool === "sub-agent" ? 0 : (seen.get(item.entry.tool) ?? 0);
       seen.set(item.entry.tool, rank + 1);
       return { ...item, rank };
     })
-    .sort((a, b) => a.rank - b.rank)
-    .slice(0, MAX_TOOL_RESULTS)
+    .sort((a, b) => a.rank - b.rank);
+  let room = MAX_TOOL_RESULTS_CHARS;
+  const full = ranked.findIndex(({ entry }) => {
+    room -= entry.call.length + entry.result.length + 60;
+    return room < 0;
+  });
+  return (full < 0 ? ranked : ranked.slice(0, full))
     .sort((a, b) => a.index - b.index)
     .map(({ entry }) => entry);
 }
@@ -140,15 +147,15 @@ export function buildOutcomeReviewPrompt(input: OutcomeReviewInput): string {
   });
   // Quoted, so that text from outside can't pass for a line of this prompt.
   const toolResults = pickToolResults(input.toolResults || []).map((entry) => {
-    const call = entry.call ? ` ${JSON.stringify(line(entry.call, 240))}` : "";
-    const result = entry.result ? ` Returned: ${JSON.stringify(line(entry.result, 720))}` : "";
+    const call = entry.call ? ` ${JSON.stringify(line(entry.call, 900))}` : "";
+    const result = entry.result ? ` Returned: ${JSON.stringify(line(entry.result, 1000))}` : "";
     return `${fromStep(entry.stepId)}[${entry.outcome}] ${entry.tool}${call}${result}`;
   });
   return [
     `REQUEST:\n${clip(input.request, 4000)}`,
     section(
       "PROBLEMS THE AUTOMATIC CHECKS REPORTED",
-      input.problems.map((problem) => line(problem, 400)),
+      input.problems.map((problem) => line(problem, 800)),
     ),
     section("PLAN STEPS, IN ORDER", steps),
     section("FILES OF THIS RUN, AS FOUND ON DISK (may be incomplete)", [

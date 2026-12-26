@@ -5,26 +5,39 @@
  * The text comes from files, pages and other machines, so readers must treat it as untrusted data.
  */
 
-import { readSubAgentReports, SUB_AGENT_CHECK_TOOLS } from "./sub-agent-reports";
+import {
+  readSubAgentReports,
+  SUB_AGENT_CHECK_TOOLS,
+  type SubAgentReport,
+} from "./sub-agent-reports";
 import { canonicalizeToolName } from "./tool-semantics";
 import type { OutcomeReviewToolResult } from "./outcome-review";
 
-/** Look-ups and bookkeeping say nothing about the result, and would crowd out what does. */
+/**
+ * Look-ups and bookkeeping say nothing about the result, and would crowd out what does. Recalled
+ * messages are the agent's own words, so they are no evidence at all.
+ */
 const LEFT_OUT_OF_REVIEW: ReadonlySet<string> = new Set([
   // Listed with the commands of the run.
   "run_command",
+  "context_recall",
   "get_file_info",
   "glob",
   "grep",
   "list_directory",
   "list_directory_with_sizes",
+  "memory_recall",
   "read_file",
   "read_files",
   "revise_plan",
   "scratchpad_read",
   "scratchpad_write",
   "search_files",
+  "search_memories",
   "Skill",
+  "task_events",
+  "task_get",
+  "task_history",
   "task_list_create",
   "task_list_list",
   "task_list_update",
@@ -42,13 +55,19 @@ const SKIPPED_FIELDS: ReadonlySet<string> = new Set([
   "preview_id",
   "provenance",
   "provider",
+  "source_path",
+  "terminationReason",
 ]);
 
+const STILL_RUNNING = "still running";
+const REPORTED = "reported";
 const MAX_KEPT = 80;
-const MAX_CALL_CHARS = 200;
-const MAX_FIELD_CHARS = 300;
-const MAX_RESULT_CHARS = 400;
-const MAX_REPORT_CHARS = 700;
+const MAX_CALL_CHARS = 240;
+/** A sub-agent's instructions say what its result is about. */
+const MAX_INSTRUCTIONS_CHARS = 900;
+const MAX_FIELD_CHARS = 500;
+const MAX_RESULT_CHARS = 600;
+const MAX_REPORT_CHARS = 1000;
 const MAX_FIELDS = 12;
 const MAX_DEPTH = 3;
 
@@ -84,6 +103,17 @@ function describe(value: unknown, maxChars: number): string {
   return shorten(fields.join("; "), maxChars);
 }
 
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** `task_get` on a sub-agent of this run returns its report, under other names. */
+function readTaskAsReport(result: Any): SubAgentReport[] {
+  const status = text(result?.terminalStatus) || text(result?.status);
+  if (!text(result?.id) || !text(result?.completedAt) || !text(result?.summary)) return [];
+  return [{ taskId: result.id, status, summary: result.summary, finished: true }];
+}
+
 interface KeptResult extends OutcomeReviewToolResult {
   runId: string;
   key: string;
@@ -103,17 +133,28 @@ export class RunToolOutcomes {
   }): void {
     const { runId, stepId, result } = call;
     const tool = canonicalizeToolName(call.tool);
-    const reports = readSubAgentReports(tool, call.input, result);
+    const reports =
+      tool === "task_get"
+        ? readTaskAsReport(result).filter(({ taskId }) => this.findSubAgent(runId, taskId))
+        : readSubAgentReports(tool, call.input, result);
     for (const report of reports) {
       if (report.status === "completed") this.succeeded.add(`${runId}|${stepId}|sub-agent`);
-      this.keep({
+      const instructions =
+        tool === "spawn_agent" ? text((call.input as { prompt?: unknown } | null)?.prompt) : "";
+      this.keepSubAgent({
         runId,
         stepId,
         key: `sub-agent|${report.taskId}`,
         tool: "sub-agent",
-        outcome: report.finished ? report.status : "still running",
-        call: shorten(report.title ?? report.taskId, MAX_CALL_CHARS),
-        result: shorten([report.summary, report.error].filter(Boolean).join(" "), MAX_REPORT_CHARS),
+        outcome: report.finished ? report.status : STILL_RUNNING,
+        call: shorten(
+          [report.title ?? report.taskId, instructions].filter(Boolean).join(": "),
+          MAX_INSTRUCTIONS_CHARS,
+        ),
+        // While it runs, the only text is advice to the agent.
+        result: report.finished
+          ? shorten(report.summary ?? report.error ?? "", MAX_REPORT_CHARS)
+          : "",
       });
     }
     const succeeded =
@@ -134,12 +175,12 @@ export class RunToolOutcomes {
 
   /** The result of a sub-agent that arrived as an event instead of through a tool. */
   recordSubAgentMessage(runId: string, stepId: string, handle: string, message: string): void {
-    this.keep({
+    this.keepSubAgent({
       runId,
       stepId,
       key: `sub-agent|${handle}`,
       tool: "sub-agent",
-      outcome: "reported",
+      outcome: REPORTED,
       call: "",
       result: shorten(message, MAX_REPORT_CHARS),
     });
@@ -160,11 +201,32 @@ export class RunToolOutcomes {
       .map(({ stepId, tool, outcome, call, result }) => ({ stepId, tool, outcome, call, result }));
   }
 
+  private findSubAgent(runId: string, taskId: string): KeptResult | undefined {
+    const key = `sub-agent|${taskId}`;
+    return this.kept.find((entry) => entry.runId === runId && entry.key === key);
+  }
+
+  /**
+   * One entry per sub-agent, at the place where it ended: asking after it again later does not
+   * move its work to a later step, and can add its report but not take it away.
+   */
+  private keepSubAgent(entry: KeptResult): void {
+    const earlier = this.kept.find(
+      (other) => other.runId === entry.runId && other.key === entry.key,
+    );
+    if (!earlier) return this.keep(entry);
+    const call = earlier.call || entry.call;
+    if (earlier.outcome === STILL_RUNNING) return this.keep({ ...entry, call });
+    if (entry.outcome === STILL_RUNNING || !entry.result) return;
+    // The event repeats a report that a tool already brought, without its status.
+    if (entry.outcome === REPORTED && earlier.result) return;
+    Object.assign(earlier, { outcome: entry.outcome, call, result: entry.result });
+  }
+
   private keep(entry: KeptResult): void {
-    const isSame = (other: KeptResult) => other.runId === entry.runId && other.key === entry.key;
-    const earlier = this.kept.find(isSame);
-    // Asking again after a finished sub-agent can come back without its report.
-    if (entry.tool === "sub-agent" && !entry.result && earlier?.result) return;
-    this.kept = [...this.kept.filter((other) => !isSame(other)), entry].slice(-MAX_KEPT);
+    this.kept = [
+      ...this.kept.filter((other) => other.runId !== entry.runId || other.key !== entry.key),
+      entry,
+    ].slice(-MAX_KEPT);
   }
 }

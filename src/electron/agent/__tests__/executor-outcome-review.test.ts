@@ -337,6 +337,35 @@ describe("work that the repair step did", () => {
     expect(executor.getFailedMutationRequiredStepIdsAtCompletion()).toEqual([]);
   });
 
+  it("accepts a render that did not run as the planned background job", async () => {
+    const requiredTools = ["gpu_job_start", "gpu_job_wait", "gpu_download"];
+    const { executor, prompts } = executorWithResults(
+      planWith({ render: { requiredTools } }),
+      new Error("no model"),
+      afterFinalCheck(),
+    );
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(prompts).toEqual([]);
+  });
+
+  it("lets the review judge a refused upload that the repair went around, and other file names", async () => {
+    const { executor, prompts } = executorWithResults(
+      planWith({
+        render: {
+          targetPaths: [],
+          error:
+            "Tool gpu_upload failed: .cowork may hold keys or sign-ins, so it was not uploaded.",
+        },
+        frames: { targetPaths: ["frame-024.png"] },
+      }),
+      "DELIVERED: the results show it.",
+      afterFinalCheck(),
+    );
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("so it was not uploaded");
+  });
+
   it("shows the review the recorded results when the records can't settle it", async () => {
     // Steps that name no file: nothing ties the repair to them but the evidence as a whole.
     const { executor, prompts } = executorWithResults(
@@ -373,6 +402,10 @@ describe("work that the repair step did", () => {
     [
       "a required tool never ran in the repair",
       { render: { requiredTools: ["gpu_run_command", "send_email"] } },
+    ],
+    [
+      "a planned background job never ran and no file came back from the machine",
+      { frames: { requiredTools: ["gpu_job_start"] } },
     ],
     [
       "the sub-agent did not finish its work",

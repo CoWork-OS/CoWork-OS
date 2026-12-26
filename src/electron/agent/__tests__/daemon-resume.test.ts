@@ -440,6 +440,36 @@ describe("a Claude Code session after a restart", () => {
     ).rejects.toThrow("Workspace ws not found");
     expect(claudeCodeTurnPermits.hasResume(task.id)).toBe(false);
   });
+
+  it("closes the interrupted message and names those that were still waiting", async () => {
+    const row = (id: string, message: string, deliveryStatus: string, more = {}) => ({
+      id,
+      payload: { message, messageId: id, deliveryMode: "follow_up", deliveryStatus, ...more },
+    });
+    const rows = [
+      { id: "first", payload: { message: "Make a video" } },
+      row("m1", "Add a scene", "accepted", { providerDispatchStatus: "pending" }),
+      row("m2", "Add music", "started", { sentInWindow: true }),
+      row("m3", "From a phone", "queued"),
+    ];
+    const daemon = createDaemonLike({
+      eventRepo: {
+        findByTaskIdAndTypes: () => rows,
+        updatePayloadById: (id: string, payload: Any) => {
+          rows.find((entry) => entry.id === id)!.payload = payload;
+        },
+      },
+      emitTaskEvent: vi.fn(),
+      timelineRowsCommitted: vi.fn(async () => {}),
+    });
+    // Only what was sent from the window follows; Resume must not start a remote message.
+    expect(await daemon.takeMessagesAtRestart(task.id)).toEqual({
+      interrupted: { message: "Add a scene", messageId: "m1" },
+      waiting: [{ message: "Add music", messageId: "m2" }],
+    });
+    expect(rows[1].payload).toMatchObject({ providerDispatchStatus: "completed" });
+    expect(daemon.isQueuedUserFollowUpProviderDispatchRecoverable(task.id, "m1")).toBe(false);
+  });
 });
 
 describe("interrupted turn discard fencing", () => {

@@ -246,7 +246,12 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
-import { HELD_AFTER_RESTART_MESSAGE } from "./claude-code/resume";
+import {
+  HELD_AFTER_RESTART_MESSAGE,
+  SENT_IN_WINDOW_FIELD,
+  messagesAtRestart,
+  type MessagesAtRestart,
+} from "./claude-code/resume";
 import {
   CLAUDE_CODE_EFFORT_LABELS,
   CLAUDE_CODE_MODEL_LABELS,
@@ -11028,14 +11033,17 @@ export class AgentDaemon extends EventEmitter {
       .find(Boolean);
     if (!reply || typeof (this as Any).sendMessage !== "function") return;
     const message = buildApprovalReplyMessage(reply);
-    if (response.origin === "desktop") claudeCodeTurnPermits.permitMessage(taskId, message);
+    const messageId = crypto.randomUUID();
+    if (response.origin === "desktop") {
+      claudeCodeTurnPermits.permitMessage(taskId, message, messageId);
+    }
     void this.sendMessage(
       taskId,
       message,
       undefined,
       undefined,
       // The person answering this task's approval card typed the reply.
-      { deliveryMode: "follow_up", messageSource: "user", ...USER_TYPED_FOLLOW_UP },
+      { deliveryMode: "follow_up", messageSource: "user", messageId, ...USER_TYPED_FOLLOW_UP },
     ).catch((error) => {
       log.warn(`Could not deliver the approval reply to task ${taskId}:`, error);
     });
@@ -21141,6 +21149,7 @@ export class AgentDaemon extends EventEmitter {
         deliveryMode,
         ...(waitForTurn ? { waitForTurn: true } : {}),
         ...(durableQueueReceipt ? { deliveryStatus: "queued" } : {}),
+        ...this.windowMessageMark(effectiveTask, message, effectiveOptions?.messageId),
         acceptedAt,
         queuedAt: acceptedAt,
         ...(effectiveOptions?.senderTaskId ? { senderTaskId: effectiveOptions.senderTaskId } : {}),
@@ -21248,6 +21257,7 @@ export class AgentDaemon extends EventEmitter {
               deliveryStatus: "started",
               status: "started",
               startedAt,
+              ...this.windowMessageMark(effectiveTask, message, directUserFollowUpId),
             }
           : {}),
         ...(effectiveOptions?.messageSource
@@ -22308,6 +22318,29 @@ export class AgentDaemon extends EventEmitter {
     }
     await this.timelineRowsCommitted(taskId);
     return true;
+  }
+
+  /**
+   * A person's Resume of a Claude Code session carries the interrupted message itself, so its
+   * receipt is closed first: recovery must not send the same message a second time. Read from
+   * the stored rows, because getTaskEvents leaves the receipts out.
+   */
+  async takeMessagesAtRestart(taskId: string): Promise<MessagesAtRestart> {
+    const found = messagesAtRestart(readDurableTaskEvents(this, taskId, "user_message"));
+    const messageId = found.interrupted?.messageId;
+    if (messageId && this.isQueuedUserFollowUpProviderDispatchRecoverable(taskId, messageId)) {
+      await this.markQueuedUserFollowUpProviderDispatchStarted(taskId, messageId);
+      await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
+    }
+    return found;
+  }
+
+  /** Marks a stored message as the person's own, so that their Resume can still send it. */
+  private windowMessageMark(task: Task, message: string, messageId?: string) {
+    return isClaudeCodeRuntime(task.agentConfig) &&
+      claudeCodeTurnPermits.hasMessage(task.id, message, messageId)
+      ? { [SENT_IN_WINDOW_FIELD]: true }
+      : {};
   }
 
   /** Mark the persisted queue receipt once the worker has incorporated it. */

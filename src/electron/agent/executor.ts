@@ -545,6 +545,7 @@ import {
 } from "./AcpxRuntimeRunner";
 import { resolveClaudeCodeAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
+import { claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
@@ -4554,11 +4555,14 @@ export class TaskExecutor {
     this.emitEvent("executing", {
       message: `Continuing with ${this.getExternalRuntimeLabel()}`,
     });
-    const messages = this.daemon.getTaskEvents(this.task.id, { types: ["user_message"] });
-    const last = messages
-      .map((event) => event.payload?.message)
-      .filter((message): message is string => typeof message === "string")
-      .pop();
+    // This turn carries the interrupted message. Those that were still waiting follow as their
+    // own turns, under the same Resume.
+    const { interrupted, waiting } = await this.daemon.takeMessagesAtRestart(this.task.id);
+    const last = interrupted?.message;
+    for (const message of waiting) {
+      claudeCodeTurnPermits.permitMessage(this.task.id, message.message, message.messageId);
+    }
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
     const runner = this.getAcpxRuntimeRunner();
     const started = "hasConversation" in runner && runner.hasConversation();
     const prompt = started ? continueAfterRestart(last) : last || this.getContractPrompt() || "";

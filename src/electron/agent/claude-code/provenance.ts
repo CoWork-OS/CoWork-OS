@@ -63,6 +63,18 @@ export class ClaudeCodeTurnPermits {
     );
   }
 
+  /** Whether this message may still start a turn because the person sent it from the window. */
+  hasMessage(taskId: string, message: string, messageId?: string): boolean {
+    const now = this.now();
+    const wanted = [
+      messageKey(taskId, message),
+      ...(messageId ? [messageIdKey(taskId, messageId)] : []),
+    ];
+    return this.permits.some(
+      (permit) => permit.expiresAt > now && permit.keys.some((key) => wanted.includes(key)),
+    );
+  }
+
   /** The person pressed Resume on this task in the desktop window. */
   permitResume(taskId: string): void {
     this.personStarted.add(taskId);

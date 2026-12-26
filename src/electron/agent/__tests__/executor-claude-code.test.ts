@@ -70,7 +70,10 @@ describe("a task that runs in the person's Claude Code", () => {
 
   it("continues its own conversation after a restart, only when the person resumes it", async () => {
     const executor = create();
-    executor.daemon.getTaskEvents = vi.fn(() => [{ payload: { message: "Make it blue" } }]);
+    executor.daemon.takeMessagesAtRestart = vi.fn(async () => ({
+      interrupted: { message: "Make it blue" },
+      waiting: [],
+    }));
     const saved = vi.spyOn(ClaudeCodeRunner.prototype, "hasConversation").mockReturnValue(true);
     await expect(executor.continueClaudeCodeTurn()).rejects.toThrow("press Resume");
     expect(prompt).not.toHaveBeenCalled();
@@ -89,6 +92,23 @@ describe("a task that runs in the person's Claude Code", () => {
     claudeCodeTurnPermits.permitResume(executor.task.id);
     await executor.continueClaudeCodeTurn();
     expect(prompt.mock.calls[1][0]).toBe("Make it blue");
+  });
+
+  it("lets the messages that were still waiting follow under the same Resume", async () => {
+    const executor = create();
+    const { id } = executor.task;
+    executor.daemon.takeMessagesAtRestart = vi.fn(async () => ({
+      interrupted: { message: "Add a scene", messageId: "m1" },
+      waiting: [{ message: "Add music", messageId: "m2" }],
+    }));
+    vi.spyOn(ClaudeCodeRunner.prototype, "hasConversation").mockReturnValue(true);
+    await expect(executor.continueClaudeCodeTurn()).rejects.toThrow("press Resume");
+    expect(claudeCodeTurnPermits.hasMessage(id, "Add music", "m2")).toBe(false);
+    claudeCodeTurnPermits.permitResume(id);
+    await executor.continueClaudeCodeTurn();
+    expect(prompt.mock.calls[0][0]).toMatch(/Add a scene$/);
+    expect(claudeCodeTurnPermits.hasMessage(id, "Add a scene", "m1")).toBe(false);
+    expect(claudeCodeTurnPermits.takeMessage(id, "Add music", "m2")).toBe(true);
   });
 
   it("uses the direct runner, once for each start by the person", async () => {

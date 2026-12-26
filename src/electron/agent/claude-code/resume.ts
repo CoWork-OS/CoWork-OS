@@ -14,3 +14,35 @@ export function continueAfterRestart(lastMessage: string | undefined): string {
     ? `${CONTINUE_AFTER_RESTART_PROMPT}\n\nMy last message was:\n\n${last}`
     : CONTINUE_AFTER_RESTART_PROMPT;
 }
+
+/** Set by the daemon on a stored message that the person sent from the desktop window. */
+export const SENT_IN_WINDOW_FIELD = "sentInWindow";
+
+export interface MessagesAtRestart {
+  /** The newest message that had reached Claude Code: the turn that was cut off. */
+  interrupted?: { message: string; messageId?: string };
+  /** Messages from the window that were still waiting for their turn, oldest first. */
+  waiting: Array<{ message: string; messageId: string }>;
+}
+
+/** Tells the message of the cut-off turn from those that were never sent. */
+export function messagesAtRestart(events: Array<{ payload?: unknown }>): MessagesAtRestart {
+  const found: MessagesAtRestart = { waiting: [] };
+  for (const event of events) {
+    const payload = event.payload as Record<string, unknown> | undefined;
+    if (typeof payload?.message !== "string") continue;
+    const { message } = payload;
+    const messageId =
+      typeof payload.messageId === "string" ? payload.messageId.trim() || undefined : undefined;
+    const status = payload.deliveryStatus ?? payload.status;
+    // A message is accepted just before it is sent, so an earlier state was never sent.
+    if (status === "queued" || status === "started" || status === "failed") {
+      if (status !== "failed" && messageId && payload[SENT_IN_WINDOW_FIELD] === true) {
+        found.waiting.push({ message, messageId });
+      }
+      continue;
+    }
+    found.interrupted = { message, ...(messageId ? { messageId } : {}) };
+  }
+  return found;
+}

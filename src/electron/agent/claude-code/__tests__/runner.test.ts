@@ -272,6 +272,29 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(shown.map((event) => event.payload.text)).toEqual(["Half an ans"]);
   });
 
+  it("does not say it is thinking while a command runs", async () => {
+    const content = [{ type: "tool_use", id: "a", name: "Bash", input: { command: "sleep 9" } }];
+    steps(
+      { init: {} },
+      { print: { type: "assistant", message: { content } } },
+      // The program ends the message only after it has sent the call.
+      { print: { type: "stream_event", event: { type: "content_block_stop", index: 0 } } },
+      { print: { type: "stream_event", event: { type: "message_stop" } } },
+      { wait: 2_600 },
+      {
+        print: {
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] },
+        },
+      },
+      done(),
+    );
+    await create().prompt("One");
+    const types = events.map((event) => event.type);
+    const during = types.slice(types.indexOf("tool_call"), types.indexOf("tool_result"));
+    expect(during).not.toContain("llm_streaming");
+  });
+
   it("keeps secrets in a tool's output out of the task's history", async () => {
     const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
     const result = (id: string, content: string) => ({

@@ -679,7 +679,7 @@ export class ClaudeCodeRunner {
         // Pieces of a message that follows in full: shown, never acted on, and not counted twice.
         received -= line.length;
         if (started && !options.checksMissing() && !message.parent_tool_use_id) {
-          progress.observe(message.event);
+          progress.observe(message.event, calls.size > 0);
         }
         return;
       }

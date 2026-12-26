@@ -6555,6 +6555,11 @@ export async function setupIpcHandlers(
     checkRateLimit(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT);
     const input = validateInput(EditQueuedTaskInputSchema, data, "queued message edit");
     await authorizeTaskForEvent(event, input.taskId, "contribute");
+    // A waiting message keeps its owner's permission to start Claude Code, whatever it says.
+    const task = await taskRepo.findById(input.taskId);
+    if (!isLocalOwner(event) && isClaudeCodeRuntime(task?.agentConfig)) {
+      throw new Error("Only the owner can edit a message that is waiting for Claude Code.");
+    }
     return agentDaemon.editQueuedTaskInput(input);
   });
 
@@ -11864,6 +11869,7 @@ export async function setupIpcHandlers(
   );
   setupClaudeCodeHandlers({
     getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
   });
 

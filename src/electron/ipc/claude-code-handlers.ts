@@ -42,6 +42,8 @@ const newSessionSchema = z
 export interface ClaudeCodeIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   checkStatus?: () => Promise<ClaudeCodeStatus>;
+  /** Refuses a window that is bound to someone who may not manage this task. */
+  authorizeTask: (event: IpcMainInvokeEvent, taskId: string) => Promise<unknown>;
   /** Saves the choice; it refuses a session that does not run in Claude Code. */
   setTaskOptions: (taskId: string, options: ClaudeCodeOptions) => Task;
 }
@@ -88,7 +90,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   const handle = <T>(
     channel: string,
     rate: (typeof RATE_LIMIT_CONFIGS)[keyof typeof RATE_LIMIT_CONFIGS],
-    action: (raw: unknown) => T | Promise<T>,
+    action: (raw: unknown, event: IpcMainInvokeEvent) => T | Promise<T>,
   ) => {
     rateLimiter.configure(channel, rate);
     ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
@@ -96,7 +98,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
         throw new Error("Claude Code can only be set up in the main window.");
       }
       if (!rateLimiter.check(channel)) throw new Error("Rate limit exceeded. Try again shortly.");
-      return action(raw);
+      return action(raw, event);
     });
   };
 
@@ -132,10 +134,15 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     return state();
   });
 
-  handle(CLAUDE_CODE_IPC_CHANNELS.SET_TASK_OPTIONS, RATE_LIMIT_CONFIGS.standard, (raw) => {
-    const { taskId, ...options } = validateInput(taskOptionsSchema, raw, "Claude Code options");
-    return deps.setTaskOptions(taskId, options);
-  });
+  handle(
+    CLAUDE_CODE_IPC_CHANNELS.SET_TASK_OPTIONS,
+    RATE_LIMIT_CONFIGS.standard,
+    async (raw, event) => {
+      const { taskId, ...options } = validateInput(taskOptionsSchema, raw, "Claude Code options");
+      await deps.authorizeTask(event, taskId);
+      return deps.setTaskOptions(taskId, options);
+    },
+  );
 
   handle(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const { refresh } = validateInput(limitsSchema, raw, "Claude Code limits");

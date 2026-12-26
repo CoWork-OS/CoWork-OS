@@ -57,7 +57,7 @@ export class ClaudeCodeProgress {
   }
 
   /** One event of the model's stream, as Claude Code passes it on. */
-  observe(raw: unknown): void {
+  observe(raw: unknown, toolRuns = false): void {
     const event = record(raw);
     if (event.type === "content_block_start") {
       const block = record(event.content_block);
@@ -85,7 +85,9 @@ export class ClaudeCodeProgress {
       }
       this.schedule();
     } else if (event.type === "content_block_stop") {
-      this.waiting();
+      // The end of a tool call arrives after the call itself, when the tool already runs.
+      if (toolRuns) this.clear();
+      else this.waiting();
     }
   }
 

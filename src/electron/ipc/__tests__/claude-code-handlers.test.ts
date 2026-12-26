@@ -52,6 +52,7 @@ const READY: ClaudeCodeStatus = {
 };
 const checkStatus = vi.fn(async () => READY);
 const setTaskOptions = vi.fn((id: string) => ({ id }) as Task);
+const authorizeTask = vi.fn(async (_event: unknown, _taskId: string): Promise<unknown> => ({}));
 const call = (channel: string, raw?: unknown, event: unknown = fromMainWindow) =>
   registered.get(channel)!(event, raw);
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   setupClaudeCodeHandlers({
     getMainWindow: () => ({ isDestroyed: () => false, webContents }) as Any,
     checkStatus,
+    authorizeTask,
     setTaskOptions,
   });
 });
@@ -100,6 +102,16 @@ describe("Claude Code IPC", () => {
     ]) {
       await expect(call(CHANNELS.SET_TASK_OPTIONS, raw)).rejects.toThrow();
     }
+    expect(setTaskOptions).not.toHaveBeenCalled();
+  });
+
+  it("leaves a session alone when its window may not manage it", async () => {
+    const taskId = "11111111-2222-4333-8444-555555555555";
+    authorizeTask.mockRejectedValueOnce(new Error("Not allowed"));
+    await expect(call(CHANNELS.SET_TASK_OPTIONS, { taskId, model: "opus" })).rejects.toThrow(
+      "Not allowed",
+    );
+    expect(authorizeTask).toHaveBeenCalledWith(fromMainWindow, taskId);
     expect(setTaskOptions).not.toHaveBeenCalled();
   });
 

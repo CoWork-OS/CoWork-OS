@@ -27,6 +27,11 @@ Choose **Across this bot's tasks** for persistent files/sign-ins, or **Fresh com
 for each task** for disposable work. An existing Cua Space is always retained.
 Existing bots and tasks keep their current routes unless this mode is selected.
 
+The browser app offers the same choices in **Build** (in the Calm style) and in **New bot**
+and **Edit bot**, and shows how many can run at once on that server, or what is missing.
+Its Build view starts fresh computers only: worktrees, Build Compare, and a named or
+remotely placed Cua computer for a task stay in the desktop app.
+
 The task API accepts `agentConfig.executionEnvironment`; bot create/update accepts
 `executionEnvironment`. Both use this shape:
 
@@ -50,8 +55,9 @@ The built-in backend needs a running Docker or Podman engine. It reuses the bot
 desktop image, unprivileged user, network enforcement, resource limits and
 loopback-only viewer. Its work folder is `/home/bot/work`. Existing SSH-host and
 shared-desktop settings apply. Placement is pinned when the task allocates its
-computer. At most two dedicated computers start concurrently by default;
-`COWORK_MAX_TASK_COMPUTERS=1..8` changes the local limit.
+computer. How many dedicated computers run at once follows the memory of the machine
+that runs the containers: one for about each 3 GB beyond the first 1.5 GB, from one to
+eight, or two when it cannot be read. `COWORK_MAX_TASK_COMPUTERS=1..8` sets it instead.
 
 The Cua backend needs `cua mcp`, `cua sandbox exec -i` (Cua 0.7+), and a Linux
 Space with Python, Chromium, X11 capture/input tools, and Node for JavaScript.

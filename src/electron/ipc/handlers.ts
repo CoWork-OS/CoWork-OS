@@ -1,5 +1,4 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
-import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import {
   loadSessionRetentionSettings,
   saveSessionRetentionSettings,
@@ -287,6 +286,11 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
 import { resolveSelectedAgentRoleIds } from "../agents/mentions";
+import {
+  newAgentRoleComputerFields,
+  normalizeAgentRoleComputerFields,
+  normalizeAgentRoleModelFields,
+} from "../agents/agent-role-request";
 
 import {
   SessionMembershipService,
@@ -335,7 +339,6 @@ import {
   isTempWorkspaceId,
   AgentConfig,
   LLMReasoningEffort,
-  LLMProviderType,
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallQuery,
@@ -437,7 +440,6 @@ import {
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
   TaskConnectorOffSchema,
-  AgentRoleModelFieldsSchema,
   TaskMessageSchema,
   EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
@@ -475,11 +477,6 @@ import {
   WorkspaceIdSchema,
   StringIdSchema,
   AgentRoleAccessProfileIdSchema,
-  AgentRoleWorksOnSchema,
-  AgentRoleDesktopHostSchema,
-  AgentRoleDesktopGroupSchema,
-  AgentRoleFileAccessSchema,
-  AgentRoleDesktopNetworkSchema,
   MCPConnectorOAuthSchema,
   ChatGPTImportSchema,
   TextMemoryImportSchema,
@@ -1155,26 +1152,6 @@ export function getNotificationService(): NotificationService | null {
 }
 
 // Helper to check rate limit and throw if exceeded
-/**
- * A bot's own model from the renderer: a known provider and a model key, or cleared (empty or
- * null becomes null, "follow the default model"). Fields that were not sent stay absent.
- */
-function normalizeAgentRoleModelFields(request: unknown): {
-  providerType?: LLMProviderType | null;
-  modelKey?: string | null;
-} {
-  const raw = (request && typeof request === "object" ? request : {}) as Record<string, unknown>;
-  const value = validateInput(
-    AgentRoleModelFieldsSchema,
-    { providerType: raw.providerType, modelKey: raw.modelKey },
-    "bot model",
-  );
-  return {
-    ...(value.providerType !== undefined ? { providerType: value.providerType || null } : {}),
-    ...(value.modelKey !== undefined ? { modelKey: value.modelKey || null } : {}),
-  };
-}
-
 function checkRateLimit(
   channel: string,
   _config: {
@@ -9857,34 +9834,11 @@ export async function setupIpcHandlers(
     if (request.companyId !== undefined && request.companyId !== null) {
       request.companyId = validateInput(UUIDSchema, request.companyId, "company ID");
     }
-    if (request.executionEnvironment)
-      request.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        request.executionEnvironment,
-      );
-    Object.assign(request, normalizeAgentRoleModelFields(request));
-    if (request.worksOn !== undefined) {
-      request.worksOn =
-        validateInput(AgentRoleWorksOnSchema, request.worksOn, "works on") ?? undefined;
-    }
-    if (request.desktopHost !== undefined) {
-      request.desktopHost =
-        validateInput(AgentRoleDesktopHostSchema, request.desktopHost, "desktop server") ??
-        undefined;
-    }
-    if (request.desktopGroup !== undefined) {
-      request.desktopGroup =
-        validateInput(AgentRoleDesktopGroupSchema, request.desktopGroup, "shared desktop") ??
-        undefined;
-    }
-    if (request.fileAccess !== undefined) {
-      request.fileAccess =
-        validateInput(AgentRoleFileAccessSchema, request.fileAccess, "files") ?? undefined;
-    }
-    if (request.desktopNetwork !== undefined) {
-      request.desktopNetwork =
-        validateInput(AgentRoleDesktopNetworkSchema, request.desktopNetwork, "desktop network") ??
-        undefined;
-    }
+    Object.assign(
+      request,
+      normalizeAgentRoleModelFields(request),
+      newAgentRoleComputerFields(request),
+    );
     return agentRoleRepo.create(request);
   });
 
@@ -9895,11 +9849,8 @@ export async function setupIpcHandlers(
       ...request,
       id: validated,
       ...normalizeAgentRoleModelFields(request),
+      ...normalizeAgentRoleComputerFields(request),
     };
-    if (normalizedRequest.executionEnvironment)
-      normalizedRequest.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        normalizedRequest.executionEnvironment,
-      );
     if (normalizedRequest.companyId !== undefined && normalizedRequest.companyId !== null) {
       normalizedRequest.companyId = validateInput(
         UUIDSchema,
@@ -9924,43 +9875,6 @@ export async function setupIpcHandlers(
         throw new Error("That access profile does not exist.");
       }
       normalizedRequest.accessProfileId = profileId;
-    }
-    // "Works on": which computer the bot's tasks may drive. Running sessions pick up a change
-    // on their next tool call, because the executor reads it from the role.
-    if (normalizedRequest.worksOn !== undefined) {
-      normalizedRequest.worksOn = validateInput(
-        AgentRoleWorksOnSchema,
-        normalizedRequest.worksOn,
-        "works on",
-      );
-    }
-    if (normalizedRequest.desktopHost !== undefined) {
-      normalizedRequest.desktopHost = validateInput(
-        AgentRoleDesktopHostSchema,
-        normalizedRequest.desktopHost,
-        "desktop server",
-      );
-    }
-    if (normalizedRequest.desktopGroup !== undefined) {
-      normalizedRequest.desktopGroup = validateInput(
-        AgentRoleDesktopGroupSchema,
-        normalizedRequest.desktopGroup,
-        "shared desktop",
-      );
-    }
-    if (normalizedRequest.fileAccess !== undefined) {
-      normalizedRequest.fileAccess = validateInput(
-        AgentRoleFileAccessSchema,
-        normalizedRequest.fileAccess,
-        "files",
-      );
-    }
-    if (normalizedRequest.desktopNetwork !== undefined) {
-      normalizedRequest.desktopNetwork = validateInput(
-        AgentRoleDesktopNetworkSchema,
-        normalizedRequest.desktopNetwork,
-        "desktop network",
-      );
     }
     const result = await agentRoleRepo.update(normalizedRequest);
     if (!result) {

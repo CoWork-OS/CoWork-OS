@@ -78,6 +78,7 @@ import { createBrowserMailboxDefinitions } from "./browser-mailbox-methods";
 import { createBrowserNavigationDefinitions } from "./browser-navigation-methods";
 import { createBrowserPlanningDefinitions } from "./browser-planning-methods";
 import { createBrowserQueueDefinitions } from "./browser-queue-methods";
+import { createBrowserBotDefinitions } from "./browser-bot-methods";
 import { BrowserComputers } from "./browser-computer-methods";
 import { HostComputers } from "../../electron/computer-use/host-computers";
 import { createBrowserDeviceDefinitions } from "./browser-device-methods";
@@ -278,6 +279,7 @@ export function createBrowserHostApplication(
     }),
     ...createBrowserQueueDefinitions(options.agentDaemon),
     ...computers?.definitions(),
+    ...createBrowserBotDefinitions(agentRoles),
     ...notifications,
     ...(options.getAttentionService
       ? createBrowserAttentionDefinitions({

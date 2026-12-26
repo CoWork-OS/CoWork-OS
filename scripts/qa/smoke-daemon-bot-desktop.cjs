@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Two bots use their own desktops at the same time in the real Node daemon, with real
 // containers and a synthetic local model. Then a person watches one of them in the browser app,
-// takes it over, types, and hands it back. No account or paid model call.
+// takes it over, types, and hands it back, starts a build on a fresh Linux computer and creates
+// a bot that works on one. No account or paid model call.
 //
 //   npm run build:daemon && npm run build:web && node scripts/qa/smoke-daemon-bot-desktop.cjs
 //
@@ -49,6 +50,9 @@ const steps = (bot) => [
   ["desktop_run", { command: "sleep 1; tail -n 1 ~/work/requests.log" }],
 ];
 
+/** A build started in the browser app, which should run on a fresh computer. */
+const BUILD = { prompt: "Build the page for probe gamma", command: "hostname; pwd" };
+
 /** Plays each bot's steps and keeps the tool results it is sent back. */
 const provider = http.createServer(async (req, res) => {
   let body = "";
@@ -87,6 +91,16 @@ const provider = http.createServer(async (req, res) => {
       bot.startedAt ??= Date.now();
       message.content = "";
       message.tool_calls = [{ function: { name, arguments: args } }];
+    }
+  }
+  if (text.includes(BUILD.prompt) && tools.includes("run_command")) {
+    if (BUILD.asked) BUILD.result ??= text;
+    else {
+      BUILD.asked = true;
+      message.content = "";
+      message.tool_calls = [
+        { function: { name: "run_command", arguments: { command: BUILD.command } } },
+      ];
     }
   }
   res.end(
@@ -226,6 +240,7 @@ async function useInBrowserApp(bot, origin, code) {
     await sleep(1000);
     assert.equal(await page.getByText("Action unavailable in this browser").count(), 0);
     await shot("conversation");
+    await chooseComputers(page, shot);
   } catch (error) {
     await shot("failed");
     console.error(consoleLines.slice(-20).join("\n"));
@@ -233,6 +248,61 @@ async function useInBrowserApp(bot, origin, code) {
   } finally {
     await browser.close();
   }
+}
+
+async function until(done, message) {
+  for (let i = 0; i < 60; i++) {
+    if (done()) return;
+    await sleep(500);
+  }
+  assert.fail(message);
+}
+
+/** A person starts a build on a fresh computer and creates a bot that works on one. */
+async function chooseComputers(page, shot) {
+  // Build is in the Calm style.
+  await page.evaluate(async () => {
+    const appearance = await window.electronAPI.getAppearanceSettings();
+    await window.electronAPI.saveAppearanceSettings({ ...appearance, visualTheme: "calm" });
+  });
+  await page.reload();
+  const main = page.getByRole("navigation", { name: "Main", exact: true });
+  await main.getByRole("button", { name: "More", exact: true }).click();
+  await main.getByRole("menuitem", { name: "Build", exact: true }).click();
+  await page.getByLabel("Task computer").selectOption("bot-desktop");
+  await page.getByRole("button", { name: /^Permission access mode/ }).click();
+  await page.getByRole("menuitemradio", { name: /Full access/ }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await page.getByText(/can run at once on this server|One can run at a time/).waitFor();
+  await page.getByLabel("Describe what to build").fill(BUILD.prompt);
+  await shot("build");
+  await page.getByRole("button", { name: "Start building" }).click();
+  await until(() => BUILD.result, "The build did not run its command.");
+  await shot("building");
+  assert.match(BUILD.result, /bot-desktop\\+n\/home\/bot\/work/, "The build runs on its computer.");
+  await until(() => runningDesktops().length === BOTS.length, "The build's computer was kept.");
+
+  await main.getByRole("button", { name: "Bots", exact: true }).click();
+  await page.getByRole("button", { name: "New bot" }).first().click();
+  const form = page.getByRole("dialog", { name: "New bot" });
+  await form.getByLabel("Name").fill("Gamma");
+  await form.getByLabel("Works on").selectOption("own_desktop");
+  await form.getByLabel("Computer execution").selectOption("bot-desktop");
+  await form.getByLabel("Keep this computer").selectOption("task");
+  await shot("new-bot");
+  await form.getByRole("button", { name: "Create bot" }).click();
+  await form.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Edit Gamma" }).first().click();
+  const edit = page.getByRole("dialog", { name: "Edit bot" });
+  assert.equal(await edit.getByLabel("Works on").inputValue(), "own_desktop");
+  assert.equal(await edit.getByLabel("Computer execution").inputValue(), "bot-desktop");
+  await edit.getByLabel("Works on").selectOption("off");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await edit.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Edit Gamma" }).first().click();
+  await edit.getByLabel("Works on").waitFor();
+  assert.equal(await edit.getByLabel("Works on").inputValue(), "off");
+  assert.equal(await page.getByText("Action unavailable in this browser").count(), 0);
 }
 
 let browser;
@@ -328,6 +398,9 @@ async function main() {
   const { code } = await request("web.pair", {});
   await useInBrowserApp(bot, `http://127.0.0.1:${port}`, code);
   console.log("A person watched, took over and handed back a desktop in the browser app.");
+  console.log(
+    "A build ran on a fresh computer and a bot was given one, both from the browser app.",
+  );
 }
 
 main()

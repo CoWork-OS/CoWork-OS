@@ -24,7 +24,11 @@ import {
 import { getWorkspaceStatusFolderLabel } from "../MainContent/welcome-suggestions";
 import { ModelDropdown, type ModelDropdownProps } from "../MainContent/ModelDropdown";
 import { type PendingAttachment } from "../MainContent/attachments";
-import { hasHostMethod } from "../../host/browser-capabilities";
+import { hasHostMethod, isBrowserHost } from "../../host/browser-capabilities";
+import {
+  describeTaskComputerCapacity,
+  useTaskComputerCapacity,
+} from "../../hooks/useTaskComputerCapacity";
 import { CalmFolderMenu } from "./CalmTopBar";
 import { BuildAccessPicker, useBuildAccessProfile } from "./BuildAccessPicker";
 import type { AccessProfileId } from "../../../shared/access-profiles";
@@ -416,10 +420,14 @@ export function BuildPanel({
     computer,
     resolveAccessProfileDefinition(access.profileId, access.customProfiles),
   );
+  const capacity = useTaskComputerCapacity(computer === "bot-desktop");
+  const computerIssue =
+    computerPolicyIssue ??
+    (capacity && !capacity.available ? describeTaskComputerCapacity(capacity) : null);
   const canSubmit =
     (value.trim().length > 0 || attachments.length > 0) &&
     !submitting &&
-    !computerPolicyIssue &&
+    !computerIssue &&
     (checkoutMode === "local" || worktreeAvailable);
 
   /**
@@ -608,14 +616,14 @@ export function BuildPanel({
                 checkoutMode === "compare"
                   ? "Compare builds run on this computer"
                   : computer === "host"
-                    ? "Computer: build on this computer"
+                    ? `Computer: build on ${isBrowserHost() ? "the server" : "this computer"}`
                     : "Computer: build on a fresh computer that is deleted when the task ends"
               }
               value={computer}
               disabled={submitting || checkoutMode === "compare"}
               onChange={(next) => setComputer(next as typeof computer)}
             >
-              <option value="host">This computer</option>
+              <option value="host">{isBrowserHost() ? "The server" : "This computer"}</option>
               <option value="bot-desktop">Fresh Linux computer</option>
               <option value="cua">Fresh Cua Space</option>
             </BuildSelect>
@@ -657,10 +665,10 @@ export function BuildPanel({
             disabled={submitting}
           />
         </div>
-        {computerPolicyIssue ? (
+        {computerIssue ? (
           <p className="calm-build-notice" role="status">
             <TriangleAlert size={14} aria-hidden="true" />
-            <span>{computerPolicyIssue}</span>
+            <span>{computerIssue}</span>
           </p>
         ) : null}
         {computer !== "host" && checkoutMode !== "compare" ? (
@@ -726,9 +734,11 @@ export function BuildPanel({
               ? "Builds the same request in separate checkouts from one commit. Compare them below and merge one."
               : checkoutMode === "worktree" && worktreeAvailable
                 ? "Starts from committed code in a separate checkout. Local uncommitted changes stay in your folder."
-                : !worktreeAvailable
-                  ? worktreeReason
-                  : "Local builds edit this folder. Choose Worktree to keep changes isolated."}
+                : capacity?.available
+                  ? `Builds on a Linux computer that is deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
+                  : !worktreeAvailable
+                    ? worktreeReason
+                    : "Local builds edit this folder. Choose Worktree to keep changes isolated."}
           </p>
           <span className="calm-build-hints" aria-hidden="true">
             <kbd>↵</kbd> to build · <kbd>⇧↵</kbd> new line

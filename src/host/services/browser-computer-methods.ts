@@ -104,6 +104,11 @@ export class BrowserComputers {
     });
     const change = { mutation: true };
     return {
+      getTaskComputerCapacity: {
+        capability: "computers.control",
+        maxArgs: 0,
+        handler: () => computers.capacity(),
+      },
       getComputerView: method(
         "read",
         (taskId, [, knownFrame], context) => this.poll(context, taskId, knownFrame as number),

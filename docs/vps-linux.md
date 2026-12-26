@@ -319,6 +319,9 @@ Rootless Podman cannot start from these units, because `NoNewPrivileges=true` bl
 it needs. CoWork OS installed with Docker Compose cannot start desktops either: its container has
 no access to Docker, on purpose.
 
+In the browser app, choose it under **Works on** in **New bot** or **Edit bot**. For one build,
+choose **Fresh Linux computer** in **Build**. Both say how many can run at once on this server.
+
 To watch a bot's desktop, open the browser app, then the bot's task or conversation, and choose
 **Open desktop**. The screen comes through CoWork OS's own signed-in connection, so there is no
 extra port to open. It only shows the desktop until you choose **Take over**. The bot then cannot

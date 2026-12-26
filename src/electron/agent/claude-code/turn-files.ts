@@ -5,11 +5,13 @@
  * Its Write and Edit calls name their file. What a command writes shows only on disk, so the
  * workspace is searched once, after the turn, when nothing is being written any more.
  */
+import { createHash } from "node:crypto";
 import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { modifiedSince } from "../../utils/file-freshness";
 import { isPathStrictlyInside } from "../../utils/path-containment";
+import { COWORK_TASK_TMP_ROOT, ensureCoWorkPrivatePathsExcluded } from "../workspace-private-paths";
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 const VIDEO = /\.(?:mp4|webm)$/i;
@@ -19,6 +21,27 @@ const MAX_DEPTH = 8;
 const MAX_REPORTED = 20;
 /** More pictures than this are the frames of something, not results. */
 const MAX_UNNAMED_PICTURES = 4;
+const SEEN_PICTURES_FOLDER = `${COWORK_TASK_TMP_ROOT}/seen-pictures`;
+const PICTURE_TYPES: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+};
+
+/** A picture in a tool result, as the program received it. */
+export interface PictureData {
+  mediaType: string;
+  /** Base64. */
+  data: string;
+}
+
+/** What the conversation needs to show a picture the agent looked at. */
+export interface SeenPicture {
+  picturePath: string;
+  /** The file it looked at, when `picturePath` is a copy of it. */
+  pictureSource?: string;
+}
 
 interface Found {
   file: string;
@@ -59,12 +82,44 @@ export class TurnFiles {
     this.emit(isNew ? "file_created" : "file_modified", { path: this.relative(target) });
   }
 
-  /** A picture it looked at. Returns its path when the conversation can show it. */
-  lookedAt(file: string): string | undefined {
+  /**
+   * A picture it looked at, when the conversation can show it. A copy is kept: the file is often
+   * drawn over or deleted a moment later, and the conversation must go on showing this one.
+   */
+  lookedAt(file: string, picture?: PictureData): SeenPicture | undefined {
     const target = this.resolve(file);
     if (!PICTURE.test(target) || !isPathStrictlyInside(this.root, target)) return undefined;
     this.pictures.add(target);
-    return this.relative(target);
+    const source = this.relative(target);
+    const copy = picture && this.keepCopy(source, picture);
+    return copy ? { picturePath: copy, pictureSource: source } : { picturePath: source };
+  }
+
+  private keepCopy(source: string, picture: PictureData): string | undefined {
+    const extension = PICTURE_TYPES[picture.mediaType];
+    if (!extension || !picture.data) return undefined;
+    try {
+      const bytes = Buffer.from(picture.data, "base64");
+      const hash = createHash("sha256").update(source).update(bytes).digest("hex").slice(0, 12);
+      const name = path.basename(source, path.extname(source)).slice(0, 60);
+      const folder = path.join(this.root, SEEN_PICTURES_FOLDER);
+      ensureCoWorkPrivatePathsExcluded(this.root);
+      fsSync.mkdirSync(folder, { recursive: true });
+      // A link in the workspace must not lead the copy out of it.
+      const root = fsSync.realpathSync(this.root);
+      if (!isPathStrictlyInside(root, fsSync.realpathSync(folder))) return undefined;
+      const copy = path.join(folder, `${name}-${hash}${extension}`);
+      try {
+        fsSync.writeFileSync(copy, bytes, { flag: "wx" });
+      } catch (error) {
+        // The name holds the content's hash, so one that is there is the same picture.
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      return this.relative(copy);
+    } catch {
+      // A full disk or a folder that takes no files: show the file itself.
+      return undefined;
+    }
   }
 
   /** Reports what commands made, as the answer presents it. Returns the paths. */

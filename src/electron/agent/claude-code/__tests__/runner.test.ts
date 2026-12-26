@@ -323,6 +323,33 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
+  it("shows the picture it looked at, as it was then", async () => {
+    const input = { file_path: "still.png" };
+    const source = { type: "base64", media_type: "image/png", data: "eA==" };
+    const user = (content: unknown) => ({
+      print: {
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "a", content }] },
+      },
+    });
+    steps(
+      { init: {} },
+      {
+        print: {
+          type: "assistant",
+          message: { content: [{ type: "tool_use", id: "a", name: "Read", input }] },
+        },
+      },
+      user([{ type: "image", source }]),
+      done(),
+    );
+    await create().prompt("One");
+    expect(events.find((event) => event.type === "tool_result")?.payload).toMatchObject({
+      picturePath: expect.stringMatching(/^\.cowork\/tmp\/seen-pictures\/still-\w+\.png$/),
+      pictureSource: "still.png",
+    });
+  });
+
   it("shows a background command until it ends, and waits for it", async () => {
     const output = path.join(base, "b1.output");
     fs.writeFileSync(output, "rendered 48 frames");

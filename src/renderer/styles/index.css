@@ -3143,39 +3143,101 @@ a,
 
 /* Exact content an approval covers (for example an AppleScript), shown verbatim. */
 .input-request-preview {
+  --command-shell-bg: var(--color-bg-primary);
   margin: 0 0 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg-secondary);
-  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-bg-primary);
 }
 
 .input-request-preview-label {
-  padding: 6px 10px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 8px 12px 0;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border);
 }
 
-.input-request-preview-text {
+.input-request-preview-body {
+  position: relative;
+  padding: 8px 6px 8px 12px;
+}
+
+/* Two classes, so it outranks the theme's .theme-light pre / code fill. */
+.input-request-preview .input-request-preview-text {
   margin: 0;
-  padding: 8px 10px;
-  max-height: 220px;
+  padding: 0 34px 0 0;
+  max-height: min(34vh, 300px);
   overflow: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 1.5;
-  white-space: pre;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;
+}
+
+.input-request-preview .input-request-preview-text code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+/* Six lines; the last ones fade into the button that shows the rest. */
+.input-request-preview .input-request-preview-text.folded {
+  max-height: 108px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+.input-request-preview-prompt {
+  color: var(--color-text-muted);
+  user-select: none;
+}
+
+.input-request-preview-body:hover .command-shell-copy {
+  opacity: 1;
+}
+
+.input-request-preview-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0 0 9px 9px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.input-request-preview-toggle:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.input-request-preview-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .input-request-preview-note {
   margin: 0;
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: 6px 12px;
+  font-size: 12px;
   color: var(--color-text-secondary);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .input-request-options {
@@ -3469,7 +3531,7 @@ a,
   cursor: not-allowed;
 }
 
-/* Approval decision: one row (what will run + Deny / Allow), one quiet line, details on demand. */
+/* Approval decision: who asks and why beside Deny / Allow, then the exact content. */
 .input-request-card.input-request-card-approval {
   padding: 12px 14px 12px 16px;
 }
@@ -3484,31 +3546,6 @@ a,
   flex: 1 1 auto;
   min-width: 0;
   padding-top: 3px;
-}
-
-/* Scoped to the card so it outranks the theme's .theme-light pre / code fill. */
-.input-request-card-approval .input-request-approval-command,
-.input-request-card-approval .input-request-approval-command code {
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-
-.input-request-approval-command {
-  margin: 0;
-  max-height: 120px;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--color-text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.input-request-approval-command code::before {
-  content: "$ ";
-  color: var(--color-text-muted);
 }
 
 .input-request-approval-title {
@@ -3540,36 +3577,63 @@ a,
   text-wrap: pretty;
 }
 
+.input-request-approval-purpose {
+  margin: 1px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
 .input-request-approval-risks {
-  margin: 8px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
   padding: 0;
   list-style: none;
   font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
+  line-height: 18px;
 }
 
 .input-request-approval-risks li {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 7px;
 }
 
-.input-request-approval-risks li > span {
-  flex-shrink: 0;
+.input-request-approval-risks li > svg {
+  flex: none;
+  margin-top: 2.5px;
   color: var(--color-warning);
 }
 
-.input-request-card-approval .input-request-approval-risks code {
+.input-request-approval-risks li > div {
   min-width: 0;
+}
+
+.input-request-approval-risk-reason {
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.input-request-card-approval .input-request-approval-risks code {
+  display: block;
   padding: 0;
   border: none;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--color-text-primary);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* In line with the reasons above it, past their icon. */
+.input-request-approval-risks .input-request-approval-risks-more {
+  padding-left: 20px;
+  color: var(--color-text-muted);
 }
 
 .input-request-approval-summary {
@@ -3587,20 +3651,39 @@ a,
 
 .input-request-card-approval .input-request-preview {
   margin: 10px 0 0;
-  border: none;
-  background: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
 }
 
-.input-request-card-approval .input-request-preview-label {
-  padding: 7px 10px 0;
-  border-bottom: none;
-  font-weight: 500;
-  color: var(--color-text-muted);
+/* An opened text takes the height that is left and scrolls by itself, so Deny and Allow stay in
+   view above it. */
+.input-request-card-approval:has(> .input-request-preview.open) {
+  display: flex;
+  flex-direction: column;
 }
 
-.input-request-card-approval .input-request-preview-note {
-  padding-top: 0;
-  border-top: none;
+.input-request-card-approval:has(> .input-request-preview.open) > * {
+  flex: none;
+}
+
+.input-request-card-approval > .input-request-preview.open {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 160px;
+}
+
+.input-request-card-approval > .input-request-preview.open > .input-request-preview-body {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.input-request-card-approval > .input-request-preview.open .input-request-preview-text {
+  flex: 1;
+  max-height: none;
+}
+
+.input-request-card-approval > .input-request-preview.open > .input-request-preview-toggle {
+  flex: none;
 }
 
 .input-request-approval-details {

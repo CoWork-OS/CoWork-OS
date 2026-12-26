@@ -65,6 +65,7 @@ export function matchesDangerousCommandRule(executable: string): boolean {
 const NAMED_OTHERWISE =
   /(?:\\|(?:^|[\n;&|(`]|\b(?:sudo|env|xargs|exec|command))\s*[\w.~$-]*\/(?:[\w.~$-]+\/)*)(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)(?=[\s.;&|)]|$)/i;
 
+/** How many places the card lists, unless there are more reasons than that. */
 const MAX_RISKS = 4;
 const MAX_EXCERPT = 160;
 // Where one simple command ends. An escaped `\;` belongs to `find -exec`, `2>&1` is a redirect.
@@ -90,6 +91,15 @@ function excerptAround(command: string, index: number): string {
 
 function everywhere(pattern: RegExp): RegExp {
   return new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`);
+}
+
+/** One place for every reason first, so many of one kind never push another kind off the card. */
+function pickRisks(all: CommandRisk[]): CommandRisk[] {
+  const reasons = new Set<string>();
+  const firsts = all.filter(({ reason }) => !reasons.has(reason) && reasons.add(reason));
+  const others = all.filter((risk) => !firsts.includes(risk));
+  const picked = [...firsts, ...others.slice(0, Math.max(0, MAX_RISKS - firsts.length))];
+  return all.filter((risk) => picked.includes(risk));
 }
 
 /**
@@ -129,9 +139,10 @@ export function describeCommandRisks(command: string): {
     }
   }
   const all = [...risks.values()];
+  const picked = pickRisks(all);
   return {
     asks: sensitive || all.length > 0,
-    risks: all.slice(0, MAX_RISKS),
-    more: Math.max(0, all.length - MAX_RISKS),
+    risks: picked,
+    more: all.length - picked.length,
   };
 }

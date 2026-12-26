@@ -50,13 +50,49 @@ describe("the files a turn made", () => {
   it("shows a few pictures, but not the frames of something or one it only looked at", async () => {
     write("chart.png");
     write("check.png");
-    expect(files.lookedAt(path.join(root, "check.png"))).toBe("check.png");
+    expect(files.lookedAt(path.join(root, "check.png"))).toEqual({ picturePath: "check.png" });
     await files.finish("Done!");
     expect(events).toEqual([["file_created", { path: "chart.png", type: "image" }]]);
     events.length = 0;
     for (let index = 0; index < 30; index += 1) write(`frames/${index}.png`);
     await files.finish("Done!");
     expect(events).toEqual([]);
+  });
+
+  it("keeps each version of a picture it looked at, also when the file changes or goes", () => {
+    const png = (content: string) => ({
+      mediaType: "image/png",
+      data: Buffer.from(content).toString("base64"),
+    });
+    const look = (content: string) => {
+      write("out/still.png");
+      return files.lookedAt("out/still.png", png(content))!;
+    };
+    const first = look("dark");
+    const second = look("bright");
+    fs.rmSync(path.join(root, "out/still.png"));
+    expect(first).toEqual({
+      picturePath: expect.stringMatching(/^\.cowork\/tmp\/seen-pictures\/still-[0-9a-f]{12}\.png$/),
+      pictureSource: "out/still.png",
+    });
+    expect(fs.readFileSync(path.join(root, first.picturePath), "utf8")).toBe("dark");
+    expect(fs.readFileSync(path.join(root, second.picturePath), "utf8")).toBe("bright");
+    // The same picture again is the same copy.
+    expect(look("dark")).toEqual(first);
+  });
+
+  it("does not follow a link out of the workspace when it keeps a picture", () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cc-outside-"));
+    try {
+      fs.mkdirSync(path.join(root, ".cowork"));
+      fs.symlinkSync(outside, path.join(root, ".cowork/tmp"));
+      write("still.png");
+      const picture = { mediaType: "image/png", data: "eA==" };
+      expect(files.lookedAt("still.png", picture)).toEqual({ picturePath: "still.png" });
+      expect(fs.readdirSync(path.join(outside, "seen-pictures"))).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("lists other named results, and nothing old, hidden or outside", async () => {

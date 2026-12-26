@@ -815,7 +815,7 @@ export function TaskSessionLineageFooter({
     : "Open source conversation";
   const content = (
     <>
-      <GitFork size={18} strokeWidth={1.8} aria-hidden="true" />
+      <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
       <span>{lineageLabel}</span>
     </>
   );

@@ -4,7 +4,7 @@
  * full-size previews. Pure functions only, so the layout numbers stay testable.
  */
 
-/** Tiles shown before the strip folds the rest behind a "+N more" tile (which takes a slot). */
+/** Tiles a folded strip shows; a "+N earlier" tile for the rest takes one slot. */
 export const OUTPUT_STRIP_COLLAPSED_LIMIT = 8;
 
 /** Keep in sync with `.output-strip-*` sizes in output-thumbnail-strip.css. */
@@ -16,6 +16,10 @@ export const OUTPUT_STRIP_COLUMN_GAP = 10;
 export const OUTPUT_STRIP_ROW_GAP = 12;
 export const OUTPUT_STRIP_TILE_HEIGHT =
   OUTPUT_STRIP_THUMB_HEIGHT + OUTPUT_STRIP_LABEL_GAP + OUTPUT_STRIP_LABEL_HEIGHT;
+
+/** Pictures the agent looked at keep their shape: one height, as wide as each needs. */
+export const PICTURE_ROW_HEIGHT = 140;
+const PICTURE_ROW_ASSUMED_PER_LINE = 3;
 
 /**
  * Typical transcript column width, used when the real width is not known yet (measured at
@@ -33,9 +37,9 @@ export function getOutputTileLabel(filePath: string): string {
 }
 
 /**
- * The items the strip draws and how many fold behind the "+N more" tile. Folding happens
- * only past the limit, and then the overflow tile takes the last slot, so a collapsed strip
- * never draws more than `limit` tiles in all.
+ * The items the strip draws and how many fold behind the "+N earlier" tile. Folding happens
+ * only past the limit and keeps the newest; the overflow tile takes the first slot, so a
+ * collapsed strip never draws more than `limit` tiles in all.
  */
 export function getVisibleOutputStripItems<T>(
   items: readonly T[],
@@ -47,12 +51,12 @@ export function getVisibleOutputStripItems<T>(
     return { visible: [...items], hiddenCount: 0 };
   }
   const shown = cap - 1;
-  return { visible: items.slice(0, shown), hiddenCount: items.length - shown };
+  return { visible: items.slice(items.length - shown), hiddenCount: items.length - shown };
 }
 
 /**
  * The images the viewer steps through when one of a strip's tiles opens, in strip order and
- * including those folded behind "+N more". Videos are left out: their player uses the arrow
+ * including those folded behind "+N earlier". Videos are left out: their player uses the arrow
  * keys to seek.
  */
 export function getOutputGalleryPaths(
@@ -72,7 +76,7 @@ export function getOutputStripColumns(availableWidth = OUTPUT_STRIP_ASSUMED_WIDT
   );
 }
 
-/** Height of a strip of `tileCount` tiles (the "+N more" tile included), without margins. */
+/** Height of a strip of `tileCount` tiles (the "+N earlier" tile included), without margins. */
 export function estimateOutputStripTilesHeight(
   tileCount: number,
   availableWidth = OUTPUT_STRIP_ASSUMED_WIDTH,
@@ -90,4 +94,13 @@ export function estimateOutputStripHeight<T>(
 ): number {
   const { visible, hiddenCount } = getVisibleOutputStripItems(items, expanded);
   return estimateOutputStripTilesHeight(visible.length + (hiddenCount > 0 ? 1 : 0), availableWidth);
+}
+
+/** Height estimate for a row of pictures the agent looked at. */
+export function estimatePictureRowHeight<T>(items: readonly T[], expanded: boolean): number {
+  const { visible, hiddenCount } = getVisibleOutputStripItems(items, expanded);
+  const lines = Math.ceil(
+    (visible.length + (hiddenCount > 0 ? 1 : 0)) / PICTURE_ROW_ASSUMED_PER_LINE,
+  );
+  return lines * PICTURE_ROW_HEIGHT + Math.max(0, lines - 1) * OUTPUT_STRIP_COLUMN_GAP;
 }

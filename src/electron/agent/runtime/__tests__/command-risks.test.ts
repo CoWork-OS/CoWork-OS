@@ -73,6 +73,18 @@ describe("describeCommandRisks", () => {
     expect(more).toBe(2);
   });
 
+  it("lists every reason before a second place of the same one", () => {
+    const disks = Array.from({ length: 5 }, (_, index) => `dd if=a of=/dev/disk${index}`);
+    const { risks, more } = describeCommandRisks([...disks, "sudo ls", "rm -r old"].join("\n"));
+    expect(risks.map(({ text }) => text)).toEqual([
+      "dd if=a of=/dev/disk0",
+      "dd if=a of=/dev/disk1",
+      "sudo ls",
+      "rm -r old",
+    ]);
+    expect(more).toBe(3);
+  });
+
   it("keeps the risky word when it has to cut a long line", () => {
     const [text] = texts(`echo ${"a".repeat(400)} | xargs ${"-x ".repeat(80)} rm -rf /data`);
     expect(text).toContain("rm -rf /data");

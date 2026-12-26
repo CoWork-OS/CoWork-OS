@@ -42,7 +42,7 @@ export function stripCommandEcho(output: string, command: string): string {
 }
 
 /** Icon button that copies text, with a tooltip naming what it copies. */
-function CopyTextButton({ text, label }: { text: string; label: string }) {
+export function CopyTextButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {

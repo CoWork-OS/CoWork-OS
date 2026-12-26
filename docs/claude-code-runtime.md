@@ -58,7 +58,7 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 4. If the program does not report the expected permission mode, tools and approval connection, CoWork stops it before it answers.
 5. Every action passes a check in CoWork before it happens, through a server on `127.0.0.1` with a random port and a random token for that turn. If that check can't be reached, the action does not happen.
 6. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, CoWork ends the background commands it had seen start. A program that a command detached from it on purpose can keep running.
-7. After the turn, CoWork looks for files the turn made in the workspace. A picture or video that the answer names, or else the newest video or a few pictures, shows in the conversation. Changed files are counted and listed like those of other sessions.
+7. After the turn, CoWork looks for files the turn made in the workspace. A picture or video that the answer names, or else the newest video or a few pictures, shows in the conversation. A picture that Claude Code looked at during the turn shows there too and stays, also when its file is drawn over later: CoWork keeps a copy in `.cowork/tmp/seen-pictures`. Changed files are counted and listed like those of other sessions.
 
 ### Permissions
 

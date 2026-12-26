@@ -341,9 +341,11 @@ import { ToolSearchService } from "../runtime/ToolSearchService";
 import { resolvePictureCheckRole } from "../runtime/picture-check-role";
 import { VISUAL_ANALYSIS_TOOLS } from "../../../shared/visual-consent";
 import {
+  describeSingleReport,
   getWorkerRoleSpec,
   resolveDelegationWorkerRole,
   resolveWorkerRoleKind,
+  VERIFIER_REPORTS_ONCE_NOTE,
   WEB_RESEARCH_TOOLS,
 } from "../runtime/worker-role-registry";
 import {
@@ -14418,6 +14420,7 @@ ${skillDescriptions}`;
       "",
       DELEGATION_BRIEF_COMPLETION_HEADER,
       `- ${spec.completionContract}`,
+      ...describeSingleReport(params.workerRole).map((line) => `- ${line}`),
       // The person sees this opening as the agent's message; the rest opens from a link.
       ...(params.extractionMode
         ? []
@@ -14450,7 +14453,7 @@ ${skillDescriptions}`;
     assignedAgentRoleId?: string;
     acpAgentId?: string;
     workerRole: WorkerRoleKind;
-    /** For the caller, when the agent does not run in the role it asked for. */
+    /** For the caller: a role other than the one it asked for, and what a verifier cannot do. */
     roleNote?: string;
     extractionMode: boolean;
     externalRuntime?: AgentConfig["externalRuntime"];
@@ -14505,7 +14508,7 @@ ${skillDescriptions}`;
     const roleNote =
       workerRole !== resolvedRole && resolveWorkerRoleKind(worker_role)
         ? `It runs as worker_role "${workerRole}", not "${resolvedRole}": a ${resolvedRole} cannot look at pictures.`
-        : undefined;
+        : "";
     const roleRestrictions = getWorkerRoleSpec(workerRole).toolRestrictions ?? [];
     const deniedGpuTool = GPU_CHANGE_TOOLS.find(
       (tool) => prompt.includes(tool) && roleRestrictions.includes(tool),
@@ -14632,7 +14635,9 @@ ${skillDescriptions}`;
       assignedAgentRoleId,
       acpAgentId,
       workerRole,
-      roleNote,
+      roleNote: [roleNote, workerRole === "verifier" ? VERIFIER_REPORTS_ONCE_NOTE : ""]
+        .filter(Boolean)
+        .join(" "),
       extractionMode,
       externalRuntime,
     };
@@ -17581,7 +17586,7 @@ ${skillDescriptions}`;
                 "synthesizer",
               ],
               description:
-                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer. To look at pictures or PDF pages choose verifier, or implementer when commands are also needed; a researcher cannot see pictures.',
+                'Optional worker role. "auto" infers from the prompt: local read-only work -> researcher, public web or official-source research -> web_researcher, checks/validation -> verifier, merge/summarize outputs -> synthesizer, everything else -> implementer. To look at pictures or PDF pages choose verifier, or implementer when commands are also needed; a researcher cannot see pictures. The read-only roles (researcher, web_researcher, verifier) report once, when they end: they cannot wait for a later file. To have a corrected version checked, start a new verifier and give it the earlier finding.',
             },
             runtime: {
               type: "string",

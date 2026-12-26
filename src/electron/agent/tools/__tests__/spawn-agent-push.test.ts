@@ -537,6 +537,25 @@ describe("spawn_agent results arrive as events", () => {
     },
   );
 
+  // Live 2026-12-26: a reviewer was asked to send a note, stay open and check the next version.
+  // It could do neither, and the parent went on asking for a note that never came.
+  it.each([
+    ["verifier", true, true],
+    ["researcher", true, false],
+    ["implementer", false, false],
+  ])("tells a %s and its parent that it reports once", async (worker_role, brief, note) => {
+    const { registry, toolDaemon } = scenario();
+    const result = await registry.executeTool("spawn_agent", {
+      title: "Review the frame",
+      prompt: "Name one fault in frame-1.png at once, then wait for frame-2.png and check it.",
+      worker_role,
+    });
+    const [run] = toolDaemon.createOrchestrationGraphRun.mock.calls[0] as Any[];
+    expect(run.nodes[0].prompt.includes("You report once, in your final answer")).toBe(brief);
+    expect(run.nodes[0].prompt.includes("Give the verdict on what exists now")).toBe(note);
+    expect(result.message.includes("start a new verifier")).toBe(note);
+  });
+
   it("describes event delivery in the spawn_agent and wait_for_agent tools", () => {
     const s = scenario();
     const tools = s.registry.getTools();

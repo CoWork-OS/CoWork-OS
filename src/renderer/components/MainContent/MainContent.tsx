@@ -588,6 +588,7 @@ import {
   DEFAULT_RUNNING_SEND_MODE,
   isAlternateSendChord,
   isBackgroundSendChord,
+  runningSendPlaceholder,
   shouldWaitForTurn,
 } from "../../utils/running-send";
 import type { SuggestedTaskOptionsContext } from "./SuggestedTaskOptionsPopover";
@@ -2787,6 +2788,8 @@ function MainContentComponent({
     !isBrowserHost &&
     !isBotConversation;
   const isMacPlatform = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  // The app served in a browser always steers, so there is no other way to name there.
+  const showsRunningSendHint = isTaskWorking && task?.status !== "paused" && !isBrowserHost;
 
   const composerPredictionRevision = useMemo(() => predictionRevision(rawEvents), [rawEvents]);
   const composerPrediction = useComposerPrediction(
@@ -10997,13 +11000,19 @@ function MainContentComponent({
                 placeholder={
                   composerHold
                     ? "Draft a follow-up…"
-                    : isBotConversation
-                      ? `Message ${botName}`
-                      : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
-                        ? "Reply to continue…"
-                        : !isTaskWorking && !remoteSession
-                          ? "Ask a follow-up…"
-                          : agentContext.getMessage("placeholderActive")
+                    : showsRunningSendHint
+                      ? runningSendPlaceholder({
+                          mode: runningSendMode,
+                          isMac: isMacPlatform,
+                          alwaysQueues: isClaudeCodeRuntime(task.agentConfig),
+                        })
+                      : isBotConversation
+                        ? `Message ${botName}`
+                        : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
+                          ? "Reply to continue…"
+                          : !isTaskWorking && !remoteSession
+                            ? "Ask a follow-up…"
+                            : agentContext.getMessage("placeholderActive")
                 }
                 value={inputValue}
                 mentions={integrationMentionSpans}

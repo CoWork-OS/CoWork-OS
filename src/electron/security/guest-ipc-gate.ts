@@ -14,6 +14,11 @@ export function setGuestClientLookup(next: GuestLookup): void {
   lookup = next;
 }
 
+/** True for a window that accepted a session invite, so it acts as someone else. */
+export function isGuestWindow(clientId: number): boolean {
+  return lookup(clientId);
+}
+
 export class GuestIpcRefusedError extends Error {
   constructor(channel: string, rule?: GuestIpcRule) {
     super(

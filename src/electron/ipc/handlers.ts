@@ -562,6 +562,7 @@ import { describeAndStoreTaste } from "../settings/taste-describe";
 import { followUpAccessOptions } from "./follow-up-access";
 import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import {
@@ -2073,6 +2074,13 @@ export async function setupIpcHandlers(
   const workContextService = new WorkContextService(db);
   const sessionMembershipService = new SessionMembershipService(db);
   // From here on the gate in front of every IPC handler knows which windows are guests.
+  setGuestEventAuthorizer((clientId, taskId) =>
+    sessionMembershipService.authorizeTaskAction(
+      taskId,
+      "view",
+      sessionMembershipService.principalForClient(clientId),
+    ),
+  );
   setGuestClientLookup((clientId) => sessionMembershipService.isGuestClient(clientId));
   const principalCapabilities = new PrincipalCapabilityMiddleware(db, sessionMembershipService);
   const handleTaskRead = <Args extends unknown[], Result>(

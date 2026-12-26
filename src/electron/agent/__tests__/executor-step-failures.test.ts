@@ -6991,6 +6991,35 @@ relationship_memory:
   });
 
   it.each([
+    ["VERDICT: PASS\nBoth frames show the rain that was asked for.", "ok"],
+    ["VERDICT: PARTIAL\nFrame 2 is missing, so only frame 1 was judged.", "partial_success"],
+  ])(
+    "ends a verifier's run by its verdict when a check only warned: %s",
+    async (answer, status) => {
+      const runner = createExecutorWithStubs(
+        [textResponse("WARN_NON_BLOCKING\nThe sky is slightly dark."), textResponse(answer)],
+        {},
+      ) as Any;
+      runner.task.workerRole = "verifier";
+      const steps: Any[] = [
+        { id: "1", description: "Verify the rain in both frames", kind: "verification" },
+        { id: "2", description: GENERATED_HANDOFF_STEP_DESCRIPTION, kind: "primary" },
+      ].map((step) => ({ ...step, status: "pending" }));
+      runner.plan = { description: "Plan", steps };
+      for (const step of steps) await runner.executeStep(step);
+      expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+
+      runner.daemon.completeTask = vi.fn(async () => undefined);
+      runner.getFinalResponseGuardError = () => null;
+      runner.finalizeTask(answer);
+      const [, summary, metadata] = runner.daemon.completeTask.mock.calls[0];
+      expect(metadata.terminalStatus).toBe(status);
+      expect(summary.startsWith(answer)).toBe(true);
+      expect(summary).toContain("- Verification warning: The sky is slightly dark.");
+    },
+  );
+
+  it.each([
     ["stated", ["PENDING_USER_ACTION\nSign in to the portal to confirm the upload."]],
     ["read", ["Sign in to the portal to confirm the upload.", "PENDING_USER_ACTION"]],
   ])("ends as needing the user when only they can finish a check (%s)", async (_name, replies) => {

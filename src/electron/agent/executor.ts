@@ -94,6 +94,7 @@ import {
   toToolEnvelopeStatus,
 } from "./runtime/tool-outcome";
 import { NotCheckedLedger } from "./not-checked-ledger";
+import { isWarnedPass, listCheckWarnings } from "./verifier-warned-pass";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
@@ -18985,7 +18986,11 @@ ${transcript}
         ? ""
         : `Left for you to do: ${String(verification.verificationMessage || "").trim()}`;
     }
-    if (params.terminalStatus !== "partial_success") return "";
+    const warnedPass =
+      params.terminalStatus === "ok" &&
+      this.task.workerRole === "verifier" &&
+      verification?.verificationOutcome === "warn_non_blocking";
+    if (params.terminalStatus !== "partial_success" && !warnedPass) return "";
     const maxListedSteps = 4;
     const compact = (value: unknown, maxLength: number): string => {
       const text = String(value || "")
@@ -18993,6 +18998,15 @@ ${transcript}
         .trim();
       return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
     };
+    if (warnedPass) {
+      const warnings = listCheckWarnings(this.plan?.steps || []);
+      return [
+        "Completion notes:",
+        ...(warnings.length ? warnings : [verification.verificationMessage]).map(
+          (warning) => `- Verification warning: ${compact(warning, 240)}`,
+        ),
+      ].join("\n");
+    }
     const lines: string[] = [];
     // What the review of the answer found, in its words: the user is told what the delivered
     // work does not do, not only that the task finished with warnings.
@@ -19294,10 +19308,10 @@ ${transcript}
       baseTerminalStatus === "ok"
         ? undefined
         : this.resolveWaiverFailureClass(waivableFailedStepIds) || "contract_error";
-    const statusWithVerification = this.applyVerificationOutcomeToTerminalStatus(
-      baseTerminalStatus,
-      baseFailureClass,
-    );
+    const statusWithVerification =
+      baseTerminalStatus === "ok" && this.isVerifierPassWithWarnings(resultSummary)
+        ? { terminalStatus: baseTerminalStatus, failureClass: baseFailureClass }
+        : this.applyVerificationOutcomeToTerminalStatus(baseTerminalStatus, baseFailureClass);
     let terminalStatus: Task["terminalStatus"] = statusWithVerification.terminalStatus;
     let failureClass: Task["failureClass"] = statusWithVerification.failureClass;
     const unresolvedTestCommands = this.getUnresolvedTestCommandFailures();
@@ -28419,6 +28433,32 @@ You are continuing a previous conversation. The context from the previous conver
     return Array.from(verificationState.nonBlockingVerificationFailedStepIds).filter((id) =>
       failedStepIds.has(id),
     );
+  }
+
+  /** A verifier's PASS stands when its steps noted only non-blocking issues. */
+  private isVerifierPassWithWarnings(resultSummary?: string): boolean {
+    if (
+      this.task.workerRole !== "verifier" ||
+      this.verificationOutcomeV2Enabled ||
+      this.completionVerificationMetadata?.verificationOutcome !== "warn_non_blocking"
+    ) {
+      return false;
+    }
+    try {
+      return isWarnedPass({
+        workerRole: this.task.workerRole,
+        answer: this.selectFinalTaskSummary(resultSummary),
+        steps: this.plan?.steps || [],
+        hasRefusedCheck: this.notCheckedLedger.hasBlocked(),
+        events: this.daemon
+          .getTaskEvents(this.task.id, { types: ["tool_call", "tool_result", "tool_error"] })
+          .filter((event) => belongsToTaskRun(this.task, event)),
+      });
+    } catch (error) {
+      // Without the record of what the verifier looked at, its pass is not confirmed.
+      logger.warn(`${this.logTag} Could not read the verifier's tool events:`, error);
+      return false;
+    }
   }
 
   private applyVerificationOutcomeToTerminalStatus(

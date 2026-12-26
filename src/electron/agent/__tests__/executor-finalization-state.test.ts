@@ -163,6 +163,82 @@ function createExecutorForEarlyCompletion(prompt: string) {
 }
 
 describe("TaskExecutor terminal finalization state", () => {
+  describe("a verifier whose step noted a non-blocking issue", () => {
+    const finalize = (answer: string, changes: (executor: Any) => void = () => {}) => {
+      const executor = createExecutorForEarlyCompletion("Check both frames.");
+      executor.task.workerRole = "verifier";
+      executor.daemon.getTaskEvents = vi.fn(() => []);
+      executor.getBestFinalResponseCandidate = vi.fn(() => answer);
+      executor.buildResultSummary.mockReturnValue(answer);
+      executor.plan = {
+        description: "Plan",
+        steps: [
+          {
+            id: "1",
+            description: "Verify the frames",
+            kind: "verification",
+            status: "completed",
+            checkFindings: "Minor issue: The sky in frame 2 is slightly dark.",
+          },
+        ],
+      };
+      executor.completionVerificationMetadata = {
+        verificationOutcome: "warn_non_blocking",
+        verificationMessage: "The sky in frame 2 is slightly dark.",
+      };
+      changes(executor);
+      executor.finalizeTask(answer);
+      const [, summary, metadata] = executor.daemon.completeTask.mock.calls[0];
+      return { summary, metadata };
+    };
+    const pass = "VERDICT: PASS\nBoth frames show the rain.";
+
+    it("succeeds on an explicit PASS and keeps the warning in its report", () => {
+      const { summary, metadata } = finalize(pass);
+      expect(metadata).toMatchObject({ terminalStatus: "ok", failureClass: undefined });
+      expect(summary).toBe(
+        `${pass}\n\nCompletion notes:\n- Verification warning: The sky in frame 2 is slightly dark.`,
+      );
+    });
+
+    it.each<[string, string, (executor: Any) => void]>([
+      ["FAIL", "VERDICT: FAIL\nFrame 2 is dry.", () => {}],
+      ["PARTIAL", "VERDICT: PARTIAL\nFrame 2 is missing.", () => {}],
+      ["another role", pass, (executor) => (executor.task.workerRole = "implementer")],
+      ["a step that never ran", pass, (executor) => (executor.plan.steps[0].status = "pending")],
+      [
+        "a refused look at a frame",
+        pass,
+        (executor) =>
+          executor.daemon.getTaskEvents.mockReturnValue([
+            { type: "tool_error", payload: { tool: "analyze_image", error: "Not allowed" } },
+          ]),
+      ],
+      [
+        "tool events that cannot be read",
+        pass,
+        (executor) =>
+          executor.daemon.getTaskEvents.mockImplementation(() => {
+            throw new Error("database is closed");
+          }),
+      ],
+    ])("stays partly done with %s", (_name, answer, changes) => {
+      const { summary, metadata } = finalize(answer, changes);
+      expect(metadata).toMatchObject({
+        terminalStatus: "partial_success",
+        failureClass: "contract_error",
+      });
+      expect(summary).toContain("Verification warning: The sky in frame 2 is slightly dark.");
+    });
+
+    it("still needs the user when only they can finish the check", () => {
+      const { metadata } = finalize(pass, (executor) => {
+        executor.completionVerificationMetadata.verificationOutcome = "pending_user_action";
+      });
+      expect(metadata.terminalStatus).toBe("needs_user_action");
+    });
+  });
+
   it.each(["plan", "follow-up"])(
     "doesn't report a clean success while a finish hook still fails (%s)",
     async (mode) => {

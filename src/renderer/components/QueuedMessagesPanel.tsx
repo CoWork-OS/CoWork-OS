@@ -172,7 +172,9 @@ export function QueuedMessagesPanel({
                   ? "Sent, read after this step"
                   : item.waitsForTurn
                     ? "After this run"
-                    : "Queued"}
+                    : item.steers
+                      ? "At the next step"
+                      : "Queued"}
               </em>
               <span className="queued-messages-text" title={item.message}>
                 {item.message}

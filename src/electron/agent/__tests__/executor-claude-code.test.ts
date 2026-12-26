@@ -128,6 +128,8 @@ describe("a task that runs in the person's Claude Code", () => {
       };
       Object.defineProperty(executor, "isRunning", { value: true, writable: true });
       executor.sendingNow = new Set();
+      executor.steeringNext = new Set();
+      executor.steeringChain = Promise.resolve();
       executor.getSessionRuntime = () => runtime;
       executor.daemon.markQueuedUserFollowUpRead = vi.fn(async () => {});
       executor.getAcpxRuntimeRunner();
@@ -157,6 +159,32 @@ describe("a task that runs in the person's Claude Code", () => {
       expect(consumed).toEqual(["m1"]);
       expect(executor.daemon.markQueuedUserFollowUpRead).toHaveBeenCalledWith(id, "m1");
       expect(permits.hasMessage(id, "How long?", "m1")).toBe(false);
+    });
+
+    it("steers with it by itself, once the turn takes messages", async () => {
+      const { executor, queue, add, permits } = setUp();
+      queue.push({ message: "And why?", messageId: "m2", deliveryMode: "follow_up" });
+      permits.permitMessage(executor.task.id, "How long?", "m1");
+      permits.permitMessage(executor.task.id, "And why?", "m2");
+      add.mockReturnValue(false);
+      executor.steerClaudeCodeTurn("m1");
+      executor.steerClaudeCodeTurn("m2");
+      await executor.steeringChain;
+      expect(executor.queuedMessageState("m1")).toBe("sending");
+
+      // The program has started.
+      add.mockReset().mockReturnValue(true);
+      executor.sendSteeringMessages();
+      await executor.steeringChain;
+      expect(add.mock.calls.map(([text]) => text)).toEqual(["How long?", "And why?"]);
+    });
+
+    it("does not steer with a message from someone else", async () => {
+      const { executor, add } = setUp();
+      executor.steerClaudeCodeTurn("m1");
+      await executor.steeringChain;
+      expect(add).not.toHaveBeenCalled();
+      expect(executor.queuedMessageState("m1")).toBe("waiting");
     });
 
     it("refuses a message that the person did not send in this window", async () => {

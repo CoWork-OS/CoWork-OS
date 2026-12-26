@@ -614,12 +614,13 @@ describe("SessionRuntime", () => {
     queue("After this run", true);
     queue("Then this");
     expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Steer now");
+    // Sent to steer, so the waiting message before it does not hold it back.
+    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
     expect(harness.runtime.drainPendingFollowUp()).toBeUndefined();
     expect(harness.runtime.takeNextFollowUpAtTurnBoundary()).toMatchObject({
       message: "After this run",
       waitForTurn: true,
     });
-    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
   });
   it("preserves scoped Claude context and signed thinking through real snapshot save and restoration", () => {
     const source = createHarness();

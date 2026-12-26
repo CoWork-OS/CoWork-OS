@@ -21360,6 +21360,14 @@ export class AgentDaemon extends EventEmitter {
         effectiveOptions?.notificationKind,
         waitForTurn,
       );
+      // CoWork's own agent takes it from the queue at its next step. Claude Code has to be told.
+      if (
+        !waitForTurn &&
+        effectiveOptions?.messageId &&
+        isClaudeCodeRuntime(effectiveTask.agentConfig)
+      ) {
+        executor.steerClaudeCodeTurn(effectiveOptions.messageId);
+      }
       // queueFollowUp snapshots the pending item; include that row in the return
       // boundary so the accepted queue item survives an immediate restart.
       await this.timelineRowsCommitted(taskId);
@@ -23871,8 +23879,9 @@ export class AgentDaemon extends EventEmitter {
       readDurableTaskEvents(this, taskId, "user_message"),
       executor?.runtime,
     ).map((item) => {
-      if (item.kind !== "follow_up" || !isClaudeCodeRuntime(task.agentConfig)) return item;
-      const state = executor?.queuedMessageState(item.id);
+      if (item.kind !== "follow_up") return item;
+      const state = executor?.queuedMessageState?.(item.id);
+      if (state === "steering") return { ...item, steers: true };
       if (state === "sending") return { ...item, sending: true };
       return state === "can_send" ? { ...item, canSendNow: true } : item;
     });

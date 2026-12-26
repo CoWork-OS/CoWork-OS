@@ -11004,7 +11004,6 @@ function MainContentComponent({
                       ? runningSendPlaceholder({
                           mode: runningSendMode,
                           isMac: isMacPlatform,
-                          alwaysQueues: isClaudeCodeRuntime(task.agentConfig),
                         })
                       : isBotConversation
                         ? `Message ${botName}`

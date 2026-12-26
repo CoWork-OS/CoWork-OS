@@ -6,6 +6,8 @@ export interface QueuedTaskInput {
   revision: number;
   /** Sent to wait until the current run finishes rather than steer it. */
   waitsForTurn?: boolean;
+  /** The running agent reads it at its next step. */
+  steers?: boolean;
   /** It can be added to the running turn instead (Claude Code only). */
   canSendNow?: boolean;
   /** It was added to the running turn and has not been read yet. */

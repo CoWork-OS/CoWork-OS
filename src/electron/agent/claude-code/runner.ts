@@ -333,6 +333,8 @@ export interface ClaudeCodeRunnerInput {
   saveSessionId: (sessionId: string) => void;
   /** The task's first message, repeated when an old conversation can't be continued. */
   originalPrompt: () => string;
+  /** The running turn takes messages from now on. */
+  onReady?: () => void;
   /** The model and effort the person chose, read again for every turn. */
   getOptions?: () => ClaudeCodeOptions | undefined;
   /** The messages a forked task was created with, which Claude Code has not seen; else "". */
@@ -763,6 +765,7 @@ export class ClaudeCodeRunner {
       started = true;
       this.sessionId = message.session_id as string;
       this.input.saveSessionId(this.sessionId);
+      this.input.onReady?.();
     };
 
     const onAssistant = (message: Message) => {

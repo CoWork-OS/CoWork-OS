@@ -62,6 +62,10 @@ web and connector builds, full test suite) in one command. It neither packages i
 matching check in `docs/live-checks.md`; it covers screens, approvals, connectors, the daemon and
 the CLI, and shows how to take before and after screenshots of the desktop app.
 
+While you work, run only the tests for the code you changed. Run the full suite once, as part of
+`npm run verify`, when the change is ready to push. If it fails, fix and rerun the failing files
+first, then run `npm run verify` again.
+
 For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills precheck) and
 `npm run fmt`. `npm run test` runs `npm run skills:check` first, so a broken bundled skill fails
 the whole suite. For changes to tool policy, approvals, sandboxing, IPC or credentials, also run

@@ -3,6 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import {
+  VERIFICATION_RECHECK_STEP_DESCRIPTION,
+  VERIFICATION_REPAIR_STEP_DESCRIPTION,
+} from "../../../shared/generated-plan-steps";
 import { TurnOutputEvidence } from "../runtime/turn-output-evidence";
 
 const MISSING_WAIT =
@@ -20,6 +24,10 @@ interface StepResult {
   kind?: string;
   error?: string;
   mode?: string;
+  targetPaths?: string[];
+  requiredTools?: string[];
+  /** What the step's tools did. */
+  run?: (executor: Any, stepId: string) => void;
 }
 
 /** An executor whose steps end with the given results, and whose model gives `reply`. */
@@ -71,13 +79,18 @@ function executorWithResults(
     canReadWorkspacePath: () => true,
     updateTracking: () => {},
     emitEvent: (type: string, payload: Record<string, Any>) => events.push({ type, ...payload }),
-    resolveStepExecutionContract: (step: { id: string }) => ({
-      mode: results.find((result) => result.id === step.id)?.mode ?? "analysis_only",
-      targetPaths: [],
-      requiredTools: new Set(),
-    }),
+    resolveStepExecutionContract: (step: { id: string }) => {
+      const result = results.find((candidate) => candidate.id === step.id);
+      return {
+        mode: result?.mode ?? "analysis_only",
+        targetPaths: result?.targetPaths ?? [],
+        requiredTools: new Set(result?.requiredTools),
+      };
+    },
     executeStep: async (step: Any) => {
-      const error = results.find((result) => result.id === step.id)?.error;
+      const planned = results.find((result) => result.id === step.id);
+      const error = planned?.error;
+      planned?.run?.(executor, step.id);
       step.status = error ? "failed" : "completed";
       step.error = error;
       step.completedAt = Date.now();
@@ -184,6 +197,251 @@ describe("a finished run with failed step checks", () => {
       "NOT_DELIVERED\nNo.",
     );
     await executor.executePlan();
+    expect(prompts).toEqual([]);
+  });
+});
+
+// Early steps failed because their input did not exist yet, and the repair after the final check
+// did all of their work.
+describe("work that the repair step did", () => {
+  const callTool = (
+    executor: Any,
+    stepId: string,
+    tool: string,
+    input: Any,
+    result: Any = { success: true },
+  ) =>
+    executor.recordToolVerificationOutcome(tool, input, result, result?.success !== false, stepId);
+  const saveFile = (executor: Any, stepId: string, tool: string, file: string) => {
+    const saved = path.join(dir, file);
+    fs.writeFileSync(saved, "bytes");
+    executor.recordArtifactMutationLedgerEntry(saved, {
+      stepId,
+      tool,
+      evidence: {
+        tool_success: true,
+        canonical_tool: tool,
+        reported_path: saved,
+        artifact_registered: true,
+        fs_exists: true,
+        mtime_after_step_start: true,
+        size_bytes: 5,
+      },
+    });
+  };
+  const doTheWork = (executor: Any, stepId: string) => {
+    callTool(
+      executor,
+      stepId,
+      "gpu_preview",
+      { machine: "gpu", path: "test.png" },
+      { success: true, shown_to_user: ["previews/test.png"] },
+    );
+    callTool(
+      executor,
+      stepId,
+      "gpu_run_command",
+      { machine: "gpu", command: "python render.py" },
+      { success: true, exitCode: 0, stdout: "144 frames rendered" },
+    );
+    callTool(
+      executor,
+      stepId,
+      "gpu_download",
+      { machine: "gpu", path: "lake.mp4" },
+      { success: true, files: ["lake.mp4"] },
+    );
+    saveFile(executor, stepId, "gpu_download", "lake.mp4");
+    callTool(
+      executor,
+      stepId,
+      "run_command",
+      { command: "ffmpeg -i lake.mp4 first.png" },
+      { success: true, exitCode: 0 },
+    );
+    saveFile(executor, stepId, "run_command", "first.png");
+    callTool(
+      executor,
+      stepId,
+      "wait_for_agent",
+      { task_id: "child" },
+      {
+        success: true,
+        task_id: "child",
+        title: "Frame checker",
+        status: "completed",
+        result_summary: "Both frames show rain on a lake.",
+      },
+    );
+    callTool(
+      executor,
+      stepId,
+      "analyze_image",
+      { path: "first.png", prompt: "What does it show?" },
+      { success: true, text: "A lake in the rain." },
+    );
+  };
+  const failedEarly = "Missing successful calls for: gpu_download.";
+
+  function planWith(overrides: Record<string, Partial<StepResult>> = {}): StepResult[] {
+    const steps: StepResult[] = [
+      {
+        id: "render",
+        description: "Render lake.mp4 on the GPU machine and download it",
+        error: failedEarly,
+        mode: "mutation_required",
+        targetPaths: ["lake.mp4"],
+        requiredTools: ["gpu_run_command", "gpu_download"],
+      },
+      {
+        id: "frames",
+        description: "Extract first.png and have a sub-agent and analyze_image check it",
+        error: "Missing successful calls for: analyze_image.",
+        mode: "mutation_required",
+        targetPaths: ["first.png"],
+        requiredTools: ["spawn_agent", "analyze_image"],
+      },
+      {
+        id: "check",
+        description: "Verify the video",
+        kind: "verification",
+        error: "Verification failed: FAIL_BLOCKING — lake.mp4 is missing.",
+      },
+      {
+        id: "repair",
+        description: VERIFICATION_REPAIR_STEP_DESCRIPTION,
+        kind: "recovery",
+        run: doTheWork,
+      },
+      { id: "recheck", description: VERIFICATION_RECHECK_STEP_DESCRIPTION, kind: "verification" },
+    ];
+    return steps.map((step) => ({ ...step, ...overrides[step.id] }));
+  }
+  const afterFinalCheck = () => ({ recoveredFailureStepIds: new Set(["check"]) });
+
+  it("completes on the records alone when they show all of it", async () => {
+    const { executor, prompts } = executorWithResults(
+      planWith(),
+      new Error("no model"),
+      afterFinalCheck(),
+    );
+
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+
+    expect(prompts).toEqual([]);
+    expect(executor.getRecoveredStepIdsForCompletion().sort()).toEqual([
+      "check",
+      "frames",
+      "render",
+    ]);
+    expect(executor.getFailedMutationRequiredStepIdsAtCompletion()).toEqual([]);
+  });
+
+  it("accepts a render that did not run as the planned background job", async () => {
+    const requiredTools = ["gpu_job_start", "gpu_job_wait", "gpu_download"];
+    const { executor, prompts } = executorWithResults(
+      planWith({ render: { requiredTools } }),
+      new Error("no model"),
+      afterFinalCheck(),
+    );
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(prompts).toEqual([]);
+  });
+
+  it("lets the review judge a refused upload that the repair went around, and other file names", async () => {
+    const { executor, prompts } = executorWithResults(
+      planWith({
+        render: {
+          targetPaths: [],
+          error:
+            "Tool gpu_upload failed: .cowork may hold keys or sign-ins, so it was not uploaded.",
+        },
+        frames: { targetPaths: ["frame-024.png"] },
+      }),
+      "DELIVERED: the results show it.",
+      afterFinalCheck(),
+    );
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("so it was not uploaded");
+  });
+
+  it("shows the review the recorded results when the records can't settle it", async () => {
+    // Steps that name no file: nothing ties the repair to them but the evidence as a whole.
+    const { executor, prompts } = executorWithResults(
+      planWith({ render: { targetPaths: [] }, frames: { targetPaths: [] } }),
+      "DELIVERED: the video was rendered and both checks saw the scene.",
+      afterFinalCheck(),
+    );
+
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+
+    expect(prompts).toHaveLength(1);
+    const shown = [
+      "step 4 [succeeded] gpu_preview",
+      "144 frames rendered",
+      "step 4 [succeeded] gpu_download",
+      "step 4 [passed] ffmpeg -i lake.mp4 first.png",
+      'step 4 [completed] sub-agent "Frame checker" Returned: "Both frames show rain on a lake."',
+      "A lake in the rain.",
+      "5. [completed check]",
+    ];
+    for (const text of shown) expect(prompts[0]).toContain(text);
+    expect(prompts[0].indexOf("gpu_preview")).toBeLessThan(prompts[0].indexOf("gpu_run_command"));
+    expect(executor.getFailedMutationRequiredStepIdsAtCompletion()).toEqual([]);
+  });
+
+  it.each<[string, Record<string, Partial<StepResult>>, Record<string, unknown>?]>([
+    ["the repair did nothing", { repair: { run: undefined } }],
+    ["the repair failed", { repair: { error: "Ran out of turns." } }],
+    ["the re-check failed", { recheck: { error: "Verification failed: FAIL_BLOCKING — no." } }],
+    [
+      "a file is gone again",
+      { recheck: { run: () => fs.rmSync(path.join(dir, "lake.mp4"), { force: true }) } },
+    ],
+    [
+      "a required tool never ran in the repair",
+      { render: { requiredTools: ["gpu_run_command", "send_email"] } },
+    ],
+    [
+      "a planned background job never ran and no file came back from the machine",
+      { frames: { requiredTools: ["gpu_job_start"] } },
+    ],
+    [
+      "the sub-agent did not finish its work",
+      {
+        repair: {
+          run: (executor, stepId) => {
+            doTheWork(executor, stepId);
+            executor.runToolOutcomes.succeeded.delete(`task-1|${stepId}|sub-agent`);
+          },
+        },
+      },
+    ],
+    [
+      "a check left a warning",
+      {},
+      { completionVerificationMetadata: { verificationOutcome: "warn_non_blocking" } },
+    ],
+  ])("still fails when %s", async (_case, changed, extra) => {
+    const { executor } = executorWithResults(planWith(changed), "NOT_DELIVERED: not shown.", {
+      ...afterFinalCheck(),
+      ...extra,
+    });
+    await expect(executor.executePlan()).rejects.toThrow("Task failed");
+    expect(executor.getFailedMutationRequiredStepIdsAtCompletion()).not.toEqual([]);
+  });
+
+  it.each([
+    ["a refused permission", "Tool gpu_run_command failed: User denied approval"],
+    ["a path outside the workspace", "Path is outside workspace boundary"],
+  ])("never makes good %s", async (_case, error) => {
+    const { executor, prompts } = executorWithResults(
+      planWith({ render: { error } }),
+      "DELIVERED: all done.",
+      afterFinalCheck(),
+    );
+    await expect(executor.executePlan()).rejects.toThrow("Task failed");
     expect(prompts).toEqual([]);
   });
 });

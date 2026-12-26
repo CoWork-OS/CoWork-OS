@@ -1,4 +1,5 @@
 import { useFullAccessConfirmation } from "./FullAccessConfirmationDialog";
+import { RecurringApprovalsSettings } from "./RecurringApprovalsSettings";
 import {
   hasUnsavedPermissionChanges,
   permissionSaveErrorMessage,
@@ -612,8 +613,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         <h3>Permissions</h3>
       </div>
       <p className="settings-description">
-        Configure task access profiles, the legacy permission fallback, global profile rules, and
-        workspace-local rules for the current workspace.
+        Configure task access profiles, the legacy permission fallback, global profile rules,
+        workspace-local rules for the current workspace, and recurring approvals.
       </p>
 
       <div className="settings-subsection">
@@ -1277,6 +1278,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           </div>
         )}
       </div>
+
+      <RecurringApprovalsSettings />
 
       {isDirty && (
         <PermissionUnsavedChangesBar

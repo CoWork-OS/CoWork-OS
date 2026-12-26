@@ -148,7 +148,8 @@ Open **Settings → System & Security → Permissions** to:
 
 - choose the default profile for newly created tasks;
 - create, edit, validate, or remove custom profiles;
-- review profile rules and workspace-local permission rules; and
+- review profile rules and workspace-local permission rules;
+- see and revoke recurring approvals from every workspace; and
 - see the effective profile used by the runtime.
 
 Custom profiles are stored through CoWork's encrypted settings store. The

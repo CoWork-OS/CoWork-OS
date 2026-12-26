@@ -146,6 +146,9 @@ These are not checked mechanically. Follow them in new and changed code.
 - A window that accepted a session invite is a guest and may call only the channels in
   `src/electron/security/guest-ipc-allowlist.ts`; every other channel is the owner's. Add one there
   only when its handler checks the caller's membership, and give the reason.
+- `webContents.send` drops an event for a guest window unless
+  `src/electron/security/guest-event-allowlist.ts` lists its channel. Send events through it, not
+  through a frame or `postMessage`, which that check does not cover.
 - In the web build, `window.electronAPI` comes from `src/renderer/host/browser-host-bridge.ts`. A
   method it doesn't implement rejects with `UnsupportedBrowserHostMethodError`; handle that.
 - The renderer may import types from `src/electron/preload.ts`. Runtime code both sides need goes

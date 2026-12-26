@@ -4,6 +4,7 @@ import * as path from "path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { deleteQueuedFollowUp } from "../../queued-task-input";
 import type { LLMMessage } from "../../llm";
 import { ContextManager, estimateTotalTokens } from "../../context-manager";
 import { parallelReadExchange } from "../../llm/__tests__/fixtures/parallel-read-exchange";
@@ -1141,6 +1142,49 @@ describe("SessionRuntime", () => {
       expect(restored.runtime.state.queues.pendingFollowUps[0].message).toBe(fullMessage);
     },
   );
+
+  it("keeps a deleted follow-up out of an older queue snapshot after runtime eviction", () => {
+    const { runtime } = createHarness();
+    const removed = { messageId: "remove", message: "old", deliveryMode: "follow_up" as const };
+    const kept = { ...removed, messageId: "keep" };
+    const snapshot = createV2Snapshot({
+      queues: { pendingFollowUps: [removed, kept], stepFeedbackSignal: null },
+    });
+    const taskId = "task-1";
+    deleteQueuedFollowUp(
+      {
+        taskId,
+        kind: "follow_up",
+        id: removed.messageId,
+        expectedRevision: 0,
+        expectedMessage: "old",
+      },
+      [
+        {
+          id: "receipt",
+          taskId,
+          schemaVersion: 2,
+          timestamp: 1,
+          type: "user_message",
+          payload: { ...removed, deliveryStatus: "queued" },
+        },
+      ],
+      undefined,
+      (deleted) =>
+        runtime.restoreFromEvents([
+          deleted,
+          {
+            id: "snapshot",
+            taskId,
+            schemaVersion: 2,
+            timestamp: 2,
+            type: "conversation_snapshot",
+            payload: snapshot,
+          },
+        ]),
+    );
+    expect(runtime.state.queues.pendingFollowUps).toEqual([kept]);
+  });
 
   it("restores edited queued text from its receipt when the older snapshot won the crash race", () => {
     const first = createHarness();

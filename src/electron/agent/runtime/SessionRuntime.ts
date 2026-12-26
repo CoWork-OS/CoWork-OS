@@ -1,3 +1,4 @@
+import { isDeletedQueuedFollowUp } from "../../../shared/queued-task-input";
 import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { LLMProviderFactory } from "../llm/provider-factory";
@@ -4595,6 +4596,10 @@ export class SessionRuntime {
       }
       if (eventType !== "user_message") continue;
       const messageId = typeof payload.messageId === "string" ? payload.messageId.trim() : "";
+      if (messageId && isDeletedQueuedFollowUp(payload)) {
+        blockedMessageIds.add(messageId);
+        continue;
+      }
       const status = payload.deliveryStatus ?? payload.status;
       if (
         !messageId ||

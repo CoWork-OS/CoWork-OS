@@ -8813,6 +8813,7 @@ export const IPC_CHANNELS = {
   TASK_SEND_MESSAGE: "task:sendMessage",
   TASK_QUEUED_INPUTS: "task:queuedInputs",
   TASK_EDIT_QUEUED_INPUT: "task:editQueuedInput",
+  TASK_DELETE_QUEUED_INPUT: "task:deleteQueuedInput",
   TASK_STEP_FEEDBACK: "task:stepFeedback", // Send feedback on an in-progress step
   TASK_SEND_STDIN: "task:sendStdin", // Send stdin input to running command
   TASK_KILL_COMMAND: "task:killCommand", // Kill running command (Ctrl+C)

@@ -24,6 +24,15 @@ describe("Claude Code admission", () => {
     deps = { isEnabled: () => true, headless: () => false, permits };
   });
 
+  it("revokes only the deleted message when two queued messages have identical text", () => {
+    permits.permitMessage("t1", "same", "keep");
+    permits.permitMessage("t1", "same", "delete");
+    permits.revokeMessage("t1", "delete");
+    expect(permits.hasMessage("t1", "edited", "delete")).toBe(false);
+    expect(permits.takeMessage("t1", "edited", "keep")).toBe(true);
+    expect(permits.hasMessage("t1", "same")).toBe(false);
+  });
+
   it("lets one start through for each task the person creates", () => {
     permits.permitTask("t1");
     expect(() => admitClaudeCodeTurn(task(), initial, deps)).not.toThrow();

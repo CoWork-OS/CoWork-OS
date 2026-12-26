@@ -110,6 +110,11 @@ export class ClaudeCodeTurnPermits {
       : this.take(startKey(task.id));
   }
 
+  /** Deleting a queued message must leave other permits for identical text intact. */
+  revokeMessage(taskId: string, messageId: string): void {
+    this.take(messageIdKey(taskId, messageId));
+  }
+
   takeMessage(taskId: string, message: string, messageId?: string): boolean {
     return this.take(
       messageKey(taskId, message),

@@ -3036,6 +3036,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       import("../shared/queued-task-input").QueuedTaskInput
     >,
 
+  deleteQueuedTaskInput: (
+    input: import("../shared/queued-task-input").DeleteQueuedTaskInput,
+  ): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASK_DELETE_QUEUED_INPUT, input),
+
   sendQueuedInputNow: (
     input: import("../shared/queued-task-input").SendQueuedNowInput,
   ): Promise<void> => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SEND_QUEUED_NOW, input),
@@ -6825,6 +6829,9 @@ export interface ElectronAPI {
   editQueuedTaskInput: (
     input: import("../shared/queued-task-input").EditQueuedTaskInput,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput>;
+  deleteQueuedTaskInput: (
+    input: import("../shared/queued-task-input").DeleteQueuedTaskInput,
+  ) => Promise<void>;
   /** Desktop only: adds a waiting message to the running Claude Code turn. */
   sendQueuedInputNow?: (
     input: import("../shared/queued-task-input").SendQueuedNowInput,

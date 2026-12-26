@@ -441,7 +441,6 @@ import {
   TaskModelSelectionSchema,
   TaskConnectorOffSchema,
   TaskMessageSchema,
-  EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
   TaskRecoverySchema,
   FileImportSchema,
@@ -555,6 +554,7 @@ import { describeAndStoreTaste } from "../settings/taste-describe";
 import { followUpAccessOptions } from "./follow-up-access";
 import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { registerQueuedInputHandlers } from "./queued-input-handlers";
 import { registerTaskToolUsageHandlers } from "./task-tool-usage-handlers";
 import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
@@ -1323,7 +1323,6 @@ rateLimiter.configure(
 rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_STOP, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES, RATE_LIMIT_CONFIGS.expensive);
-rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
@@ -6424,16 +6423,20 @@ export async function setupIpcHandlers(
     await authorizeTaskForEvent(event, taskId, "view");
     return agentDaemon.getQueuedTaskInputs(taskId);
   });
-  ipcMain.handle(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, async (event, data) => {
-    checkRateLimit(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT);
-    const input = validateInput(EditQueuedTaskInputSchema, data, "queued message edit");
-    await authorizeTaskForEvent(event, input.taskId, "contribute");
-    // A waiting message keeps its owner's permission to start Claude Code, whatever it says.
-    const task = await taskRepo.findById(input.taskId);
-    if (!isLocalOwner(event) && isClaudeCodeRuntime(task?.agentConfig)) {
-      throw new Error("Only the owner can edit a message that is waiting for Claude Code.");
-    }
-    return agentDaemon.editQueuedTaskInput(input);
+  registerQueuedInputHandlers({
+    checkRateLimit,
+    authorize: async (event, taskId) => {
+      await authorizeTaskForEvent(event, taskId, "contribute");
+      // A waiting Claude Code message carries its owner's permission to start a turn.
+      if (
+        !isLocalOwner(event) &&
+        isClaudeCodeRuntime((await taskRepo.findById(taskId))?.agentConfig)
+      ) {
+        throw new Error("Only the owner can change a message that is waiting for Claude Code.");
+      }
+    },
+    edit: (input) => agentDaemon.editQueuedTaskInput(input),
+    delete: (input) => agentDaemon.deleteQueuedTaskInput(input),
   });
 
   // Send follow-up message to a task

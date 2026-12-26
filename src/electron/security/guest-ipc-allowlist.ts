@@ -146,6 +146,10 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
       member("Needs contribute access; a correction can check for a file but not run a command."),
     ],
     [IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, member("Needs contribute access to the task.")],
+    [
+      IPC_CHANNELS.TASK_DELETE_QUEUED_INPUT,
+      member("Needs contribute access and checks Claude Code ownership."),
+    ],
     [IPC_CHANNELS.TASK_PROPOSAL_DO_HERE, member("Needs contribute access to the task.")],
     [IPC_CHANNELS.LOCAL_PREVIEW_START, member("Needs contribute access; fixed templates only.")],
     [IPC_CHANNELS.LOCAL_PREVIEW_STOP, member("Needs contribute access to the preview's task.")],

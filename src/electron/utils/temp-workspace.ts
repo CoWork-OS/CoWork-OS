@@ -221,6 +221,26 @@ export function recreateMissingTempWorkspaceDirectorySync(workspacePath: string)
   return true;
 }
 
+/** For the person, when a session's folder had to be made again. */
+export const TEMP_FOLDER_LOST_MESSAGE =
+  "This session's temporary folder was gone, for example after a restart, so it starts again with an empty one. Files that were only there are lost.";
+
+/** The same for the agent, before the person's message. */
+export const TEMP_FOLDER_LOST_NOTE =
+  "Note from CoWork: this session's temporary folder was gone, so it was made again, empty. " +
+  "Files that were only there are lost, and programs started from it have stopped. Check what still exists before you rely on it.";
+
+/** Delete the files in a temp workspace. The folder stays, because a new session may use it. */
+export async function emptyTempWorkspaceDirectory(workspacePath: string): Promise<void> {
+  const root = [getTempWorkspaceRoot(), getLegacyTempWorkspaceRoot()].find((candidate) =>
+    isSafeExistingTempDirectory(workspacePath, candidate),
+  );
+  if (!root) return;
+  for (const name of await fs.promises.readdir(workspacePath)) {
+    await fs.promises.rm(path.join(workspacePath, name), { recursive: true, force: true });
+  }
+}
+
 export function createUniqueScopedTempWorkspaceDirectorySync(
   tempWorkspaceRoot: string,
   scope: string,

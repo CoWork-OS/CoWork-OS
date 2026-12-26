@@ -534,6 +534,11 @@ import {
 } from "./skill-invocation-utils";
 import { COMPILE_LATEX_TOOL_TIMEOUT_MS } from "../utils/document-generators/latex-compiler";
 import { createLogger } from "../utils/logger";
+import {
+  recreateMissingTempWorkspaceDirectorySync,
+  TEMP_FOLDER_LOST_MESSAGE,
+  TEMP_FOLDER_LOST_NOTE,
+} from "../utils/temp-workspace";
 import { relativePathEscapes } from "../utils/path-containment";
 import {
   initialUntrustedSourcesForTask,
@@ -1597,6 +1602,8 @@ export class TaskExecutor {
   // Skill ids named in the planning hint; null until planning (or a resumed step) computes them.
   private planningHintedSkillIds: string[] | null = null;
   private taskContextNotes: string[] = [];
+  /** For the next message to the model: its temporary folder was gone and is empty now. */
+  private lostFolderNote: string | null = null;
   private recoveryRequestActive: boolean = false;
   private capabilityUpgradeRequested: boolean = false;
   private redirectRequested: boolean = false;
@@ -34570,9 +34577,26 @@ ${this.formatGoalStatusMessage()}`;
     }
   }
 
+  /**
+   * A command cannot start in a folder that is gone, so a session without a folder of its own
+   * gets an empty one again. The Claude Code runner does this itself.
+   */
+  private restoreLostTemporaryFolder(): void {
+    if (!this.workspace?.isTemp || isClaudeCodeRuntime(this.task.agentConfig)) return;
+    if (!recreateMissingTempWorkspaceDirectorySync(this.workspace.path)) return;
+    this.emitEvent("progress_update", {
+      phase: "workspace",
+      message: TEMP_FOLDER_LOST_MESSAGE,
+      state: "active",
+    });
+    this.lostFolderNote = TEMP_FOLDER_LOST_NOTE;
+    this.appendTaskContextNote("LOST FILES:", TEMP_FOLDER_LOST_NOTE);
+  }
+
   async execute(): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      this.restoreLostTemporaryFolder();
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -43797,6 +43821,7 @@ Return ONLY a JSON object:
   ): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      this.restoreLostTemporaryFolder();
       await this.resumeAfterInterruptionUnlocked(recoveredBotHandoff);
     });
   }
@@ -45659,6 +45684,7 @@ Return ONLY a JSON object:
           this.task.workspaceId,
         );
       options?.assertRunCurrent?.();
+      this.restoreLostTemporaryFolder();
       const persistedAgentConfig =
         this.daemon.getTask(this.task.id)?.agentConfig ?? this.task.agentConfig;
       try {
@@ -46067,8 +46093,11 @@ Return ONLY a JSON object:
       recoveredFromTurnLimit || opts?.transcriptAlreadyContainsMessage
         ? null
         : this.takeModelHandoffNote();
+    const lostFolderNote = this.lostFolderNote;
+    this.lostFolderNote = null;
     const withAnswerState = (text: string) => {
-      const noted = withSurfaceOriginNote(text, opts?.messageContext?.surfaceOrigin);
+      const sent = withSurfaceOriginNote(text, opts?.messageContext?.surfaceOrigin);
+      const noted = lostFolderNote ? `${lostFolderNote}\n\n${sent}` : sent;
       const withHandoff = modelHandoffNote ? `${modelHandoffNote}\n\n${noted}` : noted;
       return answerSurfaceNote ? `${withHandoff}\n\n${answerSurfaceNote}` : withHandoff;
     };
@@ -49391,6 +49420,7 @@ Return ONLY a JSON object:
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       this.paused = false;
+      this.restoreLostTemporaryFolder();
       if (this.waitingForUserInput) {
         // Resume implies the user acknowledged any workspace preflight warning.
         if (this.lastPauseReason?.startsWith("workspace_")) {

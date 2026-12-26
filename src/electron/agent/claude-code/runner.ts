@@ -23,7 +23,11 @@ import {
   type Workspace,
 } from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
-import { recreateMissingTempWorkspaceDirectorySync } from "../../utils/temp-workspace";
+import {
+  recreateMissingTempWorkspaceDirectorySync,
+  TEMP_FOLDER_LOST_MESSAGE,
+  TEMP_FOLDER_LOST_NOTE,
+} from "../../utils/temp-workspace";
 import type { LLMImageContent } from "../llm/types";
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
 import {
@@ -61,10 +65,6 @@ import { TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
 const log = createLogger("ClaudeCodeRunner");
-
-const FOLDER_LOST_NOTE =
-  "Note from CoWork: this session's temporary folder was gone, so the working folder is empty now. " +
-  "Files that were only there are lost, and programs started from it have stopped. Check what still exists before you rely on it.";
 
 const STARTUP_TIMEOUT_MS = 90_000;
 /** No output for this long, with no question open, means it hangs. */
@@ -458,11 +458,10 @@ export class ClaudeCodeRunner {
       if (isTemp && recreateMissingTempWorkspaceDirectorySync(folder)) {
         this.input.emitEvent("progress_update", {
           phase: "claude_code_runtime",
-          message:
-            "This session's temporary folder was gone, for example after a restart, so it starts again with an empty one. Files that were only there are lost.",
+          message: TEMP_FOLDER_LOST_MESSAGE,
           state: "active",
         });
-        prompt = `${FOLDER_LOST_NOTE}\n\n${prompt}`;
+        prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
       }
       const first = history
         ? `This conversation continues from an earlier one. Its messages were:\n\n${history}\n\nThe user's new message is:\n\n${prompt}`

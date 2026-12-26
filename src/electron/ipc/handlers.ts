@@ -757,6 +757,7 @@ import { VoiceSettingsManager } from "../voice/voice-settings-manager";
 import { getVoiceService } from "../voice/VoiceService";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
+  emptyTempWorkspaceDirectory,
   ensureSavedTempWorkspaceDirectorySync,
   getLegacyTempWorkspaceRoot,
   getTempWorkspaceRoot,
@@ -5929,6 +5930,7 @@ export async function setupIpcHandlers(
     daemon: agentDaemon,
     closeBrowserTabViews: closeBrowserTabViewsForTask,
     purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
+    emptyTempFolder: emptyTempWorkspaceDirectory,
     logger,
   });
 

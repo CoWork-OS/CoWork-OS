@@ -769,7 +769,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       expect((await create(more).prompt("More")).assistantText).toBe("Continued");
       expect(starts()[0].cwd).toBe(folder);
       expect(starts()[0].args.slice(-2)).toEqual(["--resume", SESSION]);
-      expect(starts()[0].stdin.message.content[0].text).toMatch(/folder is empty now[^]*More$/);
+      expect(starts()[0].stdin.message.content[0].text).toMatch(/made again, empty[^]*More$/);
       const lost = () =>
         events.filter((event) =>
           String(event.payload.message).includes("temporary folder was gone"),

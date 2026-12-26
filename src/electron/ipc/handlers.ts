@@ -559,7 +559,10 @@ import { getBotExamplesStore } from "../agents/bot-examples-store";
 import { defaultBotExampleExtractors, importBotExampleFile } from "../agents/bot-example-import";
 import { getTasteManager } from "../settings/taste-manager";
 import { describeAndStoreTaste } from "../settings/taste-describe";
+import { followUpAccessOptions } from "./follow-up-access";
+import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import {
   buildVideoPreviewProbeArgs,
@@ -2069,6 +2072,8 @@ export async function setupIpcHandlers(
   const inputRequestRepo = new InputRequestRepository(db);
   const workContextService = new WorkContextService(db);
   const sessionMembershipService = new SessionMembershipService(db);
+  // From here on the gate in front of every IPC handler knows which windows are guests.
+  setGuestClientLookup((clientId) => sessionMembershipService.isGuestClient(clientId));
   const principalCapabilities = new PrincipalCapabilityMiddleware(db, sessionMembershipService);
   const handleTaskRead = <Args extends unknown[], Result>(
     channel: string,
@@ -4736,11 +4741,13 @@ export async function setupIpcHandlers(
     );
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKSPACE_LIST, async () => {
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_LIST, async (event) => {
     // Filter out temp workspaces from user workspace lists.
     const allWorkspaces = await workspaceRepo.findAll();
-    return allWorkspaces.filter(
-      (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+    return visibleWorkspaces(
+      event,
+      allWorkspaces.filter((workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id)),
+      listVisibleTasks,
     );
   });
 
@@ -4749,8 +4756,11 @@ export async function setupIpcHandlers(
     return getOrCreateTempWorkspace(options);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKSPACE_SELECT, async (_, id: string) => {
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_SELECT, async (event, id: string) => {
     const workspace = await workspaceRepo.findById(id);
+    if (workspace && !(await visibleWorkspaces(event, [workspace], listVisibleTasks)).length) {
+      throw new Error("None of the sessions shared with you are in this folder.");
+    }
     if (workspace) {
       try {
         await workspaceRepo.updateLastUsedAt(workspace.id);
@@ -5193,7 +5203,10 @@ export async function setupIpcHandlers(
     return { accepted, draft: await composerDraftRepo.get(draft.draftKey, owner) };
   }
 
-  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_CLEAR, async (_, request: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_CLEAR, async (event, request: unknown) => {
+    // Saved drafts are the owner's. A guest has none, and their composer waits for this answer
+    // after a send before it empties the message box.
+    if (!isLocalOwner(event)) return { cleared: false, releasedAttachments: 0 };
     const owner = validateComposerDraftOwner(request);
     await assertComposerDraftOwner(owner);
     const revision =
@@ -6599,9 +6612,7 @@ export async function setupIpcHandlers(
               }
             : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
-          ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
-          ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
-          ...(validated.accessProfileId ? { accessProfileId: validated.accessProfileId } : {}),
+          ...followUpAccessOptions(validated, isLocalOwner(event)),
           ...(validated.integrationMentions !== undefined
             ? { integrationMentions: validated.integrationMentions }
             : {}),

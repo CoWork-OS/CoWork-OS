@@ -143,6 +143,9 @@ These are not checked mechanically. Follow them in new and changed code.
   workspace and path arguments belong to the caller.
 - A new channel needs the constant, a main-process handler (new ones go in a focused file under
   `src/electron/ipc/`) and a method on `electronAPI` in `src/electron/preload.ts`.
+- A window that accepted a session invite is a guest and may call only the channels in
+  `src/electron/security/guest-ipc-allowlist.ts`; every other channel is the owner's. Add one there
+  only when its handler checks the caller's membership, and give the reason.
 - In the web build, `window.electronAPI` comes from `src/renderer/host/browser-host-bridge.ts`. A
   method it doesn't implement rejects with `UnsupportedBrowserHostMethodError`; handle that.
 - The renderer may import types from `src/electron/preload.ts`. Runtime code both sides need goes

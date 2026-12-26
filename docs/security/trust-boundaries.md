@@ -224,6 +224,17 @@ Even after authentication, capabilities vary by context:
 - Prevents data leakage to other group members
 - Other tools remain subject to the target profile and context restrictions
 
+## Guest Window Boundary
+
+A desktop window that accepts a session invite acts as the invited person until that window is gone. Reloading it does not end guest access; quitting and reopening CoWork does.
+
+- The main process refuses every renderer call from a guest window unless its channel is in `src/electron/security/guest-ipc-allowlist.ts`. The check (`src/electron/security/guest-ipc-gate.ts`) sits in front of all `ipcMain` handlers and listeners, so a new channel is owner-only until someone lists it with a reason.
+- Listed channels check the caller's membership of the session themselves, or read and change nothing of the owner's. Some are listed only for certain requests, such as reading a file by the ID of a shared session's output.
+- A contributor can send messages and answer approvals once or for the shared session. The access settings sent with a guest's message are ignored, and lasting approval rules are refused.
+- Guests see only the folders that hold a session shared with them.
+
+The gate covers calls from the window. It does not filter events the main process sends to it. `src/electron/security/__tests__/guest-ipc-gate.test.ts` tests this boundary.
+
 ## Network Boundary
 
 ```

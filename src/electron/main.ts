@@ -1,3 +1,4 @@
+import "./utils/startup-pack-bootstrap";
 import "./utils/node-tls-bootstrap";
 import "./utils/direct-run-stdio";
 import { createRequire } from "node:module";

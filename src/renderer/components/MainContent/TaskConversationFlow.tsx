@@ -3784,7 +3784,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             </div>
                           )}
                           {/* Icon-only actions; reply to a passage by selecting it (SelectionReplyPopover). */}
-                          {!isStepMessage && (
+                          {!isStepMessage && event.payload?.generatedBy !== "media_preview" && (
                             <div
                               className={`message-actions${midTurnReplyEventIds.has(event.id) ? " floating" : ""}`}
                             >

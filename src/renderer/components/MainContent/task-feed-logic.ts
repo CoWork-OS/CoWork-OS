@@ -1113,7 +1113,19 @@ export function applyTurnDisclosures(
       }
       if (answerIndex < 0) answerIndex = commentaryIndex;
     }
-    const work = answerIndex >= 0 ? segment.body.slice(0, answerIndex) : segment.body;
+    const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
+    const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
+    // The answer is about the turn's latest video, so its player comes right below, not first.
+    const videoRow =
+      answerIndex >= 0
+        ? segment.body
+            .slice(0, answerIndex)
+            .reverse()
+            .find((row) => getNewVideoNames(row).some((name) => !inAnswer.has(name)))
+        : undefined;
+    const work = (answerIndex >= 0 ? segment.body.slice(0, answerIndex) : segment.body).filter(
+      (row) => row !== videoRow,
+    );
     const delivered = answerIndex >= 0 ? segment.body.slice(answerIndex) : [];
     const userTimestamp = segment.userRow ? getTaskFeedRowTimestamp(segment.userRow) : null;
     const bodyTimestamps = segment.body
@@ -1174,14 +1186,9 @@ export function applyTurnDisclosures(
     } else {
       // Folded work still surfaces what needs attention: failures and requests for action.
       // The turn's live canvas is what it made, so its latest card stays in view too, and so do
-      // its latest video and all its pictures, in one row, unless the answer shows them itself.
+      // all its pictures, in one row, unless the answer shows them itself.
       const latest = (made: (row: TaskFeedRow) => boolean) => [...work].reverse().find(made);
       const lastCanvasRow = latest((row) => row.kind === "timeline" && row.item.kind === "canvas");
-      const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
-      const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
-      const lastVideoRow = latest((row) =>
-        getNewVideoNames(row).some((name) => !inAnswer.has(name)),
-      );
       const picturesOf = (part: TaskFeedRow[]) =>
         part.flatMap((row) => (row.kind === "image-stack" ? row.images : []));
       const pictures = collectFoldedTurnPictures(picturesOf(work), {
@@ -1207,11 +1214,7 @@ export function applyTurnDisclosures(
           continue;
         }
         const keptEventId = getTaskFeedRowEvent(row)?.id;
-        if (
-          row === lastCanvasRow ||
-          row === lastVideoRow ||
-          (keptEventId && options.keptEventIds?.has(keptEventId))
-        ) {
+        if (row === lastCanvasRow || (keptEventId && options.keptEventIds?.has(keptEventId))) {
           rows.push(row);
           continue;
         }
@@ -1224,7 +1227,7 @@ export function applyTurnDisclosures(
         }
       }
     }
-    rows.push(...delivered);
+    rows.push(...delivered.slice(0, 1), ...(videoRow ? [videoRow] : []), ...delivered.slice(1));
   });
   return { rows, turns };
 }
@@ -1415,7 +1418,15 @@ const FEED_SECTION_SPACING = 16;
 /** Space between a reply or a strip of images and the steps next to it. Step rows add 8px of their own padding. */
 const FEED_REPLY_STEP_SPACING = 8;
 
-type FeedRowRole = "step" | "reply" | "user" | "turn-header" | "card" | "images" | "hidden";
+type FeedRowRole =
+  | "step"
+  | "reply"
+  | "user"
+  | "turn-header"
+  | "card"
+  | "images"
+  | "video"
+  | "hidden";
 
 function getFeedRowRole(
   row: TaskFeedRow,
@@ -1432,6 +1443,7 @@ function getFeedRowRole(
   if (receiptEventIds.has(event.id)) return "step";
   const type = getEffectiveTaskEventType(event);
   if (type === "user_message") return "user";
+  if (getNewVideoNames(row).length > 0) return "video";
   // A turn that only called tools has nothing to read and draws no row.
   if (type === "assistant_message") return isReadableAssistantMessage(event) ? "reply" : "hidden";
   return getCompletionSummaryText(event) ? "card" : "step";
@@ -1442,6 +1454,8 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
   if (above === null || above === "turn-header") return 0;
   // Steps bring their own padding, so a run of steps reads as one list.
   if (above === "step" && row === "step") return 0;
+  // The answer above a video already ends in the space of its buttons.
+  if (row === "video" && (above === "reply" || above === "card")) return FEED_REPLY_STEP_SPACING;
   const pair = [above, row];
   if (pair.includes("step") && (pair.includes("reply") || pair.includes("images"))) {
     return FEED_REPLY_STEP_SPACING;

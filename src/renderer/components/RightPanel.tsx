@@ -46,6 +46,7 @@ import {
   type SharedTaskEventUiState,
   type ToolUsage,
 } from "../utils/task-event-derived";
+import type { SessionToolUsage } from "../hooks/useSessionToolUsage";
 import { openPreviewableFileInSidebar } from "../utils/open-file-in-panel";
 import { artifactTabLabels } from "../utils/artifact-tabs";
 import { useFileActionMenu } from "./FileActionMenu";
@@ -712,6 +713,8 @@ interface RightPanelProps {
   workspace: Workspace | null;
   events: TaskEvent[];
   sharedTaskEventUi?: SharedTaskEventUiState | null;
+  /** The counts of a whole long session, of which only the latest events are loaded. */
+  sessionToolUsage?: SessionToolUsage | null;
   hasActiveChildren?: boolean;
   childTasks?: Task[];
   childEvents?: TaskEvent[];
@@ -1396,6 +1399,7 @@ function RightPanelComponent({
   workspace,
   events: rawEvents,
   sharedTaskEventUi = null,
+  sessionToolUsage = null,
   hasActiveChildren = false,
   childTasks = [],
   childEvents = [],
@@ -1793,9 +1797,10 @@ function RightPanelComponent({
 
   // Extract tool usage from events
   const toolUsage = useMemo((): ToolUsage[] => {
+    if (sessionToolUsage) return sessionToolUsage.toolUsage;
     if (sharedTaskEventUi) return sharedTaskEventUi.toolUsage;
     return deriveToolUsage(events);
-  }, [events, sharedTaskEventUi]);
+  }, [events, sessionToolUsage, sharedTaskEventUi]);
   const usedSkills = useMemo((): string[] => {
     const skills = new Set<string>();
 
@@ -1848,9 +1853,10 @@ function RightPanelComponent({
 
   // Extract referenced files from tool results (files that were read)
   const referencedFiles = useMemo((): string[] => {
+    if (sessionToolUsage) return sessionToolUsage.referencedFiles;
     if (sharedTaskEventUi) return sharedTaskEventUi.referencedFiles;
     return deriveReferencedFiles(events);
-  }, [events, sharedTaskEventUi]);
+  }, [events, sessionToolUsage, sharedTaskEventUi]);
 
   // Extract tool names used in this task/session (for connector filtering)
   const usedToolNames = useMemo((): Set<string> => {
@@ -2339,6 +2345,7 @@ function areRightPanelPropsEqual(prev: RightPanelProps, next: RightPanelProps): 
     prev.workspace?.path === next.workspace?.path &&
     prev.workspace?.name === next.workspace?.name &&
     sharedEventsEqual &&
+    prev.sessionToolUsage === next.sessionToolUsage &&
     prev.hasActiveChildren === next.hasActiveChildren &&
     areChildTaskStatsEqual(prev.childTasks || [], next.childTasks || []) &&
     areTaskEventListsEqual(prev.childEvents || [], next.childEvents || []) &&

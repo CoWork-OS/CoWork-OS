@@ -13,6 +13,7 @@ import type {
   Workspace,
 } from "../../shared/types";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
+import { collectReadFiles, countToolUsage, type ToolUsage } from "../../shared/task-tool-usage";
 
 /** Deferred projections may lag navigation; never attach another task's events to a new title. */
 export function scopeEventsToTask(
@@ -81,11 +82,7 @@ export interface FileInfo {
   timestamp: number;
 }
 
-export interface ToolUsage {
-  name: string;
-  count: number;
-  lastUsed: number;
-}
+export type { ToolUsage };
 
 /** One message in a run of agent messages that the transcript folds into a single row. */
 export interface FoldedAgentMessage {
@@ -799,114 +796,12 @@ function deriveFiles(
 }
 
 export function deriveToolUsage(events: TaskEvent[]): ToolUsage[] {
-  const toolMap = new Map<string, ToolUsage>();
-  const seenCalls = new Set<string>();
-  const pendingCommands = new Map<string, { taskId: string; command: string; cwd?: string }>();
-  // Other tools that log their own copy of a call (canvas tools, for one) do it without the
-  // executor's call id while that call is still open; pair the copy with it, as for commands.
-  const pendingToolCalls = new Map<string, { taskId: string; tool: string }>();
-
-  for (const event of events) {
-    const payload = asObject(event.payload);
-    const type = getEffectiveTaskEventType(event);
-    const callId = [payload.toolUseId, payload.callId, payload.id].find(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    );
-    const callKey = callId ? `${event.taskId}:${callId}` : undefined;
-    if (type === "tool_result" || type === "tool_error") {
-      if (callKey) {
-        pendingCommands.delete(callKey);
-        pendingToolCalls.delete(callKey);
-      }
-      continue;
-    }
-    if (type === "task_completed" || type === "task_cancelled" || type === "error") {
-      for (const [key, command] of pendingCommands) {
-        if (command.taskId === event.taskId) pendingCommands.delete(key);
-      }
-      for (const [key, call] of pendingToolCalls) {
-        if (call.taskId === event.taskId) pendingToolCalls.delete(key);
-      }
-    }
-    if (type !== "tool_call" || typeof payload.tool !== "string") {
-      continue;
-    }
-    if (callKey) {
-      if (seenCalls.has(callKey)) continue;
-      seenCalls.add(callKey);
-    }
-    const input = asObject(payload.input);
-    if (payload.tool !== "run_command") {
-      if (callKey) {
-        pendingToolCalls.set(callKey, { taskId: event.taskId, tool: payload.tool });
-      } else {
-        const pairedCall = [...pendingToolCalls].find(
-          ([, call]) => call.taskId === event.taskId && call.tool === payload.tool,
-        );
-        if (pairedCall) {
-          pendingToolCalls.delete(pairedCall[0]);
-          continue;
-        }
-      }
-    }
-    if (payload.tool === "run_command") {
-      if (callKey && typeof input.command === "string") {
-        pendingCommands.set(callKey, {
-          taskId: event.taskId,
-          command: input.command,
-          ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
-        });
-      } else if (!callKey && typeof payload.command === "string") {
-        // Shell tools also emit a command-detail event for the executor's
-        // correlated call. Count the operation once, preserving standalone
-        // legacy calls and separate executions of the same command.
-        const pairedCall = [...pendingCommands].find(
-          ([, command]) =>
-            command.taskId === event.taskId &&
-            command.command === payload.command &&
-            (command.cwd === undefined || command.cwd === payload.cwd),
-        );
-        if (pairedCall) {
-          pendingCommands.delete(pairedCall[0]);
-          continue;
-        }
-      }
-    }
-    const existing = toolMap.get(payload.tool);
-    if (existing) {
-      existing.count += 1;
-      existing.lastUsed = Math.max(existing.lastUsed, event.timestamp);
-    } else {
-      toolMap.set(payload.tool, {
-        name: payload.tool,
-        count: 1,
-        lastUsed: event.timestamp,
-      });
-    }
-  }
-
-  return [...toolMap.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  return countToolUsage(events, getEffectiveTaskEventType);
 }
 
 /** The files that were read, the newest first. */
 export function deriveReferencedFiles(events: TaskEvent[]): string[] {
-  const files = new Set<string>();
-  const add = (file: string) => {
-    files.delete(file);
-    files.add(file);
-  };
-  for (const event of events) {
-    const payload = asObject(event.payload);
-    const input = asObject(payload.input);
-    if (getEffectiveTaskEventType(event) !== "tool_call") continue;
-    if (payload.tool === "read_file" && typeof input.path === "string") {
-      add(input.path);
-    }
-    if (payload.tool === "search_files" && typeof input.path === "string") {
-      add(input.path);
-    }
-  }
-  return [...files].reverse();
+  return collectReadFiles(events, getEffectiveTaskEventType);
 }
 
 function deriveUsedToolNames(events: TaskEvent[]): Set<string> {

@@ -2968,30 +2968,27 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 8px;
   width: min(100%, 960px);
 }
 
+/* What the reply is about: a quiet note above the bubble, in the font of the conversation. */
 .quoted-follow-up-context {
   display: flex;
+  align-self: flex-end;
   align-items: flex-start;
-  gap: 10px;
-  width: min(100%, 880px);
-  padding: 10px 14px;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--color-bg-secondary) 94%, black 6%);
-  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
-  color: var(--color-text-secondary);
+  gap: 8px;
+  max-width: min(72%, 620px);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.45;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .quoted-follow-up-context-icon {
   flex-shrink: 0;
-  color: var(--color-text-muted);
-  font-size: 18px;
-  line-height: 1;
+  font-size: 15px;
+  line-height: 1.25;
 }
 
 .quoted-follow-up-context-text {
@@ -3025,12 +3022,6 @@
 
 .quoted-follow-up-reply {
   align-self: flex-end;
-  max-width: min(72%, 420px);
-  padding: 12px 18px;
-  border-radius: 999px;
-  background: var(--color-accent);
-  color: white;
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--color-accent) 22%, transparent);
 }
 
 .quoted-follow-up-reply > :first-child {
@@ -3055,12 +3046,6 @@
   align-self: flex-end;
   max-width: min(72%, 420px);
   margin-top: -2px;
-}
-
-.theme-light .quoted-follow-up-context {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(15, 23, 42, 0.1);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
 }
 
 /* Message-level thumbs feedback: a chosen thumb fills in. */
@@ -6091,6 +6076,11 @@ button.collab-timeline-thought-agent:hover {
 
 .assistant-video-embed {
   margin: 12px 0;
+}
+
+/* A message that is only a player gets its space from the rows around it. */
+.assistant-video-embed:only-child {
+  margin: 0;
 }
 
 .assistant-html-embed {
@@ -12676,15 +12666,19 @@ button.collab-timeline-thought-agent:hover {
   line-height: 1.6;
 }
 
-.chat-bubble.user-bubble {
+.chat-bubble.user-bubble,
+.quoted-follow-up-reply {
   max-width: min(72%, 620px);
   background: var(--cw-user-bubble-bg);
   border: none;
   border-radius: 18px;
   padding: 13px 19px;
-  max-height: 264px;
   /* The bubble clips its overflow, so a long URL, path or token was cut off unread. */
   overflow-wrap: anywhere;
+}
+
+.chat-bubble.user-bubble {
+  max-height: 264px;
 }
 
 .theme-light .chat-bubble.user-bubble {

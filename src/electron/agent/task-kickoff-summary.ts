@@ -86,27 +86,11 @@ function toGerundPhrase(description: string): string | null {
   return gerund ? `${gerund}${match[2]}` : null;
 }
 
-function fallbackActionForTool(toolName: string): string {
-  const normalized = String(toolName || "")
-    .trim()
-    .toLowerCase();
-  if (/browser|web|search|fetch|http|citation/.test(normalized)) {
-    return "gathering the relevant evidence";
-  }
-  if (/image|video|canvas|presentation|document|spreadsheet/.test(normalized)) {
-    return "preparing the requested output";
-  }
-  if (/write|edit|patch|create|delete|move|copy|rename/.test(normalized)) {
-    return "making the requested change";
-  }
-  return "inspecting the relevant context";
-}
-
+/** What the first step is, or null: without a step there is nothing to say that helps anybody. */
 export function buildTaskKickoffSummary(args: {
   currentStepDescription?: string | null;
   planSteps?: PlanStep[];
-  firstToolName?: string;
-}): string {
+}): string | null {
   const currentStepDescription = cleanDescription(args.currentStepDescription);
   const candidates = [
     isVerificationStepDescription(currentStepDescription) ? "" : currentStepDescription,
@@ -117,9 +101,8 @@ export function buildTaskKickoffSummary(args: {
       .map((step) => step.description),
   ];
   const description = candidates.map(cleanDescription).find(Boolean) || "";
-  const action = description
-    ? toGerundPhrase(description)
-    : fallbackActionForTool(args.firstToolName || "");
+  if (!description) return null;
+  const action = toGerundPhrase(description);
 
   if (action) {
     return `I’ll start by ${action}, then continue through the remaining work and verify the result.`;

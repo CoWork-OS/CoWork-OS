@@ -1,3 +1,4 @@
+import type { EarlierToolUsage, EarlierToolUsageRequest } from "../shared/task-tool-usage";
 import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
@@ -2966,6 +2967,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ),
   getTaskEventDetail: (request: TaskEventDetailRequest) =>
     invokeTaskIpcWithRendererTiming<TaskEventDetailResult>(IPC_CHANNELS.TASK_EVENT_DETAIL, request),
+  getEarlierToolUsage: (request: EarlierToolUsageRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_EARLIER_TOOL_USAGE, request) as Promise<EarlierToolUsage>,
   getTaskLearningProgress: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
@@ -6771,6 +6774,8 @@ export interface ElectronAPI {
   getTaskEvents: (taskId: string) => Promise<Any[]>;
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
+  /** The tool calls and files read before the loaded part of a session. */
+  getEarlierToolUsage: (request: EarlierToolUsageRequest) => Promise<EarlierToolUsage>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
   /** Settings > Storage: automatic archiving and deleting old archived sessions. */
   getSessionCleanupSettings: () => Promise<

@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The saved run time of a follow-up counts from the message that started it, not from an earlier or later one.
+- "Tools used" and "Files read" count a whole session after it is reopened, not only its latest part.
+- A finished turn shows its answer first and the player of its video right below, with even space around it.
+- Sessions no longer open with a stock line ("I'll start by inspecting the relevant context…") when there is no first step to name.
+- A reply to a quoted passage looks like every other message, with the quote as a quiet note above it.
 - Fewer needless approval questions with **Full access**. Words such as "shutdown" or a variable named `dd` in a Python program or source file that a command writes, builds or runs are no longer taken for commands, also when the command builds in the background, runs a program with settings in front, or calls ffmpeg from Python. Real `rm`, `sudo` and `shutdown` commands still ask.
 - In a Claude Code session, a file a command downloaded for reference is no longer shown as the result of the turn. It is still shown when the reply names it.
 - Steps of a Claude Code session name the file they read, the site they fetched or the words they searched for. In the **Verbose** view, commands now stand where they ran instead of a few steps later.

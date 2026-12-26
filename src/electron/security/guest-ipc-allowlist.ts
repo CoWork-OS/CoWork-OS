@@ -66,6 +66,7 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
     [IPC_CHANNELS.TASK_EVENTS, member("Needs view access; child tasks are filtered.")],
     [IPC_CHANNELS.TASK_TIMELINE_PAGE, member("Needs view access; child tasks are filtered.")],
     [IPC_CHANNELS.TASK_EVENT_DETAIL, member("Needs view access; child tasks are filtered.")],
+    [IPC_CHANNELS.TASK_EARLIER_TOOL_USAGE, member("Needs view access to the task.")],
     [IPC_CHANNELS.TASK_LEARNING_PROGRESS, member("Needs view access to the task.")],
     [IPC_CHANNELS.SESSION_PROGRESS_GET, member("Needs view access to the task.")],
     [IPC_CHANNELS.TASK_PROPOSAL_LIST, member("Needs view access to the task.")],

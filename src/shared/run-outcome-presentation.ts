@@ -6,6 +6,9 @@ import {
   type RunSnapshot,
 } from "./run-outcome";
 
+/** Shown for a `wait_for_agent` call that ended before the sub-agent did. */
+export const SUB_AGENT_STILL_RUNNING_LABEL = "Sub-agent still running";
+
 /** A pending request row can outlive the run that created it. */
 export function canRespondToTaskRequest(task: RunSnapshot): boolean {
   const outcome = classifyRunOutcome(task);

@@ -1,7 +1,12 @@
-import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  isSubAgentStillRunning,
+} from "../../shared/run-outcome";
 import {
   canRespondToTaskRequest,
   describeOutcomeFollowUp,
+  SUB_AGENT_STILL_RUNNING_LABEL,
 } from "../../shared/run-outcome-presentation";
 import type {
   ActivityGroupViewModel,
@@ -314,6 +319,7 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
     const tool = typeof payload.tool === "string" ? payload.tool : undefined;
     if (type === "tool_call") return friendlyToolRunningLabel(tool);
+    if (isSubAgentStillRunning(tool, payload.result)) return SUB_AGENT_STILL_RUNNING_LABEL;
     return friendlyToolLaneCompletedLabel(tool, type === "tool_error" || eventIsFailure(event));
   }
   if (type === "approval_requested") return "Waiting for approval";

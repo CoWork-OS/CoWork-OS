@@ -3,6 +3,9 @@
  * Prefer plain language over raw tool ids (snake_case).
  */
 
+import { isSubAgentStillRunning } from "../../shared/run-outcome";
+import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presentation";
+
 const TRUNC = 72;
 
 /** GPU machine tools: while running, and once done. */
@@ -376,6 +379,7 @@ export function friendlyToolResultTitle(
     const clipped = truncateLabel(err, 64);
     return tc ? `${friendlyPastVerb(tc)} — ${clipped}` : clipped;
   }
+  if (isSubAgentStillRunning(tc, res)) return SUB_AGENT_STILL_RUNNING_LABEL;
 
   if (tc === "web_fetch" || tc === "http_request") {
     const url = typeof res.url === "string" ? res.url.trim() : "";

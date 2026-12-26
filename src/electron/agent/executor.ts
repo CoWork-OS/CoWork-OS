@@ -6,9 +6,10 @@ import {
   needsSalesforceVerdictReview,
 } from "./executor-salesforce-verification";
 import { belongsToTaskRun } from "../../shared/run-recovery";
-import { classifyRunOutcome } from "../../shared/run-outcome";
+import { classifyRunOutcome, isSubAgentStillRunning } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
+import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presentation";
 import { taskModelOptionsFor } from "../../shared/task-model-options";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {
@@ -2122,6 +2123,9 @@ export class TaskExecutor {
     return groupId;
   }
 
+  /** Calls of `wait_for_agent` in the current batch that were told that the sub-agent still runs. */
+  private unfinishedAgentWaits?: Set<string>;
+
   private finishToolBatchGroup(
     groupId: string | null,
     toolResults: LLMToolResult[],
@@ -2149,11 +2153,19 @@ export class TaskExecutor {
         : phase === "follow_up"
           ? "Follow-up tool batch"
           : "Tool batch";
+    // A wait that ended before the sub-agent did is not counted as work that succeeded.
+    const waitingCount = toolResults.filter((result) =>
+      // Each entry counts once: a provider can use an ID again in a later batch.
+      this.unfinishedAgentWaits?.delete(result.tool_use_id),
+    ).length;
+    const doneCount = successCount - waitingCount;
     const outcomeSummary = cancelledByUser
       ? `${successCount} completed before cancellation, ${failCount} stopped`
-      : failCount > 0
-        ? `${successCount} succeeded, ${failCount} failed`
-        : `${successCount} succeeded`;
+      : [
+          ...(doneCount > 0 || waitingCount === 0 ? [`${doneCount} succeeded`] : []),
+          ...(waitingCount > 0 ? [`${waitingCount} still running`] : []),
+          ...(failCount > 0 ? [`${failCount} failed`] : []),
+        ].join(", ");
     timeline.finishGroupLane(groupId, {
       label,
       semanticSummary,
@@ -2799,13 +2811,19 @@ export class TaskExecutor {
       this.provider?.type,
     );
 
+    const agentStillRunning = isSubAgentStillRunning(params.toolName, params.result);
+    if (agentStillRunning && params.correlation.groupId) {
+      (this.unfinishedAgentWaits ??= new Set()).add(params.toolUseId);
+    }
     this.emitToolLaneFinished(
       params.toolName,
       params.correlation,
       normalizedToolResult.toolResult.is_error ? "failed" : "completed",
       isPendingVideoJob(params.toolName, params.result)
         ? `Video job ${params.result.status}. Waiting for the final receipt.`
-        : undefined,
+        : agentStillRunning
+          ? SUB_AGENT_STILL_RUNNING_LABEL
+          : undefined,
     );
 
     return this.keepToolResultAsAnswerData(params, normalizedToolResult.toolResult);

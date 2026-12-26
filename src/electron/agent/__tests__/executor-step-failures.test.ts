@@ -35,6 +35,7 @@ import { ToolRegistry } from "../tools/registry";
 import { VisionTools } from "../tools/vision-tools";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
+import { createTimelineEmitter } from "../timeline-emitter";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
 vi.mock("electron", () => ({
@@ -12378,7 +12379,8 @@ describe("a step's tool list once its change is made", () => {
 // Live 2026-12-25: a task delivered everything and still ended "failed", because its steps had to
 // call wait_for_agent and that call is unsuccessful unless the sub-agent has fully succeeded.
 describe("a step that has to check on a sub-agent", () => {
-  const asSeenByStep = (raw: Any) => projectToolResult(raw, normalizeToolOutcome(raw));
+  const asSeenByStep = (raw: Any, toolName = "wait_for_agent") =>
+    projectToolResult(raw, normalizeToolOutcome(raw, undefined, { toolName, effect: "read" }));
   const running = asSeenByStep({
     success: true,
     status: "running",
@@ -12647,16 +12649,19 @@ describe("a step that has to check on a sub-agent", () => {
     ["leaves tasks waiting to start", 1, true],
     ["ends with every task started", 0, false],
   ])("offers get_orchestration_status when a batch %s", async (_case, queued, offered) => {
-    const batch = asSeenByStep({
-      success: false,
-      run_id: "run-1",
-      ...(queued ? { queued } : {}),
-      results: [
-        { task_id: "child-1", status: "running" },
-        ...(queued ? [{ title: "Frame 2", status: "queued" }] : []),
-      ],
-      message: "Orchestration incomplete. 0/2 succeeded.",
-    });
+    const batch = asSeenByStep(
+      {
+        success: false,
+        run_id: "run-1",
+        ...(queued ? { queued } : {}),
+        results: [
+          { task_id: "child-1", status: "running" },
+          ...(queued ? [{ title: "Frame 2", status: "queued" }] : []),
+        ],
+        message: "Orchestration incomplete. 0/2 succeeded.",
+      },
+      "orchestrate_agents",
+    );
     const executor = build(
       [toolUseResponse("orchestrate_agents", { tasks: [] }), textResponse("They are at work.")],
       { orchestrate_agents: batch },
@@ -12728,7 +12733,10 @@ describe("a step that needs the result of a sub-agent it started", () => {
   };
   const results = {
     spawn_agent: { success: true, task_id: "child-1", message: "Sub-agent spawned" },
-    wait_for_agent: projectToolResult(running, normalizeToolOutcome(running)),
+    wait_for_agent: projectToolResult(
+      running,
+      normalizeToolOutcome(running, undefined, { toolName: "wait_for_agent", effect: "read" }),
+    ),
     gpu_preview: { success: true, path: "/tmp/frame.png" },
     write_file: { success: true, path: "/tmp/report.md" },
   };
@@ -12802,6 +12810,74 @@ describe("a step that needs the result of a sub-agent it started", () => {
     expect(calls).toEqual(["spawn_agent", "wait_for_agent", "WAIT", "gpu_preview"]);
     expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(5);
     expect(JSON.stringify(executor.conversationHistory)).toContain("RUNTIME NOTICE: Agent Scene");
+  });
+
+  // Live 2026-12-26: the wait was shown as "Using wait for agent failed".
+  it.each([
+    [
+      "still works",
+      undefined,
+      "completed",
+      "completed",
+      "Sub-agent still running",
+      "1 still running",
+    ],
+    [
+      "failed",
+      { success: false, status: "failed", task_id: "child-1", error: "It crashed" },
+      "failed",
+      "failed",
+      "wait_for_agent finished with issues",
+      "0 succeeded, 1 failed",
+    ],
+  ])(
+    "shows a wait as what it was when the sub-agent %s",
+    async (_case, answer, laneStatus, groupStatus, laneMessage, groupMessage) => {
+      const { executor } = build(
+        [wait(), textResponse("The sub-agent is at work."), preview(), textResponse("Done.")],
+        finish,
+      );
+      if (answer) {
+        executor.toolRegistry.executeTool = vi.fn(async (name: string) =>
+          name === "wait_for_agent" ? answer : { success: true },
+        );
+      }
+      const emit = vi.fn();
+      executor.timelineEmitter = createTimelineEmitter("task-1", emit);
+      await executor.executeStep(sceneStep(["wait_for_agent", "gpu_preview"]));
+
+      const first = (type: string) => emit.mock.calls.find(([name]) => name === type)?.[1];
+      expect(first("timeline_step_finished")).toMatchObject({
+        status: laneStatus,
+        legacyType: laneStatus === "failed" ? "step_failed" : "step_completed",
+        message: laneMessage,
+      });
+      const group = first("timeline_group_finished");
+      expect(group.status).toBe(groupStatus);
+      expect(group.message).toMatch(new RegExp(`: ${groupMessage}$`));
+    },
+  );
+
+  it("counts a wait for a running sub-agent neither as a failure nor as work done", async () => {
+    const { executor, waits } = build(
+      [wait(), textResponse("It is at work."), textResponse("Nothing else to do.")],
+      () => "limit",
+    );
+    const failures = vi.spyOn(ToolFailureTracker.prototype, "recordFailure");
+    const successes = vi.spyOn(ToolFailureTracker.prototype, "recordSuccess");
+    const step = sceneStep(["wait_for_agent", "gpu_preview"]);
+    await executor.executeStep(step);
+    expect(waits).toEqual([["child-1"]]);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gpu_preview");
+    expect(failures).not.toHaveBeenCalled();
+    expect(successes).not.toHaveBeenCalled();
+    failures.mockRestore();
+    successes.mockRestore();
+    expect(executor.crossStepToolFailures.get("wait_for_agent") ?? 0).toBe(0);
+    expect(executor.taskHadAnyToolSuccess).not.toBe(true);
+    expect([...executor.unfinishedSubAgents]).toEqual(["child-1"]);
+    expect(JSON.stringify(executor.conversationHistory)).toContain("Running; its result will");
   });
 
   it("does not start a later step before the sub-agent is done", async () => {

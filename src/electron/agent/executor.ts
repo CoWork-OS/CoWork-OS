@@ -878,6 +878,12 @@ import {
   type StepContractEnforcementLevel,
   type StepContractMode,
 } from "./step-contract";
+import {
+  isRemoteMachineActionStep,
+  REMOTE_ACTION_CONTRACT_NOTE,
+  REMOTE_ACTION_CONTRACT_REASON,
+  REMOTE_ACTION_MODE_LABEL,
+} from "./remote-step-contract";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -15732,6 +15738,14 @@ ${transcript}
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
     const requiredTools = this.getDeclaredRequiredTools(step);
+    const remoteMachineAction =
+      !this.isVerificationStep(step) &&
+      !this.areWorkspaceMutationToolsRestricted() &&
+      isRemoteMachineActionStep(step, requiredTools);
+    // The files it names are on the machine, so without declared outputs it has no local ones.
+    if (remoteMachineAction && step.outputs === undefined) {
+      return this.resolveStepExecutionContract({ ...step, outputs: [] });
+    }
     // A plan that lists the step's outputs has said whether it changes files. The wording is
     // only read for plans that did not (plain-text plans, or a model that skipped the field).
     const outputsDeclared = step.outputs !== undefined;
@@ -15936,7 +15950,10 @@ ${transcript}
       // Not a read-only step: its action is native UI input whose effect a later
       // readback proves. "analysis_or_readonly_step" made the model refuse to act.
       modeDetails.contractReason = "native_ui_action_required";
+    } else if (remoteMachineAction && modeDetails.contractReason === "analysis_or_readonly_step") {
+      modeDetails.contractReason = REMOTE_ACTION_CONTRACT_REASON;
     }
+    const filesStayRemote = modeDetails.contractReason === REMOTE_ACTION_CONTRACT_REASON;
     if (
       mutationToolsRestricted &&
       modeDetails.mode === "analysis_only" &&
@@ -15953,8 +15970,10 @@ ${transcript}
     for (const policyRequiredTool of policyRequiredTools) {
       requiredTools.add(canonicalizeToolNameUtil(policyRequiredTool));
     }
-    const targetPaths = this.extractStepPathCandidates(step);
-    const requiredExtensions = new Set<string>(extractArtifactExtensionsFromText(description));
+    const targetPaths = filesStayRemote ? [] : this.extractStepPathCandidates(step);
+    const requiredExtensions = new Set<string>(
+      filesStayRemote ? [] : extractArtifactExtensionsFromText(description),
+    );
     if (presentationArtifactIntent || taskPresentationArtifactIntent) {
       requiredExtensions.add(".pptx");
     }
@@ -37966,7 +37985,11 @@ Return ONLY a JSON object:
         stepContext +=
           `\n\nSTEP EXECUTION CONTRACT:\n` +
           `- Required tools for this step: ${requiredTools || "(none)"}\n` +
-          `- Contract mode: ${stepContract.mode}\n` +
+          `- Contract mode: ${
+            stepContract.contractReason === REMOTE_ACTION_CONTRACT_REASON
+              ? REMOTE_ACTION_MODE_LABEL
+              : stepContract.mode
+          }\n` +
           `- Contract reason: ${stepContract.contractReason}\n` +
           `- Requires mutation evidence: ${stepContract.requiresMutation ? "yes" : "no"}\n` +
           `- Target paths: ${
@@ -37981,7 +38004,9 @@ Return ONLY a JSON object:
           (stepContract.contractReason === "native_ui_action_required"
             ? `\n- This step performs its requested native_app actions (set_value, press, keypress, ...). ` +
               `No file write is expected here; the app saves, and a later readback proves the saved result.`
-            : "");
+            : stepContract.contractReason === REMOTE_ACTION_CONTRACT_REASON
+              ? REMOTE_ACTION_CONTRACT_NOTE
+              : "");
       }
 
       if (workBeforeWait) stepContext += describeStepWorkBeforeWait(workBeforeWait);

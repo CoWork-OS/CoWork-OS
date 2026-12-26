@@ -91,6 +91,8 @@ interface CommandOutputProps {
   /** False for a command that can only end with the whole task. */
   canStop?: boolean;
   onClose?: () => void;
+  /** The person opened or folded the command. */
+  onOpenChange?: (open: boolean) => void;
   /** What a click opens: "terminal" (default) the classic window, "minimal" a compact shell card. */
   variant?: CommandOutputStyle;
   /** Starts open, for a command shown inside a row the user has already opened. */
@@ -109,6 +111,7 @@ export function CommandOutput({
   acceptsInput = true,
   canStop = true,
   onClose,
+  onOpenChange,
   variant = "terminal",
   defaultOpen = false,
 }: CommandOutputProps) {
@@ -254,7 +257,8 @@ export function CommandOutput({
       onClick={() => {
         // Opening a running command shows its newest output.
         setAutoScroll(true);
-        setCollapsed((prev) => !prev);
+        setCollapsed(!collapsed);
+        onOpenChange?.(collapsed);
       }}
       aria-expanded={!collapsed}
       title={command}

@@ -159,7 +159,8 @@ export interface DeriveSharedTaskEventUiStateParams {
 
 const DEFAULT_LIVE_PROJECTION_WINDOW_SIZE = 160;
 const MAX_COMMAND_OUTPUT_SESSION_CHARS = 50 * 1024;
-const MAX_COMMAND_OUTPUT_SESSIONS = 12;
+/** A long task runs dozens of commands, and a folded run of steps opens to all of them. */
+const MAX_COMMAND_OUTPUT_SESSIONS = 200;
 
 function appendCommandOutputTail(current: string, chunk: string): string {
   const next = current + chunk;

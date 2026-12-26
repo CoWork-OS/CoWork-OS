@@ -8,6 +8,7 @@ import {
 import { isEventWaitMessage } from "../../../shared/event-wait-message";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
+import { groupCommandsByInsertIndex } from "./command-placement";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 import type { TaskStatusNotice } from "../TaskStatusStrip";
@@ -2111,6 +2112,7 @@ function MainContentComponent({
     state: disclosureIntents,
     intentFor: disclosureIntentFor,
     toggle: toggleDisclosureIntent,
+    setIntent: setDisclosureIntent,
   } = useTaskDisclosureIntents(task?.id, disclosureSurfaceKey);
   const [appVersion, setAppVersion] = useState<string>("");
   const [customSkills, setCustomSkills] = useState<CustomSkill[]>([]);
@@ -3287,27 +3289,15 @@ function MainContentComponent({
   );
 
   // Group command outputs by insertion point in the timeline.
-  const commandOutputSessionsByInsertIndex = useMemo(() => {
-    const grouped = new Map<number, CommandOutputSession[]>();
-    for (const session of visibleCommandOutputSessions) {
-      let insertIndex = -1;
-      for (let i = filteredEvents.length - 1; i >= 0; i--) {
-        // A result that is part of its call's row has no place of its own to hang a card on.
-        if (toolCallPairing.claimedResultIds.has(filteredEvents[i].id)) continue;
-        if (filteredEvents[i].timestamp <= session.startTimestamp) {
-          insertIndex = i;
-          break;
-        }
-      }
-      const existing = grouped.get(insertIndex);
-      if (existing) {
-        existing.push(session);
-      } else {
-        grouped.set(insertIndex, [session]);
-      }
-    }
-    return grouped;
-  }, [filteredEvents, toolCallPairing.claimedResultIds, visibleCommandOutputSessions]);
+  const commandOutputSessionsByInsertIndex = useMemo(
+    () =>
+      groupCommandsByInsertIndex(
+        filteredEvents,
+        visibleCommandOutputSessions,
+        toolCallPairing.claimedResultIds,
+      ),
+    [filteredEvents, toolCallPairing.claimedResultIds, visibleCommandOutputSessions],
+  );
 
   // Toggle verbose mode and persist to appearance settings
   const toggleVerboseSteps = () => {
@@ -3682,10 +3672,19 @@ function MainContentComponent({
           variant={commandOutputStyle}
           defaultOpen={options?.defaultOpen}
           onClose={() => handleDismissCommandOutput(session.id)}
+          onOpenChange={(open) =>
+            setDisclosureIntent("activity", session.id, open ? "expanded" : "collapsed")
+          }
         />
       ));
     },
-    [commandOutputStyle, handleDismissCommandOutput, task?.id, workspace?.path],
+    [
+      commandOutputStyle,
+      handleDismissCommandOutput,
+      setDisclosureIntent,
+      task?.id,
+      workspace?.path,
+    ],
   );
 
   // Filter skills based on search query

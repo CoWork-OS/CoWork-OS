@@ -932,7 +932,7 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
 
   it("limits command output sessions when more sessions are running than the UI budget", () => {
     const shared = deriveSharedTaskEventUiState({
-      rawEvents: Array.from({ length: 20 }, (_, index) =>
+      rawEvents: Array.from({ length: 220 }, (_, index) =>
         makeEvent(`command-${index}`, 1_000 + index, "command_output", {
           type: "start",
           command: `node script-${index}.js`,
@@ -944,9 +944,9 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
       verboseSteps: false,
     });
 
-    expect(shared.commandOutputSessions).toHaveLength(12);
+    expect(shared.commandOutputSessions).toHaveLength(200);
     expect(shared.commandOutputSessions.every((session) => session.isRunning)).toBe(true);
-    expect(shared.commandOutputSessions[0].command).toBe("node script-8.js");
+    expect(shared.commandOutputSessions[0].command).toBe("node script-20.js");
   });
 
   it("retains early plan and impact state outside the bounded live transcript", () => {

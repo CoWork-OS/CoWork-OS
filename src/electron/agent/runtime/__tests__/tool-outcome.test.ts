@@ -28,6 +28,64 @@ describe("background processes", () => {
   });
 });
 
+describe("wait_for_agent while the sub-agent works", () => {
+  const running = {
+    success: true,
+    status: "running",
+    task_id: "child-1",
+    message: "Running; its result will arrive automatically.",
+  };
+  const context = { toolName: "wait_for_agent", effect: "read" } as const;
+
+  it("is pending, neither a failure nor a success, and tells the model that it runs", () => {
+    const outcome = normalizeToolOutcome(running, undefined, context);
+    expect(outcome).toMatchObject({
+      status: "unknown",
+      success: false,
+      retryable: false,
+      pending: { state: "running", id: "child-1" },
+    });
+    const seen = projectToolResult(running, outcome) as Record<string, unknown>;
+    expect(seen).toMatchObject({
+      success: false,
+      status: "running",
+      pending: true,
+      task_id: "child-1",
+      message: running.message,
+    });
+    expect(seen.error).toBeUndefined();
+    // A second look at the recorded answer comes to the same verdict.
+    expect(normalizeToolOutcome(seen, undefined, context).pending).toEqual(outcome.pending);
+  });
+
+  it.each([
+    ["mcp_crew_wait_for_agent", running],
+    ["wait_for_agent", { ...running, error: "lost" }],
+    ["wait_for_agent", { ...running, task_id: "" }],
+    ["wait_for_agent", { ...running, status: "queued" }],
+    [undefined, running],
+  ])("does not take this from %s with %j", (toolName, value) => {
+    const outcome = normalizeToolOutcome(value, undefined, { toolName, effect: "read" });
+    expect(outcome.success).toBe(false);
+    expect(outcome.pending).toBeUndefined();
+  });
+
+  it.each(["failed", "cancelled", "not_found"])(
+    "still reports a sub-agent that is %s",
+    (status) => {
+      const ended = { success: false, status, task_id: "child-1", error: "It ended" };
+      const outcome = normalizeToolOutcome(ended, undefined, context);
+      expect(outcome).toMatchObject({ success: false, reason: "It ended" });
+      expect(outcome.pending).toBeUndefined();
+    },
+  );
+
+  it("still succeeds when the sub-agent is done", () => {
+    const done = { ...running, status: "completed", result_summary: "Done." };
+    expect(normalizeToolOutcome(done, undefined, context).success).toBe(true);
+  });
+});
+
 describe("normalizeToolOutcome", () => {
   it("normalizes successful envelopes and nested results", () => {
     expect(

@@ -19,6 +19,10 @@ import {
   isToolBatchLabel,
 } from "../../shared/timeline-v2";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
+import {
+  isSubAgentStillRunning,
+  SUB_AGENT_STILL_RUNNING_LABEL,
+} from "../../shared/sub-agent-still-running";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { findLatestActivityEvent } from "./task-event-visibility";
 import { friendlyToolLaneCompletedLabel, friendlyToolRunningLabel } from "./timeline-tool-labels";
@@ -314,6 +318,7 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
     const tool = typeof payload.tool === "string" ? payload.tool : undefined;
     if (type === "tool_call") return friendlyToolRunningLabel(tool);
+    if (isSubAgentStillRunning(tool, payload.result)) return SUB_AGENT_STILL_RUNNING_LABEL;
     return friendlyToolLaneCompletedLabel(tool, type === "tool_error" || eventIsFailure(event));
   }
   if (type === "approval_requested") return "Waiting for approval";

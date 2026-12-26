@@ -43,6 +43,7 @@ import { snapshotToolInput } from "./tool-input-snapshot";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import { isFullAccessProfile } from "../../../shared/access-profiles";
 import { looksLikeSecretReference } from "../../../shared/secret-references";
+import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
 import { isCodexComputerUseServer } from "../../mcp/codex-computer-use";
 import {
   computerToolKind,
@@ -3971,10 +3972,12 @@ export class ToolRegistry {
             runtime.sideEffectLevel === "high" ||
             runtime.approvalKind === "destructive" ||
             runtime.approvalKind === "shell_sensitive",
-          success: normalizeToolOutcome(result, undefined, {
-            toolName: context.request.name,
-            effect: resolveToolEffect(context.request.name, { input: context.request.input }),
-          }).success,
+          success:
+            isSubAgentStillRunning(context.request.name, result) ||
+            normalizeToolOutcome(result, undefined, {
+              toolName: context.request.name,
+              effect: resolveToolEffect(context.request.name, { input: context.request.input }),
+            }).success,
           durationMs: Date.now() - executionStartedAt,
           exitCode:
             result && typeof result === "object" && typeof result.exitCode === "number"
@@ -15159,6 +15162,16 @@ ${skillDescriptions}`;
       const result = await this.whileWaitingForAgents(() =>
         this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300, signal),
       );
+      if (result.status === "timeout") {
+        return {
+          success: true,
+          status: "running",
+          task_id,
+          message:
+            "The agent is still running; only this wait ended. Its result does not arrive as an event: " +
+            "do other work meanwhile, then call wait_for_agent again to collect it.",
+        };
+      }
       return {
         success: result.success,
         status: result.status,

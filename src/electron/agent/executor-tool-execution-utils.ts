@@ -1,3 +1,4 @@
+import { isSubAgentStillRunning } from "../../shared/sub-agent-still-running";
 import { truncateToolResult } from "./context-manager";
 import { takeGpuPreviewImages } from "./gpu-preview-images";
 import type { LLMImageMimeType, LLMToolResult, LLMToolResultCompanionContent } from "./llm";
@@ -948,7 +949,10 @@ export function buildNormalizedToolResult(opts: {
   spill?: ToolResultSpillSink;
 }): { toolResult: LLMToolResult; resultIsError: boolean; toolFailureReason: string } {
   const resultIsError = Boolean(
-    opts.result && opts.result.success === false && !isPendingVideoJob(opts.toolName, opts.result),
+    opts.result &&
+    opts.result.success === false &&
+    !isPendingVideoJob(opts.toolName, opts.result) &&
+    !isSubAgentStillRunning(opts.toolName, opts.result),
   );
   const advisoryFallbackFailure = isAdvisoryToolFailureResult(opts.result);
   const normalizedFailure = resultIsError

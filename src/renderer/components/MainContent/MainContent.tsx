@@ -2,6 +2,7 @@ import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
 import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../../shared/run-outcome";
 import { isEventWaitMessage } from "../../../shared/event-wait-message";
+import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
@@ -4412,7 +4413,8 @@ function MainContentComponent({
         const failed =
           result &&
           typeof result === "object" &&
-          ((result as Any).success === false || Boolean((result as Any).error));
+          ((result as Any).success === false || Boolean((result as Any).error)) &&
+          !isSubAgentStillRunning(event.payload?.tool, result);
         return verboseSteps || Boolean(failed);
       }
       return [

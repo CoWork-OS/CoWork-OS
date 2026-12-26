@@ -3,6 +3,7 @@ import {
   projectApplicationOperation,
   type ApplicationOperation,
 } from "../../../shared/application-execution";
+import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
 import type {
   ToolAttemptEffect,
   ToolCoverage,
@@ -16,7 +17,7 @@ export interface CanonicalToolOutcome {
   success: boolean;
   blocked: boolean;
   retryable: boolean;
-  /** A queue or running process acknowledged a job. Its final effect is still outstanding. */
+  /** A queue, running process or sub-agent has the job. Its final effect is still outstanding. */
   pending?: { state: "queued" | "running"; id: string };
   /** CoWork started this process and still tracks it. The start itself is confirmed. */
   startedProcessId?: string;
@@ -302,6 +303,16 @@ export function normalizeToolOutcome(
   if (context.toolName === "application_operation") {
     const command = applicationCommandOutcome(value);
     if (command) return command;
+  }
+  if (isSubAgentStillRunning(context.toolName, value)) {
+    const answer = value as Record<string, unknown>;
+    return {
+      ...outcomeUnknown(undefined),
+      result: value,
+      // Tells the model what to do while the sub-agent works.
+      reason: messageFrom(answer.message) ?? "The sub-agent is still running.",
+      pending: { state: "running", id: String(answer.task_id).slice(0, 4096) },
+    };
   }
   const outer = asRecord(value);
   const envelope = asRecord(outer?.envelope);

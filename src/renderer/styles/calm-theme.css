@@ -1003,9 +1003,11 @@ html.visual-calm .calm-sidebar .cli-task-status:empty::before {
   opacity: 1;
 }
 
+/* The same 6px as the waiting dot, without its halo: failed, but not waiting on you. */
 html.visual-calm .calm-sidebar .cli-task-status.failed:empty::before {
+  width: 6px;
+  height: 6px;
   background: currentColor;
-  opacity: 0.6;
 }
 
 html.visual-calm .calm-sidebar .cli-session-indicator-awaiting {
@@ -1028,26 +1030,48 @@ html.visual-calm .calm-sidebar .cli-task-activity.needs-you {
 }
 
 /* Titles use the full row. The session menu overlays the row's end on hover
-   (the title's fade widens beneath it) instead of reserving a blank 22px
-   slot on every row. Parent rows keep the reserved slot so their chevron
-   never sits under the menu. */
+   (the title fades out before it) instead of reserving a blank 22px
+   slot on every row. Parent rows end with their sub-agent count, on the same
+   edge as the other rows' trailing buttons, and the menu opens just left of it. */
 html.visual-calm .calm-sidebar .cli-task-title-row {
   position: relative;
 }
 
-html.visual-calm
-  .calm-sidebar
-  .cli-task-title-row:not(:has(.cli-subagent-toggle))
-  .cli-task-actions {
+html.visual-calm .calm-sidebar .cli-task-title-row .cli-task-actions {
   position: absolute;
   top: 50%;
   right: 0;
   transform: translateY(-50%);
 }
 
-html.visual-calm .calm-sidebar .cli-task-item:hover .cli-task-title--faded,
-html.visual-calm .calm-sidebar .cli-task-item:focus-within .cli-task-title--faded {
-  --sidebar-title-fade-width: 44px;
+html.visual-calm .calm-sidebar .cli-task-title-row:has(.cli-task-subagent-count) {
+  gap: 4px;
+}
+
+html.visual-calm .calm-sidebar .cli-task-subagent-count {
+  order: 1;
+  margin-left: 0;
+}
+
+/* The 11px chevron centres on the axis: the row ends 11px right of it. */
+html.visual-calm .calm-sidebar .cli-subagent-toggle {
+  padding-right: 5.5px;
+}
+
+html.visual-calm
+  .calm-sidebar
+  .cli-task-title-row:has(.cli-task-subagent-count)
+  .cli-task-time-wrap {
+  position: relative;
+}
+
+html.visual-calm .calm-sidebar .cli-task-item:is(:hover, :focus-within) .cli-task-title {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - 44px),
+    transparent calc(100% - 22px)
+  );
+  mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent calc(100% - 22px));
 }
 
 /* Day and section labels are quiet; their collapse chevron appears on hover,
@@ -1075,8 +1099,8 @@ html.visual-calm .calm-sidebar .sidebar-session-state-count.is-zero {
 }
 
 /* Search and status filter share one field: an active filter shows as a
-   removable chip inside it, and the filter button carries the "needs you"
-   count while the list is unfiltered. */
+   removable chip inside it. The "Needs you" group already shows its count, so
+   the filter button carries none. */
 html.visual-calm .calm-sidebar .sidebar-search-state-chip {
   display: inline-flex;
   flex-shrink: 0;
@@ -1120,27 +1144,6 @@ html.visual-calm
   .sidebar-sessions-search:has(.sidebar-search-state-chip)
   input::placeholder {
   color: transparent;
-}
-
-html.visual-calm .calm-sidebar .sidebar-search-filter-btn {
-  position: relative;
-}
-
-html.visual-calm .calm-sidebar .sidebar-search-filter-badge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  display: inline-grid;
-  place-items: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--calm-radius-pill);
-  background: var(--calm-warning-text);
-  box-shadow: 0 0 0 2px var(--calm-surface);
-  color: var(--calm-ink-contrast);
-  font: 600 9.5px/1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
 }
 
 /* The filter menu opens under the field as a short list, not a chip row. */

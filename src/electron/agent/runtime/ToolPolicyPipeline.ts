@@ -18,6 +18,7 @@ import {
 } from "../tool-policy-engine";
 import { ToolPolicyTraceBuilder } from "./ToolPolicyTrace";
 import { approvalPromptsDisabled } from "../approval-policy";
+import { visualAnalysisMayUseNetwork } from "../../security/visual-analysis-network";
 import { isExplicitExportConsentRequest } from "../visual-consent-policy";
 
 export interface ToolPolicyPipelineOptions {
@@ -367,9 +368,12 @@ export async function evaluateToolPolicyPipeline(
     }
     // Named profiles evaluate typed requirements themselves. Do not reinstate a
     // blanket shell/destructive/etc gate after the authority has allowed it.
-    // Unknown runtime metadata still requires explicit consent below.
+    // Unknown runtime metadata still requires explicit consent below. A verifier started from
+    // Full access has no named profile (its role replaces it), so its picture tools are
+    // authorized here by the same evaluated consent: only a saved answer allows one of them.
     runtimeRequirementAuthorized = Boolean(
       (opts.workspace.permissions.accessProfileId ||
+        visualAnalysisMayUseNetwork(opts.toolName, opts.workspace.permissions) ||
         permission.metadata?.mcpToolPolicyAuthorized) &&
       opts.runtimeApprovalType &&
       resolvedPermissionApprovalType === opts.runtimeApprovalType,

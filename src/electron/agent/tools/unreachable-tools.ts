@@ -33,19 +33,28 @@ export function ruleCouldAllowTool(rule: PermissionRule, toolName: string): bool
   }
 }
 
-/** The consent tools that no call can get past, asked of the same engine that decides each call. */
+/**
+ * The consent tools that no call can get past, asked of the same engine that decides each call.
+ * `held` are the ones whose question a person is answering right now on another task's card: they
+ * stay offered, and a call to one waits for that answer (picture-consent-cards.ts).
+ */
 export async function findUnreachableTools(host: {
   evaluate: (toolName: string, approvalType: ApprovalType) => Promise<PermissionEvaluationResult>;
   hasPossibleAllowRule: (toolName: string) => Promise<boolean>;
-}): Promise<Set<string>> {
+  consentMayArrive: (toolName: string) => boolean;
+}): Promise<{ unreachable: Set<string>; held: Set<string> }> {
   const unreachable = new Set<string>();
+  const held = new Set<string>();
   for (const { toolName, approvalType } of CONSENT_TOOLS) {
+    // Read before the rules: an answer saved in between is then found by the next look.
+    const mayArrive = host.consentMayArrive(toolName);
     const { decision } = await host.evaluate(toolName, approvalType);
-    if (decision !== "allow" && !(await host.hasPossibleAllowRule(toolName))) {
+    if (decision === "ask" && mayArrive) held.add(toolName);
+    else if (decision !== "allow" && !(await host.hasPossibleAllowRule(toolName))) {
       unreachable.add(toolName);
     }
   }
-  return unreachable;
+  return { unreachable, held };
 }
 
 export function isUnreachableTool(toolName: string, unreachable: ReadonlySet<string>): boolean {

@@ -348,6 +348,18 @@ If `worker_role` is omitted or set to `auto`, the runtime infers a role from the
 - merge/combine/summarize predecessor outputs -> `synthesizer`
 - everything else -> `implementer`
 
+A researcher cannot look at pictures. When a delegation gets that role, asked for or inferred, but the
+work is a picture check, it runs as a `verifier` instead, and the tool result says so when the role was
+asked for. A picture check is a `vision` capability hint, a prompt that says to use `analyze_image` or
+`read_pdf_visual`, or one that asks to look at a named picture file, at PDF pages, or at frames,
+screenshots or other pictures it only describes.
+The role stays `researcher` when the picture is only mentioned in work on code or text, when a described
+picture may be code or data (a call stack frame, an image component), for a text extraction with no
+`vision` hint and no picture tool in the prompt, when the work also needs the web, when the parent may
+not use the picture tools itself, and for an agent picked with `acp_agent_id` or `runtime`. Choose
+`implementer` when the work also needs commands.
+Test: `src/electron/agent/__tests__/picture-check-role.test.ts`.
+
 ### Structured delegation brief
 
 Every delegated target receives a brief with the same fields:
@@ -382,6 +394,11 @@ The resolved role is applied through the worker-role registry so the child inher
 Researcher work is limited to local workspace inspection. Shell, browser, computer-use,
 connector, MCP, and other system actions are denied by the read-only contract. Assign
 web or external-service research to a separately authorized task.
+
+A verifier is read-only in the same way, with one addition: with
+[your consent](permission-system.md#looking-at-pictures-and-pdf-pages) it may look at pictures
+and PDF pages with `analyze_image` and `read_pdf_visual`. Without a saved answer it asks in the chat of
+its main task.
 
 The researcher boundary is re-applied at daemon entrypoints and when the executor
 merges or restores task configuration. Turn-only overrides and recovered queued

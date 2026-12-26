@@ -1,0 +1,162 @@
+/* A message from another agent, drawn like one from a colleague in a chat app. The bubble uses
+   the notice cards' surface, so it reads as part of the app and not as an alert. */
+.agent-inbound-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(var(--cw-transcript-measure, 760px), 100%);
+  margin: 0;
+  color: var(--color-text);
+  box-sizing: border-box;
+}
+
+.agent-inbound-message-avatar {
+  display: inline-flex;
+  flex: 0 0 28px;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  color: var(--color-text-muted);
+}
+
+.agent-inbound-message-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-inbound-message-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.agent-inbound-message-name {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.agent-inbound-message-name {
+  cursor: pointer;
+}
+
+button.agent-inbound-message-name:hover {
+  text-decoration: underline;
+}
+
+.agent-inbound-message-time {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.agent-inbound-message-badge {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.agent-inbound-message-badge.is-failed {
+  color: var(--color-error, #ef4444);
+}
+
+.agent-inbound-message-badge.is-attention {
+  color: var(--color-warning, #d97706);
+}
+
+.agent-inbound-message-bubble {
+  width: fit-content;
+  max-width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 4px 16px 16px 16px;
+  background: var(--color-bg-secondary);
+  box-sizing: border-box;
+}
+
+.agent-inbound-message-body {
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-body-size, 15px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-inbound-message-body > :first-child {
+  margin-top: 0;
+}
+
+.agent-inbound-message-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* The link below opens the rest, so a long opening paragraph may be cut. */
+.agent-inbound-message-body.is-short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* Reports like to open in bold; a chat message does not shout. */
+.agent-inbound-message-body.is-short strong {
+  font-weight: inherit;
+}
+
+.agent-inbound-message-body code {
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
+  color: inherit;
+}
+
+.agent-inbound-message-body + .agent-inbound-message-body,
+.agent-inbound-message-output {
+  margin: 10px 0 0;
+}
+
+.agent-inbound-message-output {
+  max-height: 320px;
+  overflow: auto;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-inbound-message-toggle {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.agent-inbound-message-toggle:hover {
+  text-decoration: underline;
+}
+
+.agent-inbound-message-receipt {
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.agent-inbound-message-receipt-failed {
+  color: var(--color-danger, #ef4444);
+}

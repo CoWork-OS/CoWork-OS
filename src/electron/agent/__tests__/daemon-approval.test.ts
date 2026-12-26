@@ -1603,6 +1603,14 @@ describe("boundary authorization broker", () => {
         details: { ...approval.details, tool: "http_request" },
       }),
     ).toBe(false);
+    // An external runtime's card stays valid too, by the mark requestApproval itself sets.
+    expect(
+      await AgentDaemon.prototype["isApprovalAuthorityCurrent"].call(daemon, {
+        ...approval,
+        type: "run_command",
+        details: { ...approval.details, tool: "run_command", askInFullAccess: true },
+      }),
+    ).toBe(true);
   });
 
   it("rejects pending approval when its arguments or policy identity changed", async () => {
@@ -1836,6 +1844,51 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(cards);
   });
 
+  it.each([
+    ["asks in an interactive", {}, "0", 1],
+    ["does not ask in a headless", {}, "1", 0],
+    ["does not ask in a scheduled", { source: "cron" }, "0", 0],
+  ])(
+    "%s Full access task when an external runtime wants to act",
+    async (_label, more, headless, cards) => {
+      useInlineCardRuntime();
+      if (headless === "1") process.env.COWORK_HEADLESS = "1";
+      const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" }, ...more });
+      const request = (opts: Any, details: Any = {}) =>
+        AgentDaemon.prototype.requestApproval.call(
+          daemon,
+          "task-inline",
+          "run_command",
+          "Run a command?",
+          { tool: "run_command", command: "npm test", ...details },
+          { allowAutoApprove: false, requireExplicitApproval: true, ...opts },
+        );
+
+      // The option decides, never a field a tool put into the details itself.
+      expect(await request({}, { askInFullAccess: true })).toBe(false);
+      expect(daemon.requestAssistantApproval).not.toHaveBeenCalled();
+      await request({ askInFullAccess: true, noStandingApproval: true });
+      expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(cards);
+    },
+  );
+
+  it("asks again for an external runtime's action even when an earlier yes was stored", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const consume = vi.fn(async () => ({ approvalId: "a", grantedAt: 1, revisionHash: "h" }));
+    (daemon as Any).consumeDurableApprovalGrant = consume;
+    await AgentDaemon.prototype.requestApproval.call(
+      daemon,
+      "task-inline",
+      "workspace_write",
+      "Write a file?",
+      { tool: "write_file", path: "/tmp/a.txt", params: { path: "/tmp/a.txt" } },
+      { allowAutoApprove: false, requireExplicitApproval: true, askInFullAccess: true },
+    );
+    expect(consume).not.toHaveBeenCalled();
+    expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
+  });
+
   it("does not raise a Full access visual consent card in a headless task", async () => {
     useInlineCardRuntime();
     process.env.COWORK_HEADLESS = "1";
@@ -2047,7 +2100,7 @@ describe("task consent authority snapshots", () => {
       getTaskWithTransientAgentConfig: (task: Any) => task,
       evaluatePermissionRequest: vi.fn(async () => ({
         evaluation: { decision: "ask" },
-        authorizationKey: "policy-1",
+        taskConsentKey: "policy-1",
       })),
       getEffectiveAccessProfile: vi.fn(() => ({
         id: "ask",
@@ -2061,7 +2114,7 @@ describe("task consent authority snapshots", () => {
     expect(await snapshot()).toBe(first);
     fixture.evaluatePermissionRequest.mockResolvedValue({
       evaluation: { decision: "ask" },
-      authorizationKey: "policy-2",
+      taskConsentKey: "policy-2",
     });
     expect(await snapshot()).not.toBe(first);
     fixture.getEffectiveAccessProfile.mockReturnValue({
@@ -2081,7 +2134,7 @@ describe("task consent authority snapshots", () => {
     expect(await snapshot()).toBe(changed);
     fixture.evaluatePermissionRequest.mockResolvedValue({
       evaluation: { decision: "deny" },
-      authorizationKey: "policy-2",
+      taskConsentKey: "policy-2",
     });
     expect(await snapshot()).toBeNull();
     fixture.taskRepo.findById.mockReturnValue({ id: "task", status: "completed" });
@@ -2094,7 +2147,7 @@ describe("task consent authority snapshots", () => {
       getTaskWithTransientAgentConfig: (task: Any) => task,
       evaluatePermissionRequest: vi.fn(async () => ({
         evaluation: { decision: "ask" },
-        authorizationKey: "policy-1",
+        taskConsentKey: "policy-1",
       })),
       getEffectiveAccessProfile: vi.fn(() => ({
         id: "full_access",

@@ -76,6 +76,7 @@ import { formatCount } from "../utils/plural";
 import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
+import { titleBeforeAttachedFiles } from "../../shared/attachment-summary";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
 import { VirtualList } from "./VirtualList";
 import { capitalizeSidebarSessionTitle } from "../utils/sidebar-title";
@@ -93,6 +94,7 @@ import { useIsCalmTheme } from "../hooks/useIsCalmTheme";
 import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
 import { bindMenuKeyboard, useMenuKeyboard } from "./calm/useMenuKeyboard";
 import type { SidebarDestinationId, SidebarPanelTab } from "./sidebar/sidebar-destinations";
+import { getProjectTints } from "./sidebar/sidebar-tints";
 import "./sidebar/sidebar-panel.css";
 import { BOT_PROFILE_DELETED_EVENT, BOT_PROFILE_UPDATED_EVENT } from "./BotProfileDialog";
 import type { BotConversationRosterProjection } from "../../shared/bot-lifecycle";
@@ -122,6 +124,8 @@ const SIDEBAR_LOAD_MORE_HEIGHT = 32;
 const SIDEBAR_WORK_LINK_HEIGHT = 44;
 /** In Calm, sessions outside a project shown before "All work" hands over to Work. */
 const CALM_RECENT_SESSION_LIMIT = 5;
+/** The same with no project in the sidebar, where a short list would leave most of it empty. */
+const CALM_RECENT_SESSION_LIMIT_WITHOUT_PROJECTS = 8;
 const SIDEBAR_VIRTUALIZATION_MIN_ROWS = 30;
 const SIDEBAR_LOAD_MORE_THRESHOLD_PX = 320;
 
@@ -402,7 +406,8 @@ function stripSidebarTitleEllipsis(value: string): string {
 
 function normalizeSidebarTitleCandidate(value?: string | null): string {
   if (typeof value !== "string") return "";
-  const trimmed = value.trim();
+  // Before the line breaks go: the attachment block is found by its header line.
+  const trimmed = titleBeforeAttachedFiles(value);
   if (!trimmed) return "";
   const userRequestMatch = trimmed.match(/(?:^|\n)User request:\s*([\s\S]+)/i);
   const candidate = stripSidebarTitleEllipsis(
@@ -439,7 +444,8 @@ export function getSidebarSessionTitle(node: Pick<TaskTreeNode, "displayTitle" |
     if (normalized) return capitalizeSidebarSessionTitle(normalized);
   }
 
-  return "Untitled session";
+  // Only an attachment block, with no words of the person's own.
+  return node.task.title?.trim() ? "Attached files" : "Untitled session";
 }
 
 type TextMeasurer = (value: string) => number;
@@ -831,7 +837,7 @@ const EMPTY_SIDEBAR_WORKSPACE_SETTINGS: SidebarWorkspaceSettings = {
   labels: {},
 };
 
-function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
+export function readSidebarWorkspaceSettings(): SidebarWorkspaceSettings {
   if (typeof window === "undefined" || !window.localStorage) {
     return EMPTY_SIDEBAR_WORKSPACE_SETTINGS;
   }
@@ -1162,6 +1168,10 @@ function SidebarComponent({
 
   const workspaceById = useMemo(
     () => new Map(knownSidebarWorkspaces.map((candidate) => [candidate.id, candidate])),
+    [knownSidebarWorkspaces],
+  );
+  const projectTints = useMemo(
+    () => getProjectTints(knownSidebarWorkspaces.filter((item) => !isSidebarRecentWorkspace(item))),
     [knownSidebarWorkspaces],
   );
   // Share the folder names the sidebar already resolved. Home needs no extra IPC.
@@ -1923,6 +1933,10 @@ function SidebarComponent({
   );
   const workTakesOverSessions =
     isCalm && Boolean(onNavigate) && !hasSessionSearch && !hasSessionStateFilter;
+  const calmRecentLimit =
+    workspaceGroups.groups.length > 0
+      ? CALM_RECENT_SESSION_LIMIT
+      : CALM_RECENT_SESSION_LIMIT_WITHOUT_PROJECTS;
   // With Work open, "All work" also lists the rest of the sessions here. It stays open while
   // one of them is the open session, so the row the user picked doesn't vanish.
   const allWorkExpanded = useMemo(() => {
@@ -1930,14 +1944,12 @@ function SidebarComponent({
     if (activeDestinationId === "work") return true;
     if (!highlightSelection || !selectedTaskId) return false;
     return taskTreeContains(
-      [
-        ...workspaceGroups.recentNodes.slice(CALM_RECENT_SESSION_LIMIT),
-        ...unpinnedAutomatedTaskTree,
-      ],
+      [...workspaceGroups.recentNodes.slice(calmRecentLimit), ...unpinnedAutomatedTaskTree],
       selectedTaskId,
     );
   }, [
     activeDestinationId,
+    calmRecentLimit,
     highlightSelection,
     selectedTaskId,
     unpinnedAutomatedTaskTree,
@@ -2113,9 +2125,9 @@ function SidebarComponent({
       const recentNodes = workspaceGroups.recentNodes;
       if (recentNodes.length > 0) {
         rows.push({ kind: "date-header", id: "recents:Recent", label: "Recent" });
-        appendTaskRows(recentNodes.slice(0, CALM_RECENT_SESSION_LIMIT), "user");
+        appendTaskRows(recentNodes.slice(0, calmRecentLimit), "user");
       }
-      const olderNodes = recentNodes.slice(CALM_RECENT_SESSION_LIMIT);
+      const olderNodes = recentNodes.slice(calmRecentLimit);
       const hiddenNodes = [...olderNodes, ...unpinnedAutomatedTaskTree];
       rows.push({
         kind: "work-link",
@@ -2139,6 +2151,7 @@ function SidebarComponent({
   }, [
     activeDestinationId,
     allWorkExpanded,
+    calmRecentLimit,
     effectiveCollapsedTasks,
     hasMoreTasks,
     hasSessionSearch,
@@ -2852,6 +2865,9 @@ function SidebarComponent({
 
         <span
           className={`cli-task-status ${getStatusClass(rowStatus, showCompletionAttention)}`}
+          title={
+            rowStatus === "failed" ? "Failed" : rowStatus === "cancelled" ? "Cancelled" : undefined
+          }
           aria-hidden="true"
         >
           {getStatusIndicator(rowStatus, false)}
@@ -3323,7 +3339,10 @@ function SidebarComponent({
               <span className="sidebar-workspace-chevron" aria-hidden="true">
                 {row.expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </span>
-              <span className="sidebar-workspace-icon" aria-hidden="true">
+              <span
+                className={`sidebar-workspace-icon sidebar-tint-${projectTints.get(row.workspaceId) ?? 0}`}
+                aria-hidden="true"
+              >
                 {row.expanded ? <FolderOpen size={16} /> : <Folder size={16} />}
               </span>
               <span className="sidebar-workspace-label">{row.label}</span>
@@ -3831,21 +3850,10 @@ function SidebarComponent({
                         className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters || showArchivedSessions ? " active" : ""}`}
                         onClick={() => setShowSessionFilters((value) => !value)}
                         aria-pressed={showSessionFilters}
-                        aria-label={
-                          isCalm && sessionStateCounts["needs-you"] > 0
-                            ? `Filter sessions, ${sessionStateCounts["needs-you"]} need you`
-                            : "Filter sessions"
-                        }
+                        aria-label="Filter sessions"
                         title="Filter sessions"
                       >
                         <ListFilter size={16} strokeWidth={1.9} />
-                        {isCalm &&
-                          !hasSessionStateFilter &&
-                          sessionStateCounts["needs-you"] > 0 && (
-                            <span className="sidebar-search-filter-badge" aria-hidden="true">
-                              {sessionStateCounts["needs-you"]}
-                            </span>
-                          )}
                       </button>
                     )}
                   </label>

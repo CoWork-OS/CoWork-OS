@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { TaskExecutor } from "../executor";
+import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-steps";
 import { salesforceMorningReview } from "../../../shared/salesforce";
 
 vi.mock("electron", () => ({
@@ -128,6 +129,94 @@ describe("TaskExecutor plan parsing", () => {
     expect(result.steps.at(-1).description).toContain("Summarize completed work");
     expect(executor.ensureRequiredPlanSteps(result).steps).toHaveLength(result.steps.length);
   });
+
+  describe("requests for sub-agents", () => {
+    const ENGLISH =
+      "Spawn two sub-agents: the first prepares the scene and renders it, the second checks the frames.";
+    const TURKISH =
+      "İki alt ajan başlat: ilki sahneyi hazırlayıp render alsın, ikincisi kareleri kontrol etsin.";
+
+    function planFor(
+      prompt: string,
+      steps: Array<{ description: string; requiredTools?: string[] }>,
+    ): Any[] {
+      const executor = createPlanExecutor({ content: [] });
+      executor.userAuthoredTaskText = prompt;
+      executor.task.title = "Scene";
+      executor.task.prompt = prompt;
+      executor.task.rawPrompt = prompt;
+      return executor.ensureRequiredPlanSteps({
+        description: "Plan",
+        steps: steps.map((step, index) => ({ id: String(index + 1), status: "pending", ...step })),
+      }).steps;
+    }
+
+    it.each([
+      [
+        "Turkish",
+        TURKISH,
+        [
+          {
+            description:
+              "Makineyi kontrol et ve iki alt ajan başlat: ilki sahne ve render, ikincisi kare kontrolü için.",
+            requiredTools: ["Skill", "gpu_machines", "gpu_run_command", "spawn_agent"],
+          },
+          {
+            description: "İlk ajana sahneyi hazırlat, ikinci ajana bu kareyi kontrol ettir.",
+            requiredTools: ["gpu_preview", "wait_for_agent"],
+          },
+        ],
+      ],
+      [
+        "English",
+        ENGLISH,
+        [
+          { description: "Look at the machine and the scene.", requiredTools: ["read_file"] },
+          {
+            description: "Have one helper prepare the scene and another check the frame.",
+            requiredTools: ["functions.orchestrate_agents"],
+          },
+        ],
+      ],
+    ])(
+      "adds no dispatch step to a %s plan that declares the tool in a step",
+      (_language, prompt, steps) => {
+        expect(planFor(prompt, steps).map((step) => step.description)).toEqual(
+          steps.map((step) => step.description),
+        );
+      },
+    );
+
+    it.each([
+      ["Turkish", TURKISH, "Sahneyi hazırla."],
+      ["English", ENGLISH, "Prepare the scene."],
+    ])(
+      "puts one before a %s plan in which no step starts an agent",
+      (_language, prompt, description) => {
+        // Waiting for an agent does not start one.
+        const steps = planFor(prompt, [{ description, requiredTools: ["wait_for_agent"] }]);
+        expect(steps.map((step) => step.description)).toEqual([
+          AGENT_DISPATCH_STEP_DESCRIPTION,
+          description,
+        ]);
+        expect(planFor(prompt, steps)).toHaveLength(2);
+      },
+    );
+
+    it("adds none to a saved plan with the dispatch step of an earlier version", () => {
+      const saved = [
+        {
+          description:
+            "Use orchestrate_agents to dispatch the explicitly requested independent scopes to actual child agents and collect their results. Assign public official-source research to web_researcher. Do not replace agents with serial passes; preserve the original task scope and memory exclusions.",
+        },
+        { description: "Prepare the scene." },
+      ];
+      expect(planFor(ENGLISH, saved).map((step) => step.description)).toEqual(
+        saved.map((step) => step.description),
+      );
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

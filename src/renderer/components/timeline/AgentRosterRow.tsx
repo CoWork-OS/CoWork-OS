@@ -56,7 +56,7 @@ export function AgentRosterRow({
     <>
       <span className="agent-roster-glyphs" aria-hidden="true">
         {visibleGlyphs.map((agent) => (
-          <AgentGlyph key={agent.id} glyph={agent.glyph} size={20} state={agent.state} />
+          <AgentGlyph key={agent.id} glyph={agent.glyph} size={16} state={agent.state} />
         ))}
       </span>
       <span className="agent-roster-text">{rosterLine}</span>

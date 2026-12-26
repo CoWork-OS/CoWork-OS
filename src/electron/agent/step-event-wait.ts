@@ -1,4 +1,5 @@
 import type { TaskEvent } from "../../shared/types";
+import { settlesSubAgentCheck } from "./sub-agent-reports";
 
 /** The task events `findStepWorkBeforeWait` reads. "step_started" also marks tool groups and phases. */
 export const STEP_WAIT_EVENT_TYPES = ["step_started", "event_wait_parked", "tool_result"];
@@ -9,6 +10,8 @@ export interface StepWorkBeforeWait {
   startedAt: number;
   /** Tools that succeeded since then, also in the turn that handled the event. */
   tools: string[];
+  /** It asked after a sub-agent, or got a sub-agent's result, so it does not have to again. */
+  subAgentAnswered?: true;
 }
 
 /**
@@ -26,6 +29,7 @@ export function findStepWorkBeforeWait(
   let startedAt: number | undefined;
   let waited = false;
   let tools = new Set<string>();
+  let subAgentAnswered = false;
   for (const event of events) {
     const type = event.legacyType || event.type;
     if (type === "step_started") {
@@ -37,16 +41,21 @@ export function findStepWorkBeforeWait(
       startedAt = sameStep ? event.timestamp : undefined;
       waited = false;
       tools = new Set();
+      subAgentAnswered = false;
     } else if (startedAt === undefined) {
       continue;
     } else if (type === "event_wait_parked") {
       waited = true;
     } else if (type === "tool_result") {
       const tool = String(event.payload?.tool || "").trim();
-      if (tool && event.payload?.result?.success !== false) tools.add(tool);
+      const result = event.payload?.result;
+      if (tool && result?.success !== false) tools.add(tool);
+      // The answer "still running" is marked unsuccessful, but the step did ask.
+      if (settlesSubAgentCheck(tool, undefined, result)) subAgentAnswered = true;
     }
   }
-  return startedAt !== undefined && waited ? { startedAt, tools: [...tools] } : undefined;
+  if (startedAt === undefined || !waited) return undefined;
+  return { startedAt, tools: [...tools], ...(subAgentAnswered ? { subAgentAnswered } : {}) };
 }
 
 /** What the model is told when the step goes on. */

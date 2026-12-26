@@ -358,6 +358,21 @@ describe("getSidebarSessionTitle", () => {
     expect(title).toBe("Check coworkosapp.com and summary");
   });
 
+  it("leaves the attachment block out of the title, also when the title was cut inside it", () => {
+    const titled = (title: string, prompt = title) =>
+      getSidebarSessionTitle({ task: createTask({ title, prompt }) });
+    const block = "Attachments saved to workspace:\n- image: .cowork/inbox/photo.png";
+
+    expect(titled(`Describe this image\n\n${block}`)).toBe("Describe this image");
+    expect(titled("Describe this image\n\nAttachments saved to workspa...")).toBe(
+      "Describe this image",
+    );
+    expect(titled("Compare plans\nAttachments are listed below...")).toBe(
+      "Compare plans Attachments are listed below",
+    );
+    expect(titled(block)).toBe("Attached files");
+  });
+
   it("derives readable titles from slash command task titles", () => {
     const title = getSidebarSessionTitle({
       task: createTask({

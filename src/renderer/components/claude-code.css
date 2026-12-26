@@ -1,0 +1,182 @@
+.claude-code-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.claude-code-settings h3,
+.claude-code-settings h4,
+.claude-code-settings p {
+  margin: 0;
+}
+
+.claude-code-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 12px 12px 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.claude-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.claude-code-accept {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 240px;
+}
+
+.claude-code-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.claude-code-command code {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.claude-code-warning {
+  padding-left: 10px;
+  border-left: 3px solid var(--color-warning);
+  color: var(--color-text-primary);
+  line-height: 1.5;
+}
+
+.claude-code-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.claude-code-limit-text {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin-bottom: 4px;
+}
+
+.claude-code-limit-text span:last-child {
+  color: var(--color-text-secondary);
+}
+
+.claude-code-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-bg-tertiary);
+}
+
+.claude-code-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+
+.claude-code-bar.warning span {
+  background: var(--color-warning);
+}
+
+.claude-code-bar.critical span {
+  background: var(--color-error);
+}
+
+/* The choice under the models in the model menu. */
+.claude-code-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  /* Closes the gap the panel leaves between its sections, as the row above draws its own. */
+  margin-top: -15px;
+  padding: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.claude-code-option:hover:not(:disabled) strong {
+  text-decoration: underline;
+}
+
+.claude-code-option:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.claude-code-option svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.claude-code-option-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.claude-code-option-copy > span {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* In place of the model menu while Claude Code runs the session. */
+.claude-code-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.claude-code-chip:disabled {
+  cursor: default;
+}
+
+.claude-code-chip-limit {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.claude-code-chip.warning {
+  color: var(--color-text-primary);
+}
+
+.claude-code-chip.warning svg {
+  color: var(--color-warning);
+}

@@ -79,7 +79,7 @@ export function AgentLifecycleRow({
             const detail = getAgentDetail(task, phase);
             const body = (
               <>
-                <AgentGlyph glyph={glyphFor(task)} size={18} state={getAgentGlyphState(task)} />
+                <AgentGlyph glyph={glyphFor(task)} size={16} state={getAgentGlyphState(task)} />
                 <span className="agent-lifecycle-item-name">
                   {resolveAgentDisplayName(task.title)}
                 </span>

@@ -12,7 +12,7 @@ import { AgentDaemon } from "../daemon";
 import { LLMTool, MODELS } from "../llm/types";
 import { LLMProviderFactory, type LLMSettings } from "../llm/provider-factory";
 import {
-  loadAnthropicSdk,
+  createAnthropicClient,
   loadAwsIniCredentialProvider,
   loadBedrockRuntimeSdk,
 } from "../llm/sdk-loaders";
@@ -24,7 +24,9 @@ import { createLogger } from "../../utils/logger";
 import { buildSensitiveSourceRefForPath } from "../security/export-permission-context";
 import { assertWorkspaceReadableFileAccessWithApproval } from "../../security/access-profile-paths";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
+import { visualAnalysisMayUseNetwork } from "../../security/visual-analysis-network";
 import { resolveSecretValue } from "../../security/secret-references/resolver";
+import { ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED } from "../../../shared/anthropic-subscription-token";
 
 type VisionProvider = "azure" | "openai" | "anthropic" | "bedrock";
 
@@ -35,22 +37,6 @@ const VISION_CACHE_MAX_ENTRIES = 128;
 const logger = createLogger("VisionTools");
 
 const execFileAsync = promisify(execFile);
-
-function isAnthropicSubscriptionToken(value?: string | null): boolean {
-  return typeof value === "string" && value.includes("sk-ant-oat");
-}
-
-function resolveAnthropicCredential(settings: LLMSettings): string | undefined {
-  const apiKey = settings.anthropic?.apiKey?.trim();
-  const subscriptionToken = settings.anthropic?.subscriptionToken?.trim();
-  if (settings.anthropic?.authMethod === "subscription") {
-    return subscriptionToken || apiKey;
-  }
-  if (settings.anthropic?.authMethod === "api_key") {
-    return apiKey || subscriptionToken;
-  }
-  return subscriptionToken || apiKey;
-}
 
 function normalizeAzureBaseEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim();
@@ -136,12 +122,15 @@ export class VisionTools {
    * SDK or direct fetch.
    */
   private assertNetworkAccess(url: string, toolName = "analyze_image"): void {
+    const { permissions } = this.workspace;
+    // A verifier has no network except this one endpoint; domain rules still apply to it.
+    const allowed = visualAnalysisMayUseNetwork(toolName, permissions);
     const decision = evaluateNetworkPolicy({
       url,
       toolName,
-      networkEnabled: this.workspace.permissions.network,
-      accessNetworkMode: this.workspace.permissions.accessNetworkMode,
-      profileDomainRules: this.workspace.permissions.accessDomainRules,
+      networkEnabled: allowed || permissions.network,
+      accessNetworkMode: allowed ? "enabled" : permissions.accessNetworkMode,
+      profileDomainRules: permissions.accessDomainRules,
     });
     if (decision.action !== "allow") {
       throw new Error(`Network access denied for ${decision.url}: ${decision.reason}`);
@@ -714,9 +703,11 @@ export class VisionTools {
         }
 
         if (provider === "anthropic") {
-          const apiKey = await resolveSecretValue(resolveAnthropicCredential(settings));
+          const apiKey = await resolveSecretValue(settings.anthropic?.apiKey?.trim());
           if (!apiKey) {
-            lastError = "Claude credentials not configured.";
+            lastError = settings.anthropic?.legacySignInRemoved
+              ? ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED
+              : "Claude API key not configured.";
             continue;
           }
           this.assertNetworkAccess("https://api.anthropic.com/v1", toolName);
@@ -1214,17 +1205,7 @@ export class VisionTools {
     mimeType: string;
     maxTokens: number;
   }): Promise<string> {
-    const Anthropic = await loadAnthropicSdk();
-    const client = isAnthropicSubscriptionToken(args.apiKey)
-      ? new Anthropic({
-          apiKey: null,
-          authToken: args.apiKey,
-          defaultHeaders: {
-            "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
-            "x-app": "cli",
-          },
-        })
-      : new Anthropic({ apiKey: args.apiKey });
+    const client = await createAnthropicClient(args.apiKey);
 
     const response = await client.messages.create({
       model: args.model,

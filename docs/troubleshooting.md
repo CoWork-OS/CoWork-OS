@@ -903,6 +903,7 @@ which pdflatex
 Notes:
 
 - Engine priority is `tectonic`, then `latexmk`, `xelatex`, `lualatex`, and `pdflatex`.
+- The first LuaLaTeX compile on macOS indexes the installed fonts, which can take half a minute. Later compiles reuse that index until TeX, its packages, the system fonts or macOS change. To build it again, quit CoWork OS and delete `cache/luatex-fonts` in its data folder.
 - Paths are restricted to the active workspace.
 - "compile_latex cannot run here" means the computer has no OS sandbox (Windows, or Linux without Docker) and the task isn't in Full access. Install Docker, or use Full access on macOS or Linux. On Windows without Docker the tool never runs, and the agent can compile with `run_command`.
 - A failed compile should still keep the editable `.tex` source as the durable artifact.

@@ -25,6 +25,13 @@ import {
 } from "../executor-helpers";
 import { fromOpenAICompatibleResponse } from "../llm/openai-compatible";
 import { ContextCapacityExhaustedError } from "../runtime/SessionRuntime";
+import { PictureConsentCards } from "../picture-consent-cards";
+import {
+  PICTURE_CHANGED_MESSAGE,
+  PictureConsentRefusedError,
+  picturePathMessage,
+} from "../sub-agent-picture-question";
+import { ToolRegistry } from "../tools/registry";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
@@ -411,6 +418,209 @@ function createExecutorWithLLMHandler(handler: (messages: Any[]) => LLMResponse)
     daemon: { logEvent: ReturnType<typeof vi.fn> };
   };
 }
+
+const HONEST_PICTURE_ANSWER = "I could not look at the pages. The text of the report is complete.";
+
+/**
+ * Makes the executor a sub-agent in a workspace with an open picture card. The offered tools, the
+ * wait and the card are the registry's own code; the rules only know whether consent was saved.
+ */
+function openPictureCard(child: Any) {
+  const cards = new PictureConsentCards();
+  const open = () =>
+    cards.open("workspace-1", () => "parent", "data_export", {
+      tool: "read_pdf_visual",
+      permissionPrompt: { suggestedActions: [{ action: "allow_workspace", scopes: [{}] }] },
+    });
+  const close = open();
+  let saved = false;
+  const allTools = child.getAvailableTools();
+  child.task.parentTaskId = "parent";
+  const registry = child.toolRegistry;
+  const real = ToolRegistry.prototype as Any;
+  Object.assign(registry, {
+    taskId: child.task.id,
+    workspace: { id: "workspace-1", permissions: { accessApprovalPolicy: "never" } },
+    daemon: {
+      pictureConsentCards: cards,
+      getRootTaskId: () => "parent",
+      getTaskById: async () => child.task,
+      evaluateToolPermission: async () => ({ decision: saved ? "allow" : "ask" }),
+      couldRuleAllowTool: async () => false,
+    },
+    unreachableTools: new Set(),
+    heldPictureTools: new Set(),
+    withheldPictureTools: new Set(),
+    pictureCardsVersion: 0,
+    pictureWaitMs: 0,
+    pictureWaits: 0,
+    pictureConsentCards: real.pictureConsentCards,
+    pictureRootTaskId: real.pictureRootTaskId,
+    wasPictureDeclined: real.wasPictureDeclined,
+    canAskAboutPicture: real.canAskAboutPicture,
+    outsideTimeLimits: real.outsideTimeLimits,
+    withoutPictureTime: real.withoutPictureTime,
+    pictureHeldUpMs: real.pictureHeldUpMs,
+    picturePathProblem: async () => undefined,
+    hasOwnPictureCard: real.hasOwnPictureCard,
+    refreshUnreachableTools: real.refreshUnreachableTools,
+    refreshForPictureCards: real.refreshForPictureCards,
+    isPictureToolHeld: real.isPictureToolHeld,
+    isPictureToolWithheld: real.isPictureToolWithheld,
+    pictureConsentWaitMs: real.pictureConsentWaitMs,
+    waitForPictureConsent: real.waitForPictureConsent,
+    getTools: () => allTools.filter((tool: Any) => !registry.unreachableTools.has(tool.name)),
+    executeTool: vi.fn(async (name: string) => {
+      if (name === "read_pdf_visual" && !saved)
+        throw new Error('Tool "read_pdf_visual" blocked by policy');
+      return { success: true, text: "A page" };
+    }),
+  });
+  child.getAvailableTools = registry.getTools;
+  return {
+    answer: (label: "Always allow" | "Deny") => {
+      saved = label === "Always allow";
+      close();
+    },
+    openAnother: open,
+    waiting: () => vi.waitFor(() => expect(cards.isWaiting(child.task.id)).toBe(true)),
+  };
+}
+
+const lookAtPages = () =>
+  multiToolUseResponse(
+    ["1", "2", "3"].map((pages) => ({
+      name: "read_pdf_visual",
+      input: { path: "report.pdf", pages },
+    })),
+  );
+
+describe("a sub-agent's step while a picture consent card is open", () => {
+  function createLookingChild(responses: LLMResponse[], requiredTools?: string[]) {
+    const child = createExecutorWithStubs(responses, {}) as Any;
+    const step: Any = {
+      id: "look",
+      description: "Check how the pages look",
+      kind: "primary",
+      status: "pending",
+      requiredTools,
+    };
+    child.plan = { description: "Plan", steps: [step] };
+    return { child, step, card: openPictureCard(child) };
+  }
+
+  it("runs every call after Always allow, outside the tool's own time limit", async () => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse("The pages look right.")],
+      ["read_pdf_visual"],
+    );
+    const run = child.executeStep(step);
+    await card.waiting();
+    // The tool may take one second; the person takes longer.
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    card.answer("Always allow");
+    await run;
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it.each([
+    ["", undefined],
+    [", also when the plan requires the tool", ["read_pdf_visual"]],
+  ])("finishes with an honest answer when no consent came%s", async (_name, requiredTools) => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      requiredTools,
+    );
+    const run = child.executeStep(step);
+    await card.waiting();
+    card.answer("Deny");
+    await run;
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+    expect(JSON.stringify(child.conversationHistory).match(/could not check/g)).toHaveLength(3);
+  });
+
+  it.each([
+    ["calls the tool", [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)]],
+    ["answers without it", [textResponse(HONEST_PICTURE_ANSWER)]],
+  ])("finishes when the card closes while the model %s", async (_name, responses) => {
+    const { child, step, card } = createLookingChild(responses, ["read_pdf_visual"]);
+    const respond = child.callLLMWithRetry;
+    child.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+      card.answer("Deny");
+      return respond(...args);
+    });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).not.toHaveBeenCalled();
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("does not require the refused tool again when another card opens", async () => {
+    const { child, step, card } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    const respond = child.callLLMWithRetry;
+    let requests = 0;
+    child.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+      if (++requests === 2) card.openAnother();
+      return respond(...args);
+    });
+    const run = child.executeStep(step);
+    await card.waiting();
+    card.answer("Deny");
+    await run;
+    expect(requests).toBe(2);
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("finishes with an honest answer when the call itself asked and got no consent", async () => {
+    const { child, step } = createLookingChild(
+      [lookAtPages(), textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    // No card is open; the registry's own question (picture-consent-wait.test.ts) was declined.
+    child.toolRegistry.waitForPictureConsent = async () => true;
+    child.toolRegistry.executeTool.mockImplementation(async () => {
+      throw new PictureConsentRefusedError();
+    });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(3);
+    expect(step.status, String(step.error)).toBe("completed");
+    expect(JSON.stringify(child.conversationHistory).match(/could not check/g)).toHaveLength(3);
+  });
+
+  it.each([
+    ["changed while its card was open", PICTURE_CHANGED_MESSAGE],
+    ["has a wrong path", picturePathMessage("page.pdf", "there is no such file")],
+  ])("calls the required tool again for a picture that %s", async (_name, message) => {
+    const look = () =>
+      multiToolUseResponse([{ name: "read_pdf_visual", input: { path: "a.pdf" } }]);
+    const { child, step } = createLookingChild(
+      [look(), look(), textResponse("The pages look right.")],
+      ["read_pdf_visual"],
+    );
+    child.toolRegistry.waitForPictureConsent = async () => true;
+    child.toolRegistry.executeTool.mockRejectedValueOnce(new Error(message));
+    child.toolRegistry.executeTool.mockResolvedValueOnce({ success: true, text: "A page" });
+    await child.executeStep(step);
+    expect(child.toolRegistry.executeTool).toHaveBeenCalledTimes(2);
+    expect(step.status, String(step.error)).toBe("completed");
+  });
+
+  it("still requires a planned tool that is available and was not used", async () => {
+    const { child, step, card } = createLookingChild(
+      [textResponse(HONEST_PICTURE_ANSWER)],
+      ["read_pdf_visual"],
+    );
+    card.answer("Always allow");
+    await child.executeStep(step).catch(() => undefined);
+    expect(step.status).toBe("failed");
+    expect(step.error).toContain("Missing successful calls for: read_pdf_visual");
+  });
+});
 
 describe("TaskExecutor executeStep failure handling", () => {
   let executor: ReturnType<typeof createExecutorWithStubs>;
@@ -2772,7 +2982,131 @@ relationship_memory:
     };
 
     expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
+    // The words alone do not say there is a canvas; the task's own canvas does.
+    expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    (executor as Any).toolRegistry.getLatestCanvasSessionId = () => "canvas-1";
+    expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+  });
+
+  describe("checks of pictures and of the canvas", () => {
+    const check = (description: string, fields: Any = { outputs: [], requiredTools: [] }): Any => ({
+      id: "check",
+      kind: "verification",
+      description,
+      status: "pending",
+      ...fields,
+    });
+    const english =
+      "Verify: Challenge apparent visual quality by checking for floating marbles, intersecting geometry, detached shadows, implausible refraction, excessive blur and rendering artifacts.";
+    const pictureChecks = [
+      english,
+      "Verify: look at the two generated frames for any rendering artifact and answer with a written report.",
+      "Verify: the painted canvas texture on the wall has no rendering artifacts.",
+      "Doğrula: havada duran bilyeleri, kesişen geometriyi, kopuk gölgeleri ve rendering hatalarını iki karede kontrol et, bulguları metin olarak raporla.",
+      "Doğrula: canvas dokusunda ve görsel kalitede rendering kusuru var mı kontrol et.",
+    ];
+    const withTools = (exec: Any, names: string[]) => {
+      exec.getAvailableTools = vi.fn().mockReturnValue(
+        names.map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      );
+      return exec;
+    };
+
+    it.each(pictureChecks)("accepts a text report on frames: %s", async (description) => {
+      executor = withTools(
+        createExecutorWithStubs(
+          [toolUseResponse("analyze_image", { path: "frame-1.png" }), textResponse("OK")],
+          { analyze_image: { success: true, description: "Marbles rest on the floor." } },
+        ),
+        ["analyze_image", "read_file"],
+      );
+      const step = check(description);
+      (executor as Any).plan = { description: "Check the frames", steps: [step] };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it("does not ask for a canvas when a plain-text plan only has rendering words", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      expect((executor as Any).resolveVerificationModeForStep(check(english, {}))).toBe("none");
+    });
+
+    it("still looks for the file when the plan saves one", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify the rendering report was written.");
+      (executor as Any).plan = {
+        description: "Report",
+        steps: [
+          { id: "write", description: "Write it", outputs: ["report.md"], status: "completed" },
+          step,
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
+    });
+
+    it("does not count a canvas that a later step makes", () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check(english);
+      (executor as Any).plan = {
+        description: "Pictures, then a page",
+        steps: [
+          step,
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "pending" },
+        ],
+      };
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
+    });
+
+    it.each([
+      ["English, named", check("Verify the Live Canvas page shows the chart.")],
+      ["plain-text plan", check("Verify the canvas shows the chart.", {})],
+      [
+        "Turkish, required tool",
+        check("Doğrula: sayfadaki düğmeler çalışıyor.", {
+          outputs: [],
+          requiredTools: ["canvas_snapshot"],
+        }),
+      ],
+    ])("fails a canvas check without canvas evidence (%s)", async (_name, step) => {
+      executor = withTools(createExecutorWithStubs([textResponse("OK")], {}), [
+        "canvas_snapshot",
+        "read_file",
+      ]);
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails the check of a page that an earlier step had to put on the canvas but did not", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      const step = check("Verify timer behavior and results rendering.");
+      (executor as Any).plan = {
+        description: "Quiz",
+        steps: [
+          { id: "page", description: "Page", requiredTools: ["canvas_push"], status: "failed" },
+          step,
+        ],
+      };
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("counts canvas work done before a restart", async () => {
+      executor = createExecutorWithStubs([textResponse("OK")], {});
+      (executor as Any).successfulToolUsageCounts = new Map([["canvas_push", 1]]);
+      const step = check("Verify timer behavior and results rendering.");
+      expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
+      await (executor as Any).executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
   });
 
   describe("full-tier game verification", () => {
@@ -2851,6 +3185,19 @@ relationship_memory:
     it("fails a web game's takes when the preview played nothing", async () => {
       executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
       const step = gameStep();
+      await (executor as Any).executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(step.error).toContain("no canvas session interaction evidence");
+    });
+
+    it("fails a web game's canvas check when nothing was played", async () => {
+      executor = gameExecutor({ success: true, note: "Rendered index.html", actions: [] });
+      const step = {
+        ...gameStep(),
+        description: "Verify the player moves on the canvas and responds to keys",
+        outputs: [],
+        requiredTools: [],
+      };
       await (executor as Any).executeStep(step);
       expect(step.status).toBe("failed");
       expect(step.error).toContain("no canvas session interaction evidence");
@@ -3401,6 +3748,68 @@ relationship_memory:
       await gpuExecutor.executeStep(step);
       expect(step.status).toBe("failed");
       expect(step.error).toContain("written artifact");
+    });
+
+    it("finishes without a download when its files stay on the machine", async () => {
+      const { executor: gpuExecutor, calls } = createGpuExecutor([
+        toolUseResponse("gpu_run_command", { command: "make marble_preview && ls -l" }),
+        textResponse("marble_preview is built on the machine and runs."),
+      ]);
+      const step: Any = {
+        id: "build",
+        description:
+          "Build marble_preview on the GPU machine and render frames/test-01.exr there with it",
+        kind: "primary",
+        outputs: [],
+        requiredTools: ["gpu_run_command"],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(step.status, String(step.error)).toBe("completed");
+      expect(calls).toEqual(["gpu_run_command"]);
+      const logged = gpuExecutor.daemon.logEvent.mock.calls.map((call: Any[]) => call[1]);
+      expect(logged).not.toContain("step_contract_escalated");
+    });
+
+    it("does not miss a remote frame in the workspace before a check that renders it", async () => {
+      const { executor: gpuExecutor, calls } = createGpuExecutor([
+        toolUseResponse("gpu_run_command", { command: "./marble_preview --frame 1" }),
+        textResponse("OK"),
+      ]);
+      const step: Any = {
+        id: "compare",
+        description:
+          "Run marble_preview on the GPU machine to render frames/test-01.png and compare it with the reference",
+        kind: "verification",
+        outputs: [],
+        requiredTools: [],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(String(step.error ?? "")).not.toContain("missing_required_workspace_artifact");
+      expect(calls).toEqual(["gpu_run_command"]);
+      expect(step.status, String(step.error)).toBe("completed");
+    });
+
+    it.each([
+      "Verify the final PDF about remote work is readable",
+      "Compare docs/gpu-guide.md with the source and list gaps",
+      "Verify the video file rendered on the GPU machine was saved for the user",
+    ])("still misses a file that is not in the workspace: %s", async (description) => {
+      const { executor: gpuExecutor } = createGpuExecutor([textResponse("OK")]);
+      const step: Any = {
+        id: "check-film",
+        description,
+        kind: "verification",
+        outputs: [],
+        requiredTools: [],
+        status: "pending",
+      };
+      gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+      await gpuExecutor.executeStep(step);
+      expect(step.status).toBe("failed");
     });
 
     it("is not pushed or failed while its job is waited for", async () => {
@@ -9221,6 +9630,28 @@ describe("TaskExecutor step loop control", () => {
       },
     );
 
+    it.each([
+      ["Always allow", 3],
+      ["Deny", 0],
+    ] as const)("answers several picture calls held by a card: %s", async (label, runs) => {
+      const executor = createFollowUpExecutor([
+        lookAtPages(),
+        textResponse(runs ? "The pages look right." : HONEST_PICTURE_ANSWER),
+      ]);
+      const card = openPictureCard(executor);
+      await executor.toolRegistry.refreshUnreachableTools();
+      const turn = sendFollowUp(executor, "How do the pages of report.pdf look?");
+      await card.waiting();
+      card.answer(label);
+      await turn;
+      expect(executor.toolRegistry.executeTool).toHaveBeenCalledTimes(runs);
+      const errors = executor.daemon.logEvent.mock.calls.filter(
+        ([, type]: Any[]) => type === "tool_error",
+      );
+      expect(errors).toHaveLength(0);
+      expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+    });
+
     describe("with finish hooks", () => {
       const failedHook = {
         hook: { event: "before_finish", command: "npm test", timeoutSeconds: 30 },
@@ -9762,6 +10193,154 @@ describe("TaskExecutor step loop control", () => {
         expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalled();
       },
     );
+
+    describe("after a wrong skill name", () => {
+      /** Answers as the Skill tool does, with the outcome fields the coordinator adds. */
+      const skillTool =
+        (closeMatches: string[]) =>
+        ({ skill }: Any) => {
+          const answer =
+            skill === "cloud-gpu"
+              ? { success: true, skill, message: "Skill 'cloud-gpu' loaded." }
+              : {
+                  success: false,
+                  error: `Skill '${skill}' not found`,
+                  ...(closeMatches.length > 0
+                    ? { did_you_mean: closeMatches, retryable: true }
+                    : {}),
+                  available_skills: ["summarize"],
+                };
+          return projectToolResult(
+            answer,
+            normalizeToolOutcome(answer, undefined, { toolName: "Skill", effect: "unknown" }),
+          );
+        };
+      const createSkillExecutor = (responses: LLMResponse[], closeMatches = ["cloud-gpu"]) => {
+        const executor = createFollowUpExecutor(responses, { Skill: skillTool(closeMatches) });
+        const tools = [
+          { name: "Skill", description: "", input_schema: { type: "object", properties: {} } },
+          { name: "read_file", description: "", input_schema: { type: "object", properties: {} } },
+        ];
+        executor.getAvailableTools = vi.fn(() => tools);
+        executor.toolRegistry.getTools = () => tools;
+        executor.toolFailureTracker = new ToolFailureTracker();
+        executor.toolCallDeduplicator = new ToolCallDeduplicator();
+        return executor;
+      };
+      const calledSkills = (executor: Any) =>
+        executor.toolRegistry.executeTool.mock.calls
+          .filter(([name]: [string]) => name === "Skill")
+          .map(([, input]: [string, Any]) => input.skill);
+      const skillStep = (fields: Any = {}): Any => ({
+        id: "load-skill",
+        description: "Load the skill for GPU machines and summarize what it covers.",
+        status: "pending",
+        ...fields,
+      });
+      const answer = "The skill covers renting a GPU machine, running a job on it and stopping it.";
+
+      it.each(["step", "follow-up"])("lets a %s retry with the suggested name", async (phase) => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        if (phase === "follow-up") await sendFollowUp(executor, step.description);
+        else await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines", "cloud-gpu"]);
+        expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(3);
+        expect(executor.getLatestAssistantConversationText()).toContain("renting a GPU machine");
+        if (phase === "follow-up") {
+          expect(executor.finalizeSuccessfulFollowUp).toHaveBeenCalledOnce();
+        } else {
+          expect(step.status, String(step.error || "")).toBe("completed");
+          expect(step.error).toBeUndefined();
+        }
+      });
+
+      it("counts the second call for a step that requires Skill", async () => {
+        const executor = createSkillExecutor([
+          toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+          toolCall("Skill", { skill: "cloud-gpu" }, "right"),
+          textResponse(answer),
+        ]);
+        const step = skillStep({ kind: "primary", outputs: [], requiredTools: ["Skill"] });
+        expect(Array.from(executor.resolveStepExecutionContract(step).requiredTools)).toEqual([
+          "Skill",
+        ]);
+
+        await executor.executeStep(step);
+
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+        expect(executor.daemon.logEvent).toHaveBeenCalledWith(
+          "task-1",
+          "log",
+          expect.objectContaining({ metric: "required_tool_satisfied", tool: "Skill" }),
+        );
+      });
+
+      it.each([
+        ["wrong name first", ["gpu-machines", "cloud-gpu"]],
+        ["right name first", ["cloud-gpu", "gpu-machines"]],
+      ])("completes when both names come in one turn, %s", async (_label, names) => {
+        const executor = createSkillExecutor([
+          multiToolUseResponse(names.map((skill) => ({ name: "Skill", input: { skill } }))),
+          textResponse(answer),
+        ]);
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor).sort()).toEqual(["cloud-gpu", "gpu-machines"]);
+        expect(step.status, String(step.error || "")).toBe("completed");
+        expect(step.error).toBeUndefined();
+      });
+
+      it.each(["step", "follow-up"])(
+        "stops a %s that keeps guessing different names",
+        async (phase) => {
+          const executor = createSkillExecutor(
+            Array.from({ length: 30 }, (_, index) =>
+              toolCall("Skill", { skill: `gpu-guess-${index}` }, `guess-${index}`),
+            ),
+          );
+          const step = skillStep();
+
+          if (phase === "follow-up") await sendFollowUp(executor, step.description);
+          else await executor.executeStep(step);
+
+          // The tracker switches a tool off after eight calls with wrong input.
+          expect(calledSkills(executor)).toHaveLength(8);
+          expect(executor.toolFailureTracker.isDisabled("Skill")).toBe(true);
+          if (phase === "step") {
+            expect(step.status).toBe("failed");
+            expect(step.error).toContain("not found");
+          }
+        },
+      );
+
+      it("still ends the step at once when no skill is close to the name", async () => {
+        const executor = createSkillExecutor(
+          [
+            toolCall("Skill", { skill: "gpu-machines" }, "wrong"),
+            toolCall("Skill", { skill: "cloud-gpu" }, "unused"),
+            textResponse(answer),
+          ],
+          [],
+        );
+        const step = skillStep();
+
+        await executor.executeStep(step);
+
+        expect(calledSkills(executor)).toEqual(["gpu-machines"]);
+        expect(step.status).toBe("failed");
+        expect(step.error).toContain("Skill 'gpu-machines' not found");
+      });
+    });
 
     function createParkedExecutor(answer: string) {
       const executor = createFollowUpExecutor([textResponse(answer)]);
@@ -11596,5 +12175,344 @@ describe("a step's tool list once its change is made", () => {
 
     expect(step.status).toBe("failed");
     expect(String(step.error)).toContain(tool);
+  });
+});
+
+// Live 2026-12-25: a task delivered everything and still ended "failed", because its steps had to
+// call wait_for_agent and that call is unsuccessful unless the sub-agent has fully succeeded.
+describe("a step that has to check on a sub-agent", () => {
+  const asSeenByStep = (raw: Any) => projectToolResult(raw, normalizeToolOutcome(raw));
+  const running = asSeenByStep({
+    success: true,
+    status: "running",
+    task_id: "child-1",
+    message: "Running; its result will arrive automatically.",
+  });
+  const partial = asSeenByStep({
+    success: false,
+    status: "partial",
+    task_id: "child-1",
+    message: "Delegated work blocked",
+    result_summary: "Frame 1 is fine; frame 2 could not be opened.",
+    error: "Frame 2 was not checked",
+  });
+  const failedWithoutResult = asSeenByStep({
+    success: false,
+    status: "failed",
+    task_id: "child-1",
+    error: "The sub-agent crashed",
+  });
+  const unknownAgent = asSeenByStep({
+    success: false,
+    status: "not_found",
+    task_id: "child-9",
+    error: "TASK_NOT_FOUND",
+  });
+  const spawned = {
+    success: true,
+    task_id: "child-1",
+    title: "Frame checker",
+    message: "Sub-agent completed",
+    result: "Both frames are fine.",
+  };
+  const wrote = { success: true, path: "/tmp/report.md" };
+
+  const write = () =>
+    toolUseResponse("write_file", { path: "/tmp/report.md", content: "Frames checked." });
+  const wait = () => toolUseResponse("wait_for_agent", { task_id: "child-1" });
+  const spawnAndWait = () => toolUseResponse("spawn_agent", { prompt: "Check it", wait: true });
+
+  function build(responses: LLMResponse[], results: Record<string, Any>): Any {
+    const executor: Any = createExecutorWithStubs(responses, results);
+    executor.getAvailableTools = vi.fn().mockReturnValue(
+      ["write_file", "wait_for_agent", "get_agent_status", "spawn_agent", "orchestrate_agents"].map(
+        (name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        }),
+      ),
+    );
+    return executor;
+  }
+
+  const reportStep = (): Any => ({
+    id: "2",
+    description: "Write the report on the frames to /tmp/report.md.",
+    outputs: [],
+    requiredTools: ["write_file", "wait_for_agent"],
+    status: "pending",
+  });
+  const collectStep = (): Any => ({
+    id: "1",
+    description: "Collect the result of the sub-agent.",
+    outputs: [],
+    requiredTools: ["wait_for_agent"],
+    status: "pending",
+  });
+
+  it.each([
+    ["still runs", running],
+    ["did part of its work", partial],
+    ["failed without a result", failedWithoutResult],
+  ])("completes with its file made when the sub-agent %s", async (_case, answer) => {
+    for (const responses of [
+      [wait(), write(), textResponse("The report is written.")],
+      [write(), wait(), textResponse("The report is written.")],
+    ]) {
+      const executor = build(responses, { write_file: wrote, wait_for_agent: answer });
+      const step = reportStep();
+      await executor.executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+    }
+  });
+
+  it("completes when spawn_agent with wait already brought the result", async () => {
+    const executor = build([spawnAndWait(), write(), textResponse("The report is written.")], {
+      write_file: wrote,
+      spawn_agent: spawned,
+    });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes when an earlier step already has the only sub-agent's result", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    executor.recordToolResult("spawn_agent", spawned, { wait: true });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("still has to ask when another sub-agent has not reported", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    executor.recordToolResult("spawn_agent", spawned, { wait: true });
+    executor.recordToolResult("spawn_agent", { success: true, task_id: "child-2" }, {});
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("completes when the result arrives as an event", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    expect(
+      executor.recordSubAgentEvent(
+        { notificationKind: "agent_output", messageId: "agent-result-child-1" },
+        "Sub-agent finished: both frames are fine.",
+      ),
+    ).toBe(true);
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes when the result arrives while the step is at work", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    // Another sub-agent is still out, so only this event can settle the check.
+    executor.recordToolResult("spawn_agent", { success: true, task_id: "child-2" }, {});
+    const queue: Any[] = [
+      {
+        message: "Sub-agent finished: both frames are fine.",
+        messageId: "agent-result-child-1",
+        notificationKind: "agent_output",
+      },
+    ];
+    executor.drainPendingFollowUp = vi.fn(() => queue.shift());
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("does not have to ask again after a pause in which the sub-agent was still running", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    const now = Date.now();
+    executor.daemon.getTaskEvents = vi.fn(() =>
+      [
+        { type: "step_started", payload: { step: { id: "2" } } },
+        { type: "tool_result", payload: { tool: "wait_for_agent", result: running } },
+        { type: "event_wait_parked", payload: {} },
+      ].map((event, index) => ({ id: `e${index}`, taskId: "task-1", timestamp: now, ...event })),
+    );
+    const step = reportStep();
+    executor.plan = { description: "Plan", steps: [step] };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["never asked", [textResponse("The sub-agent found nothing wrong.")]],
+    ["asked after an unknown sub-agent", [wait(), textResponse("Nothing wrong.")]],
+  ])("fails a step that only had to collect a result and %s", async (_case, responses) => {
+    const executor = build(responses, { wait_for_agent: unknownAgent });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("fails a step that made its file without asking or getting a result", async () => {
+    const executor = build([write(), textResponse("The report is written.")], {
+      write_file: wrote,
+    });
+    const step = reportStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("wait_for_agent");
+  });
+
+  it("does not turn a failed sub-agent into a success for a step that only collected it", async () => {
+    const executor = build([wait(), textResponse("The sub-agent crashed.")], {
+      wait_for_agent: failedWithoutResult,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("The sub-agent crashed");
+  });
+
+  it("fails a step that made its file after asking only about an unknown sub-agent", async () => {
+    for (const responses of [
+      [wait(), write(), textResponse("The report is written.")],
+      [write(), wait(), textResponse("The report is written.")],
+    ]) {
+      const executor = build(responses, { write_file: wrote, wait_for_agent: unknownAgent });
+      const step = reportStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("wait_for_agent");
+    }
+  });
+
+  it("fails a step that only had to collect a result and got none", async () => {
+    const status = () => toolUseResponse("get_agent_status", { task_ids: ["child-1"] });
+    const executor = build([status(), wait(), textResponse("It crashed.")], {
+      wait_for_agent: failedWithoutResult,
+      get_agent_status: {
+        success: true,
+        agents: [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }],
+      },
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("The sub-agent");
+  });
+
+  it("completes a step that had to collect a result which will arrive later", async () => {
+    const executor = build([wait(), textResponse("It is still at work.")], {
+      wait_for_agent: running,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["is running", [{ task_id: "child-1", status: "running" }]],
+    ["crashed", [{ task_id: "child-1", status: "failed", error: "The sub-agent crashed" }]],
+    ["does not exist", []],
+  ])("completes a step that only asks for the status when the sub-agent %s", async (_c, agents) => {
+    const executor = build(
+      [toolUseResponse("get_agent_status", {}), textResponse("That is how it is doing.")],
+      { get_agent_status: { success: true, agents } },
+    );
+    const step = {
+      ...collectStep(),
+      description: "Check how the sub-agent is doing.",
+      requiredTools: ["get_agent_status"],
+    };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it("completes a step that only had to collect a result and got part of it", async () => {
+    const executor = build([wait(), textResponse("Frame 1 is fine; frame 2 was not checked.")], {
+      wait_for_agent: partial,
+    });
+    const step = collectStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["leaves tasks waiting to start", 1, true],
+    ["ends with every task started", 0, false],
+  ])("offers get_orchestration_status when a batch %s", async (_case, queued, offered) => {
+    const batch = asSeenByStep({
+      success: false,
+      run_id: "run-1",
+      ...(queued ? { queued } : {}),
+      results: [
+        { task_id: "child-1", status: "running" },
+        ...(queued ? [{ title: "Frame 2", status: "queued" }] : []),
+      ],
+      message: "Orchestration incomplete. 0/2 succeeded.",
+    });
+    const executor = build(
+      [toolUseResponse("orchestrate_agents", { tasks: [] }), textResponse("They are at work.")],
+      { orchestrate_agents: batch },
+    );
+    const offerTool = vi.fn();
+    const runtime = executor.getSessionRuntime();
+    runtime.offerTool = offerTool;
+    await executor.executeStep({ ...collectStep(), requiredTools: [] });
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalled();
+    expect(offerTool.mock.calls).toEqual(offered ? [["get_orchestration_status"]] : []);
+  });
+
+  it("does not count the answer against the tool and tells later steps of the failure", async () => {
+    const executor = build([wait(), write(), textResponse("The report is written.")], {
+      write_file: wrote,
+      wait_for_agent: partial,
+    });
+    await executor.executeStep(reportStep());
+    expect(executor.crossStepToolFailures.get("wait_for_agent") ?? 0).toBe(0);
+    const evidence = Array.from(executor.crossStepEvidence.values()).join("\n");
+    expect(evidence).toContain("frame 2 could not be opened");
+    expect(evidence).toContain("Frame 2 was not checked");
+  });
+
+  it("ends the task as completed, with no failed step for the completion check", async () => {
+    const executor = build(
+      [
+        wait(),
+        write(),
+        textResponse("The first report is written."),
+        wait(),
+        toolUseResponse("write_file", { path: "/tmp/second.md", content: "Second report." }),
+        textResponse("The second report is written."),
+      ],
+      { write_file: wrote, wait_for_agent: partial },
+    );
+    const steps = [
+      reportStep(),
+      {
+        ...reportStep(),
+        id: "4",
+        description: "Write the second report on the frames to /tmp/second.md.",
+      },
+    ];
+    executor.plan = { description: "Plan", steps };
+    await expect(executor.executePlan()).resolves.toBeUndefined();
+    expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+
+    executor.daemon.completeTask = vi.fn(async () => undefined);
+    executor.finalizeTask("Both reports are written; frame 2 was not checked.");
+    expect(executor.task.status).toBe("completed");
+    const metadata = executor.daemon.completeTask.mock.calls[0][2];
+    expect(metadata.terminalStatus).toBe("ok");
+    expect(metadata.failedMutationRequiredStepIds ?? []).toEqual([]);
   });
 });

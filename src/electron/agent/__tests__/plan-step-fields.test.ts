@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { parsePlanStepFields } from "../plan-step-fields";
+import {
+  PLAN_STEP_FIELD_SCHEMA,
+  PLAN_STEP_FIELDS_GUIDANCE,
+  parsePlanStepFields,
+} from "../plan-step-fields";
+
+describe("what the planner is told about outputs", () => {
+  // The same rule for the first plan and for revise_plan.
+  it.each([
+    ["the planner", PLAN_STEP_FIELDS_GUIDANCE],
+    ["revise_plan", PLAN_STEP_FIELD_SCHEMA.outputs.description],
+  ])("tells %s to leave out files that stay on a remote machine", (_who, text) => {
+    expect(text).toMatch(/stays on a GPU machine or another remote computer .* is not an output/);
+    expect(text).toContain(
+      "A file the user is to receive is an output of the step that downloads it",
+    );
+  });
+});
 
 describe("parsePlanStepFields", () => {
   it("keeps the facts a plan states", () => {

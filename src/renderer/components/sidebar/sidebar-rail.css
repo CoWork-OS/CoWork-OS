@@ -503,3 +503,229 @@ html.visual-calm .title-bar-divider {
   background-color: var(--color-bg-secondary);
   color: var(--color-text-primary);
 }
+
+/* ---------- Icon strip ----------
+   With the panel hidden the rail also starts sessions and lists what the panel would:
+   a coloured icon per project and session, each with a dot for its state. */
+
+/* Tints for the strip's icons and for project folders in the panel. */
+.sidebar-tint-0 {
+  --tint: #2f6bd8;
+}
+
+.sidebar-tint-1 {
+  --tint: #bf4d1c;
+}
+
+.sidebar-tint-2 {
+  --tint: #0f7a74;
+}
+
+.sidebar-tint-3 {
+  --tint: #b53c78;
+}
+
+.sidebar-tint-4 {
+  --tint: #3b7d2e;
+}
+
+.sidebar-tint-5 {
+  --tint: #7350d0;
+}
+
+.sidebar-tint-6 {
+  --tint: #9a6200;
+}
+
+.sidebar-tint-7 {
+  --tint: #56657a;
+}
+
+[class*="sidebar-tint-"] {
+  /* The tint as text or an icon on the sidebar; lighter on dark. */
+  --tint-ink: color-mix(in srgb, var(--tint) 62%, white);
+}
+
+.theme-light [class*="sidebar-tint-"] {
+  --tint-ink: var(--tint);
+}
+
+.sidebar-strip {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  min-height: 0;
+  gap: 4px;
+}
+
+.sidebar-strip-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  gap: 10px;
+  min-height: 0;
+  padding: 2px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.sidebar-strip-list::-webkit-scrollbar {
+  display: none;
+}
+
+.sidebar-strip-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-strip-new-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary, #fff);
+}
+
+/* A coloured line icon with a light fill of the same colour. */
+.sidebar-strip-icon {
+  display: flex;
+  color: var(--tint-ink);
+}
+
+.sidebar-strip-icon > svg {
+  fill: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+/* State, in the panel's own colours. */
+.sidebar-strip-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* On an icon the dot sits on the corner, cut out of it by a ring in the rail's colour. */
+.sidebar-strip-btn .sidebar-strip-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  box-shadow: 0 0 0 2px var(--rail-surface, var(--color-bg-sidebar));
+}
+
+.sidebar-strip-dot-needs-you {
+  background: var(--color-warning);
+}
+
+.sidebar-strip-dot-running {
+  background: var(--sidebar-live);
+}
+
+.sidebar-strip-dot-unread {
+  background: var(--sidebar-accent);
+}
+
+html.visual-calm .sidebar-strip-dot-needs-you {
+  background: var(--calm-warning-text);
+}
+
+html.visual-calm .sidebar-rail {
+  --rail-surface: var(--calm-sidebar);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-strip-dot-running {
+    animation: sidebar-strip-running 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes sidebar-strip-running {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* The rail's tooltip, outside the scrolling list that would clip it. */
+.sidebar-strip-tip {
+  position: absolute;
+  left: calc(100% + 2px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: max-content;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--color-text-primary);
+  box-shadow: var(--shadow-md);
+  color: var(--color-bg-primary);
+  font: 500 12px/1.35 var(--font-ui);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.sidebar-strip-tip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-strip-tip-detail {
+  opacity: 0.72;
+}
+
+html.visual-calm .sidebar-strip-tip {
+  background: var(--calm-text);
+  box-shadow: var(--calm-shadow-pop);
+  color: var(--calm-sidebar);
+}
+
+.sidebar-strip-menu.task-item-menu {
+  left: calc(100% + 2px);
+  width: 300px;
+}
+
+.sidebar-strip-menu-title {
+  overflow: hidden;
+  padding: 6px 9px 4px;
+  color: var(--color-text-secondary);
+  font: 500 12px/1.35 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-strip-menu .sidebar-workspace-menu-option.active {
+  background: var(--color-bg-hover);
+}
+
+/* The state sits where "New session" has its plus, so all labels line up. */
+.sidebar-strip-menu-state {
+  display: flex;
+  flex: 0 0 16px;
+  justify-content: center;
+}
+
+.sidebar-strip-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-strip-menu-detail {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}

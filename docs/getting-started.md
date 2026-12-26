@@ -82,7 +82,7 @@ with the current access. The same setup applies to local task follow-ups.
 
 If you use the API-key path, open **Settings > AI & Models > Model Access** and choose a provider:
 
-- **Claude** - Claude API key or a supported Claude account-token route, subject to Anthropic's current terms and eligibility
+- **Claude** - Claude models through the Anthropic API (requires an API key from [console.anthropic.com](https://console.anthropic.com/))
 - **Google Gemini** - Gemini models through Google AI Studio; free usage is available subject to Google's current limits (API key from [aistudio.google.com](https://aistudio.google.com/apikey))
 - **OpenRouter** - Multiple models, including free model options and the Pareto Code coding router (API key from [openrouter.ai](https://openrouter.ai/keys))
 - **OpenAI API** - OpenAI API models (requires API key from [platform.openai.com](https://platform.openai.com/api-keys))
@@ -94,9 +94,8 @@ If you use the API-key path, open **Settings > AI & Models > Model Access** and 
 - **Ollama** - Local inference with [Ollama](https://ollama.ai) installed; there is no hosted-model usage charge from CoWork, but compute runs on your hardware
 - **MLX (Apple Silicon)** - Native Apple Silicon local inference through [MLX-LM](mlx-lm.md); install `mlx-lm`, select a quantized model, and start the local server
 
-3. If you choose **Claude**, pick one of these tabs:
-   - **Claude API**: paste an API key from [console.anthropic.com](https://console.anthropic.com/)
-   - **Claude Subscription**: where supported and permitted for your account, install the provider's terminal app, run its token setup flow, and paste the generated `sk-ant-oat...` token
+3. If you choose **Claude**, paste an API key from [console.anthropic.com](https://console.anthropic.com/). Claude subscription tokens (`sk-ant-oat...`) are refused, and one saved in an earlier version is deleted from CoWork's settings but not revoked at Anthropic. See [Claude subscription tokens](providers.md#claude-subscription-tokens).
+   - Already use Claude Code? You can turn it on under **Settings > AI & Models > Claude Code**. No other provider is needed. See [Running a session in your own Claude Code](claude-code-runtime.md).
 4. If you choose **Grok OAuth**, click **Sign in with Grok**, complete the xAI browser flow, then refresh and select a model available to that account. No `XAI_API_KEY` is required for this route.
 5. Click **Refresh Models** to load the live models available to your credential, then choose a model
    - For OpenRouter coding work, choose `openrouter/pareto-code` or `openrouter/pareto-code:nitro`. The optional Pareto score is a decimal from `0` to `1`, not a percentage.
@@ -166,7 +165,7 @@ Three defaults use model tokens or money, so check them once:
 ## Troubleshooting
 
 - If **Test Connection** fails with 401/403, verify the API key or token and the account permissions behind it.
-- If the Claude model list is empty, click **Refresh Models** after entering your API key or supported account token.
+- If the Claude model list is empty, click **Refresh Models** after entering your API key.
 - If a provider endpoint changes, override the **Base URL** in Settings (custom providers or Groq/xAI/Kimi/OpenRouter).
 - If Ollama fails to connect, confirm the service is running and the base URL is correct (default `http://localhost:11434`).
 - If MLX-LM is unavailable, confirm that CoWork is running natively on an Apple Silicon Mac, install `mlx-lm` with the same `python3` interpreter CoWork can find, and restart the app. See [MLX-LM Local Inference](mlx-lm.md).
@@ -390,13 +389,14 @@ CoWork samples the video into representative still frames for image-capable mode
   - **Group by activity** (in the search field's filter menu) lists sessions by what needs you, then by day across all projects: **Needs you** on top (approvals, questions, and finished sessions you haven't opened), then **Today**, **Yesterday**, **Previous 7 days** and **Earlier**. Each finished session shows the first line of its result under its title. Pinned sessions and **Automated sessions** stay where they are; choose it again to go back to projects. The choice is kept on this computer.
 - **Command menu**: press **Cmd/Ctrl+K** anywhere to search actions, sessions, files in the workspace, Settings sections and message text in one place. See [Command menu](command-menu.md).
 - **Keyboard shortcuts**: **Cmd/Ctrl+/** lists them all. **Ctrl+1–9** on macOS (**Alt+1–9** elsewhere) opens a session by its place in the list, and **Cmd/Ctrl+Shift+U** goes to the next session that needs you. On macOS, **Cmd+Shift+2** from any app attaches the window in front to your message. With dictation turned on, **Control+Shift+Space** dictates into any app, and with voice tasks turned on, **Control+Shift+Return** starts or steers a session by voice. While the agent works, **Cmd/Ctrl+Enter** sends a message the other way: after this run instead of steering now, or the reverse. See [Keyboard shortcuts](keyboard-shortcuts.md).
-  - In the Calm visual style the panel keeps pinned items, your projects and the five most recent other sessions, then **All work** opens Work, which lists every session, automated ones included. Searching or filtering the panel still lists everything.
+  - In the Calm visual style the panel keeps pinned items, your projects and the five most recent other sessions (eight while no project is in the sidebar), then **All work** opens Work, which lists every session, automated ones included. Searching or filtering the panel still lists everything.
 - **Width**: drag the sidebar's right edge to make it wider or narrower, up to 40% of the window. With the keyboard, focus the edge and use the Left and Right arrow keys, or Home and End for the narrowest and widest. The width is kept after a restart; double-click the edge to go back to the automatic width.
+- **Icon strip**: the sidebar button in the top bar hides the list and leaves a narrow strip of icons. The strip has **New session** at the top, then the destinations, then a colored icon for each project and for each pinned, waiting, running, unread and recent session. The icons fit what each one is about: a small call to the AI provider that the session already uses picks them from the titles (your default provider for projects). Without a model you see a folder or a general session icon. Point at an icon for its name. A dot means a session needs you (orange or red), is running (green) or has a new result (the accent color). Click a session to open it, or a project to list its sessions. A project's folder has the same color in the full list. The choice is kept after a restart.
 - **Notices**: what's new sits above Automated sessions as a deck of cards. Drag or flick the top card sideways to see the next, use the dots or the arrow keys, and close one with its X to hide it for good. See [Sidebar Notices](sidebar-notices.md). [Watch it (13 s)](https://coworkosapp.com/clips/notice-deck.mp4).
 
 ### Today, Work and Team (Calm)
 
-In the Calm visual style, Home opens on **Today**. Under the greeting, one line says how much needs you ("2 things need you. The rest is handled."), then each decision is a card, most pressing first. Three cards show at a time; **Show N more** lists the rest. The bell, the session panel's **Needs you** badge, the Bots page and Mission Control's Brief count the same decisions.
+In the Calm visual style, Home opens on **Today**. Under the greeting, one line says how much needs you ("2 things need you. The rest is handled."), then each decision is a card, most pressing first. Three cards show at a time; **Show N more** lists the rest. The bell, the session panel's **Needs you** group, the Bots page and Mission Control's Brief count the same decisions.
 
 - **Approvals**: **Review** opens the approval's own review dialog over Today, with the same checks as in the session.
 - **Questions**: a question with two to four plain options is answered right on the card; other questions open the session.

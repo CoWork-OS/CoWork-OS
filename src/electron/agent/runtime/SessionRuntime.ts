@@ -1919,6 +1919,14 @@ export class SessionRuntime {
   }
 
   /**
+   * Offer a deferred tool from the next request on, because a result told the model to call it.
+   * Policy, restrictions, mode and step gates still decide whether the task may have it.
+   */
+  offerTool(name: string): void {
+    this.getExposedToolNames().add(name);
+  }
+
+  /**
    * Keep offering every tool the session has offered before. Providers cache the
    * request prefix, and the tool list sits at its start: when relevance filters
    * driven by the latest message drop a tool, the next request (often the first
@@ -3886,6 +3894,10 @@ export class SessionRuntime {
     const MAX_CONTENT_LENGTH = 50000;
     const MAX_TOOL_RESULT_LENGTH = 10000;
     const sanitizedHistory = sanitizeToolCallHistory(history);
+    const imageMarker = (block: Any) => ({
+      type: "text",
+      text: `[Image was attached: ${block.mimeType || "unknown"}, ${((block.originalSizeBytes || 0) / 1024).toFixed(0)}KB]`,
+    });
 
     return sanitizedHistory.map((msg) => {
       if (typeof msg.content === "string") {
@@ -3910,6 +3922,14 @@ export class SessionRuntime {
                 content.length > MAX_TOOL_RESULT_LENGTH
                   ? content.slice(0, MAX_TOOL_RESULT_LENGTH) + "\n[... truncated ...]"
                   : block.content,
+              // Pictures shown with a tool result are left out like any other.
+              ...(Array.isArray(block.companion_user_content)
+                ? {
+                    companion_user_content: block.companion_user_content.map((shown: Any) =>
+                      shown?.type === "image" ? imageMarker(shown) : shown,
+                    ),
+                  }
+                : {}),
             };
           }
           if (block.type === "text" && block.text && block.text.length > MAX_CONTENT_LENGTH) {
@@ -3919,10 +3939,7 @@ export class SessionRuntime {
             };
           }
           if (block.type === "image") {
-            return {
-              type: "text",
-              text: `[Image was attached: ${block.mimeType || "unknown"}, ${((block.originalSizeBytes || 0) / 1024).toFixed(0)}KB]`,
-            };
+            return imageMarker(block);
           }
           return block;
         });

@@ -8,6 +8,10 @@
  * returned or logged.
  */
 
+import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+  isAnthropicSubscriptionToken,
+} from "../../shared/anthropic-subscription-token";
 import type {
   AgentImportCategory,
   AgentImportItemResult,
@@ -234,6 +238,9 @@ class ImportRun {
       }
       case "provider_key": {
         if (!payload.value) return { ok: false, reason: "No value." };
+        if (isAnthropicSubscriptionToken(payload.value)) {
+          return { ok: false, reason: ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED };
+        }
         if (targets.providers.hasKey(payload.provider)) {
           return { ok: false, reason: "CoWork already has a key for this provider." };
         }

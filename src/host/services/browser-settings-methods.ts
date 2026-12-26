@@ -1142,8 +1142,6 @@ export function createBrowserSettingsDefinitions(
             : parseArgs(
                 z.object({
                   apiKey: OptionalString,
-                  subscriptionToken: OptionalString,
-                  authMethod: z.enum(["api_key", "subscription"]).optional(),
                 }),
                 args,
               ),
@@ -1585,10 +1583,7 @@ export function createBrowserSettingsDefinitions(
         const providerConfig = {
           type: providerType,
           model: resolvedModel,
-          anthropicApiKey:
-            effective.anthropic?.authMethod === "subscription"
-              ? effective.anthropic.subscriptionToken || effective.anthropic.apiKey
-              : effective.anthropic?.apiKey || effective.anthropic?.subscriptionToken,
+          anthropicApiKey: effective.anthropic?.apiKey,
           awsRegion: effective.bedrock?.region,
           awsAccessKeyId: effective.bedrock?.accessKeyId,
           awsSecretAccessKey: effective.bedrock?.secretAccessKey,

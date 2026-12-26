@@ -47,6 +47,7 @@ import {
 import {
   isExplicitExportConsentRequest,
   isGpuMachineConsentRequest,
+  isVisualAnalysisConsentRequest,
 } from "../visual-consent-policy";
 import {
   isStandingVisualConsent,
@@ -60,6 +61,7 @@ import {
 } from "../../../shared/shell-network";
 import { isIrreversibleShellCommand } from "../../../shared/irreversible-commands";
 import { domainMatches } from "../../security/network-policy";
+import { visualAnalysisMayUseNetwork } from "../../security/visual-analysis-network";
 import type { MCPToolPolicy } from "../../mcp/tool-policy";
 import {
   evaluateWorkspaceFilesystemAccess,
@@ -370,7 +372,10 @@ export class PermissionEngine {
     }
 
     // A named profile decides on its own terms; without one, Plan mode refuses every export.
-    const planModeDecides = request.mode === "plan" && !useNamedBoundary;
+    // A verifier's plan mode comes from its role, not from the person, so there the picture
+    // tools get the consent question any other task gets: a saved answer, or an ask.
+    const verifierLooks = this.isVerifierVisualRequest(request, facts);
+    const planModeDecides = request.mode === "plan" && !useNamedBoundary && !verifierLooks;
     const matchedRule = this.findBestRule(request, facts, planModeDecides);
     // A connector with the person's own rules: a saved "allow" (say, an earlier Always allow)
     // doesn't skip checking a call that can change something against those rules.
@@ -446,6 +451,16 @@ export class PermissionEngine {
     }
 
     let modeDecision = this.evaluateModeDefaults(request.mode, facts);
+    if (verifierLooks) {
+      modeDecision = {
+        decision: "ask",
+        reason: {
+          type: "mode",
+          mode: request.mode,
+          summary: "Sending a picture or PDF page to the model provider requires consent.",
+        },
+      };
+    }
     // Older tasks without an access profile can run in a mode that never asks. The first use of
     // a GPU machine still does, as it does under Full access.
     if (
@@ -610,7 +625,8 @@ export class PermissionEngine {
     facts: PermissionFacts,
   ): { decision: PermissionEffect; reason: PermissionDecisionReason } | null {
     const permissions = request.workspace.permissions || {};
-    const isNetworkBoundaryFact = this.isNetworkBoundaryFact(facts);
+    const isNetworkBoundaryFact =
+      this.isNetworkBoundaryFact(facts) && !this.isVerifierVisualRequest(request, facts);
     const profile = this.getRuntimeAccessProfile(request);
 
     if (request.mcpToolPolicy?.enabled === false) {
@@ -1282,6 +1298,17 @@ export class PermissionEngine {
     }
 
     return operations;
+  }
+
+  /** A verifier asking to send a picture or PDF page: its closed network does not decide this. */
+  private static isVerifierVisualRequest(
+    request: PermissionEngineRequest,
+    facts: PermissionFacts,
+  ): boolean {
+    return (
+      isVisualAnalysisConsentRequest(facts.toolName, request.approvalType) &&
+      visualAnalysisMayUseNetwork(facts.toolName, request.workspace.permissions)
+    );
   }
 
   private static isNetworkBoundaryFact(facts: PermissionFacts): boolean {

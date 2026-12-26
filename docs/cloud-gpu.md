@@ -46,7 +46,8 @@ the task copies files there and the machine may cost money. **Allow for this tas
 that task, its sub-agents and that machine, nothing else. A task that cannot ask you is
 refused at once and tells you so: scheduled and **Autonomous** tasks, tasks from a channel
 and `cowork run`. Start such work as a normal session. CoWork asks once more after you
-restart it, or after you change what the task may do, such as its access profile.
+restart it, or after you change what the task may do, such as its access profile. Choosing
+**Always allow** for something else, such as looking at pictures, does not make it ask again.
 
 The agent normally writes the code in your folder, uploads it, tries one small frame,
 starts the long work as jobs and downloads the result. For a film with several shots it

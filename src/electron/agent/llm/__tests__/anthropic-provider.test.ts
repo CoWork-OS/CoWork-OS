@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appendAssistantResponseToConversation } from "../../executor-loop-utils";
 import { ContextManager } from "../../context-manager";
+import { ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED } from "../../../../shared/anthropic-subscription-token";
 import { AnthropicProvider } from "../anthropic-provider";
 import type { LLMMessage, LLMRequest } from "../types";
 
@@ -74,6 +75,7 @@ describe("AnthropicProvider", () => {
 
     expect(anthropicConstructorMock).toHaveBeenCalledWith({
       apiKey: "sk-ant-api-test",
+      authToken: null,
       fetch: expect.any(Function),
     });
   });
@@ -125,31 +127,22 @@ describe("AnthropicProvider", () => {
     },
   );
 
-  it("uses authToken headers for Claude subscription tokens", async () => {
+  it.each(["sk-ant-oat01-fixture", "  sk-ant-oat01-fixture\n", "Bearer sk-ant-oat01-fixture"])(
+    "refuses a subscription token as the API key (%j)",
+    (anthropicApiKey) => {
+      expect(
+        () =>
+          new AnthropicProvider({ type: "anthropic", model: "claude-sonnet-4-6", anthropicApiKey }),
+      ).toThrow(ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED);
+      expect(anthropicConstructorMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends the requested cache lifetime", async () => {
     const provider = new AnthropicProvider({
       type: "anthropic",
       model: "claude-sonnet-4-6",
-      anthropicApiKey: "sk-ant-oat01-subscription-token",
-    });
-
-    await provider.createMessage(makeRequest());
-
-    expect(anthropicConstructorMock).toHaveBeenCalledWith({
-      apiKey: null,
-      fetch: expect.any(Function),
-      authToken: "sk-ant-oat01-subscription-token",
-      defaultHeaders: {
-        "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
-        "x-app": "cli",
-      },
-    });
-  });
-
-  it("uses the same cache-write request controls for Claude subscription tokens", async () => {
-    const provider = new AnthropicProvider({
-      type: "anthropic",
-      model: "claude-sonnet-4-6",
-      anthropicApiKey: "sk-ant-oat01-subscription-token",
+      anthropicApiKey: "sk-ant-api-test",
     });
 
     await provider.createMessage({
@@ -182,7 +175,7 @@ describe("AnthropicProvider", () => {
     const provider = new AnthropicProvider({
       type: "anthropic",
       model: "claude-opus-5-5",
-      anthropicApiKey: "sk-ant-oat01-fixture",
+      anthropicApiKey: "sk-ant-api-test",
     });
     const response = await provider.createMessage({
       ...makeRequest(),
@@ -194,10 +187,7 @@ describe("AnthropicProvider", () => {
       promptCache: { mode: "anthropic_auto", ttl: "5m" },
     });
     expect(anthropicStreamMock).toHaveBeenCalledTimes(4);
-    expect(anthropicStreamMock.mock.calls[0][1].headers["anthropic-beta"]).toContain(
-      "oauth-2025-04-20",
-    );
-    expect(anthropicStreamMock.mock.calls[0][1].headers["anthropic-beta"]).toContain(
+    expect(anthropicStreamMock.mock.calls[0][1].headers["anthropic-beta"]).toBe(
       "mid-conversation-system-clear-at-2026-08-21",
     );
     const payload = anthropicStreamMock.mock.calls[3][0];

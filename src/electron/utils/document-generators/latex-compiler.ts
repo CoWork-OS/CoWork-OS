@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import * as path from "node:path";
 import { isPathInside } from "../path-containment";
 import * as os from "node:os";
+import type { AccessFilesystemRule } from "../../../shared/access-profiles";
 import type { WorkspacePermissions } from "../../../shared/types";
 import { createSandbox, type ISandbox } from "../../agent/sandbox/sandbox-factory";
 import {
@@ -12,6 +13,7 @@ import {
   resolveAccessControlledPath,
 } from "../../security/access-profile-paths";
 import { mayCompileWithoutSandbox } from "../../security/unsandboxed-compiler-policy";
+import { prepareLuatexFontCache } from "./luatex-font-cache";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
 
@@ -50,6 +52,8 @@ export type CompileLatexResult = {
 
 const ENGINE_ORDER: LatexEngine[] = ["tectonic", "latexmk", "xelatex", "lualatex", "pdflatex"];
 const COMPILE_TIMEOUT_MS = 120_000;
+/** For the whole tool call: the first LuaLaTeX compile also builds the font cache. */
+export const COMPILE_LATEX_TOOL_TIMEOUT_MS = 2 * COMPILE_TIMEOUT_MS + 30_000;
 const COMPILE_MAX_BUFFER = 1024 * 1024;
 const MAX_DIAGNOSTIC_CHARS = 8_000;
 const NO_SANDBOX_ERROR =
@@ -176,6 +180,93 @@ function buildLatexCommand(engine: LatexEngine, sourcePath: string, outputDir: s
   }
 }
 
+function sandboxedExec(sandbox: ISandbox, scratchPath: string): ExecFileLike {
+  return async (command, args, options) => {
+    const result = await sandbox.execute(command, args, {
+      cwd: options.cwd || scratchPath,
+      timeout: options.timeout,
+      maxOutputSize: options.maxBuffer,
+      allowNetwork: false,
+      privateDocumentWorkspace: true,
+      envPassthrough: ["PATH", "LANG"],
+      // latexmk runs the engine as a child, which a timeout must stop too.
+      detached: true,
+    });
+    if (result.exitCode !== 0 || result.killed || result.timedOut || result.error) {
+      throw Object.assign(new Error(result.error || "LaTeX sandbox command failed"), {
+        stdout: result.stdout,
+        stderr: result.stderr,
+      });
+    }
+    return result;
+  };
+}
+
+/** Arguments for /usr/bin/env: a fixed environment, then the engine itself. */
+function buildEngineCommand(
+  engine: LatexEngine,
+  sourceName: string,
+  outputDir: string,
+  resourceEnv: string[] = [],
+): string[] {
+  return [
+    // C locale needs no host locale files (Perl and LuaTeX otherwise
+    // fail inside a restricted macOS process sandbox).
+    "LC_ALL=C",
+    "LC_CTYPE=C",
+    "LANG=C",
+    `TEXMFVAR=${outputDir}`,
+    `TEXMFCACHE=${outputDir}`,
+    ...resourceEnv,
+    "openin_any=a",
+    "openout_any=p",
+    engine,
+    ...buildLatexCommand(engine, sourceName, outputDir),
+  ];
+}
+
+/** A sandbox that writes only to `scratchPath` and reads what `rules` add. */
+function scratchWorkspace(scratchPath: string, rules: AccessFilesystemRule[] = []) {
+  return {
+    id: "latex-compiler",
+    name: "LaTeX compiler",
+    path: scratchPath,
+    createdAt: Date.now(),
+    permissions: {
+      read: true,
+      write: true,
+      delete: true,
+      shell: true,
+      network: false,
+      accessFilesystemScoped: true,
+      accessSandboxMode: "workspace-write" as const,
+      accessNetworkMode: "disabled" as const,
+      accessWorkspaceRoots: [scratchPath],
+      accessFilesystemRules: rules,
+    },
+  };
+}
+
+/** Compiles the app's own font cache document, apart from any workspace. */
+async function buildFontCache(
+  buildPath: string,
+  sourceName: string,
+  sandboxFactory: typeof createSandbox,
+): Promise<void> {
+  const sandbox = await sandboxFactory(scratchWorkspace(buildPath));
+  try {
+    if (sandbox.type !== "macos")
+      throw new Error("The font cache is built only in macOS sandboxes");
+    await sandboxedExec(sandbox, buildPath)(
+      "/usr/bin/env",
+      buildEngineCommand("lualatex", sourceName, buildPath),
+      { cwd: buildPath, timeout: COMPILE_TIMEOUT_MS, maxBuffer: COMPILE_MAX_BUFFER },
+    );
+  } finally {
+    sandbox.cleanup();
+  }
+}
+
 export async function compileLatex(params: CompileLatexParams): Promise<CompileLatexResult> {
   const workspacePath = resolveAccessControlledPath(params.workspacePath, params.workspacePath);
   let sandbox: ISandbox | undefined;
@@ -263,42 +354,29 @@ export async function compileLatex(params: CompileLatexParams): Promise<CompileL
         throw new Error(`LaTeX ${operation} access denied: ${access.reason}`);
       }
     }
+    const scratchSandbox = scratchWorkspace(scratchPath, [
+      ...(permissions?.read === false ? [] : [{ path: workspacePath, access: "read" as const }]),
+      ...[...(permissions?.accessWorkspaceRoots || []), ...(permissions?.allowedPaths || [])]
+        .map((root) => resolveAccessControlledPath(workspacePath, root))
+        .filter(
+          (root) =>
+            evaluateWorkspaceFilesystemAccess(policyWorkspace, root, "read").decision === "allow",
+        )
+        .map((root) => ({ path: root, access: "read" as const })),
+      ...(permissions?.accessFilesystemRules || []).map((rule) => ({
+        path: resolveAccessControlledPath(workspacePath, rule.path),
+        access: rule.access === "write" ? ("read" as const) : rule.access,
+      })),
+    ]);
     const sandboxWorkspace = {
-      id: "latex-compiler",
-      name: "LaTeX compiler",
-      path: scratchPath,
-      createdAt: Date.now(),
+      ...scratchSandbox,
       permissions: {
-        read: true,
-        write: true,
-        delete: true,
-        shell: true,
-        network: false,
-        accessFilesystemScoped: true,
-        accessSandboxMode: "workspace-write" as const,
-        accessNetworkMode: "disabled" as const,
-        accessWorkspaceRoots: [scratchPath],
-        accessFilesystemRules: [
-          ...(permissions?.read === false
-            ? []
-            : [{ path: workspacePath, access: "read" as const }]),
-          ...[...(permissions?.accessWorkspaceRoots || []), ...(permissions?.allowedPaths || [])]
-            .map((root) => resolveAccessControlledPath(workspacePath, root))
-            .filter(
-              (root) =>
-                evaluateWorkspaceFilesystemAccess(policyWorkspace, root, "read").decision ===
-                "allow",
-            )
-            .map((root) => ({ path: root, access: "read" as const })),
-          ...(permissions?.accessFilesystemRules || []).map((rule) => ({
-            path: resolveAccessControlledPath(workspacePath, rule.path),
-            access: rule.access === "write" ? ("read" as const) : rule.access,
-          })),
-        ],
+        ...scratchSandbox.permissions,
         ...(permissions?.dockerConfig ? { dockerConfig: permissions.dockerConfig } : {}),
       },
     };
-    sandbox = await (params.sandboxFactory || createSandbox)(sandboxWorkspace);
+    const sandboxFactory = params.sandboxFactory || createSandbox;
+    sandbox = await sandboxFactory(sandboxWorkspace);
     // The engine is started through /usr/bin/env, which Windows does not have.
     if (
       sandbox.type === "none" &&
@@ -306,25 +384,7 @@ export async function compileLatex(params: CompileLatexParams): Promise<CompileL
     ) {
       throw new Error(NO_SANDBOX_ERROR);
     }
-    const execImpl: ExecFileLike = async (command, args, options) => {
-      const result = await sandbox!.execute(command, args, {
-        cwd: options.cwd || scratchPath,
-        timeout: options.timeout,
-        maxOutputSize: options.maxBuffer,
-        allowNetwork: false,
-        privateDocumentWorkspace: true,
-        envPassthrough: ["PATH", "LANG"],
-        // latexmk runs the engine as a child, which a timeout must stop too.
-        detached: true,
-      });
-      if (result.exitCode !== 0 || result.killed || result.timedOut || result.error) {
-        throw Object.assign(new Error(result.error || "LaTeX sandbox command failed"), {
-          stdout: result.stdout,
-          stderr: result.stderr,
-        });
-      }
-      return result;
-    };
+    const execImpl = sandboxedExec(sandbox, scratchPath);
     // Only the separately approved external source is staged. Its siblings do
     // not become implicit dependencies with host access.
     let compilerSourcePath = sourcePath;
@@ -386,24 +446,19 @@ export async function compileLatex(params: CompileLatexParams): Promise<CompileL
       }
       resourceEnv.push(`TECTONIC_CACHE_DIR=${privateCache}`);
     }
+    if (engine === "lualatex" && sandbox.type === "macos") {
+      await prepareLuatexFontCache({
+        scratchPath,
+        permissions: sandboxWorkspace.permissions,
+        run: (command, args) => execImpl(command, args, { timeout: 5_000, maxBuffer: 64 * 1024 }),
+        buildIn: (buildPath, sourceName) => buildFontCache(buildPath, sourceName, sandboxFactory),
+      });
+    }
     let diagnostic = "";
     try {
       const commandResult = await execImpl(
         "/usr/bin/env",
-        [
-          // C locale needs no host locale files (Perl and LuaTeX otherwise
-          // fail inside a restricted macOS process sandbox).
-          "LC_ALL=C",
-          "LC_CTYPE=C",
-          "LANG=C",
-          `TEXMFVAR=${engineOutputDir}`,
-          `TEXMFCACHE=${engineOutputDir}`,
-          ...resourceEnv,
-          "openin_any=a",
-          "openout_any=p",
-          engine,
-          ...buildLatexCommand(engine, path.basename(compilerSourcePath), engineOutputDir),
-        ],
+        buildEngineCommand(engine, path.basename(compilerSourcePath), engineOutputDir, resourceEnv),
         {
           cwd: path.dirname(compilerSourcePath),
           timeout: COMPILE_TIMEOUT_MS,

@@ -27,11 +27,11 @@ const BetterSqlite3 = (() => {
 
 const describeWithNativeDb = BetterSqlite3 ? describe : describe.skip;
 
-function enableDurableContext(): void {
+function enableDurableContext(durableContextLargePayloadThreshold = 20): void {
   vi.spyOn(MemoryFeaturesManager, "loadSettings").mockReturnValue({
     durableContextEnabled: true,
     durableContextMode: "experimental",
-    durableContextLargePayloadThreshold: 20,
+    durableContextLargePayloadThreshold,
   });
 }
 
@@ -59,6 +59,22 @@ afterEach(() => {
 });
 
 describeWithNativeDb("DurableContextService", () => {
+  it("records a message with a picture without the picture's data", async () => {
+    enableDurableContext(25_000);
+    const db = createDb();
+    const image = { type: "image" as const, data: "UElDVFVSRQ==", mimeType: "image/png" as const };
+    await DurableContextService.recordHistory({
+      workspaceId: "ws-1",
+      taskId: "task-1",
+      source: "runtime_history",
+      messages: [{ role: "user", content: [{ type: "text", text: "Judge the frame" }, image] }],
+    });
+    expect(
+      await DurableContextService.search({ workspaceId: "ws-1", query: "frame" }),
+    ).toHaveLength(1);
+    expect(db.serialize().includes(image.data)).toBe(false);
+  });
+
   it("excludes runtime history, compaction and indexed events using live task and workspace policy", async () => {
     enableDurableContext();
     const db = createDb();

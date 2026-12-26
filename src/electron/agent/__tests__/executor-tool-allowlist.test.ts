@@ -663,6 +663,28 @@ describe("TaskExecutor tool allow-list semantics", () => {
     expect(allowlist.has("read_pdf_visual")).toBe(true);
   });
 
+  it("adds read_pdf_visual to a step that names it", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = {
+      title: "Check the report",
+      prompt: "Check the report.",
+      agentConfig: {
+        taskIntent: "execution",
+      },
+    };
+    executor.getEffectiveExecutionMode = vi.fn().mockReturnValue("execute");
+
+    const allowlist = (TaskExecutor as Any).prototype.buildStepToolAllowlist.call(
+      executor,
+      { requiredTools: new Set<string>() },
+      "analysis",
+      "writing",
+      "Use read_pdf_visual on out/report.pdf",
+    );
+
+    expect(allowlist.has("read_pdf_visual")).toBe(true);
+  });
+
   it("treats pure video job submission steps as non-write steps without forcing write_file", () => {
     const executor = createExecutor();
     executor.agentPolicyConfig = null;

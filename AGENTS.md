@@ -62,6 +62,10 @@ web and connector builds, full test suite) in one command. It neither packages i
 matching check in `docs/live-checks.md`; it covers screens, approvals, connectors, the daemon and
 the CLI, and shows how to take before and after screenshots of the desktop app.
 
+While you work, run only the tests for the code you changed. Run the full suite once, as part of
+`npm run verify`, when the change is ready to push. If it fails, fix and rerun the failing files
+first, then run `npm run verify` again.
+
 For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills precheck) and
 `npm run fmt`. `npm run test` runs `npm run skills:check` first, so a broken bundled skill fails
 the whole suite. For changes to tool policy, approvals, sandboxing, IPC or credentials, also run
@@ -122,6 +126,12 @@ These are not checked mechanically. Follow them in new and changed code.
   through `SecureSettingsRepository` (`src/electron/database/SecureSettingsRepository.ts`), not
   with Electron's `safeStorage` directly. Never write a secret in plaintext to SQLite, logs, IPC
   responses or test fixtures, and flag any you find.
+- Never use a Claude subscription token (`sk-ant-oat`) as a model credential. Create Anthropic
+  clients with `createAnthropicClient` in `src/electron/agent/llm/sdk-loaders.ts`; any other client
+  that may reach Anthropic calls `assertNotAnthropicSubscriptionToken` from
+  `src/shared/anthropic-subscription-token.ts`.
+- Claude Code runs only through `src/electron/agent/claude-code/`. Never read its credentials, add a
+  sign-in for it, or start it without `admitClaudeCodeTurn`.
 
 ## IPC and the renderer
 

@@ -5,10 +5,10 @@
   gap: 6px;
   max-width: 100%;
   min-width: 0;
-  /* The chat column can set a monospace face for system rows; the receipt is UI text. */
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 1.4;
+  /* The chat column can set a monospace face for system rows; the receipt is an activity row. */
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
+  line-height: 1.5;
   color: var(--color-text-secondary);
 }
 
@@ -42,10 +42,15 @@ button.approval-receipt-line:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
   flex: none;
   color: var(--color-text-muted);
+}
+
+.approval-receipt-glyph svg {
+  width: 100%;
+  height: 100%;
 }
 
 .approval-receipt-label {

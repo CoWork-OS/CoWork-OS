@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../context-manager";
 import { TaskExecutor } from "../executor";
 import { FileOperationTracker } from "../executor-helpers";
+import { keepGpuPreviewImages } from "../gpu-preview-images";
 import type { LLMResponse } from "../llm";
 
 vi.mock("electron", () => ({
@@ -375,6 +376,112 @@ describe("step context for later plan steps", () => {
     for (const toolName of named) {
       expect(exposed.has(toolName), toolName).toBe(true);
     }
+  });
+});
+
+describe("a picture opened in an earlier step", () => {
+  const PICTURE = "UElDVFVSRQ==";
+  const judge = () => ({ id: "2", description: "Judge the rendered frame", status: "pending" });
+
+  /** Runs a step that opens a frame, then one that judges it; returns what each request held. */
+  async function openThenJudge(providerType: string, beforeJudging?: (executor: Any) => void) {
+    const requests: string[] = [];
+    const executor = createStepExecutor((messages) => {
+      requests.push(JSON.stringify(messages));
+      return requests.length === 1
+        ? {
+            stopReason: "tool_use",
+            content: [
+              { type: "tool_use", id: "t1", name: "gpu_preview", input: { paths: ["0040.png"] } },
+            ],
+          }
+        : textResponse("The frame shows a red cube on a grey floor, evenly lit.");
+    });
+    executor.provider.type = providerType;
+    executor.getAvailableTools.mockReturnValue([
+      { name: "gpu_preview", description: "", input_schema: { type: "object", properties: {} } },
+    ]);
+    const runTool = vi.fn(async () => ({
+      success: true,
+      preview_id: keepGpuPreviewImages([
+        {
+          name: "0040.png",
+          image: {
+            type: "image",
+            data: PICTURE,
+            mimeType: "image/png",
+            openedWith: "gpu_preview of 0040.png on Box",
+          },
+        },
+      ]),
+    }));
+    executor.runToolWithHeartbeat = async () => {
+      const result = await runTool();
+      return { result, durationMs: 0, resultJson: JSON.stringify(result) };
+    };
+    executor.refreshProviderIfSettingsChanged = vi.fn();
+    const steps: Any[] = [
+      { id: "1", description: "Show the rendered frame", status: "pending" },
+      judge(),
+    ];
+    executor.plan = { description: "Render a frame", steps };
+    await executor.executeStep(steps[0]);
+    expect(runTool).toHaveBeenCalledOnce();
+    const firstStepRequests = requests.length;
+    beforeJudging?.(executor);
+    await executor.executeStep(steps[1]);
+    return { executor, judging: requests.slice(firstStepRequests) };
+  }
+
+  it("is in the step that judges it, and in no event", async () => {
+    const { executor, judging } = await openThenJudge("anthropic");
+    expect(judging[0]).toContain(PICTURE);
+    expect(judging[0]).toContain("gpu_preview of 0040.png on Box");
+    expect(JSON.stringify(executor.daemon.logEvent.mock.calls)).not.toContain(PICTURE);
+  });
+
+  it("stays with the provider it was opened with", async () => {
+    const { judging } = await openThenJudge("anthropic", (executor) => {
+      executor.provider.type = "openai";
+    });
+    expect(judging[0]).not.toContain(PICTURE);
+    expect(judging[0]).toContain("Not attached here");
+  });
+
+  it("is held back when the provider changes after the step's message was built", async () => {
+    const { judging } = await openThenJudge("anthropic", (executor) => {
+      executor.callLLMWithRetry = vi.fn(async (request: Any) => {
+        executor.provider.type = "openai";
+        return request();
+      });
+    });
+    expect(judging[0]).not.toContain(PICTURE);
+    expect(judging[0]).toContain("Picture left out");
+  });
+
+  it("adds nothing for a model without image input", async () => {
+    const { judging } = await openThenJudge("deepseek");
+    expect(judging[0]).not.toContain(PICTURE);
+    expect(judging[0]).not.toContain("PICTURES OPENED");
+  });
+
+  it("does not reach another task or a new handoff", async () => {
+    const { executor } = await openThenJudge("anthropic");
+    const requests: string[] = [];
+    const other = createStepExecutor((messages) => {
+      requests.push(JSON.stringify(messages));
+      return textResponse("There is no frame to judge.");
+    });
+    other.provider.type = "anthropic";
+    const step = judge();
+    other.plan = { description: "Another task", steps: [step] };
+    await other.executeStep(step);
+    expect(requests[0]).not.toContain(PICTURE);
+
+    executor.getSessionRuntime = () => ({ saveSnapshot: vi.fn() });
+    executor.updateConversationHistory = vi.fn();
+    executor.resetConversationForBotHandoff();
+    expect(executor.crossStepPictures).toEqual([]);
   });
 });
 

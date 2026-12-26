@@ -45,6 +45,7 @@ import {
   COMPOSER_PREDICTION_CHANNEL,
   COMPOSER_PREDICTION_CANCEL_CHANNEL,
 } from "../shared/composer-predictions";
+import { SIDEBAR_ICONS_PICK_CHANNEL } from "../shared/sidebar-icons";
 import type {
   ApprovalRequest,
   SpaceSandboxConfig,
@@ -67,6 +68,7 @@ import type {
   StorageTrashResult,
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
+import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -2696,6 +2698,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     >,
   cancelComposerPrediction: (requestId: string) =>
     ipcRenderer.invoke(COMPOSER_PREDICTION_CANCEL_CHANNEL, requestId) as Promise<void>,
+  pickSidebarIcons: (request: import("../shared/sidebar-icons").SidebarIconPickRequest) =>
+    ipcRenderer.invoke(SIDEBAR_ICONS_PICK_CHANNEL, request) as Promise<
+      import("../shared/sidebar-icons").SidebarIconPicks
+    >,
   // Task APIs
   createTask: (data: Any) => ipcRenderer.invoke(IPC_CHANNELS.TASK_CREATE, data),
   getTask: (id: string) => invokeTaskIpcWithRendererTiming(IPC_CHANNELS.TASK_GET, id),
@@ -3466,11 +3472,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(IPC_CHANNELS.LLM_SET_MODEL, selection),
   getProviderModels: (providerType: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_PROVIDER_MODELS, providerType),
-  getAnthropicModels: (credentials?: {
-    apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
-  }) => ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS, credentials),
+  getAnthropicModels: (credentials?: { apiKey?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS, credentials),
   refreshCustomProviderModels: (
     providerType: string,
     overrides?: { apiKey?: string; baseUrl?: string },
@@ -4583,6 +4586,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STATUS, data),
   stopGpuJob: (data: { taskId: string; jobId: string }) =>
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
+  // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
+  getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
+  checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
+  setClaudeCodeEnabled: (
+    data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
+  ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
+  getClaudeCodeLimits: (data: { refresh: boolean }) =>
+    ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, data),
+  onClaudeCodeLimits: (
+    callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
+  ) => {
+    const handler = (_: Any, limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) =>
+      callback(limits);
+    ipcRenderer.on(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
+    return () => ipcRenderer.removeListener(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
+  },
   // 3D model cards (::model{}) and the Meshy connector's cards and gallery
   readModel3d: (data: { filePath: string; workspacePath?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL3D_READ, data),
@@ -6653,6 +6672,10 @@ export interface ElectronAPI {
     request: import("../shared/composer-predictions").ComposerPredictionRequest,
   ) => Promise<import("../shared/composer-predictions").ComposerPrediction | null>;
   cancelComposerPrediction?: (requestId: string) => Promise<void>;
+  /** Icons for the sidebar's strip, picked by the model from the titles. Desktop only. */
+  pickSidebarIcons?: (
+    request: import("../shared/sidebar-icons").SidebarIconPickRequest,
+  ) => Promise<import("../shared/sidebar-icons").SidebarIconPicks>;
   getComposerDraft?: (request: ComposerDraftGetRequest) => Promise<ComposerDraft | null>;
   upsertComposerDraft?: (draft: ComposerDraft) => Promise<{
     accepted: boolean;
@@ -7129,8 +7152,6 @@ export interface ElectronAPI {
   >;
   getAnthropicModels: (credentials?: {
     apiKey?: string;
-    subscriptionToken?: string;
-    authMethod?: "api_key" | "subscription";
   }) => Promise<Array<{ id: string; displayName: string; description: string }>>;
   refreshCustomProviderModels: (
     providerType: string,
@@ -8716,6 +8737,18 @@ export interface ElectronAPI {
     taskId: string;
     jobId: string;
   }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
+  /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
+  getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  setClaudeCodeEnabled?: (
+    data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
+  ) => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  getClaudeCodeLimits?: (data: {
+    refresh: boolean;
+  }) => Promise<import("../shared/claude-code-runtime").ClaudeCodeLimits>;
+  onClaudeCodeLimits?: (
+    callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
+  ) => () => void;
   /** Desktop only: a .glb/.gltf from the workspace or one Meshy saved, for the 3D viewer. */
   readModel3d?: (data: {
     filePath: string;

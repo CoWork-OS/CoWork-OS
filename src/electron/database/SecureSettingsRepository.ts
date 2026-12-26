@@ -197,6 +197,8 @@ export type SettingsCategory =
   | "cua-space"
   // GPU machines the agent may use over SSH: addresses, key file paths and trusted host keys.
   | "gpu-machines"
+  // Whether tasks may run in the person's own Claude Code, and which notice they accepted.
+  | "claude-code-runtime"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
   // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.

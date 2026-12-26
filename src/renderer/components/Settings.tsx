@@ -114,15 +114,15 @@ import {
 } from "../../shared/model-access";
 import { getLlmModelReasoningEfforts } from "../../shared/llm-model-selection";
 import { secretFieldInputType } from "../../shared/secret-references";
-import { getLLMProviderIcon } from "./llm-provider-icons";
+import { LLMProviderIcon } from "./llm-provider-icons";
 import { RetiredGroqModelNotice } from "./RetiredGroqModelNotice";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
 import {
   buildClaudeCredentialInput,
+  claudeKeyNotice,
   resolveOpenAIReasoningEffort,
   resolveOpenAITextVerbosity,
-  resolveClaudeAuthMethod,
   resolveOpenRouterSignIn,
   selectClaudeModelKey,
 } from "./settings-llm-helpers";
@@ -229,6 +229,10 @@ const GpuMachineSettings = lazySettingsPanel(
   () => import("./GpuMachineSettings"),
   "GpuMachineSettings",
 );
+const ClaudeCodeSettings = lazySettingsPanel(
+  () => import("./ClaudeCodeSettings"),
+  "ClaudeCodeSettings",
+);
 const UsageInsightsPanel = lazySettingsPanel(
   () => import("./UsageInsightsPanel"),
   "UsageInsightsPanel",
@@ -315,6 +319,7 @@ export type SettingsTab =
   | "policies"
   | "voice"
   | "aimodels"
+  | "claudecode"
   | "jev"
   | "llm"
   | "image"
@@ -811,7 +816,7 @@ type SidebarItem = {
 type SidebarSearchTarget = {
   tab?: SettingsTab;
   secondaryChannel?: SecondaryChannel;
-  aiModelsSubTab?: "llm" | "image" | "video" | "search";
+  aiModelsSubTab?: "llm" | "claude" | "image" | "video" | "search";
   automationsSubTab?: "routines" | "queue" | "subconscious" | "scheduled" | "hooks" | "triggers";
   skillsSubTab?: "custom" | "store";
   integrationsSubTab?: "git" | "connectors" | "gpu" | "identity";
@@ -1154,6 +1159,10 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "base url",
       ],
       target: { tab: "aimodels", aiModelsSubTab: "llm" },
+    },
+    {
+      terms: ["claude code", "claude subscription", "plan limits", "local claude"],
+      target: { tab: "aimodels", aiModelsSubTab: "claude" },
     },
     {
       terms: [
@@ -1646,7 +1655,10 @@ export function Settings({
       ? "system"
       : initialTab === "skillhub"
         ? "skills"
-        : initialTab === "llm" || initialTab === "image" || initialTab === "search"
+        : initialTab === "llm" ||
+            initialTab === "claudecode" ||
+            initialTab === "image" ||
+            initialTab === "search"
           ? "aimodels"
           : [
                 "automations",
@@ -1686,8 +1698,16 @@ export function Settings({
       : "custom",
   );
   const [activeAIModelsSubTab, setActiveAIModelsSubTab] = useState<
-    "llm" | "image" | "video" | "search"
-  >(initialTab === "search" ? "search" : initialTab === "image" ? "image" : "llm");
+    "llm" | "claude" | "image" | "video" | "search"
+  >(
+    initialTab === "search"
+      ? "search"
+      : initialTab === "image"
+        ? "image"
+        : initialTab === "claudecode"
+          ? "claude"
+          : "llm",
+  );
   const requestedAutomationSubTab = [
     "routines",
     "queue",
@@ -1799,10 +1819,8 @@ export function Settings({
   }, []);
   // Form state for credentials (not persisted directly)
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
-  const [anthropicSubscriptionToken, setAnthropicSubscriptionToken] = useState("");
-  const [anthropicAuthMethod, setAnthropicAuthMethod] = useState<"api_key" | "subscription">(
-    "api_key",
-  );
+  const [anthropicSignInRemoved, setAnthropicSignInRemoved] = useState(false);
+  const claudeKeyProblem = claudeKeyNotice(anthropicApiKey, anthropicSignInRemoved);
   const [loadingClaudeModels, setLoadingClaudeModels] = useState(false);
   const [awsRegion, setAwsRegion] = useState("us-east-1");
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -2640,12 +2658,7 @@ export function Settings({
           providerType === "anthropic"
             ? (
                 await window.electronAPI.getAnthropicModels(
-                  claudeCredentials ||
-                    buildClaudeCredentialInput({
-                      apiKey: anthropicApiKey,
-                      subscriptionToken: anthropicSubscriptionToken,
-                      authMethod: anthropicAuthMethod,
-                    }),
+                  claudeCredentials || buildClaudeCredentialInput({ apiKey: anthropicApiKey }),
                 )
               ).map((model) => ({
                 key: model.id,
@@ -2668,7 +2681,7 @@ export function Settings({
         return [];
       }
     },
-    [anthropicApiKey, anthropicAuthMethod, anthropicSubscriptionToken],
+    [anthropicApiKey],
   );
 
   const loadProviderRoutingModels = async (
@@ -2896,12 +2909,7 @@ export function Settings({
     try {
       setLoadingClaudeModels(true);
       const models = await window.electronAPI.getAnthropicModels(
-        claudeCredentials ||
-          buildClaudeCredentialInput({
-            apiKey: anthropicApiKey,
-            subscriptionToken: anthropicSubscriptionToken,
-            authMethod: anthropicAuthMethod,
-          }),
+        claudeCredentials || buildClaudeCredentialInput({ apiKey: anthropicApiKey }),
       );
       const providerModels = (models || []).map((model) => ({
         key: model.id,
@@ -3021,19 +3029,12 @@ export function Settings({
       } else {
         setCustomProviders({});
       }
-      const loadedClaudeAuthMethod = resolveClaudeAuthMethod(loadedSettings.anthropic);
-      const loadedClaudeCredentials = buildClaudeCredentialInput({
-        ...loadedSettings.anthropic,
-        authMethod: loadedClaudeAuthMethod,
-      });
+      const loadedClaudeCredentials = buildClaudeCredentialInput(loadedSettings.anthropic);
 
       if (loadedSettings.anthropic?.apiKey) {
         setAnthropicApiKey(loadedSettings.anthropic.apiKey);
       }
-      if (loadedSettings.anthropic?.subscriptionToken) {
-        setAnthropicSubscriptionToken(loadedSettings.anthropic.subscriptionToken);
-      }
-      setAnthropicAuthMethod(loadedClaudeAuthMethod);
+      setAnthropicSignInRemoved(loadedSettings.anthropic?.legacySignInRemoved === true);
 
       await loadProviderRoutingModels(
         loadedSettings.providerType as LLMProviderType,
@@ -4162,8 +4163,7 @@ export function Settings({
     switch (providerType) {
       case "anthropic":
         setAnthropicApiKey("");
-        setAnthropicSubscriptionToken("");
-        setAnthropicAuthMethod("api_key");
+        setAnthropicSignInRemoved(false);
         break;
       case "bedrock":
         setAwsRegion("us-east-1");
@@ -4406,8 +4406,6 @@ export function Settings({
       };
       const anthropicCredentialSettings = {
         apiKey: anthropicApiKey || undefined,
-        subscriptionToken: anthropicSubscriptionToken || undefined,
-        authMethod: anthropicAuthMethod,
       };
       const xaiAuthMethod =
         currentSettings.providerType === "xai"
@@ -4730,8 +4728,6 @@ export function Settings({
       const azureAnthropicSettings = buildAzureAnthropicSettings();
       const anthropicCredentialSettings = {
         apiKey: anthropicApiKey || undefined,
-        subscriptionToken: anthropicSubscriptionToken || undefined,
-        authMethod: anthropicAuthMethod,
       };
 
       const testConfig = {
@@ -6296,9 +6292,6 @@ export function Settings({
               <div className="llm-provider-tabs">
                 {groupedProviders.map((provider) => {
                   const providerType = provider.type as LLMProviderType;
-                  const resolvedCustomType = resolveCustomProviderId(providerType);
-                  const customEntry = CUSTOM_PROVIDER_MAP.get(resolvedCustomType);
-                  const icon = getLLMProviderIcon(providerType, customEntry);
                   const access = getModelAccessDescriptor(providerType);
 
                   return (
@@ -6309,7 +6302,7 @@ export function Settings({
                       onClick={() => handleProviderSelect(providerType)}
                       title={`${provider.name}: ${access.label}. ${access.billingNotice}`}
                     >
-                      {icon}
+                      <LLMProviderIcon provider={providerType} />
                       <span className="llm-provider-tab-label">{provider.name}</span>
                       <span className="llm-provider-access-label">{access.label}</span>
                       {provider.configured && (
@@ -6351,73 +6344,26 @@ export function Settings({
         {settings.providerType === "anthropic" && (
           <>
             <div className="settings-section">
-              <h3>Claude</h3>
+              <h3>Claude API Key</h3>
               <p className="settings-description">
-                Choose between direct Claude API access and a Claude subscription token.
+                Enter your API key from{" "}
+                <a href="https://console.anthropic.com/" target="_blank" rel="noopener noreferrer">
+                  console.anthropic.com
+                </a>
               </p>
-              <div className="auth-method-tabs" style={{ marginBottom: "1rem" }}>
-                <button
-                  type="button"
-                  className={`auth-method-tab ${anthropicAuthMethod === "api_key" ? "active" : ""}`}
-                  onClick={() => setAnthropicAuthMethod("api_key")}
-                >
-                  Claude API
-                </button>
-                <button
-                  type="button"
-                  className={`auth-method-tab ${anthropicAuthMethod === "subscription" ? "active" : ""}`}
-                  onClick={() => setAnthropicAuthMethod("subscription")}
-                >
-                  Claude Subscription
-                </button>
-              </div>
+              <input
+                type={secretFieldInputType(anthropicApiKey)}
+                className="settings-input"
+                placeholder="sk-ant-api..."
+                value={anthropicApiKey}
+                onChange={(e) => setAnthropicApiKey(e.target.value)}
+              />
+              {claudeKeyProblem && (
+                <p className="settings-hint warning" role="status">
+                  {claudeKeyProblem}
+                </p>
+              )}
             </div>
-
-            {anthropicAuthMethod === "api_key" ? (
-              <div className="settings-section">
-                <h3>Claude API Key</h3>
-                <p className="settings-description">
-                  Enter your API key from{" "}
-                  <a
-                    href="https://console.anthropic.com/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    console.anthropic.com
-                  </a>
-                </p>
-                <input
-                  type={secretFieldInputType(anthropicApiKey)}
-                  className="settings-input"
-                  placeholder="sk-ant-..."
-                  value={anthropicApiKey}
-                  onChange={(e) => setAnthropicApiKey(e.target.value)}
-                />
-              </div>
-            ) : (
-              <div className="settings-section">
-                <h3>Claude Subscription Token</h3>
-                <p className="settings-description">
-                  Paste your Claude subscription token (for example, <code>sk-ant-oat...</code>).
-                </p>
-                <p className="settings-description">
-                  To get one, install Claude Code, sign in by running <code>claude</code>, then run{" "}
-                  <code>claude setup-token</code> locally and paste the generated token here.
-                </p>
-                <p className="settings-description">
-                  Provider notice: third-party harness usage may draw from provider-controlled extra
-                  usage rather than your included subscription allowance. Verify current Anthropic
-                  eligibility, limits, and billing terms before using this route.
-                </p>
-                <input
-                  type={secretFieldInputType(anthropicSubscriptionToken)}
-                  className="settings-input"
-                  placeholder="sk-ant-oat..."
-                  value={anthropicSubscriptionToken}
-                  onChange={(e) => setAnthropicSubscriptionToken(e.target.value)}
-                />
-              </div>
-            )}
 
             <div className="settings-section">
               <h3>Model</h3>
@@ -9825,6 +9771,13 @@ export function Settings({
                       <span>AI Model</span>
                     </button>
                     <button
+                      className={`more-channels-tab ${activeAIModelsSubTab === "claude" ? "active" : ""}`}
+                      onClick={() => setActiveAIModelsSubTab("claude")}
+                    >
+                      <LLMProviderIcon provider="claude-code" />
+                      <span>Claude Code</span>
+                    </button>
+                    <button
                       className={`more-channels-tab ${activeAIModelsSubTab === "image" ? "active" : ""}`}
                       onClick={() => setActiveAIModelsSubTab("image")}
                     >
@@ -9848,6 +9801,7 @@ export function Settings({
                   </div>
                   <div className="more-channels-content">
                     {activeAIModelsSubTab === "llm" && renderLLMPanel()}
+                    {activeAIModelsSubTab === "claude" && <ClaudeCodeSettings />}
                     {activeAIModelsSubTab === "image" &&
                       (window.coworkBrowserHost &&
                       !hasHostMethods("getImageSettings", "saveImageSettings") ? (

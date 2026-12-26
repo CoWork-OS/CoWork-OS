@@ -1,39 +1,39 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+  ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED,
+} from "../../../shared/anthropic-subscription-token";
+import {
   buildClaudeCredentialInput,
+  claudeKeyNotice,
   resolveOpenAIReasoningEffort,
   resolveOpenAITextVerbosity,
-  resolveClaudeAuthMethod,
   selectClaudeModelKey,
 } from "../settings-llm-helpers";
 
 describe("settings-llm-helpers", () => {
-  it("derives Claude subscription credentials from saved settings", () => {
-    const credentials = buildClaudeCredentialInput({
+  it("sends only the Claude API key to refresh models", () => {
+    expect(buildClaudeCredentialInput({ apiKey: " sk-ant-api-key " })).toEqual({
       apiKey: "sk-ant-api-key",
-      subscriptionToken: "sk-ant-oat01-subscription-token",
     });
+    expect(buildClaudeCredentialInput({ apiKey: " " })).toBeUndefined();
+    expect(buildClaudeCredentialInput(undefined)).toBeUndefined();
+  });
 
-    expect(credentials).toEqual({
-      apiKey: "sk-ant-api-key",
-      subscriptionToken: "sk-ant-oat01-subscription-token",
-      authMethod: "subscription",
-    });
+  it("explains a subscription token in the key field, and one removed from saved settings", () => {
+    expect(claudeKeyNotice("sk-ant-oat01-fixture", false)).toBe(
+      ANTHROPIC_SUBSCRIPTION_TOKEN_REFUSED,
+    );
+    expect(claudeKeyNotice("", true)).toBe(ANTHROPIC_SUBSCRIPTION_TOKEN_REMOVED);
+    expect(claudeKeyNotice("sk-ant-api-key", true)).toBeNull();
+    expect(claudeKeyNotice("", false)).toBeNull();
   });
 
   it("keeps the persisted Claude model when the refreshed list still includes it", () => {
     expect(selectClaudeModelKey([{ key: "sonnet-4-6" }, { key: "opus-4-6" }], "opus-4-6")).toBe(
       "opus-4-6",
     );
-  });
-
-  it("falls back to API-key auth when no subscription token is present", () => {
-    expect(
-      resolveClaudeAuthMethod({
-        apiKey: "sk-ant-api-key",
-      }),
-    ).toBe("api_key");
   });
 
   it("loads OpenAI GPT-5.5 control defaults and saved values", () => {

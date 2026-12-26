@@ -19,6 +19,7 @@ import {
   hasBrowserHostFolderPicker,
 } from "./host/browser-host-folders";
 import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/BrowserFolderPicker";
+import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import {
   memo,
@@ -81,6 +82,10 @@ import {
   type HomeSessions,
 } from "./utils/home-sessions";
 import { SidebarRail } from "./components/sidebar/SidebarRail";
+import {
+  readSidebarPanelHidden,
+  writeSidebarPanelHidden,
+} from "./components/sidebar/sidebar-panel-hidden";
 import { SidebarResizeHandle } from "./components/sidebar/SidebarResizeHandle";
 import { TITLE_BAR_CONTEXT_SLOT_ID } from "./utils/title-bar-slot";
 import { useMainColumnRightEdge } from "./hooks/useMainColumnRightEdge";
@@ -309,6 +314,7 @@ import {
 } from "./utils/task-event-derived";
 import { deferredInputForSelectedTask } from "./utils/deferred-task-input";
 import { reconcilePendingInputRequests } from "./utils/pending-input-requests";
+import { showsInputRequest } from "./utils/input-request-visibility";
 import {
   getFollowUpHold,
   hasArtifactFollowUpSettled,
@@ -3010,8 +3016,9 @@ export function App() {
     }
   }, [currentView]);
 
-  // Sidebar collapse state. Collapsing hides the panel; the rail stays.
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  // Sidebar collapse state. Collapsing hides the panel; the rail stays and lists the panel's
+  // projects and sessions as icons. Kept after a restart.
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(readSidebarPanelHidden);
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
@@ -4697,11 +4704,21 @@ export function App() {
     [addToast, syncPendingInputRequests],
   );
 
-  const handleSessionApproveAllConfirm = () => {
+  const handleSessionApproveAllConfirm = async () => {
+    // The main process keeps this setting so it survives HMR and renderer resets. It refuses a
+    // guest of a shared session, so nothing here may act as if it were on until it is saved.
+    try {
+      await window.electronAPI.setSessionAutoApprove(true);
+    } catch (error) {
+      console.error("Failed to turn on session auto-approve:", error);
+      addToast({
+        type: "error",
+        title: "Auto-approve is still off",
+        message: "It could not be turned on. In a shared session, only the owner can do this.",
+      });
+      return;
+    }
     setSessionAutoApproveAll(true);
-
-    // Persist to main process so it survives HMR / renderer state resets
-    void window.electronAPI.setSessionAutoApprove(true);
 
     setComputerUseAppGrantApproval(null);
     setGenericApproval(null);
@@ -7010,7 +7027,10 @@ export function App() {
       options?.integrationMentions && options.integrationMentions.length > 0
         ? options.integrationMentions
         : undefined;
-    const trimmedSessionModelOverride = options?.submissionId ? "" : sessionModelOverride.trim();
+    // The person's own Claude Code picks its model itself and needs no CoWork provider.
+    const runsClaudeCode = isClaudeCodeRuntime(explicitAgentConfig);
+    const trimmedSessionModelOverride =
+      options?.submissionId || runsClaudeCode ? "" : sessionModelOverride.trim();
     const hasSelectedModelInCurrentProvider = availableModels.some(
       (m) => m.key === trimmedSessionModelOverride,
     );
@@ -7070,7 +7090,11 @@ export function App() {
         : undefined;
 
     try {
-      if (window.electronAPI?.getLLMSettings && !explicitAgentConfig?.botConversation) {
+      if (
+        window.electronAPI?.getLLMSettings &&
+        !explicitAgentConfig?.botConversation &&
+        !runsClaudeCode
+      ) {
         const llmSettings = await window.electronAPI.getLLMSettings();
         if (!valid()) return false;
         const readiness = getFirstRunReadiness(llmSettings, { workspace: effectiveWorkspace });
@@ -7554,18 +7578,11 @@ export function App() {
     if (!selectedTaskId) return null;
     const candidates = pendingInputRequests.filter(
       (request) =>
-        request.status === "pending" &&
-        (request.taskId === selectedTaskId ||
-          childTasks.some(
-            (child) =>
-              child.id === request.taskId &&
-              child.parentTaskId === selectedTaskId &&
-              child.agentConfig?.teamWorkItemLane === true,
-          )),
+        request.status === "pending" && showsInputRequest(request, selectedTaskId, tasks),
     );
     if (candidates.length === 0) return null;
     return [...candidates].sort((a, b) => b.requestedAt - a.requestedAt)[0];
-  }, [pendingInputRequests, selectedTaskId, remoteTaskView, childTasks]);
+  }, [pendingInputRequests, selectedTaskId, remoteTaskView, tasks]);
 
   const clearRemoteTaskView = useCallback(() => {
     remoteTaskOpenRequestSeqRef.current += 1;
@@ -8005,6 +8022,8 @@ export function App() {
     setEvents([]);
     clearRemoteTaskView();
   };
+  const handleClearTaskViewRef = useRef(handleClearTaskView);
+  handleClearTaskViewRef.current = handleClearTaskView;
 
   const handleModelChange = async (selection: {
     providerType?: LLMProviderType;
@@ -8663,6 +8682,40 @@ export function App() {
     setCurrentView("settings");
   }, []);
 
+  // Only while the panel is hidden; kept stable so the memoized rail skips unrelated renders.
+  const stripSelectedTaskId = currentView === "main" ? selectedTaskId : null;
+  const sidebarStrip = useMemo(
+    () =>
+      leftSidebarCollapsed
+        ? {
+            tasks,
+            currentWorkspace,
+            selectedTaskId: stripSelectedTaskId,
+            attentionWaiting,
+            unseenCompletedTaskIds,
+            onSelectTask: handleSelectTaskFromShell,
+            onNewSession: () => void handleNewSessionRef.current(),
+            onShowHome: () => void handleClearTaskViewRef.current(),
+            onNewProjectSession: handleNewProjectSession,
+            onKnownWorkspaces: setHomeWorkspaces,
+            onProjectWorkspaceIdsChange: handleSidebarProjectWorkspaceIdsChange,
+            onSessionOrderChange: handleSidebarSessionOrderChange,
+          }
+        : undefined,
+    [
+      attentionWaiting,
+      currentWorkspace,
+      handleNewProjectSession,
+      handleSelectTaskFromShell,
+      handleSidebarProjectWorkspaceIdsChange,
+      handleSidebarSessionOrderChange,
+      leftSidebarCollapsed,
+      stripSelectedTaskId,
+      tasks,
+      unseenCompletedTaskIds,
+    ],
+  );
+
   // One rail for the shell views and Settings, so its pins, order and More
   // menu read the same everywhere.
   const sidebarRail = (
@@ -8679,6 +8732,7 @@ export function App() {
       updateAvailable={Boolean(updateInfo?.available)}
       updateSupported={updateInfo?.supported !== false}
       onViewUpdate={handleViewUpdate}
+      strip={sidebarStrip}
     />
   );
 
@@ -9610,7 +9664,10 @@ export function App() {
           <button
             type="button"
             className="title-bar-btn title-bar-sidebar-toggle"
-            onClick={() => setLeftSidebarCollapsed(!leftSidebarCollapsed)}
+            onClick={() => {
+              writeSidebarPanelHidden(!leftSidebarCollapsed);
+              setLeftSidebarCollapsed(!leftSidebarCollapsed);
+            }}
             hidden={!SIDEBAR_SHELL_VIEWS.has(currentView)}
             title={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
             aria-label={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
@@ -10363,7 +10420,7 @@ export function App() {
             <ApproveAllSessionWarningDialog
               onConfirm={() => {
                 setApproveAllSessionWarningOpen(false);
-                handleSessionApproveAllConfirm();
+                void handleSessionApproveAllConfirm();
               }}
               onCancel={() => {
                 setApproveAllSessionWarningOpen(false);

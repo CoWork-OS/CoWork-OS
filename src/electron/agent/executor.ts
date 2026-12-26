@@ -8,9 +8,11 @@ import {
 import { belongsToTaskRun } from "../../shared/run-recovery";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
+import { isVisualAnalysisTool } from "../../shared/visual-consent";
 import { taskModelOptionsFor } from "../../shared/task-model-options";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {
+  agentCompletionHandle,
   isFreshAgentHandoff,
   isRuntimeNotice,
   runningTurnUpdateText,
@@ -48,7 +50,26 @@ import {
   requestsCliAnythingApp,
 } from "../applications/application-task-intent";
 import { enforceResponsibilityTaskStart } from "../automation/responsibility-task-policy";
-import { collectCrossStepEvidence, formatCrossStepEvidence } from "./cross-step-evidence";
+import {
+  collectCrossStepEvidence,
+  formatCrossStepEvidence,
+  hasSubAgentEvidence,
+  subAgentEventEvidence,
+} from "./cross-step-evidence";
+import {
+  bringsSubAgentResult,
+  SUB_AGENT_CHECK_TOOLS,
+  isSubAgentNotDone,
+  readSubAgentReports,
+  settlesSubAgentCheck,
+  subAgentLeftNothing,
+} from "./sub-agent-reports";
+import {
+  attachCrossStepPictures,
+  isPictureRefusal,
+  keepCrossStepPictures,
+  withholdPicturesFromOtherProviders,
+} from "./cross-step-pictures";
 import {
   buildModelHandoffNote,
   summarizeContractForHandoff,
@@ -477,6 +498,11 @@ import {
   previewRanGameKeyAction,
   resolveTaskGameActivation,
 } from "./executor-game-guidance";
+import {
+  canvasHintIsAboutCanvas,
+  descriptionHintsCanvasCheck,
+  isCanvasToolName,
+} from "./step-canvas-verification";
 import { formatFlushBullets, parseFlushSectionBullets } from "./executor-memory-flush-utils";
 import { MemoryFeaturesManager } from "../settings/memory-features-manager";
 import { InputSanitizer, OutputFilter } from "./security";
@@ -493,6 +519,7 @@ import {
   matchesExplicitSkillInvocationPhrase,
   normalizeSkillInvocationText,
 } from "./skill-invocation-utils";
+import { COMPILE_LATEX_TOOL_TIMEOUT_MS } from "../utils/document-generators/latex-compiler";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
 import {
@@ -516,6 +543,11 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
+import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
+import type { ClaudeCodeRunner } from "./claude-code/runner";
+import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
+import { createNoProvider } from "./claude-code/no-provider";
+import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import {
   classifyAcpPromptResult,
   safeAcpStopReason,
@@ -583,6 +615,7 @@ import { LifecycleMutex } from "./executor-lifecycle-mutex";
 import {
   keepsSubAgentTools,
   requestsSubAgents,
+  stepStartsSubAgents,
   SUB_AGENT_TOOLS,
   withSubAgentTools,
 } from "./executor-sub-agent-tools";
@@ -603,6 +636,7 @@ import {
   evaluateToolAvailability,
   evaluateToolPolicy,
   getToolExposureMetadata,
+  hasExplicitToolNameReference,
   hasPdfVisualIntent,
   hasNativeDesktopGuiIntent,
   isMcpComputerUseRuntime,
@@ -619,6 +653,8 @@ import {
   STEP_WAIT_EVENT_TYPES,
   type StepWorkBeforeWait,
 } from "./step-event-wait";
+import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
+import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
@@ -1567,6 +1603,11 @@ export class TaskExecutor {
   private emittingSessionKickoffSummary = false;
   private readonly toolResultMemoryLimit = 8;
   private crossStepEvidence = new Map<string, string>();
+  /** Sub-agents this task knows of that have not reported a final result yet. */
+  private unfinishedSubAgents = new Set<string>();
+  private crossStepPictures: LLMImageContent[] = [];
+  /** Models that answered they take no pictures, as "provider:model". */
+  private modelsRefusingPictures = new Set<string>();
   private readonly webEvidenceMemoryLimit = 200;
   /**
    * Tracks all files read across the entire task (not limited like toolResultMemory).
@@ -2725,6 +2766,11 @@ export class TaskExecutor {
       compactForLocalModel: this.shouldCompactToolResultsForLocalModel(),
       spill: this.getToolResultSpillSink(),
     });
+    this.crossStepPictures = keepCrossStepPictures(
+      this.crossStepPictures ?? [],
+      normalizedToolResult.toolResult.companion_user_content,
+      this.provider?.type,
+    );
 
     this.emitToolLaneFinished(
       params.toolName,
@@ -3703,6 +3749,8 @@ export class TaskExecutor {
       if (policyDecision.decision !== "allow") return null;
       if (this.toolFailureTracker.isDisabled(content.name, content.input)) return null;
       if (!params.availableToolNames.has(content.name)) return null;
+      // Its call may wait for a person first; prepareCall does that.
+      if (this.toolRegistry?.isPictureToolHeld?.(content.name)) return null;
 
       const duplicateCheck = this.toolCallDeduplicator.checkDuplicate(content.name, content.input);
       if (duplicateCheck.isDuplicate) {
@@ -4383,7 +4431,31 @@ export class TaskExecutor {
     return runtime ? getAcpxAgentDisplayName(runtime.agent) : "External agent";
   }
 
-  private getAcpxRuntimeRunner(): AcpxRuntimeRunner {
+  /** How the selected runtime is reached, for labels: "Codex CLI via ACP", "Claude Code". */
+  private getExternalRuntimeLabel(): string {
+    const name = this.getAcpxRuntimeAgentDisplayName();
+    return isClaudeCodeRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
+  }
+
+  /** Claude Code runs only turns a person started here; every other runtime needs no permit. */
+  private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
+    if (!isClaudeCodeRuntime(this.task.agentConfig)) return;
+    admitClaudeCodeTurn(this.task, turn);
+    const runner = this.getAcpxRuntimeRunner();
+    if ("admitTurn" in runner) runner.admitTurn();
+  }
+
+  private async promptExternalRuntime(
+    prompt: string,
+    images: ImageAttachment[] | undefined,
+  ): Promise<AcpxPromptResult> {
+    const runner = this.getAcpxRuntimeRunner(); // Rechecks scope after the asynchronous setup.
+    return "admitTurn" in runner
+      ? runner.prompt(prompt, await loadClaudeImages(images))
+      : runner.prompt(prompt);
+  }
+
+  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
     assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
@@ -4405,12 +4477,21 @@ export class TaskExecutor {
     }
     if (!this.acpxRuntimeRunner) {
       this.acpxRuntimeScope = scope;
-      this.acpxRuntimeRunner = new AcpxRuntimeRunner({
-        taskId: this.task.id,
-        cwd: this.workspace.path,
-        runtimeConfig: { ...runtime },
-        emitEvent: (type, payload) => this.emitEvent(type, payload),
-      });
+      this.acpxRuntimeRunner =
+        runtime.agent === "claude"
+          ? createClaudeCodeTaskRunner({
+              daemon: this.daemon,
+              getTask: () => this.task,
+              getWorkspace: () => this.workspace,
+              emitEvent: (type, payload) => this.emitEvent(type, payload),
+              originalPrompt: () => this.getContractPrompt(),
+            })
+          : new AcpxRuntimeRunner({
+              taskId: this.task.id,
+              cwd: this.workspace.path,
+              runtimeConfig: { ...runtime },
+              emitEvent: (type, payload) => this.emitEvent(type, payload),
+            });
     }
     return this.acpxRuntimeRunner;
   }
@@ -4444,10 +4525,12 @@ export class TaskExecutor {
   private async executeWithAcpxRuntime(initialPrompt: string): Promise<void> {
     const expectedRunId = this.task.runId ?? this.task.id;
     if (!this.isCurrentProviderRun(expectedRunId)) return;
+    this.admitExternalRuntimeTurn({ kind: "initial" });
     const runner = this.getAcpxRuntimeRunner();
-    const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
     this.daemon.updateTaskStatus(this.task.id, "executing");
-    this.emitEvent("executing", { message: `Delegating task to ${runtimeAgentName} via ACP` });
+    this.emitEvent("executing", {
+      message: `Delegating task to ${this.getExternalRuntimeLabel()}`,
+    });
 
     try {
       await runner.createSession();
@@ -4462,10 +4545,9 @@ export class TaskExecutor {
     }
 
     if (!this.isCurrentProviderRun(expectedRunId)) return;
-    this.getAcpxRuntimeRunner(); // Recheck the bound runtime and permissions after session setup.
     const prompt = initialPrompt || this.getContractPrompt() || "";
     const startedAt = Date.now();
-    const result = await runner.prompt(prompt);
+    const result = await this.promptExternalRuntime(prompt, this.initialImages);
     if (!this.isCurrentProviderRun(expectedRunId)) return;
     this.applyAcpPromptResult(result, "initial", { prompt, startedAt });
   }
@@ -4494,7 +4576,7 @@ export class TaskExecutor {
 
   private async sendMessageWithAcpxRuntime(
     message: string,
-    _images?: ImageAttachment[],
+    images?: ImageAttachment[],
     quotedAssistantMessage?: QuotedAssistantMessage,
     options?: TaskExecutorFollowUpOptions,
   ): Promise<void> {
@@ -4513,32 +4595,46 @@ export class TaskExecutor {
     const expectedRunId = this.task.runId ?? this.task.id;
     if (!this.isCurrentProviderRun(expectedRunId)) return;
     try {
+      this.admitExternalRuntimeTurn({
+        kind: "follow_up",
+        message: options?.typedText ?? message,
+        messageId: options?.messageId,
+        fromPerson: options?.messageSource !== "agent" && !options?.surfaceOrigin,
+      });
       const runner = this.getAcpxRuntimeRunner();
-      const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
       const followUpConversationMessage = this.buildQuotedAssistantContextMessage(
         message,
         quotedAssistantMessage,
       );
       this.emitEvent("executing", {
-        message: `Processing follow-up via ${runtimeAgentName} ACP runtime`,
+        message: `Processing follow-up with ${this.getExternalRuntimeLabel()}`,
       });
       if (!options?.suppressUserMessageEvent) {
         this.emitEvent("user_message", {
           message,
           ...this.buildMessageProvenanceEventPayload(options),
           ...this.buildIntegrationMentionEventPayload(),
-          ...this.buildUserMessageAttachmentEventPayload(_images),
+          ...this.buildUserMessageAttachmentEventPayload(images),
           ...(quotedAssistantMessage ? { quotedAssistantMessage } : {}),
           ...this.buildAttachmentReceiptEventPayload(options?.attachmentReceipt),
         });
       }
+      // Accepted before it is sent: after a crash the message is shown as delivered and is
+      // never sent a second time without the person.
+      await options?.onAccepted?.();
       await options?.onExecutionAccepted?.();
       if (!this.isCurrentProviderRun(expectedRunId)) return;
       await runner.ensureSession();
       if (!this.isCurrentProviderRun(expectedRunId)) return;
-      this.getAcpxRuntimeRunner(); // Recheck scope after the asynchronous setup.
       const startedAt = Date.now();
-      const result = await runner.prompt(followUpConversationMessage);
+      await options?.onProviderDispatchStarted?.();
+      let result: AcpxPromptResult;
+      try {
+        result = await this.promptExternalRuntime(followUpConversationMessage, images);
+      } finally {
+        // Also after a failure: recovery must not send the message again on its own.
+        await options?.onProviderDispatchCompleted?.();
+      }
       if (!this.isCurrentProviderRun(expectedRunId)) return;
       this.applyAcpPromptResult(result, "follow_up", { prompt: message, startedAt });
     } catch (error) {
@@ -4564,7 +4660,7 @@ export class TaskExecutor {
     // replace it. The daemon's cancel path persists the cancelled state.
     if (this.cancelled) return;
 
-    const runtimeAgentName = this.getAcpxRuntimeAgentDisplayName();
+    const runtimeLabel = this.getExternalRuntimeLabel();
     const assistantText = result.assistantText.trim();
     if (assistantText) {
       this.lastAssistantOutput = assistantText;
@@ -4597,7 +4693,7 @@ export class TaskExecutor {
       });
     }
     this.emitEvent("log", {
-      message: `${runtimeAgentName} via ACP ${phase === "initial" ? "turn" : "follow-up"} ended: ${outcome.kind}.`,
+      message: `${runtimeLabel} ${phase === "initial" ? "turn" : "follow-up"} ended: ${outcome.kind}.`,
       acpStopReason: safeAcpStopReason(result.stopReason) ?? null,
       acpOutcome: outcome.kind,
       acpPhase: phase,
@@ -4605,13 +4701,16 @@ export class TaskExecutor {
       ...(outcome.kind !== "completed" ? { reason: outcome.reason } : {}),
     });
 
+    const completionName = isClaudeCodeRuntime(this.task.agentConfig) ? "Claude Code" : "acpx";
     const completionLabel =
-      phase === "initial" ? "acpx runtime completed" : "acpx follow-up completed";
+      phase === "initial"
+        ? `${completionName} runtime completed`
+        : `${completionName} follow-up completed`;
     switch (outcome.kind) {
       case "completed": {
         const summary =
           assistantText ||
-          `${runtimeAgentName} via ACP finished without a final message. Changed files: ${verifiedArtifactPaths.join(", ")}`;
+          `${runtimeLabel} finished without a final message. Changed files: ${verifiedArtifactPaths.join(", ")}`;
         this.finalizeTaskBestEffort(summary, completionLabel);
         return;
       }
@@ -4721,7 +4820,9 @@ export class TaskExecutor {
   private async closeAcpxRuntimeSession(reason: string): Promise<void> {
     if (!this.isAcpxExternalRuntimeTask() || !this.acpxRuntimeRunner) return;
     this.emitEvent("log", {
-      message: `Closing acpx session after ${reason}.`,
+      message: isClaudeCodeRuntime(this.task.agentConfig)
+        ? `Claude Code turn closed after ${reason}.`
+        : `Closing acpx session after ${reason}.`,
     });
     await this.acpxRuntimeRunner.closeSession();
   }
@@ -6100,6 +6201,8 @@ export class TaskExecutor {
     this.stepOutcomeSummaries = [];
     this.stepDeliverableOutputs = new Map();
     this.crossStepEvidence = new Map();
+    this.unfinishedSubAgents = new Set();
+    this.crossStepPictures = [];
     this.getSessionRuntime().saveSnapshot();
   }
 
@@ -7681,7 +7784,7 @@ ${transcript}
   private readonly logTag: string;
   private agentPolicyConfig: AgentPolicyConfig | null = null;
   private agentPolicyFilePath: string | null = null;
-  private acpxRuntimeRunner: AcpxRuntimeRunner | null = null;
+  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | null = null;
   private acpxRuntimeScope?: string;
   private lastRoutingState: LLMRoutingRuntimeState | null = null;
   private cachedLlmSettings: ReturnType<typeof LLMProviderFactory.loadSettings> | null = null;
@@ -9627,7 +9730,7 @@ ${transcript}
 
     if (requestsSubAgents(this.task, this.currentDelegationRequest())) {
       lines.push(
-        "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
+        "The user explicitly requested delegation. Use actual spawn_agent or orchestrate_agents calls and collect the child results before reconciling them. Start each agent in the step where what it works on already exists, and give it real work: never one that only confirms its role or waits. Serial research passes are not separate agents. Assign public official-source research to web_researcher, local inspection to researcher, and scoped writing to implementer. If delegation is unavailable, report the concrete blocker instead of silently substituting a solo run.",
       );
     }
     if (roleId) {
@@ -11023,7 +11126,11 @@ ${transcript}
           ...request,
           maxTokens: Math.min(request.maxTokens, outputTokenCap ?? Infinity),
           outputTokenCap,
-          messages: normalizedMessages,
+          messages: withholdPicturesFromOtherProviders(
+            normalizedMessages,
+            effectiveProvider.type,
+            this.modelsRefusingPictures?.has(`${effectiveProvider.type}:${effectiveModelId}`),
+          ),
           model: effectiveModelId,
           signal: requestAbort.signal,
           ...(onStreamProgress ? { onStreamProgress } : {}),
@@ -11056,6 +11163,9 @@ ${transcript}
       return response;
     } catch (error) {
       if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
+      if (isPictureRefusal(error)) {
+        this.modelsRefusingPictures?.add(`${effectiveProvider.type}:${effectiveModelId}`);
+      }
       if (error instanceof LLMRefusalError && this.task?.providerStop === "refusal") throw error;
       const classification = classifyProviderError(error);
       if (classification.reason === "refusal") {
@@ -11134,7 +11244,79 @@ ${transcript}
     operation: string;
     forceNoTools?: boolean;
   }): Promise<{ response: Any; availableTools: Any[] }> {
+    // A picture card may have opened or closed since this sub-agent's step began.
+    if (this.task.parentTaskId) await this.toolRegistry?.refreshForPictureCards?.();
     return this.getSessionRuntime().requestLLMResponseWithAdaptiveBudget(opts);
+  }
+
+  /**
+   * A sub-agent's picture tool whose consent question is open on another task's card: wait for
+   * the answer. With no card open the call itself asks (ToolRegistry). Returns what to tell the
+   * model when no consent came, or undefined to go on with the usual checks. It is not counted
+   * as a tool failure, because without the question the tool would not have been offered at all.
+   */
+  private async waitForPictureConsent(
+    call: { id: string; name: string; input?: unknown },
+    availableToolNames: Set<string>,
+  ): Promise<LLMToolResult | undefined> {
+    if (!this.task.parentTaskId || !isVisualAnalysisTool(call.name)) return;
+    // The card can open, or be answered, while the model is still writing its call.
+    await this.toolRegistry.refreshForPictureCards?.();
+    if (
+      !availableToolNames.has(call.name) &&
+      this.buildAvailableToolNameSet(this.getAvailableTools()).has(call.name)
+    )
+      availableToolNames.add(call.name);
+    if (!availableToolNames.has(call.name)) return;
+    // Withheld: the card closed since this turn's tools were offered, maybe on an earlier call.
+    if (
+      !this.toolRegistry.isPictureToolHeld?.(call.name) &&
+      !this.toolRegistry.isPictureToolWithheld?.(call.name)
+    )
+      return;
+    let announced = false;
+    const allowed = await this.toolRegistry.waitForPictureConsent(
+      call.name,
+      call.input,
+      this.abortController.signal,
+      () => {
+        if (announced) return;
+        announced = true;
+        this.emitEvent("log", {
+          message: "Waiting for your answer about sending pictures to your model provider.",
+          tool: call.name,
+        });
+      },
+    );
+    if (allowed) return;
+    return this.pictureRefusalResult(call.id);
+  }
+
+  private pictureRefusalResult(toolUseId: string): LLMToolResult {
+    return {
+      type: "tool_result",
+      tool_use_id: toolUseId,
+      content: JSON.stringify({ error: NO_PICTURE_CONSENT_MESSAGE }),
+      is_error: true,
+    };
+  }
+
+  /** The same refusal for a call that asked by itself, so it is no tool failure either. */
+  private finalizeRefusedPicture(
+    error: unknown,
+    call: { id: string; name: string },
+    correlation: ToolBatchCorrelationMeta,
+  ): LLMToolResult | undefined {
+    if (!(error instanceof PictureConsentRefusedError)) return;
+    this.emitEvent(
+      "tool_error",
+      this.attachToolCorrelationMetadata(
+        { tool: call.name, error: error.message, blocked: true },
+        correlation,
+      ),
+    );
+    this.emitToolLaneFinished(call.name, correlation, "cancelled", error.message);
+    return this.pictureRefusalResult(call.id);
   }
 
   private async maybeApplyQualityPasses(opts: {
@@ -12728,6 +12910,10 @@ ${transcript}
       );
     }
 
+    if (toolName === "compile_latex") {
+      return normalizedSettingsTimeout ?? clampToStepTimeout(COMPILE_LATEX_TOOL_TIMEOUT_MS);
+    }
+
     return normalizedSettingsTimeout ?? TOOL_TIMEOUT_MS;
   }
 
@@ -12987,7 +13173,11 @@ ${transcript}
           // not predict (the permission engine asks for canvas tools, for example).
           // Time a person spends on that prompt does not count against the tool,
           // for as long as the request stays answerable.
-          isPaused: () => this.hasPendingUserDecisionForTask(),
+          isPaused: () =>
+            this.hasPendingUserDecisionForTask() ||
+            // Or on another sub-agent's picture card, before this one's can be shown, or it waits
+            // for a sub-agent whose picture question is open.
+            this.daemon.pictureConsentCards?.isWaiting(this.task.id) === true,
           maxPauseMs: APPROVAL_WAIT_MAX_PAUSE_MS,
         },
       );
@@ -13702,7 +13892,8 @@ ${transcript}
    * Required tools of the step that no successful call covered. The plan's tool list is a guess
    * at how the step will be done, so a look-up beside the real work is waived once the step has
    * made the change it was for: a finished task must not be reported as failed for taking another
-   * route, such as editing a file where the plan also named a command.
+   * route, such as editing a file where the plan also named a command. A check on a sub-agent is
+   * waived when every result is already in.
    */
   private getMissingRequiredTools(
     stepContract: StepExecutionContract,
@@ -13711,8 +13902,7 @@ ${transcript}
     mutationSatisfiedForFinal: boolean,
     requiredToolsAttempted: Set<string> = new Set<string>(),
   ): string[] {
-    return Array.from(stepContract.requiredTools.values()).filter((toolName) => {
-      if (requiredToolsSucceeded.has(toolName)) return false;
+    return this.getPendingRequiredTools(stepContract, requiredToolsSucceeded).filter((toolName) => {
       if (
         mutationSatisfiedForFinal &&
         this.isWaivableLookupTool(toolName, requiredToolsAttempted)
@@ -13734,6 +13924,25 @@ ${transcript}
         toolName === "canvas_push"
       );
     });
+  }
+
+  /** Required tools the step still has to use, for the nudges on the way and the final check. */
+  private getPendingRequiredTools(
+    stepContract: StepExecutionContract,
+    requiredToolsSucceeded: Set<string>,
+  ): string[] {
+    return Array.from(stepContract.requiredTools.values()).filter(
+      (toolName) =>
+        !requiredToolsSucceeded.has(toolName) &&
+        // Required while a picture card was open, but no consent came: as if never offered.
+        !this.toolRegistry?.isPictureToolWithheld?.(toolName) &&
+        !(SUB_AGENT_CHECK_TOOLS.has(toolName) && this.hasEverySubAgentResult()),
+    );
+  }
+
+  /** The step was given a sub-agent's result, and no sub-agent is left to wait for. */
+  private hasEverySubAgentResult(): boolean {
+    return hasSubAgentEvidence(this.crossStepEvidence) && !this.unfinishedSubAgents?.size;
   }
 
   /**
@@ -14960,12 +15169,13 @@ ${transcript}
       });
     }
 
+    // The planner left out the sub-agents the person asked for. Their step goes first: after the
+    // planned steps there would be nothing left to hand out. Work that has to wait for a planned
+    // step is started in that step, which keeps the sub-agent tools.
     if (
       this.task &&
       requestsSubAgents(this.task, this.currentDelegationRequest()) &&
-      !nextPlan.steps.some((step) =>
-        /\b(spawn_agent|orchestrate_agents)\b/.test(step.description),
-      ) &&
+      !nextPlan.steps.some(stepStartsSubAgents) &&
       !(
         this.successfulToolUsageCounts?.get("spawn_agent") ||
         this.successfulToolUsageCounts?.get("orchestrate_agents")
@@ -15041,13 +15251,34 @@ ${transcript}
     );
   }
 
-  private stepIndicatesCanvasSessionVerification(description: string): boolean {
-    const desc = String(description || "").toLowerCase();
-    if (!desc.trim()) return false;
+  /** Whether the task has a canvas by the time this step runs, from what ran and what the plan states. */
+  private taskHasCanvasForStep(step: PlanStep): boolean {
+    if (this.canvasEvidenceObserved || this.toolRegistry?.getLatestCanvasSessionId?.()) return true;
+    if (this.hasUsedCanvasTool(isCanvasToolName)) return true;
+    const steps = this.plan?.steps ?? [];
+    const index = steps.findIndex((candidate) => candidate.id === step.id);
+    return steps
+      .slice(0, Math.max(index, 0))
+      .some((earlier) => this.stepDeclaresCanvasTool(earlier));
+  }
+
+  private stepDeclaresCanvasTool(step: PlanStep): boolean {
+    return Array.from(this.getDeclaredRequiredTools(step)).some(isCanvasToolName);
+  }
+
+  private hasUsedCanvasTool(matches: (toolName: string) => boolean): boolean {
+    if (!(this.successfulToolUsageCounts instanceof Map)) return false;
+    return Array.from(this.successfulToolUsageCounts).some(
+      ([toolName, count]) => count > 0 && matches(toolName),
+    );
+  }
+
+  /** The plan says this step and every other one leave no file, and the step names none. */
+  private planStatesNoFileToVerify(step: PlanStep): boolean {
     return (
-      /\b(canvas|canvas_create|canvas_push|in-app canvas|app canvas)\b/.test(desc) ||
-      /\b(timer behavior|scoring|results rendering|restart\/reset|gameplay)\b/.test(desc) ||
-      desc.includes("rendering")
+      step.outputs?.length === 0 &&
+      !(this.plan?.steps ?? []).some((candidate) => candidate.outputs?.length) &&
+      extractArtifactPathCandidates(String(step.description || "")).length === 0
     );
   }
 
@@ -15140,17 +15371,28 @@ ${transcript}
       return "image_file";
     }
 
-    if (
-      this.stepIndicatesCanvasSessionVerification(description) &&
-      !this.stepIndicatesBrowserSessionVerification(description)
-    ) {
-      // A native game is played in its engine, not in the in-app canvas.
-      if (gameStepSkipsCanvasSession(this.getGameActivation(), description)) return "none";
-      return "canvas_session";
-    }
-
     if (this.stepIndicatesBrowserSessionVerification(description)) {
       return "browser_session";
+    }
+
+    if (this.stepDeclaresCanvasTool(step)) return "canvas_session";
+
+    if (descriptionHintsCanvasCheck(description)) {
+      const game = this.getGameActivation();
+      // A native game is played in its engine, not in the in-app canvas.
+      if (gameStepSkipsCanvasSession(game, description)) return "none";
+      if (
+        canvasHintIsAboutCanvas({
+          step,
+          taskHasCanvas: this.taskHasCanvasForStep(step),
+          playsWebGame: game.tier === "full" && game.surface !== "native",
+        })
+      ) {
+        return "canvas_session";
+      }
+      // Judging pictures and answering in text: "rendering artifact" or "report on the
+      // generated frames" does not ask for a saved file.
+      if (this.planStatesNoFileToVerify(step)) return "none";
     }
 
     if (this.stepIndicatesInlineDiagramIntent(description)) {
@@ -22560,7 +22802,11 @@ ${transcript}
       base.add("get_video_generation_job");
       base.add("cancel_video_generation_job");
     }
-    if (hasPdfVisualIntent(String(stepText || "").toLowerCase())) {
+    const lowerStepText = String(stepText || "").toLowerCase();
+    if (
+      hasPdfVisualIntent(lowerStepText) ||
+      hasExplicitToolNameReference("read_pdf_visual", lowerStepText)
+    ) {
       base.add("read_pdf_visual");
     }
     if (this.descriptionHasScreenContextIntent(String(stepText || "").toLowerCase())) {
@@ -22815,10 +23061,13 @@ ${transcript}
 
   /** The person asked for sub-agents, so step and wording filters must not hide those tools. */
   private keepsSubAgentTools(): boolean {
-    const step = this.currentStepId
-      ? this.plan?.steps?.find((candidate) => candidate.id === this.currentStepId)
-      : undefined;
-    return keepsSubAgentTools(this.task, this.currentDelegationRequest(), step?.description);
+    const steps = this.plan?.steps ?? [];
+    const running = steps.some((step) => step.id === this.currentStepId);
+    return keepsSubAgentTools(
+      this.task,
+      this.currentDelegationRequest(),
+      running ? steps : undefined,
+    );
   }
 
   private currentDelegationRequest(): string {
@@ -26802,18 +27051,57 @@ You are continuing a previous conversation. The context from the previous conver
     return this.notCheckedLedgerState;
   }
 
+  private addCrossStepEvidence(evidence: Array<[string, string]>): void {
+    if (!evidence.length) return;
+    if (!(this.crossStepEvidence instanceof Map)) this.crossStepEvidence = new Map();
+    for (const [key, value] of evidence) {
+      this.crossStepEvidence.delete(key);
+      this.crossStepEvidence.set(key, value);
+    }
+    while (this.crossStepEvidence.size > 24) {
+      this.crossStepEvidence.delete(this.crossStepEvidence.keys().next().value!);
+    }
+  }
+
+  /**
+   * Keep what a call told about the task's sub-agents. Also for a call that counts as
+   * unsuccessful: a sub-agent that failed or did only part of its work has to stay known to the
+   * steps after this one, and so to the answer.
+   */
+  private recordSubAgentReports(toolName: string, input: Any, result: Any): void {
+    // The result of a batch with tasks still waiting names this tool, which is deferred. Such a
+    // batch is always unsuccessful, so recordToolResult never sees it.
+    if (toolName === "orchestrate_agents" && result?.queued > 0) {
+      this.getSessionRuntime().offerTool("get_orchestration_status");
+    }
+    const reports = readSubAgentReports(toolName, input, result);
+    if (!reports.length) return;
+    if (!(this.unfinishedSubAgents instanceof Set)) this.unfinishedSubAgents = new Set();
+    for (const { taskId, finished } of reports) {
+      if (finished) this.unfinishedSubAgents.delete(taskId);
+      else this.unfinishedSubAgents.add(taskId);
+    }
+    this.addCrossStepEvidence(collectCrossStepEvidence(toolName, result, input));
+  }
+
+  /** The same for a result that arrives as an event. Returns whether the message was one. */
+  private recordSubAgentEvent(
+    followUp: Pick<TaskFollowUpInput, "notificationKind" | "messageId"> | undefined,
+    message: string,
+  ): boolean {
+    const handle = agentCompletionHandle(followUp);
+    if (!handle) return false;
+    this.unfinishedSubAgents?.delete(handle);
+    this.addCrossStepEvidence([subAgentEventEvidence(handle, message)]);
+    return true;
+  }
+
   private recordToolResult(toolName: string, result: Any, input?: Any): void {
     this.notCheckedLedger.recordCoverage(toolName, input, deriveToolCoverage(toolName, result));
-    const evidence = collectCrossStepEvidence(toolName, result);
-    if (evidence.length) {
-      if (!(this.crossStepEvidence instanceof Map)) this.crossStepEvidence = new Map();
-      for (const [key, value] of evidence) {
-        this.crossStepEvidence.delete(key);
-        this.crossStepEvidence.set(key, value);
-      }
-      while (this.crossStepEvidence.size > 24) {
-        this.crossStepEvidence.delete(this.crossStepEvidence.keys().next().value!);
-      }
+    if (readSubAgentReports(toolName, input, result).length) {
+      this.recordSubAgentReports(toolName, input, result);
+    } else {
+      this.addCrossStepEvidence(collectCrossStepEvidence(toolName, result, input));
     }
     this.recordWebEvidence(toolName, result, input);
     if (
@@ -29329,6 +29617,22 @@ You are continuing a previous conversation. The context from the previous conver
     return outputs.some((output) => normalize(String(output)) === target);
   }
 
+  /**
+   * Whether the plan says that this step leaves its files on a remote machine. Such a file is named
+   * in the description and is not an output (PLAN_STEP_FIELDS_GUIDANCE). A downloaded one is local.
+   */
+  private stepLeavesFilesRemote(step: PlanStep): boolean {
+    const description = String(step.description || "");
+    return (
+      step.outputs?.length === 0 &&
+      !/\b(?:download(?:ed|s)?|local(?:ly)?|workspace)\b/i.test(description) &&
+      (/\b(?:gpu|remote|uzak) (?:machine|computer|server|host|box|makine|sunucu|bilgisayar)/i.test(
+        description,
+      ) ||
+        (step.requiredTools ?? []).some((toolName) => toolName.startsWith("gpu_")))
+    );
+  }
+
   private classifyVerificationArtifactPathDecision(
     step: PlanStep,
     candidate: string,
@@ -29381,6 +29685,8 @@ You are continuing a previous conversation. The context from the previous conver
     // A path the step itself lists as an output is made by that step ("compile main.rs" produces
     // /app/polyglot/main), so it is not something the step needs to find already there.
     if (!exists && this.stepDeclaresOutputPath(step, value)) return null;
+
+    if (!exists && this.stepLeavesFilesRemote(step)) return null;
 
     if (hasExplicitWriteCue) {
       if (exists) {
@@ -36335,8 +36641,14 @@ Return ONLY a JSON object:
       this.stepSoftDeadlineReached = false;
       this.stepSoftDeadlineWrapUpUsed = false;
       const startStepTimer = (onElapsed: () => void, delayMs: number) =>
-        stepHasTimeLimit ? setTimeout(onElapsed, delayMs) : undefined;
-      const stepSoftTimeoutId = startStepTimer(() => {
+        stepHasTimeLimit
+          ? startTimerWithoutWaits(
+              onElapsed,
+              delayMs,
+              () => this.toolRegistry?.pictureConsentWaitMs?.() ?? 0,
+            )
+          : undefined;
+      const stopStepSoftTimer = startStepTimer(() => {
         stepSoftTimedOut = true;
         logger.info(
           `${this.logTag} Step "${step.description}" reached soft deadline after ${Math.round(softStepTimeoutMs / 1000)}s - finishing the current turn, then summarizing`,
@@ -36349,7 +36661,7 @@ Return ONLY a JSON object:
         // timeout below still aborts a turn that runs past the step limit.
         this.stepSoftDeadlineReached = true;
       }, softStepTimeoutMs);
-      const stepTimeoutId = startStepTimer(() => {
+      const stopStepTimer = startStepTimer(() => {
         logger.info(
           `${this.logTag} Step "${step.description}" timed out after ${stepTimeout / 1000}s - aborting`,
         );
@@ -36362,13 +36674,13 @@ Return ONLY a JSON object:
       try {
         const decomposed = await this.maybeDecomposeComplexStep(index, step);
         if (decomposed) {
-          clearTimeout(stepSoftTimeoutId);
-          clearTimeout(stepTimeoutId);
+          stopStepSoftTimer?.();
+          stopStepTimer?.();
           continue;
         }
         await this.executeStep(step);
-        clearTimeout(stepSoftTimeoutId);
-        clearTimeout(stepTimeoutId);
+        stopStepSoftTimer?.();
+        stopStepTimer?.();
         this.stepSoftDeadlineReached = false;
         // A user cancellation can arrive while a tool is unwinding. Do not
         // run post-step verification, recovery, or contract reconciliation
@@ -36415,8 +36727,8 @@ Return ONLY a JSON object:
           index = this.plan.steps.length;
         }
       } catch (error: Any) {
-        clearTimeout(stepSoftTimeoutId);
-        clearTimeout(stepTimeoutId);
+        stopStepSoftTimer?.();
+        stopStepTimer?.();
         this.stepSoftDeadlineReached = false;
 
         if (error instanceof AwaitingUserInputError) {
@@ -37662,7 +37974,16 @@ Return ONLY a JSON object:
       let messages: LLMMessage[] = [
         {
           role: "user",
-          content: stepUserContent,
+          content: this.crossStepPictures?.length
+            ? attachCrossStepPictures(stepUserContent, this.crossStepPictures, {
+                providerType: this.provider.type,
+                model: this.modelId,
+                availableTokens: this.contextManager.getAvailableTokens(),
+                refusesPictures: this.modelsRefusingPictures?.has(
+                  `${this.provider.type}:${this.modelId}`,
+                ),
+              })
+            : stepUserContent,
         },
       ];
 
@@ -37749,6 +38070,24 @@ Return ONLY a JSON object:
           requiredToolsSucceeded.add(toolName);
         }
       }
+      // `wait_for_agent` reports on the sub-agent, not on itself, so it seldom counts as a
+      // successful call. Once the step was told how a sub-agent is doing, it has asked.
+      let sawSubAgentResult = hasSubAgentEvidence(this.crossStepEvidence);
+      const settleSubAgentChecks = (via: string): void => {
+        for (const toolName of stepContract.requiredTools) {
+          if (!SUB_AGENT_CHECK_TOOLS.has(toolName) || requiredToolsSucceeded.has(toolName)) {
+            continue;
+          }
+          requiredToolsSucceeded.add(toolName);
+          this.emitEvent("log", {
+            metric: "required_tool_satisfied_by_sub_agent_report",
+            stepId: step.id,
+            tool: toolName,
+            via_tool: via,
+          });
+        }
+      };
+      if (workBeforeWait?.subAgentAnswered) settleSubAgentChecks("before_event_wait");
       let pendingVideoJob: { provider: string; jobId: string } | undefined;
       let videoProgressIteration = -1;
       let hadToolError = false;
@@ -37799,7 +38138,10 @@ Return ONLY a JSON object:
           ? this.task.createdAt
           : (step.startedAt ?? Date.now());
       let foundNewImage = false;
-      let foundCanvasEvidence = this.canvasEvidenceObserved;
+      // The usage counts also cover canvas work done before a restart.
+      let foundCanvasEvidence =
+        this.canvasEvidenceObserved ||
+        this.hasUsedCanvasTool((toolName) => CANVAS_MUTATION_TOOL_NAMES.has(toolName));
       let foundBrowserNavigationEvidence = false;
       let foundBrowserInspectionEvidence = false;
       let browserInspectionEvidenceText = "";
@@ -38186,6 +38528,10 @@ Return ONLY a JSON object:
                 messages.pop();
                 throw error;
               }
+              if (this.recordSubAgentEvent(pendingMsg, pendingMsg.message)) {
+                sawSubAgentResult = true;
+                settleSubAgentChecks("result_event");
+              }
               if (
                 !isPendingBotHandoff &&
                 !isRuntimeNotice(pendingMsg.notificationKind) &&
@@ -38529,8 +38875,9 @@ Return ONLY a JSON object:
           // The model produced this assistant turn before it saw any stop guidance.
           const pendingLoopGuidance: LLMMessage[] = [];
           if (this.guardrailPhaseAEnabled) {
-            const pendingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
-              (toolName) => !requiredToolsSucceeded.has(toolName),
+            const pendingRequiredTools = this.getPendingRequiredTools(
+              stepContract,
+              requiredToolsSucceeded,
             );
             const mutationSatisfied =
               stepSucceededWithFileMutation || stepSucceededWithCanvasMutation;
@@ -39337,6 +39684,21 @@ Return ONLY a JSON object:
                     }
                   }
 
+                  const pictureRefusal = await this.waitForPictureConsent(
+                    content,
+                    availableToolNames,
+                  );
+                  if (pictureRefusal) {
+                    // Told not to call it again, so another card must not make it required again.
+                    stepContract.requiredTools.delete(canonicalContentName);
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: pictureRefusal },
+                    };
+                  }
+
                   if (!availableToolNames.has(content.name)) {
                     logger.info(
                       `${this.logTag} Tool not available in this context: ${content.name}`,
@@ -40002,6 +40364,16 @@ Return ONLY a JSON object:
                           });
                         }
 
+                        const pictureRefusal = this.finalizeRefusedPicture(
+                          rawOutcome.error,
+                          content,
+                          effectiveCorrelation,
+                        );
+                        if (pictureRefusal) {
+                          stepContract.requiredTools.delete(canonicalContentName);
+                          return { toolResult: pictureRefusal };
+                        }
+
                         if (rawOutcome.error) {
                           const failureMessage =
                             (rawOutcome.error as Any)?.message || "Tool execution failed";
@@ -40263,6 +40635,15 @@ Return ONLY a JSON object:
                         );
 
                         const toolSucceeded = !(result && result.success === false);
+                        if (settlesSubAgentCheck(canonicalContentName, content.input, result)) {
+                          settleSubAgentChecks(canonicalContentName);
+                        }
+                        if (bringsSubAgentResult(canonicalContentName, content.input, result)) {
+                          sawSubAgentResult = true;
+                        }
+                        if (!toolSucceeded) {
+                          this.recordSubAgentReports(canonicalContentName, content.input, result);
+                        }
                         if (toolSucceeded) {
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           this.recordToolUsage(content.name);
@@ -40781,6 +41162,24 @@ Return ONLY a JSON object:
                               stepId: step.id,
                               exitCode: result?.exitCode,
                             });
+                          } else if (
+                            isSubAgentNotDone(canonicalContentName, content.input, result)
+                          ) {
+                            this.emitEvent("log", {
+                              metric: "sub_agent_report_recorded_as_evidence",
+                              stepId: step.id,
+                              tool: canonicalContentName,
+                              status: result?.status,
+                            });
+                            if (subAgentLeftNothing(canonicalContentName, content.input, result)) {
+                              // Fails the step only if collecting this result was all it did.
+                              hadToolError = true;
+                              toolErrors.add(content.name);
+                              recordToolFailureReason(
+                                `Tool ${content.name} failed: ${reason}`,
+                                result,
+                              );
+                            }
                           } else {
                             hadToolError = true;
                             toolErrors.add(content.name);
@@ -41429,8 +41828,9 @@ Return ONLY a JSON object:
             !firstWriteCheckpointEscalated
           ) {
             firstWriteCheckpointEscalated = true;
-            const pendingRequiredTools = Array.from(stepContract.requiredTools.values()).filter(
-              (toolName) => !requiredToolsSucceeded.has(toolName),
+            const pendingRequiredTools = this.getPendingRequiredTools(
+              stepContract,
+              requiredToolsSucceeded,
             );
             const suggestedPathCandidate = this.getPreferredMutationTargetPath(step, stepContract);
             const requiredToolHint =
@@ -41753,7 +42153,11 @@ Return ONLY a JSON object:
       }
 
       if (hadToolError && !hadToolSuccessAfterError) {
-        const nonCriticalErrorTools = new Set(["web_search", "web_fetch"]);
+        const nonCriticalErrorTools = new Set([
+          "web_search",
+          "web_fetch",
+          ...SUB_AGENT_CHECK_TOOLS,
+        ]);
         const onlyNonCriticalErrors =
           toolErrors.size > 0 && Array.from(toolErrors).every((t) => nonCriticalErrorTools.has(t));
         const visionFallbackRecovered =
@@ -41787,6 +42191,23 @@ Return ONLY a JSON object:
             lastFailureReason = lastToolErrorReason || "One or more tools failed without recovery.";
           }
         }
+      }
+
+      // A step that only had to collect a result has nothing to show when none will come. While a
+      // sub-agent still runs, its result reaches a later step as an event.
+      if (
+        !stepFailed &&
+        !sawSubAgentResult &&
+        !this.unfinishedSubAgents?.size &&
+        stepContract.requiredTools.has("wait_for_agent") &&
+        [...stepContract.requiredTools].every((toolName) => requiredToolsSucceeded.has(toolName)) &&
+        [...stepContract.requiredTools, ...toolsBeforeWait, ...successfulToolNames].every(
+          (toolName) => SUB_AGENT_CHECK_TOOLS.has(toolName),
+        )
+      ) {
+        stepFailed = true;
+        lastFailureReason ||=
+          lastToolErrorReason || "The sub-agent left no result for this step to collect.";
       }
 
       if (hadRunCommandFailure && !hadToolSuccessAfterRunCommandFailure) {
@@ -41934,7 +42355,14 @@ Return ONLY a JSON object:
       }
       if (
         stepContract.verificationMode === "artifact_file" &&
-        (verificationPathDecisions.length === 0 || requiresArtifactFileVerification) &&
+        (verificationPathDecisions.length === 0
+          ? !(
+              this.stepLeavesFilesRemote(step) &&
+              [...toolsBeforeWait, ...successfulToolNames].some((toolName) =>
+                toolName.startsWith("gpu_"),
+              )
+            )
+          : requiresArtifactFileVerification) &&
         ((!artifactPresenceSatisfied && !mutationSatisfied) || !requiredArtifactExtensionsSatisfied)
       ) {
         stepFailed = true;
@@ -42000,6 +42428,8 @@ Return ONLY a JSON object:
         : mutationSatisfied;
       const satisfiedByPriorMutation = !mutationSatisfiedForFinal && priorMutationReuse.satisfied;
 
+      // The card may have closed since the last model request.
+      if (this.task.parentTaskId) await this.toolRegistry?.refreshForPictureCards?.();
       const missingRequiredTools = this.getMissingRequiredTools(
         stepContract,
         requiredToolsSucceeded,
@@ -44469,16 +44899,22 @@ Return ONLY a JSON object:
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
     const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
-    this.provider = LLMProviderFactory.createProvider({
-      type: selection.providerType,
-      model: selection.modelId,
-      ...(modelOptions ? { modelOptions } : {}),
-    });
+    const inClaudeCode = isClaudeCodeRuntime(this.task.agentConfig);
+    this.provider = inClaudeCode
+      ? createNoProvider(selection.providerType)
+      : LLMProviderFactory.createProvider({
+          type: selection.providerType,
+          model: selection.modelId,
+          ...(modelOptions ? { modelOptions } : {}),
+        });
     this.providerConnection = {
       type: selection.providerType,
       model: selection.modelId,
       ...(modelOptions ? { modelOptions } : {}),
-      key: readProviderConnectionKey(selection.providerType, selection.modelId),
+      // Without a key the client is never rebuilt from settings.
+      key: inClaudeCode
+        ? undefined
+        : readProviderConnectionKey(selection.providerType, selection.modelId),
     };
     this.modelId = selection.modelId;
     this.modelKey = selection.modelKey;
@@ -44909,7 +45345,9 @@ Return ONLY a JSON object:
     }
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
-      if (options?.onAccepted) {
+      const acceptsQueued =
+        isClaudeCodeRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+      if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
         );
@@ -45259,6 +45697,7 @@ Return ONLY a JSON object:
       );
       this.lastUserMessage = message;
     }
+    this.recordSubAgentEvent(opts?.messageContext, message);
     // Both the chat path and the task path below add this to the message the model sees.
     const answerSurfaceNote = await this.takeAnswerSurfaceChanges();
     const modelHandoffNote =
@@ -45876,6 +46315,7 @@ Return ONLY a JSON object:
               );
               // messages === this.conversationHistory here, so push persists automatically
               messages.push({ role: "user" as const, content });
+              this.recordSubAgentEvent(pendingMsg, pendingMsg.message);
               if (
                 !isPendingBotHandoff &&
                 !isRuntimeNotice(pendingMsg.notificationKind) &&
@@ -46577,6 +47017,19 @@ Return ONLY a JSON object:
                     };
                   }
 
+                  const pictureRefusal = await this.waitForPictureConsent(
+                    content,
+                    availableToolNames,
+                  );
+                  if (pictureRefusal) {
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: pictureRefusal },
+                    };
+                  }
+
                   if (!availableToolNames.has(content.name)) {
                     logger.info(
                       `${this.logTag} Tool not available in this context: ${content.name}`,
@@ -46957,6 +47410,15 @@ Return ONLY a JSON object:
                           });
                         }
 
+                        const pictureRefusal = this.finalizeRefusedPicture(
+                          rawOutcome.error,
+                          content,
+                          effectiveCorrelation,
+                        );
+                        if (pictureRefusal) {
+                          return { toolResult: pictureRefusal };
+                        }
+
                         if (rawOutcome.error) {
                           const failureMessage =
                             (rawOutcome.error as Any)?.message || "Tool execution failed";
@@ -47192,7 +47654,14 @@ Return ONLY a JSON object:
                           }
                         }
 
-                        if (result && result.success === false) {
+                        if (!toolSucceeded) {
+                          this.recordSubAgentReports(canonicalContentName, content.input, result);
+                        }
+                        if (
+                          result &&
+                          result.success === false &&
+                          !isSubAgentNotDone(canonicalContentName, content.input, result)
+                        ) {
                           const reason = this.getToolFailureReason(result, "unknown error");
                           const approvalBlockMessage = this.getApprovalBlockMessage(
                             content.name,
@@ -48409,7 +48878,7 @@ Return ONLY a JSON object:
         await this.acpxRuntimeRunner?.cancel();
       } catch (error) {
         this.emitEvent("log", {
-          message: "Failed to cancel acpx runtime cleanly.",
+          message: `Failed to cancel ${this.getExternalRuntimeLabel()} cleanly.`,
           error: String((error as Any)?.message || error),
         });
       }
@@ -48462,7 +48931,7 @@ Return ONLY a JSON object:
         await this.acpxRuntimeRunner?.cancel();
       } catch (error) {
         this.emitEvent("log", {
-          message: "Failed to request acpx wrap-up cleanly.",
+          message: `Failed to wrap up ${this.getExternalRuntimeLabel()} cleanly.`,
           error: String((error as Any)?.message || error),
         });
       }

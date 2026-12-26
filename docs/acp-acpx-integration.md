@@ -22,6 +22,8 @@ Cowork now supports more than ACP discovery-only plumbing:
   separate and are never silently promoted to `approve-all`.
 - The [approval-boundary validation record](approval-boundary-validation.md) covers the native
   runtime smoke, bounded ACP rejection, cancellation cleanup, and the known platform limits.
+- Claude Code does not use acpx or its adapter. CoWork starts the copy you installed directly, with
+  its own checks; see [Running a session in your own Claude Code](claude-code-runtime.md)
 - ACP task and inbox access is scope-aware so non-operator clients are limited to their own work by default
 - remote endpoints are validated and timed out before invocation to reduce bad registrations and unsafe outbound calls
 - acpx prompt results are classified once, for initial prompts and follow-ups alike. A stop
@@ -44,7 +46,7 @@ Cowork now supports more than ACP discovery-only plumbing:
 **Cowork OS** already has:
 
 - Full **ACP server** on the Control Plane (`acp.discover`, `acp.task.create`, `acp.agent.register`, etc.)
-- Coding agents invoked via **bash + PTY** (`run_command` wrapping `codex exec`, `claude`, etc.)
+- Coding agents invoked via **bash + PTY** (`run_command` wrapping `codex exec`, etc.)
 - A persisted ACP registry for local and remote agents
 - `spawn_agent` / `orchestrate_agents` support for ACP-targeted delegation, including remote A2A-compatible agents
 
@@ -52,7 +54,7 @@ Cowork now supports more than ACP discovery-only plumbing:
 
 ### Option 1: acpx as CLI Wrapper (Lowest Friction)
 
-Use acpx instead of raw `codex` / `claude` commands. Cowork’s executor keeps using `run_command`, but the command becomes `acpx codex "..."` instead of `codex exec "..."`.
+Use acpx instead of raw `codex` commands. Cowork’s executor keeps using `run_command`, but the command becomes `acpx codex "..."` instead of `codex exec "..."`.
 
 **Benefits:**
 

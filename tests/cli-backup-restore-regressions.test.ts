@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
+import { removeAnthropicSubscriptionTokens } from "../src/shared/anthropic-subscription-token";
 
 // Exercise the real orchestration functions with isolated dependencies. The
 // direct-run entrypoint normally initializes a live application/data profile.
@@ -61,6 +62,7 @@ describe("adversarial CLI regressions", () => {
       path,
       LLMProviderFactory: { loadSettings: () => current, saveSettings },
       LLMSettingsSchema: { parse: (value: unknown) => value },
+      removeAnthropicSubscriptionTokens,
       writeEvent: vi.fn(),
     });
     expect(await restoreBackup({ output: "synthetic-backup.json", yes: true })).toBe(0);
@@ -69,6 +71,34 @@ describe("adversarial CLI regressions", () => {
       azure: current.azure,
     });
     expect(current.openai.apiKey).toBe("working-key");
+  });
+
+  it("leaves a Claude subscription token in an old backup behind", async () => {
+    const backup = {
+      type: "cowork_backup",
+      providers: {
+        providerType: "anthropic",
+        anthropic: {
+          apiKey: "sk-ant-api-key",
+          subscriptionToken: "sk-ant-oat01-fixture",
+          authMethod: "subscription",
+        },
+      },
+    };
+    const saveSettings = vi.fn();
+    const { restoreBackup } = directFunctions(["restoreBackup", "preserveRedactedSecrets"], {
+      fs: { readFile: async () => JSON.stringify(backup) },
+      path,
+      LLMProviderFactory: { loadSettings: () => ({}), saveSettings },
+      LLMSettingsSchema: { parse: (value: unknown) => value },
+      removeAnthropicSubscriptionTokens,
+      writeEvent: vi.fn(),
+    });
+    expect(await restoreBackup({ output: "synthetic-backup.json", yes: true })).toBe(0);
+    expect(saveSettings).toHaveBeenCalledWith({
+      providerType: "anthropic",
+      anthropic: { apiKey: "sk-ant-api-key" },
+    });
   });
 
   it("restores MCP redactions by server ID while retaining only compatible secrets", async () => {

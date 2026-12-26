@@ -12,13 +12,18 @@ import {
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
-import { ChevronRight, Sparkles } from "lucide-react";
-import { getLLMProviderIcon } from "../llm-provider-icons";
+import { Check, ChevronRight } from "lucide-react";
+import { LLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
+import { ClaudeCodeOption, type ClaudeCodeChoice } from "../ClaudeCodeComposer";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 
 type ModelPickerView = "quick" | "advanced";
+/** Room above the trigger that fits the quick controls; with less, the menu may open downward. */
+const MENU_COMFORTABLE_ROOM = 300;
+/** Space kept between the menu and the trigger, and between the menu and the edge of the view. */
+const MENU_GAPS = 8 + 12;
 type ReasoningEffortOption = ReturnType<typeof getLlmReasoningEffortOptions>[number];
 
 const REASONING_EFFORT_DESCRIPTIONS: Partial<Record<LLMReasoningEffort, string>> = {
@@ -41,9 +46,12 @@ interface QuickModelPickerProps {
   reasoningEffortOptions: ReasoningEffortOption[];
   onReasoningEffortChange: (reasoningEffort: LLMReasoningEffort) => void;
   onOpenAdvanced: () => void;
+  /** Set while Claude Code can be picked in place of the model. */
+  claudeCode?: ClaudeCodeChoice;
+  onPicked: () => void;
 }
 
-function QuickModelPicker({
+export function QuickModelPicker({
   providerType,
   providerLabel,
   accessLabel,
@@ -53,7 +61,10 @@ function QuickModelPicker({
   reasoningEffortOptions,
   onReasoningEffortChange,
   onOpenAdvanced,
+  claudeCode,
+  onPicked,
 }: QuickModelPickerProps) {
+  const claudeCodeChosen = claudeCode?.chosen === true;
   const isCalm = useIsCalmTheme();
   const effortRef = useRef<HTMLInputElement>(null);
   const customRef = useRef<HTMLButtonElement>(null);
@@ -74,14 +85,31 @@ function QuickModelPicker({
   const lastIndex = Math.max(reasoningEffortOptions.length - 1, 0);
   const progress = lastIndex > 0 ? (sliderIndex / lastIndex) * 100 : 100;
   const isEffortLocked = reasoningEffortOptions.length < 2;
-  const modelDescription =
-    selectedModelInfo?.description?.trim() ||
+  const effortDescription =
     REASONING_EFFORT_DESCRIPTIONS[selectedOption?.value || "medium"] ||
     "Choose how much reasoning to use for the next response.";
+  // Calm says this under the slider already.
+  const fallbackDetail = isCalm && selectedOption ? "" : effortDescription;
+  const modelDescription = selectedModelInfo?.description?.trim() || "";
   const modelDetail =
     (modelDescription.toLowerCase().startsWith(selectedModelLabel.toLowerCase())
       ? modelDescription.slice(selectedModelLabel.length).trim()
-      : modelDescription) || "Choose how much reasoning to use for the next response.";
+      : modelDescription) || fallbackDetail;
+  const modelCopy = (
+    <>
+      <span className="model-quick-model-icon" aria-hidden="true">
+        <LLMProviderIcon provider={providerType} />
+      </span>
+      <span className="model-quick-model-text">
+        <strong title={selectedModelLabel}>{selectedModelLabel}</strong>
+        {modelDetail && (
+          <span className="model-quick-model-detail" title={modelDetail}>
+            {modelDetail}
+          </span>
+        )}
+      </span>
+    </>
+  );
 
   return (
     <div
@@ -89,15 +117,27 @@ function QuickModelPicker({
       role="dialog"
       aria-label={`${providerLabel} model and reasoning controls (${accessLabel})`}
     >
-      <p className="model-quick-model-copy">
-        <span className="model-quick-model-icon" aria-hidden="true">
-          {getLLMProviderIcon(providerType)}
-        </span>
-        <strong>{selectedModelLabel}</strong>
-        <span className="model-quick-model-detail">{modelDetail}</span>
-      </p>
+      {claudeCodeChosen ? (
+        <button
+          type="button"
+          className="model-quick-model-copy model-quick-use-model"
+          aria-label={`Use ${selectedModelLabel} instead of Claude Code`}
+          onClick={() => {
+            claudeCode?.onChoose(false);
+            onPicked();
+          }}
+        >
+          {modelCopy}
+        </button>
+      ) : (
+        <div className="model-quick-model-copy">
+          {modelCopy}
+          {claudeCode && <Check size={15} aria-label="In use" />}
+        </div>
+      )}
 
-      {reasoningEffortOptions.length > 0 ? (
+      {/* Claude Code picks its own model and effort, so the slider would change nothing there. */}
+      {claudeCodeChosen ? null : reasoningEffortOptions.length > 0 ? (
         <div className="model-quick-effort-control" aria-label="Reasoning effort">
           <div
             className={`model-quick-effort-shell ${isEffortLocked ? "disabled" : ""}`}
@@ -165,6 +205,7 @@ function QuickModelPicker({
         <strong>Custom</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
+      {claudeCode && <ClaudeCodeOption choice={claudeCode} onPicked={onPicked} />}
     </div>
   );
 }
@@ -184,6 +225,8 @@ export interface ModelDropdownProps {
     reasoningEffort?: LLMReasoningEffort;
   }) => void;
   onOpenSettings?: (tab?: SettingsTab) => void;
+  /** Set while the person may run a new session in their own Claude Code instead of a model. */
+  claudeCode?: ClaudeCodeChoice;
 }
 
 export function ModelDropdown({
@@ -196,8 +239,10 @@ export function ModelDropdown({
   align = "left",
   onModelChange,
   onOpenSettings,
+  claudeCode,
 }: ModelDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [opensDown, setOpensDown] = useState(false);
   const [pickerView, setPickerView] = useState<ModelPickerView>("quick");
   const [providerModelCache, setProviderModelCache] = useState<Record<string, LLMModelInfo[]>>({});
   const [providerLoads, setProviderLoads] = useState<
@@ -233,24 +278,34 @@ export function ModelDropdown({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [closeDropdown]);
 
-  // The panel opens upward from the trigger, so cap its height to the room above the
-  // trigger; otherwise a short window pushes the top of the panel off-screen.
+  // The menu opens upward and is capped to the room there, so a short window can't push it
+  // off-screen. On Home the composer sits high up, so it opens downward when that has more room.
   usePositionUpdates(
     isOpen,
     () => {
       const container = containerRef.current;
       if (!container) return;
-      // Top of the visible area: the app header, or the nearest clipping ancestor if lower.
-      let limit =
+      // The visible area: below the app header, inside every clipping ancestor.
+      let top =
         parseFloat(
           getComputedStyle(document.documentElement).getPropertyValue("--header-height"),
         ) || 0;
+      let bottom = window.innerHeight;
       for (let el = container.parentElement; el; el = el.parentElement) {
-        const { overflowY } = getComputedStyle(el);
-        if (overflowY !== "visible") limit = Math.max(limit, el.getBoundingClientRect().top);
+        if (getComputedStyle(el).overflowY === "visible") continue;
+        const rect = el.getBoundingClientRect();
+        top = Math.max(top, rect.top);
+        bottom = Math.min(bottom, rect.bottom);
       }
-      const room = Math.floor(container.getBoundingClientRect().top - limit - 8 - 12);
-      container.style.setProperty("--model-dropdown-room", `${Math.max(room, 160)}px`);
+      const trigger = container.getBoundingClientRect();
+      const above = Math.floor(trigger.top - top - MENU_GAPS);
+      const below = Math.floor(bottom - trigger.bottom - MENU_GAPS);
+      const down = above < MENU_COMFORTABLE_ROOM && below > above;
+      setOpensDown(down);
+      container.style.setProperty(
+        "--model-dropdown-room",
+        `${Math.max(down ? below : above, 160)}px`,
+      );
     },
     containerRef,
   );
@@ -289,6 +344,7 @@ export function ModelDropdown({
     currentProviderModels.find((model) => model.key === selectedModel) ||
     models.find((model) => model.key === selectedModel);
   const selectedModelLabel = selectedModelInfo?.displayName || selectedModel || "Select Model";
+  const claudeCodeChosen = claudeCode?.chosen === true;
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
@@ -355,6 +411,7 @@ export function ModelDropdown({
             ? "medium"
             : reasoningEfforts[0];
 
+    if (claudeCodeChosen) claudeCode?.onChoose(false);
     onModelChange({
       providerType,
       modelKey,
@@ -383,8 +440,16 @@ export function ModelDropdown({
         ref={triggerRef}
         type="button"
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
-        title={`${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`}
-        aria-label={`Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`}
+        title={
+          claudeCodeChosen
+            ? "This session will run in your own Claude Code"
+            : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
+        }
+        aria-label={
+          claudeCodeChosen
+            ? "Change model source, currently Claude Code"
+            : `Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`
+        }
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={() => {
@@ -397,26 +462,12 @@ export function ModelDropdown({
         }}
         onKeyDown={handleKeyDown}
       >
-        {variant === "label" ? (
-          <Sparkles className="model-label-icon" size={14} aria-hidden="true" />
-        ) : (
-          <svg
-            className="model-selector-icon"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z" />
-            <path d="M18 14l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z" />
-          </svg>
-        )}
-        <span className="model-label-text">{selectedModelLabel}</span>
-        {effectiveReasoningEffort && (
+        <LLMProviderIcon provider={claudeCodeChosen ? "claude-code" : selectedProvider} size={14} />
+        {/* The logo stands for Claude Code; the button's label and tooltip name it. */}
+        <span className="model-label-text" hidden={claudeCodeChosen}>
+          {claudeCodeChosen ? null : selectedModelLabel}
+        </span>
+        {effectiveReasoningEffort && !claudeCodeChosen && (
           <span className="model-selector-effort">
             {
               reasoningEffortOptions.find((option) => option.value === effectiveReasoningEffort)
@@ -438,7 +489,7 @@ export function ModelDropdown({
       </button>
       {isOpen && (
         <div
-          className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}`}
+          className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}${opensDown ? " opens-down" : ""}`}
         >
           {pickerView === "quick" ? (
             <QuickModelPicker
@@ -457,12 +508,15 @@ export function ModelDropdown({
                 })
               }
               onOpenAdvanced={() => setPickerView("advanced")}
+              claudeCode={claudeCode}
+              onPicked={closeAndRestoreFocus}
             />
           ) : (
             <ModelSourcePicker
               providers={configuredProviders}
               selectedProvider={selectedProvider}
               selectedModel={selectedModel}
+              modelInUse={!claudeCodeChosen}
               selectedReasoningEffort={effectiveReasoningEffort}
               reasoningOptions={reasoningEffortOptions.filter((option) =>
                 selectedReasoningEfforts.includes(option.value),

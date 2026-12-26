@@ -353,8 +353,47 @@ This consent answers only whether the file may go to the model provider
   workspace, the consent does not cover that file: it asks, and **Always allow** then covers only
   that file.
 
-Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts` and
-`src/electron/agent/__tests__/visual-consent-workspace.test.ts`.
+A `verifier` sub-agent may use both tools under the same consent, so a check of a rendered frame or a
+page layout can look at it. The rest of its read-only role stays: it has no other network access,
+no memory, shell, write, connector or GPU-changing tools, and it cannot open files outside its access.
+The network must also be open to the session that started it, and what that session is refused (these
+tools, a shared chat, Plan mode, a site rule) is refused to the verifier. Researchers and other
+read-only helpers do not get them.
+
+A sub-agent has no chat of its own to ask in. When it could look at a picture with your consent and
+nobody has answered yet, its `analyze_image` or `read_pdf_visual` call puts the question in the chat of
+its main task: the same card, with that picture, titled **Allow a sub-agent to ...**. The request stays
+the sub-agent's own. The answer is checked against its rules, its access profile and the exact file
+version shown, and nothing else a sub-agent wants is asked this way.
+
+- **Allow once** covers that one call. The next picture, another sub-agent and the main task ask again.
+- **Always allow** covers the workspace, as on any picture card, so calls that wait go on without a card.
+- **Deny**, dismissing the card or letting it lapse: the sub-agent is told and continues without looking.
+  It asks no more about pictures, and neither do the other sub-agents the main task has at that moment.
+  A sub-agent started later may ask. The app forgets this when it restarts.
+- When the file or the rules changed while the card was open, an Allow no longer applies and nothing is
+  sent or saved. The sub-agent is told so and may ask again with the new version.
+
+Sub-agents of one main task ask one question at a time. While a picture card of the main task, or of
+another sub-agent of it, is open in the same workspace, a sub-agent that calls one of the tools waits for
+the answer, and then the saved rules are read again. Waiting never gives consent, and neither the wait
+nor the card counts against the sub-agent's time limits, or against those of a task that waits for the
+sub-agent with `spawn_agent`, `orchestrate_agents` or `wait_for_agent`. Both end when the sub-agent or its
+main task is stopped, and the card then disappears. **Wrap up** ends only the main task's wait: the
+sub-agent goes on, and its card stays in that chat until it is answered or lapses. A card of an
+unrelated task, in another workspace, or about something else is not waited for. **Always allow** on an
+unrelated task's card is still saved for the workspace, so it also lets a waiting sub-agent go on.
+
+Without a person in the main task's chat, nothing is asked: in a headless, command-line, scheduled or
+Autonomous task, a live session, a channel chat, or a task that may not ask for input, a sub-agent
+without a saved answer is not offered the tools and a call is refused. Nothing is asked either about a
+file that is missing or that the sub-agent may not read: the call fails and names the path, and the
+sub-agent can call the tool again with another. The rule is in `src/electron/agent/sub-agent-picture-question.ts`.
+
+Tests: `src/electron/agent/runtime/__tests__/visual-standing-consent.test.ts`,
+`src/electron/agent/__tests__/visual-consent-workspace.test.ts`,
+`src/electron/agent/__tests__/verifier-visual-tools.test.ts` and
+`src/electron/agent/__tests__/picture-consent-wait.test.ts`.
 
 ## Denial Fallback
 

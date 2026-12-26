@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { createSandbox } from "../../agent/sandbox/sandbox-factory";
 import type { CompileLatexParams, LatexEngine } from "../document-generators/latex-compiler";
@@ -35,6 +35,10 @@ vi.mock("../../admin/policies", async (importOriginal) => ({
 
 describe("latex compiler", () => {
   const workspaces: string[] = [];
+  beforeEach(async () => {
+    // LuaLaTeX compiles keep their font cache in the app's data folder.
+    vi.stubEnv("COWORK_USER_DATA_DIR", await makeWorkspace());
+  });
   afterEach(async () => {
     vi.unstubAllEnvs();
     await Promise.all(workspaces.splice(0).map((p) => fs.rm(p, { recursive: true, force: true })));
@@ -492,8 +496,20 @@ describe("latex compiler", () => {
       })();
     it.runIf(forceLive || installed)(
       `live ${engine} blocks host reads and retains local includes`,
-      async () => {
+      async ({ signal }) => {
         let networkVerified = false;
+        const running = new Set<ChildProcess>();
+        // The compiler leads its own process group, so it would outlive a
+        // timed-out test and its worker.
+        signal.addEventListener("abort", () => {
+          for (const child of running) {
+            try {
+              process.kill(-child.pid!, "SIGKILL");
+            } catch {
+              // It exited just now.
+            }
+          }
+        });
         const compileLive = (params: CompileLatexParams) =>
           compileLatex({
             ...params,
@@ -532,6 +548,17 @@ describe("latex compiler", () => {
                 expect(probe.stdout.trim()).toMatch(/^(EPERM|EACCES|ENETUNREACH)$/);
                 networkVerified = true;
               }
+              const execute = sandbox.execute.bind(sandbox);
+              sandbox.execute = async (command, args, options) => {
+                signal.throwIfAborted();
+                return execute(command, args, {
+                  ...options,
+                  onProcess: (child) => {
+                    running.add(child);
+                    child.once("close", () => running.delete(child));
+                  },
+                });
+              };
               return sandbox;
             },
           });
@@ -638,11 +665,16 @@ describe("latex compiler", () => {
             engine,
           });
           expect(bad.success).toBe(false);
+          // Refused by the document's own read check, not by a crash or a time limit.
+          expect(bad.diagnostic).toContain("Blocked input");
           expect(bad.diagnostic).not.toContain(sentinel);
           await expect(fs.access(path.join(workspace, "paper.pdf"))).rejects.toThrow();
         }
       },
-      120000,
+      // LuaTeX takes 20 to 50 s, nearly all of it building the font database
+      // once, and took 121 s on an overloaded Mac. Longer than the compiler's
+      // own 120 s limit, so a hung compile reports its error first.
+      180_000,
     );
   }
 });

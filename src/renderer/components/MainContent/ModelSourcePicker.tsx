@@ -7,7 +7,7 @@ import type {
   LLMReasoningEffort,
 } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
-import { getLLMProviderIcon } from "../llm-provider-icons";
+import { LLMProviderIcon } from "../llm-provider-icons";
 import { getModelDetail } from "../../utils/model-detail";
 import "./model-source-picker.css";
 
@@ -21,6 +21,8 @@ interface ModelSourcePickerProps {
   providers: LLMProviderInfo[];
   selectedProvider: LLMProviderType;
   selectedModel: string;
+  /** False while Claude Code is picked instead, so nothing here is marked as in use. */
+  modelInUse: boolean;
   selectedReasoningEffort?: LLMReasoningEffort;
   /** Reasoning levels the current model supports. */
   reasoningOptions: ReasoningOption[];
@@ -42,6 +44,7 @@ export function ModelSourcePicker({
   providers,
   selectedProvider,
   selectedModel,
+  modelInUse,
   selectedReasoningEffort,
   reasoningOptions,
   modelsByProvider,
@@ -80,7 +83,7 @@ export function ModelSourcePicker({
           model.description.toLowerCase().includes(query),
       )
     : models;
-  const isBrowsingCurrent = browsingProvider === selectedProvider;
+  const isBrowsingCurrent = modelInUse && browsingProvider === selectedProvider;
 
   const browse = (providerType: LLMProviderType) => {
     setBrowsingProvider(providerType);
@@ -127,10 +130,10 @@ export function ModelSourcePicker({
                 title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
               >
                 <span className="msp-source-icon" aria-hidden="true">
-                  {getLLMProviderIcon(provider.type)}
+                  <LLMProviderIcon provider={provider.type} size={14} />
                 </span>
                 <span>{provider.name}</span>
-                {provider.type === selectedProvider && (
+                {modelInUse && provider.type === selectedProvider && (
                   <span className="msp-source-dot" aria-label="in use" />
                 )}
               </button>

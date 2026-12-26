@@ -1,6 +1,8 @@
 import Database from "better-sqlite3";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Task, TaskEvent, Workspace } from "../../../../shared/types";
+import { claudeCodeTurnPermits } from "../../claude-code/provenance";
+import { ClaudeCodeSettingsManager } from "../../claude-code/settings";
 import { BuiltinToolsSettingsManager } from "../builtin-settings";
 import { getACPRegistry } from "../../../acp";
 import { OrchestrationGraphEngine } from "../../orchestration/OrchestrationGraphEngine";
@@ -1452,7 +1454,7 @@ describe("ToolRegistry child task control tools", () => {
       return { daemon, registry, parent };
     }
 
-    it.each(["claude", "codex", "gemini"])(
+    it.each(["codex", "gemini"])(
       "reviews and dispatches exactly the redacted %s brief once",
       async (agent) => {
         const { registry, daemon } = setup();
@@ -1491,6 +1493,44 @@ describe("ToolRegistry child task control tools", () => {
         );
       },
     );
+
+    describe("Claude Code", () => {
+      const claude = { ...input, runtime_agent: "claude" };
+      afterEach(() => vi.restoreAllMocks());
+
+      it("is refused before any card while the runtime is off", async () => {
+        const { registry, daemon } = setup();
+        const result = await registry.executeTool("spawn_agent", claude);
+        expect(result).toMatchObject({ success: false });
+        expect(JSON.stringify(result)).toContain("Claude Code is turned off");
+        expect(daemon.requestApproval).not.toHaveBeenCalled();
+        expect(daemon.createChildTask).not.toHaveBeenCalled();
+      });
+
+      it("is refused when no person started the parent here", async () => {
+        vi.spyOn(ClaudeCodeSettingsManager, "isEnabled").mockReturnValue(true);
+        vi.spyOn(claudeCodeTurnPermits, "isPersonStarted").mockReturnValue(false);
+        const { registry, daemon } = setup();
+        const result = await registry.executeTool("spawn_agent", claude);
+        expect(result).toMatchObject({ success: false });
+        expect(JSON.stringify(result)).toContain("a task or message you send yourself");
+        expect(daemon.requestApproval).not.toHaveBeenCalled();
+      });
+
+      it("gives the child one start, for exactly the approved brief", async () => {
+        vi.spyOn(ClaudeCodeSettingsManager, "isEnabled").mockReturnValue(true);
+        claudeCodeTurnPermits.permitTask("parent-task");
+        const { registry, daemon } = setup();
+        const result = await registry.executeTool("spawn_agent", claude);
+        expect(result.success).toBe(true);
+        expect(daemon.requestApproval).toHaveBeenCalledOnce();
+        const { prompt } = daemon.createChildTask.mock.calls[0][0];
+        const child = { id: "child", parentTaskId: "parent-task" };
+        expect(claudeCodeTurnPermits.takeTask({ ...child, prompt: `${prompt} more` })).toBe(false);
+        expect(claudeCodeTurnPermits.takeTask({ ...child, prompt })).toBe(true);
+        expect(claudeCodeTurnPermits.takeTask({ ...child, prompt })).toBe(false);
+      });
+    });
 
     it("uses the reviewed brief and selected target for the graph dispatch path", async () => {
       const { registry, daemon } = setup();
@@ -2036,6 +2076,7 @@ describe("ToolRegistry child task control tools", () => {
         "parent-task",
         "child-4",
         expect.any(Number),
+        undefined,
       );
     });
 
@@ -2071,6 +2112,55 @@ describe("ToolRegistry child task control tools", () => {
       expect(daemon.waitForDelegatedNode).toHaveBeenCalledTimes(3);
       expect(result.run_id).toBe("run-1");
       expect(result.message).toContain("get_orchestration_status");
+    });
+
+    it("reports a run through get_orchestration_status, as the timeout message advises", async () => {
+      const snapshot = {
+        run: {
+          id: "run-1",
+          rootTaskId: "parent-task",
+          workspaceId: "workspace-1",
+          status: "running",
+          createdAt: 1,
+        },
+        nodes: [
+          node(1, { status: "completed", output: "Vendor 1 is ready" }),
+          node(2, { status: "ready", publicHandle: undefined }),
+        ],
+        edges: [{ fromNodeId: "node-1", toNodeId: "node-2" }],
+      };
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue(parentTask),
+        getOrchestrationGraphSnapshot: vi.fn().mockResolvedValue(snapshot),
+        findLatestOrchestrationGraphByRootTask: vi.fn().mockResolvedValue(snapshot),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+
+      const byId = await registry.executeTool("get_orchestration_status", { run_id: "run-1" });
+      expect(byId).toMatchObject({
+        success: true,
+        run: {
+          run_id: "run-1",
+          status: "running",
+          summary: { total: 2, completed: 1, running: 1 },
+          tasks: [
+            { id: "node-1", status: "completed", output: "Vendor 1 is ready" },
+            { id: "node-2", status: "ready", depends_on: ["node-1"] },
+          ],
+        },
+      });
+      expect(daemon.getOrchestrationGraphSnapshot).toHaveBeenCalledWith("run-1");
+
+      const latest = await registry.executeTool("get_orchestration_status", {});
+      expect(latest.run.run_id).toBe("run-1");
+      expect(daemon.findLatestOrchestrationGraphByRootTask).toHaveBeenCalledWith("parent-task");
+
+      // Another task's run stays out of reach.
+      const otherTask = new ToolRegistry(workspace, daemon, "other-task");
+      await expect(
+        otherTask.executeTool("get_orchestration_status", { run_id: "run-1" }),
+      ).resolves.toMatchObject({ success: false });
     });
 
     it("leaves the slots a running run holds for its queued tasks", async () => {

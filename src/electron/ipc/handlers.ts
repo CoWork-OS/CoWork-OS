@@ -174,10 +174,6 @@ import {
 } from "../mailbox/mailbox-thread-task";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { ManagedSessionService } from "../managed/ManagedSessionService";
-import {
-  ManagedSessionRequirementCorrectionRequestSchema,
-  SessionHandoffExportIpcRequestSchema,
-} from "../../shared/managed-session-schemas";
 import { AgentTemplateService } from "../managed/AgentTemplateService";
 import { AgentBuilderService, type AgentBuilderInventory } from "../managed/AgentBuilderService";
 import { ImageGenProfileService } from "../managed/ImageGenProfileService";
@@ -456,7 +452,6 @@ import {
   DocumentEditorOpenSessionSchema,
   DocumentEditRequestSchema,
   ApprovalResponseSchema,
-  InputRequestResponseSchema,
   LLMSettingsSchema,
   JevTestProviderRequestSchema,
   SearchSettingsSchema,
@@ -547,12 +542,15 @@ import {
   upsertGoogleWorkspaceAccount,
 } from "../../shared/google-workspace";
 import { FileHubService } from "../file-hub/FileHubService";
+import { setupApprovalControlHandlers } from "./approval-control-handlers";
+import { setupManagedSessionHandlers } from "./managed-session-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { setupSidebarIconHandlers } from "./sidebar-icon-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
 import { setupLiveSessionHandlers } from "./live-session-handlers";
 import { LiveSessionSettingsManager } from "../live-session/settings/live-session-settings-manager";
@@ -711,6 +709,10 @@ import { setupPersonalAppHandlers } from "../personal-apps/ipc";
 import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
+import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
+import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
+import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -1947,6 +1949,8 @@ export async function setupIpcHandlers(
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
       if (!task || !classifyRunOutcome(task).canAdvance) return null;
+      // A Claude Code session is never sent to another provider.
+      if (isClaudeCodeRuntime(task.agentConfig)) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -5007,7 +5011,7 @@ export async function setupIpcHandlers(
   );
 
   // Task handlers
-  ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (_, data) => {
+  ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (event, data) => {
     checkRateLimit(IPC_CHANNELS.TASK_CREATE);
     const validated = validateInput(TaskCreateSchema, data, "task");
     const {
@@ -5073,8 +5077,16 @@ export async function setupIpcHandlers(
     // A reply may be lost after the durable insert. The original owner alone starts side effects.
     if (!submission.created) return submission.task;
     const task = submission.task;
+    // The Claude Code runtime starts only for a person at this app's own window.
+    if (isMainWindowSender(event, computerUseMainWindow()))
+      claudeCodeTurnPermits.permitTask(task.id);
 
-    if (generateTitle && !normalizedAgentConfig?.botConversation) {
+    if (
+      generateTitle &&
+      !normalizedAgentConfig?.botConversation &&
+      // Writing a title would send the prompt to another provider.
+      !isClaudeCodeRuntime(normalizedAgentConfig)
+    ) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
     }
 
@@ -5879,7 +5891,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(
     IPC_CHANNELS.TASK_FORK_SESSION,
     async (
-      _,
+      event,
       data: {
         taskId: string;
         prompt?: string;
@@ -5910,6 +5922,7 @@ export async function setupIpcHandlers(
         // The owner forked this in the desktop app: the fork may keep the source task's prompt
         // provenance (Task.promptProvenance).
         keepPromptProvenance: true,
+        sentFromMainWindow: isMainWindowSender(event, computerUseMainWindow()),
       });
       if (forkedTask) {
         try {
@@ -6001,6 +6014,29 @@ export async function setupIpcHandlers(
   setupSessionArchiveHandlers({
     findTask: (taskId) => taskRepo.findById(taskId),
     sessions: sessionRetentionService,
+  });
+
+  setupSidebarIconHandlers({
+    findTask: (id) => taskRepo.findById(id),
+    findWorkspace: (id) => workspaceRepo.findById(id),
+    resolveModel: async (task) => {
+      const { resolveComposerPredictionModel } = await import("../agent/composer-prediction-model");
+      const selection = resolveComposerPredictionModel({
+        agentConfig: task
+          ? await effectiveTaskModelConfigFor(task, (roleId) => agentRoleRepo.findById(roleId))
+          : undefined,
+      });
+      return {
+        key: `${selection.providerType}:${selection.modelId}`,
+        model: selection.modelId,
+        provider: LLMProviderFactory.createProvider({
+          type: selection.providerType,
+          model: selection.modelId,
+        }),
+      };
+    },
+    assertTrustedSender: assertTrustedMailboxSender,
+    checkRateLimit: (channel) => checkRateLimit(channel),
   });
 
   ipcMain.handle(
@@ -6527,6 +6563,14 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated.taskId, "contribute");
     const validatedImages = validated.images;
     let daemonOwnsImages = false;
+    if (
+      !validated.surfaceOrigin &&
+      authorization.actor.principalId ===
+        sessionMembershipService.getLocalPrincipal().principalId &&
+      isMainWindowSender(event, computerUseMainWindow())
+    ) {
+      claudeCodeTurnPermits.permitMessage(validated.taskId, validated.message, validated.messageId);
+    }
     try {
       const result = await agentDaemon.sendMessage(
         validated.taskId,
@@ -6636,41 +6680,10 @@ export async function setupIpcHandlers(
     return result;
   });
 
-  ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_LIST, async (_, data) => {
-    const limit =
-      typeof data?.limit === "number" && Number.isFinite(data.limit)
-        ? Math.min(500, Math.max(1, Math.floor(data.limit)))
-        : 200;
-    const offset =
-      typeof data?.offset === "number" && Number.isFinite(data.offset)
-        ? Math.max(0, Math.floor(data.offset))
-        : 0;
-    const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : "";
-    const status = typeof data?.status === "string" ? data.status.trim() : "";
-    const normalizedStatus =
-      status === "pending" || status === "submitted" || status === "dismissed" ? status : undefined;
-
-    return agentDaemon.listInputRequests({
-      limit,
-      offset,
-      ...(taskId ? { taskId } : {}),
-      ...(normalizedStatus ? { status: normalizedStatus } : {}),
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_RESPOND, async (_, data) => {
-    const validated = validateInput(InputRequestResponseSchema, data, "input request response");
-    // Answered in this app's window: the origin is set here, never by the renderer.
-    return agentDaemon.respondToInputRequest({ ...validated, origin: "desktop" });
-  });
-
-  // Session auto-approve handlers
-  ipcMain.handle(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_SET, async (_, enabled: boolean) => {
-    agentDaemon.setSessionAutoApproveAll(!!enabled);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_GET, async () => {
-    return agentDaemon.getSessionAutoApproveAll();
+  setupApprovalControlHandlers({
+    agentDaemon,
+    recurringApprovals: recurringApprovalService,
+    principals: principalCapabilities,
   });
 
   // Artifact handlers
@@ -6943,51 +6956,10 @@ export async function setupIpcHandlers(
     const validatedEnvironmentId = validateInput(StringIdSchema, environmentId, "environment ID");
     return (await managedSessionService.archiveEnvironment(validatedEnvironmentId)) || null;
   });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_LIST_IPC, async (_, params?: Any) => {
-    return managedSessionService.listSessions(params);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_GET_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return (await managedSessionService.getSession(validatedSessionId)) || null;
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_CREATE_IPC, async (_, request: Any) => {
-    return managedSessionService.createSession(request);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_SEND_USER_MESSAGE_IPC, async (_, request: Any) => {
-    if (!request?.sessionId) throw new Error("sessionId is required");
-    return managedSessionService.sendUserMessage(
-      request.sessionId,
-      request.content || [],
-      typeof request.expectedTurnId === "string" ? request.expectedTurnId : undefined,
-    );
-  });
-  ipcMain.handle(
-    IPC_CHANNELS.MANAGED_SESSION_CORRECT_REQUIREMENT_IPC,
-    async (_, request: unknown) => {
-      const validated = validateInput(
-        ManagedSessionRequirementCorrectionRequestSchema,
-        request,
-        "managed session requirement correction",
-      );
-      return managedSessionService.sendEvent(validated.sessionId, validated.event);
-    },
-  );
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_RESUME_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.resumeSession(validatedSessionId);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_CANCEL_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.cancelSession(validatedSessionId);
-  });
-  ipcMain.handle(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC, async (_, request: unknown) => {
-    checkRateLimit(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC);
-    const validated = validateInput(
-      SessionHandoffExportIpcRequestSchema,
-      request,
-      "session handoff export",
-    );
-    return managedSessionService.exportHandoff(validated);
+  setupManagedSessionHandlers({
+    managedSessionService,
+    principals: principalCapabilities,
+    checkRateLimit,
   });
   ipcMain.handle(IPC_CHANNELS.SESSION_MEMBERS_GET_IPC, async (event, request: Any) => {
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
@@ -7014,16 +6986,6 @@ export async function setupIpcHandlers(
     });
     sessionMembershipService.registerClientPrincipal(event.sender.id, result.principal.principalId);
     return result;
-  });
-
-  ipcMain.handle(IPC_CHANNELS.RECURRING_APPROVAL_LIST, async (_, request?: Any) => {
-    return recurringApprovalService.list({
-      workspaceId: optionalString(request?.workspaceId),
-      includeRevoked: request?.includeRevoked === true,
-    });
-  });
-  ipcMain.handle(IPC_CHANNELS.RECURRING_APPROVAL_REVOKE, async (_, ruleId: string) => {
-    return recurringApprovalService.revoke(requireString(ruleId, "ruleId"));
   });
 
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_CREATE, async (event, request: Any) => {
@@ -7208,16 +7170,6 @@ export async function setupIpcHandlers(
       url: info.url,
     });
     return info;
-  });
-  ipcMain.handle(
-    IPC_CHANNELS.MANAGED_SESSION_EVENTS_LIST_IPC,
-    async (_, payload: { sessionId: string; limit?: number }) => {
-      return managedSessionService.listSessionEvents(payload.sessionId, payload.limit);
-    },
-  );
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_WORKPAPER_GET_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.getSessionWorkpaper(validatedSessionId);
   });
   ipcMain.handle(
     IPC_CHANNELS.AGENT_WORKSPACE_PERMISSION_SNAPSHOT_IPC,
@@ -7799,12 +7751,6 @@ export async function setupIpcHandlers(
       providerLabel: `Custom provider ${resolvedProviderType}`,
       allowLoopback: true,
     });
-    const anthropicCredential =
-      validatedConfig.anthropic?.authMethod === "subscription"
-        ? validatedConfig.anthropic?.subscriptionToken || validatedConfig.anthropic?.apiKey
-        : validatedConfig.anthropic?.authMethod === "api_key"
-          ? validatedConfig.anthropic?.apiKey || validatedConfig.anthropic?.subscriptionToken
-          : validatedConfig.anthropic?.subscriptionToken || validatedConfig.anthropic?.apiKey;
     const azureDeployment =
       validatedConfig.azure?.deployment || validatedConfig.azure?.deployments?.[0];
     const azureAnthropicDeployment =
@@ -7828,7 +7774,7 @@ export async function setupIpcHandlers(
         validatedConfig.customProviders,
         validatedConfig.bedrock?.model,
       ),
-      anthropicApiKey: anthropicCredential,
+      anthropicApiKey: validatedConfig.anthropic?.apiKey,
       awsRegion: validatedConfig.bedrock?.region,
       awsAccessKeyId: validatedConfig.bedrock?.accessKeyId,
       awsSecretAccessKey: validatedConfig.bedrock?.secretAccessKey,
@@ -8070,8 +8016,6 @@ export async function setupIpcHandlers(
       _,
       credentials?: {
         apiKey?: string;
-        subscriptionToken?: string;
-        authMethod?: "api_key" | "subscription";
       },
     ) => {
       checkRateLimit(IPC_CHANNELS.LLM_GET_ANTHROPIC_MODELS);
@@ -11911,6 +11855,12 @@ export async function setupIpcHandlers(
     listJobEvents: (taskId) => taskEventRepo.findByTaskIds([taskId], ["gpu_job_updated"]),
     logJobUpdate: (taskId, update) => agentDaemon.logEvent(taskId, "gpu_job_updated", update),
   });
+
+  // Settings > AI & Models > Claude Code: the person's own installed Claude Code as a runtime.
+  setWorkspaceRootsSource(async () =>
+    (await workspaceRepo.findAll()).map((workspace) => workspace.path),
+  );
+  setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.
   setupMeshyHandlers({

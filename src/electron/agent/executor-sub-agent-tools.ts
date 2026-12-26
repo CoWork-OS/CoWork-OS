@@ -2,9 +2,10 @@ import {
   hasAffirmativeDelegationAction,
   hasEnglishDelegationAction,
 } from "../../shared/delegation-intent";
-import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../shared/generated-plan-steps";
-import type { Task } from "../../shared/types";
+import { isAgentDispatchStepDescription } from "../../shared/generated-plan-steps";
+import type { PlanStep, Task } from "../../shared/types";
 import { TaskStrategyService } from "./strategy/TaskStrategyService";
+import { canonicalizeToolName } from "./tool-semantics";
 
 /** The tools that start sub-agents and collect their results. */
 export const SUB_AGENT_TOOLS: ReadonlySet<string> = new Set([
@@ -12,14 +13,31 @@ export const SUB_AGENT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrate_agents",
   "wait_for_agent",
   "get_agent_status",
+  "get_orchestration_status",
 ]);
+
+const STARTS_SUB_AGENTS: ReadonlySet<string> = new Set(["spawn_agent", "orchestrate_agents"]);
+
+/**
+ * Whether a plan step hands work to sub-agents. The planner declares the tool in `requiredTools`
+ * and writes the description in the person's language, without tool names. A description that does
+ * name one is the executor's own dispatch step, or comes from a planner that declared nothing.
+ */
+export function stepStartsSubAgents(
+  step: Pick<PlanStep, "description" | "requiredTools">,
+): boolean {
+  return (
+    (step.requiredTools ?? []).some((name) => STARTS_SUB_AGENTS.has(canonicalizeToolName(name))) ||
+    /\b(spawn_agent|orchestrate_agents)\b/.test(step.description)
+  );
+}
 
 /**
  * Whether the person asked this task to use sub-agents. `request` is their own words for this turn.
  *
  * A bot has no sub-agent tools: a request limits it to messaging its team, or makes it report that
- * it can't delegate. Only the English wording does that. Asked for an "alt ajan", a bot keeps its
- * tools and does the work itself.
+ * it can't delegate. Only the English verbs in `hasEnglishDelegationAction` do that. Asked to "start
+ * two sub-agents" or for an "alt ajan", a bot keeps its tools and does the work itself.
  */
 export function requestsSubAgents(
   task: Pick<Task, "parentTaskId" | "agentConfig">,
@@ -40,18 +58,21 @@ export function requestsSubAgents(
  *
  * What the planner writes in a step does not count: a step that needs one of these tools
  * declares it in `requiredTools`. The dispatch step does count, since the executor adds it only
- * when the person asked, and it must keep its tools when a paused plan resumes on a short reply.
+ * when the person asked. It leaves work that can't start yet to later steps, so every step of a
+ * plan that has it (`runningPlan`) keeps the tools, also when a paused plan resumes on a short
+ * reply.
  *
  * Sub-agents and bots are left out: a bot hands work to its team with send_agent_message.
  */
 export function keepsSubAgentTools(
   task: Pick<Task, "parentTaskId" | "agentConfig">,
   request: string,
-  currentStepDescription?: string,
+  runningPlan: ReadonlyArray<Pick<PlanStep, "description">> = [],
 ): boolean {
   if (task.parentTaskId || task.agentConfig?.botConversation === true) return false;
   return (
-    currentStepDescription === AGENT_DISPATCH_STEP_DESCRIPTION || requestsSubAgents(task, request)
+    runningPlan.some((step) => isAgentDispatchStepDescription(step.description)) ||
+    requestsSubAgents(task, request)
   );
 }
 

@@ -252,6 +252,11 @@ export function TaskStatusStrip({
   const phaseInPlan = Boolean(
     currentPlanItem && model.phaseLabel && repeatsLabel(model.phaseLabel, currentPlanItem.label),
   );
+  // Two counts leave no room for a label, and what goes on now says more than the second one.
+  const metricSlots =
+    model.state === "working" && model.phaseLabel && !phaseInPlan
+      ? model.compactMetricSlots.slice(0, 1)
+      : model.compactMetricSlots;
   const stripContent = (
     <>
       {leading}
@@ -275,13 +280,13 @@ export function TaskStatusStrip({
       )}
       {/* While the task waits, the card says what is asked; the rest stays in the drawer. */}
       {!needsInput &&
-        model.compactMetricSlots.map((slot, index) => (
+        metricSlots.map((slot, index) => (
           <span key={slot.id} className={`task-status-strip-metric metric-${index + 1}`}>
             {slot.label}
           </span>
         ))}
-      {!needsInput && model.compactMetricSlots.length < 2 && model.phaseLabel && !phaseInPlan && (
-        <span className={`task-status-strip-phase phase-${model.compactMetricSlots.length + 1}`}>
+      {!needsInput && metricSlots.length < 2 && model.phaseLabel && !phaseInPlan && (
+        <span className={`task-status-strip-phase phase-${metricSlots.length + 1}`}>
           {model.phaseLabel}
         </span>
       )}

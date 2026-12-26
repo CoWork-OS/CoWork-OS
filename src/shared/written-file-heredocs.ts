@@ -53,9 +53,18 @@ const PROGRAM_PATH =
 /** A shell script that was there before. It may stand beside a program that Python reads itself. */
 const SCRIPT_PATH = /^(?:\.\/|[\w-]+\/)(?:[\w-]+\/)*[\w-]+\.sh$/;
 
+/** Such a script that gets its input through a pipe, which could be text to run. */
+const PIPE_INTO_SCRIPT = /\|\s*[\w./-]+\.sh\b/;
+/** `ls () (…)` gives a harmless name another meaning. */
+const DEFINES_A_FUNCTION = /\(\s*\)/;
+/** A file of plain text that a program beside the heredoc could be told to run line by line. */
+const NAMES_A_LIST = /[\w.+-]+\.(?:txt|cfg|conf|ini|in|list|lst|cmds?)(?=$|[\s;&|)"'])/gi;
+
 /** `F="75 98 150"`: a value in quotes, not a command name. */
 const QUOTED_SETTING =
   /(^|[;&\n])[ \t]*(?!PATH|path)\w+=(?:"[^"$`\\]*"|'[^']*')(?=[ \t]*(?:$|[;&\n]))/g;
+
+const SETTING_VALUES = /\b\w+=(?:"[^"]*"|'[^']*'|\([^)]*\)|[^\s;&|]*)/g;
 
 /** `F=(100 180 235)`: a list of numbers, not commands in brackets. */
 const NUMBER_LIST = /(^|[;&\n])[ \t]*(?!PATH|path)\w+=\([\d \t.-]*\)(?=[ \t]*(?:$|[;&\n]))/g;
@@ -209,6 +218,7 @@ export function maskWrittenFileContents(command: string): string {
   }
   const around = outer.join("\n").replace(COPIES_SOURCE, "$1");
   if (
+    DEFINES_A_FUNCTION.test(around) ||
     HANDS_FILES_TO_A_SHELL.test(around) ||
     RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1"))
   ) {
@@ -217,7 +227,15 @@ export function maskWrittenFileContents(command: string): string {
   const others = beside.join("\n").replace(HARMLESS_SUBSTITUTION, "1");
   const onlyHarmless = onlyHarmlessCommands(others);
   // A compiler, and a program run by its path that is told nothing about the written files.
-  const names = bodies.flatMap(({ file }) => (file ? [file.replace(/^.*\//, "")] : []));
+  // A copy of one counts as well.
+  const names = [
+    ...bodies.flatMap(({ file }) => (file ? [file] : [])),
+    ...(others.match(COPIES_SOURCE) ?? []).map((copy) => copy.trim().replace(/^.*\s/, "")),
+  ].map((file) => file.replace(/^.*\//, ""));
+  const isInSetting = (others.match(SETTING_VALUES) ?? []).some((setting) =>
+    names.some((file) => setting.includes(file)),
+  );
+  const lists = others.replace(HARMLESS_REDIRECT, " ").match(NAMES_A_LIST) ?? [];
   const programs: string[] = [];
   let runsScript = false;
   const onlyBuilds = onlyHarmlessCommands(
@@ -232,10 +250,13 @@ export function maskWrittenFileContents(command: string): string {
       const command = whole.replace(PROGRAM_SETTINGS, "");
       const [name] = command.split(/\s/, 1);
       if (COMPILER.test(command)) return command === whole;
-      if (SCRIPT_PATH.test(name)) runsScript = true;
-      else if (!PROGRAM_PATH.test(name)) return false;
-      if (/[*?[]/.test(command)) return false;
-      if (names.some((file) => command.includes(file))) return false;
+      if (SCRIPT_PATH.test(name)) {
+        // Nothing may tell it what to run.
+        if (whole !== name || PIPE_INTO_SCRIPT.test(others)) return false;
+        runsScript = true;
+      } else if (!PROGRAM_PATH.test(name)) return false;
+      if (/[*?[]/.test(command) || isInSetting) return false;
+      if (names.some((file) => whole.includes(file))) return false;
       programs.push(name.replace(/^.*\//, ""));
       return true;
     },
@@ -251,7 +272,9 @@ export function maskWrittenFileContents(command: string): string {
         PYTHON_ACTS.test(body) ||
         WRITES_A_SCRIPT.test(body) ||
         // It could have written the program that is run beside it.
-        programs.some((name) => new RegExp(String.raw`["'/]${name}["']`).test(body))
+        programs.some((name) => new RegExp(String.raw`["'/]${name}["']`).test(body)) ||
+        // Or a list of commands for it.
+        (programs.length > 0 && lists.some((name) => body.includes(name)))
       ) {
         outer[at] = body;
       }

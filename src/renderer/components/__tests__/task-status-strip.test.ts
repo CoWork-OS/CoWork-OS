@@ -31,6 +31,29 @@ function model(overrides: Partial<TaskStatusStripViewModel> = {}): TaskStatusStr
 }
 
 describe("TaskStatusStrip", () => {
+  it("keeps room for what goes on now beside the counts, and only then", () => {
+    const slot = (id: string, label: string) => ({
+      ...model().compactMetricSlots[0],
+      id,
+      label,
+    });
+    const compactMetricSlots = [slot("a", "2 artifacts"), slot("b", "2 files")];
+    const strip = (overrides: Partial<TaskStatusStripViewModel>) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model({ compactMetricSlots, ...overrides }),
+          activityGroups: [],
+          outcomeMetrics: [],
+        }),
+      );
+    const working = strip({ phaseLabel: "Running a command" });
+    expect(working).toContain("Running a command");
+    expect(working).toContain("2 artifacts");
+    expect(working).not.toContain("2 files");
+    expect(strip({ phaseLabel: undefined })).toContain("2 files");
+    expect(strip({ state: "completed" })).toContain("2 files");
+  });
+
   it("shows the failure reason without opening the activity drawer", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {

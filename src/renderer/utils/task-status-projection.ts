@@ -904,10 +904,9 @@ export function deriveTaskStatusStrip(args: {
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
     ...(phaseLabel ? { phaseLabel } : {}),
-    // Two counts leave no room for a label, and what goes on now says more than the second one.
     compactMetricSlots: selectTaskStatusMetricSlots(
       args.outcomeMetrics,
-      guidance || waitedFor || (state === "working" && phaseLabel) ? 1 : 2,
+      guidance || waitedFor ? 1 : 2,
     ),
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),

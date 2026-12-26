@@ -63,6 +63,9 @@ function names(answer: string, file: string): boolean {
 
 const DOWNLOADS =
   /(?:^|[\s;&|({`])(?:curl|wget|aria2c|yt-dlp|youtube-dl|gh\s+release\s+download)\s|\burlretrieve\(/;
+const ASKS_THIS_COMPUTER = /\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
+const downloads = (command: string): boolean =>
+  command.split(/[;\n&|]+/).some((part) => DOWNLOADS.test(part) && !ASKS_THIS_COMPUTER.test(part));
 /** Programs that write a picture or video, at the start of a part of a command. */
 const MAKER =
   /^(?:\w+=\S*\s+)*(?:ffmpeg|magick|convert|montage|gm|sox|rsvg-convert|python3?|node|blender|manim|\.{0,2}\/\S+)\s/;
@@ -118,8 +121,12 @@ export class TurnFiles {
       ({ from, to }) => modifiedAt >= from - 2_000 && modifiedAt <= to + 1_000,
     );
     return (
-      during.some(({ command }) => DOWNLOADS.test(command)) &&
-      !during.some(({ command }) => makes(command, file))
+      during.some(({ command }) => downloads(command)) &&
+      // Another command that ran at that very moment may have made it.
+      !during.some(
+        ({ command, from, to }) =>
+          makes(command, file) || (!downloads(command) && modifiedAt >= from && modifiedAt <= to),
+      )
     );
   }
 

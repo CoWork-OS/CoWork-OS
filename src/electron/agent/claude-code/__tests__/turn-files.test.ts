@@ -68,6 +68,21 @@ describe("the files a turn made", () => {
     });
 
     it.each([
+      ["a command beside the download", download, "npm run render"],
+      [
+        "a command that only asks this computer",
+        "curl -s http://localhost:3000/ok; npm run x",
+        "true",
+      ],
+    ])("shows the unnamed result of %s", async (_name, first, second) => {
+      files.command({ commandId: "1", command: first, type: "start" });
+      run("2", second, () => write("film.mp4"));
+      files.command({ commandId: "1", command: first, type: "end" });
+      await files.finish("The film is ready.");
+      expect(events).toEqual([["file_created", { path: "film.mp4", type: "video" }]]);
+    });
+
+    it.each([
       ["another command", "true", "ffmpeg -i real.webm film.mp4"],
       ["the same command", `${download}; ffmpeg -y -i real.webm film.mp4`, "true"],
       ["a script in it", `${download}\npython3 - <<'E'\nsave('film.mp4')\nE`, "true"],

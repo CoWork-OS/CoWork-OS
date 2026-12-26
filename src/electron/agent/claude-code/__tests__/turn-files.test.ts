@@ -47,6 +47,40 @@ describe("the files a turn made", () => {
     expect(events).toEqual([["file_created", { path: "final.mp4", type: "video" }]]);
   });
 
+  describe("next to a download", () => {
+    const run = (commandId: string, command: string, during: () => void) => {
+      files.command({ commandId, command, type: "start" });
+      during();
+      files.command({ commandId, command, type: "end" });
+    };
+    const download = 'get(){ curl -sL -o "$2" "$1"; }\nget https://example.com/a real.webm & wait';
+
+    it("does not show what was only downloaded", async () => {
+      run("1", `${download}; ffprobe -v error real.webm`, () => write("ref/real.webm"));
+      await files.finish("I compared both and found four differences.");
+      expect(events).toEqual([]);
+    });
+
+    it("shows a download that the answer names", async () => {
+      run("1", download, () => write("real.webm"));
+      await files.finish("I saved it as real.webm.");
+      expect(events).toEqual([["file_created", { path: "real.webm", type: "video" }]]);
+    });
+
+    it.each([
+      ["another command", "true", "ffmpeg -i real.webm film.mp4"],
+      ["the same command", `${download}; ffmpeg -y -i real.webm film.mp4`, "true"],
+      ["a script in it", `${download}\npython3 - <<'E'\nsave('film.mp4')\nE`, "true"],
+    ])("shows what %s made of it", async (_name, first, second) => {
+      run("1", download, () => write("real.webm", 1));
+      files.command({ commandId: "2", command: first, type: "start" });
+      run("3", second, () => write("film.mp4"));
+      files.command({ commandId: "2", command: first, type: "end" });
+      await files.finish("Done!");
+      expect(events).toEqual([["file_created", { path: "film.mp4", type: "video" }]]);
+    });
+  });
+
   it("plays an earlier video again when a later answer points at it", async () => {
     write("old/film.mp4", 90_000);
     write("out/film.mp4", 60_000);

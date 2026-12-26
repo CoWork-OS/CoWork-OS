@@ -54,6 +54,35 @@ describe("text a command only writes to a file", () => {
       "python3 - <<'EOF'\nedit('a.cpp', 'after shutdown', 'float dd')\nEOF\nclang++ a.cpp -o a && ./a",
     ],
     ["prose", write("notes.md", "Ask your admin before you use sudo rm here.")],
+    [
+      "Python beside grouped builds, a list of numbers and settings",
+      `python3 - <<'EOF'\nedit('vol/main.mm', '// fires after shutdown', 'float dd')\nEOF
+(clang++ -O2 vol/main.mm -o vol/vol -framework Metal 2>&1 | grep error) &
+(clang++ -O3 a.cpp -o audio/synth && ./audio/synth | tail -2) & wait
+F=(100 180 1150)
+SUB=2 ./vol/vol out/p2 960 $F 2>&1 | grep -v ^frame; python3 sheet.py out/p2; ls out/p2 | wc -l`,
+    ],
+    [
+      "a Python file that is run beside a program",
+      `cp vol/k.metal vol/k_v2.metal\n${write(
+        "patch_k.py",
+        "s=open('vol/k.metal').read()\ns=s.replace('dd*=1;','dd=mix(dd,1);')",
+        "python3 patch_k.py && SUB=3 LOAD=data/snap ./vol/vol out/p6 2560 > log/p6.txt 2>&1; tail -n 5 log/p6.txt",
+      )}`,
+    ],
+    [
+      "Python beside a script that was there before",
+      "python3 - <<'EOF'\nedit('a.cpp',[\n # at shutdown\n ('a','b')])\nEOF\ncc a.cpp -o sim/run && ./sim/run && ./rebuild.sh | head -1",
+    ],
+    [
+      "Python that calls ffmpeg",
+      `./vol/vol out/p7 > log/p7.txt 2>&1
+python3 -I - <<'EOF'
+import subprocess,numpy as np
+r=subprocess.run(['ffmpeg','-i','out/p7.mp4','-'],capture_output=True).stdout
+dd=np.abs(r)
+EOF`,
+    ],
   ])("does not read %s as commands", (_name, command) => {
     expect(runsSensitiveShellCommand(command)).toBe(false);
     expect(runsAutoApprovalBarredCommand(command)).toBe(false);
@@ -118,6 +147,39 @@ describe("text a command only writes to a file", () => {
     ["a heredoc in a comment", "# ; python3 - <<'EOF'\nsudo reboot\nEOF"],
     ["a written file in a comment", "# ; cat > a.c <<'EOF'\nsudo reboot\nEOF"],
     ["Python piped into a shell", `python3 - <<'EOF' | sh\nprint("sudo reboot")\nEOF`],
+    [
+      "a written Python file that starts a program",
+      write("a.py", 'import os\nos.system("sudo reboot")', "python3 a.py; ./x"),
+    ],
+    [
+      "a written Python file that writes a program",
+      write("a.py", 'open("run","w").write("sudo reboot")', "python3 a.py; X=1 ./run"),
+    ],
+    ["a written Python file given to a program", write("a.py", 'print("sudo reboot")', "./x a.py")],
+    ...[
+      'subprocess.run(["ffmpeg"])\nsubprocess.run(["sudo", "reboot"])',
+      'subprocess.run(["ffmpeg", "sudo reboot"], executable="/bin/sh")',
+      'subprocess.run(["ffmpeg", "sudo reboot"], shell=True)',
+      'subprocess.run(["ffmpeg", "sudo reboot"], env={"PATH": "."})',
+      'subprocess.run(["ffmpeg", "sudo reboot"], **more)',
+      'os.environ["PATH"]="."\nsubprocess.run(["ffmpeg", "sudo reboot"])',
+      'subprocess.run("ffmpeg; sudo reboot")',
+      'run=subprocess.run\nrun(["sudo", "reboot"])',
+      'import subprocess as s\ns.run(["sudo", "reboot"])',
+    ].map((body) => [`Python: ${body.split("\n").at(-1)}`, `python3 - <<'EOF'\n${body}\nEOF`]),
+    ["source beside any script", write("a.c", "sudo reboot", "cc x.c; ./build.sh")],
+    ["a script beside a Python file", write("a.py", "'sudo reboot'", "python3 a.py; ./build.sh")],
+    [
+      "Python that writes a script",
+      `python3 - <<'EOF'\nopen("b.sh","w").write("sudo reboot")\nEOF\n./b.sh`,
+    ],
+    ["Python that turns it off itself", `python3 - <<'EOF'\n# sudo\nlib.reboot (0)\nEOF`],
+    ["a command in brackets", write("a.c", "sudo reboot", "(cc x.c && ksh93 a.c) & wait")],
+    ["a changed path for a program", write("a.c", "sudo reboot", "PATH=. ./x")],
+    ["a library put into a program", write("a.c", "sudo reboot", "DYLD_X=a ./x")],
+    ["settings for a shell", write("a.c", "sudo reboot", "X=1 ksh93 a.c")],
+    ["a copy to a program", write("a.c", "sudo reboot", "cp a.c run; ./run")],
+    ["a function in brackets", write("a.c", "sudo reboot", "ls() (ksh93 a.c)\nls")],
     ["a zx script", write("a.mjs", 'import "zx/globals";\nawait $`sudo reboot`', "node a.mjs")],
     ["os.system", write("a.py", 'import os\nos.system("sudo reboot")', "python3 a.py")],
     [

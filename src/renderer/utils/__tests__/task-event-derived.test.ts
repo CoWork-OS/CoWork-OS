@@ -5,6 +5,7 @@ import {
   taskSurfaceFailureStormTask,
 } from "../../perf-fixtures/task-surface-failure-storm.fixture";
 import {
+  deriveReferencedFiles,
   deriveToolUsage,
   scopeEventsToTask,
   deriveSharedTaskEventUiState,
@@ -27,6 +28,38 @@ function makeEvent(
     ...overrides,
   };
 }
+
+describe("rows and the events they came from", () => {
+  it("gives rows their place in the list it returns, so commands can be put between them", () => {
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "executing" } as Any,
+      workspace: null,
+      verboseSteps: true,
+      rawEvents: [
+        makeEvent("u1", 1, "user_message", { message: "Compare the venues" }),
+        makeEvent("p1", 2, "progress_update", { message: "Thinking" }),
+        makeEvent("t1", 3, "tool_call", { tool: "read_file", input: { path: "a.md" } }),
+        makeEvent("e1", 4, "error", { message: "No connection" }),
+        makeEvent("e2", 5, "error", { message: "No connection" }),
+        makeEvent("a1", 6, "assistant_message", { message: "Compared." }),
+      ],
+    });
+    const items = shared.baseTimelineItems.filter((item) => item.kind === "event");
+    expect(items.length).toBeGreaterThan(1);
+    for (const item of items) expect(shared.filteredEvents[item.eventIndex]).toBe(item.event);
+  });
+});
+
+describe("deriveReferencedFiles", () => {
+  it("counts every file that was read, the newest first and each once", () => {
+    const read = (file: number, at: number) =>
+      makeEvent(`r${at}`, at, "tool_call", { tool: "read_file", input: { path: `${file}.md` } });
+    const events = Array.from({ length: 14 }, (_, index) => read(index, index));
+    const files = deriveReferencedFiles([...events, read(3, 20)]);
+    expect(files).toHaveLength(14);
+    expect(files.slice(0, 2)).toEqual(["3.md", "13.md"]);
+  });
+});
 
 describe("deriveToolUsage", () => {
   it("drops files Review put back from the Files list, even when the completion summary names them", () => {

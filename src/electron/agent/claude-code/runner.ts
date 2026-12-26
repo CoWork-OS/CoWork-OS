@@ -259,6 +259,14 @@ function describeToolUse(
   }
 }
 
+/** What a step's row names: the file it read, the page it fetched or the words it looked for. */
+function whatItWasFor(call: { tool: string; input: Message }): Message {
+  if (!["read_file", "web_fetch", "web_search", "grep", "glob"].includes(call.tool)) return {};
+  return Object.fromEntries(
+    Object.entries(call.input).map(([key, value]) => [key, redactForHistory(text(value), 2_000)]),
+  );
+}
+
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -677,7 +685,10 @@ export class ClaudeCodeRunner {
       { tool: string; name?: string; path?: string; isNew?: boolean; input: Message }
     >();
     const changedPaths = new Set<string>();
-    const commands = new CommandOutputs((payload) => emitEvent("command_output", payload));
+    const commands = new CommandOutputs((payload) => {
+      options.files.command(payload);
+      emitEvent("command_output", payload);
+    });
     const stopOne = async (id: string, force = false) => {
       const command = commands.commandOf(id);
       if (!child.pid || command === undefined) return false;
@@ -827,7 +838,7 @@ export class ClaudeCodeRunner {
           ...(call.tool === "run_command" || (call.path && success) ? {} : { ownRow: true }),
           success,
           ...picture,
-          ...(success ? { result: { output } } : { error: output }),
+          ...(success ? { result: { output, ...whatItWasFor(call) } } : { error: output }),
         });
         // Only a change the person allowed, and that worked, counts.
         if (call.path && success && options.allowedCalls.has(id)) {

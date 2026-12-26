@@ -40,6 +40,7 @@ import { normalizeEventsForTimelineUi } from "../utils/timeline-projection";
 import { getEffectiveTaskEventType } from "../utils/task-event-compat";
 import { deriveRevisionAwarePlanSteps } from "../utils/task-status-projection";
 import {
+  deriveReferencedFiles,
   deriveToolUsage,
   type FileInfo,
   type SharedTaskEventUiState,
@@ -1848,21 +1849,7 @@ function RightPanelComponent({
   // Extract referenced files from tool results (files that were read)
   const referencedFiles = useMemo((): string[] => {
     if (sharedTaskEventUi) return sharedTaskEventUi.referencedFiles;
-    const files = new Set<string>();
-
-    events.forEach((event) => {
-      if (getEffectiveTaskEventType(event) === "tool_call") {
-        // Check if it's a read_file or list_directory call
-        if (event.payload.tool === "read_file" && event.payload.input?.path) {
-          files.add(event.payload.input.path);
-        }
-        if (event.payload.tool === "search_files" && event.payload.input?.path) {
-          files.add(event.payload.input.path);
-        }
-      }
-    });
-
-    return Array.from(files).slice(0, 10); // Limit to 10 most recent
+    return deriveReferencedFiles(events);
   }, [events, sharedTaskEventUi]);
 
   // Extract tool names used in this task/session (for connector filtering)

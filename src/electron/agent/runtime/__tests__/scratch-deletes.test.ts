@@ -37,6 +37,7 @@ describe("deleting the session's own temporary files", () => {
     "rm -f render/*.png 'film/render/a.png' 2>/dev/null",
     "python3 - <<'EOF'\nit's = 1 << 3\nEOF\nrm -rf film/render",
     "B=/Applications/Blender.app/Contents/MacOS/Blender; time N=2 ./vol/vol a; $B -b a.blend; rm -rf film/render",
+    "cd film/render; rm -f prev/*.png; python3 a.py; cd ../..; awk 1 a.csv; z docs",
     // The link itself goes, not what it leads to.
     "rm -rf film/linked",
   ])("is not asked about: %s", (command) => expect(asks(command)).toBe(false));
@@ -76,6 +77,10 @@ describe("deleting the session's own temporary files", () => {
     "B=/bin/x; for B in cd; do $B /; rm -rf film/render; done",
     "cd film / && rm -rf render",
     "z docs; rm -rf film/render",
+    "rm -rf film/render; cd /; rm -rf film/render",
+    "for i in 1 2; do rm -rf film/render; cd ..; done",
+    "rm -rf film/render & cd /",
+    "f() { rm -rf film/render; }; cd /; f",
     "CDPATH=/ ; cd film && rm -rf render",
     "mv ~/Pictures film/new; rm -rf film/new",
     "# <<'X'\ncd /\nX\nrm -rf film/render",

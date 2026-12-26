@@ -8,8 +8,9 @@
  *
  * Two kinds of text have a wider list, because no shell reads them by accident: source code for a
  * compiler (`cat > synth.cpp`, then `clang++ … && ./synth`), and a program that Python itself
- * reads (`python3 - <<'EOF'`). Beside those, compilers may stand, and programs run by their path
- * that are not given the written file.
+ * reads (`python3 - <<'EOF'`, or `cat > a.py`, then `python3 a.py`). Beside those, compilers may
+ * stand, copies of source code to source code, and programs run by their path that are not given
+ * the written file. Such a Python program may call ffmpeg by name, which runs nothing itself.
  */
 
 export const WRITTEN_FILE_PLACEHOLDER = "WRITTEN_FILE_CONTENT";
@@ -32,9 +33,11 @@ const TEXT_FILE =
 const COMPILED_FILE =
   /\.(?:glsl|vert|frag|comp|hlsl|metal|wgsl|c|cc|cpp|cxx|h|hpp|cu|cuh|rs|go|swift|java|kt|cs|m|mm)$/i;
 /** `python3 - <<'EOF'` or `python3 <<'EOF'`, alone on its line. */
-const PYTHON_READS_IT = /(?:^|&&|;)[ \t]*python(?:3(?:\.\d+)?)?(?:[ \t]+-u)?(?:[ \t]+-)?[ \t]*$/;
+const PYTHON_READS_IT = /(?:^|&&|;)[ \t]*python(?:3(?:\.\d+)?)?(?:[ \t]+-[uI])*(?:[ \t]+-)?[ \t]*$/;
 /** Calls that turn the computer off without starting a program, and code in assembler. */
 const ACTS_WITHOUT_A_PROGRAM = /\b(?:reboot|shutdown|syscall|asm|__asm\w*)\s*(?:volatile\s*)?\(/i;
+/** The same in Python, where a call starts on the line of its name: `# at shutdown` is none. */
+const PYTHON_ACTS = /\b(?:reboot|shutdown|syscall|asm|__asm\w*)[ \t\\]*\(/i;
 /** A program that writes a script could have it run later in the same command. */
 const WRITES_A_SCRIPT = /#!|chmod|\.(?:sh|bash|zsh|command|tool)\b/i;
 /** Ways to start a program that STARTS_PROGRAMS leaves out, such as `run = os.system`. */
@@ -47,9 +50,43 @@ const COMPILER =
 const PROGRAM_PATH =
   /^(?:\/Applications\/[\w.-]+\.app\/Contents\/MacOS\/[\w-]+|(?:\.\/|[\w-]+\/)(?:[\w-]+\/)*(?:[\w-]+|a\.out))$/;
 
+/** A shell script that was there before. It may stand beside a program that Python reads itself. */
+const SCRIPT_PATH = /^(?:\.\/|[\w-]+\/)(?:[\w-]+\/)*[\w-]+\.sh$/;
+
 /** `F="75 98 150"`: a value in quotes, not a command name. */
 const QUOTED_SETTING =
   /(^|[;&\n])[ \t]*(?!PATH|path)\w+=(?:"[^"$`\\]*"|'[^']*')(?=[ \t]*(?:$|[;&\n]))/g;
+
+/** `F=(100 180 235)`: a list of numbers, not commands in brackets. */
+const NUMBER_LIST = /(^|[;&\n])[ \t]*(?!PATH|path)\w+=\([\d \t.-]*\)(?=[ \t]*(?:$|[;&\n]))/g;
+
+/** `(clang++ a.cpp | grep error) &`: brackets around commands. What is inside is still read. */
+const GROUP_START = /(^|[;&|\n])[ \t]*\((?!\()/g;
+const GROUP_END = /\)(?=[ \t]*(?:$|[;&|\n]))/g;
+
+/** `SUB=2 LOAD=data/a ./render`: settings for one program, none that change how programs start. */
+const PROGRAM_SETTINGS =
+  /^(?:(?!PATH|LD_|DYLD_|ENV=|BASH|SHELL|IFS|CDPATH|PYTHON|NODE)[A-Z][A-Z0-9_]*=[\w./+-]*[ \t]+)+(?=[./\w-]+(?:\s|$))/;
+
+/** `cp a.metal b.metal`: source code stays source code, which no shell reads by accident. */
+const COPIES_SOURCE = new RegExp(
+  String.raw`(^|[;&\n])[ \t]*cp[ \t]+(?:-p[ \t]+)?[\w./+-]+${COMPILED_FILE.source.slice(0, -1)}[ \t]+[\w./+-]+${COMPILED_FILE.source.slice(0, -1)}(?=[ \t]*(?:$|[;&\n]))`,
+  "g",
+);
+
+/** A Python call of ffmpeg or ffprobe by a name in quotes, with its arguments in a list. */
+const CALLS_FFMPEG =
+  /\bsubprocess\.(?:run|call|check_call|check_output)\(\s*\[\s*(['"])(?:ffmpeg|ffprobe)\1(?=\s*[,\]])/g;
+/** What could make that name mean another program. */
+const CHANGES_THE_CALL = /\b(?:executable|env|preexec_fn)\s*=|environ|putenv|\*\*/;
+
+/** A Python program without its calls of ffmpeg, so that any other call still shows. */
+function withoutFfmpegCalls(body: string): string {
+  if (CHANGES_THE_CALL.test(body)) return body;
+  return body
+    .replace(CALLS_FFMPEG, "ffmpeg([")
+    .replace(/^([ \t]*import\b[^\n;]*?)\bsubprocess\b(?!\s+as\b)/gm, "$1ffmpeg");
+}
 
 /** `grep -E 'error|warning'`: the pattern is not two commands. */
 const GREP_PATTERN = /(?<=[\s|;&]e?grep(?:[ \t]+-\w+)*[ \t]+)(?:'[^'\n]*'|"[^"$`\\\n]*")(?=\s|$)/g;
@@ -66,9 +103,12 @@ const HANDS_FILES_TO_A_SHELL =
 const RUNS_TEXT = /`|[$<>]\(|<<<|(?:^|[;&|(\n]|\b(?:do|then|else|time|nohup|command)\b)\s*["']?\$/;
 const HARMLESS_SUBSTITUTION = /\$\((?:seq|date|nproc|pwd)\b[^()`$]*\)/g;
 
-/** What may stand beside the heredoc. None of these runs a file, except the last two groups. */
+/**
+ * What may stand beside the heredoc. None of these runs a file, except the last two groups. An `rm`
+ * asks for itself: only the text of the heredoc is left out.
+ */
 const HARMLESS_COMMAND =
-  /^(?:cat|cd|cmp|date|diff|du|echo|egrep|false|ffmpeg|ffprobe|fgrep|file|grep|head|ls|mkdir|printf|pwd|seq|sleep|stat|tail|test|touch|true|wait|wc|done|fi)$/;
+  /^(?:cat|cd|cmp|date|diff|du|echo|egrep|false|ffmpeg|ffprobe|fgrep|file|grep|head|ls|mkdir|printf|pwd|rm|seq|sleep|stat|tail|test|touch|true|wait|wc|done|fi)$/;
 /** These run a script by its name. What is written to that script is searched for programs. */
 const SCRIPT_RUNNER = /^(?:(?:\.\/)?\.?venv\/bin\/)?(?:python(?:3(?:\.\d+)?)?|node)$/;
 const SCRIPT_ARGUMENTS = /^(?:-[uB]\s+)*["']?[\w./@+-]+\.(?:py|js|mjs|cjs)["']?(?:\s|$)/;
@@ -167,7 +207,7 @@ export function maskWrittenFileContents(command: string): string {
     outer.push(WRITTEN_FILE_PLACEHOLDER, lines[end]);
     index = end;
   }
-  const around = outer.join("\n");
+  const around = outer.join("\n").replace(COPIES_SOURCE, "$1");
   if (
     HANDS_FILES_TO_A_SHELL.test(around) ||
     RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1"))
@@ -179,26 +219,36 @@ export function maskWrittenFileContents(command: string): string {
   // A compiler, and a program run by its path that is told nothing about the written files.
   const names = bodies.flatMap(({ file }) => (file ? [file.replace(/^.*\//, "")] : []));
   const programs: string[] = [];
+  let runsScript = false;
   const onlyBuilds = onlyHarmlessCommands(
-    others.replace(QUOTED_SETTING, "$1").replace(GREP_PATTERN, "x"),
-    (name, command) => {
-      if (COMPILER.test(command)) return true;
-      if (!PROGRAM_PATH.test(name) || /[*?[]/.test(command)) return false;
+    others
+      .replace(QUOTED_SETTING, "$1")
+      .replace(NUMBER_LIST, "$1")
+      .replace(COPIES_SOURCE, "$1")
+      .replace(GREP_PATTERN, "x")
+      .replace(GROUP_START, "$1")
+      .replace(GROUP_END, ""),
+    (_name, whole) => {
+      const command = whole.replace(PROGRAM_SETTINGS, "");
+      const [name] = command.split(/\s/, 1);
+      if (COMPILER.test(command)) return command === whole;
+      if (SCRIPT_PATH.test(name)) runsScript = true;
+      else if (!PROGRAM_PATH.test(name)) return false;
+      if (/[*?[]/.test(command)) return false;
       if (names.some((file) => command.includes(file))) return false;
       programs.push(name.replace(/^.*\//, ""));
       return true;
     },
   );
   for (const { file, at, body } of bodies) {
-    if (STARTS_PROGRAMS.test(body)) {
-      outer[at] = body;
-      continue;
-    }
-    if (file === undefined) {
+    if (file === undefined || (!onlyHarmless && /\.py$/i.test(file))) {
+      const code = withoutFfmpegCalls(body);
       if (
         !onlyBuilds ||
-        COULD_START_PROGRAMS.test(body) ||
-        ACTS_WITHOUT_A_PROGRAM.test(body) ||
+        (runsScript && file !== undefined) ||
+        STARTS_PROGRAMS.test(code) ||
+        COULD_START_PROGRAMS.test(code) ||
+        PYTHON_ACTS.test(body) ||
         WRITES_A_SCRIPT.test(body) ||
         // It could have written the program that is run beside it.
         programs.some((name) => new RegExp(String.raw`["'/]${name}["']`).test(body))
@@ -207,10 +257,15 @@ export function maskWrittenFileContents(command: string): string {
       }
       continue;
     }
+    if (STARTS_PROGRAMS.test(body)) {
+      outer[at] = body;
+      continue;
+    }
     if (
       !onlyHarmless &&
       !(
         onlyBuilds &&
+        !runsScript &&
         COMPILED_FILE.test(file) &&
         !COULD_START_PROGRAMS.test(body) &&
         !ACTS_WITHOUT_A_PROGRAM.test(body)

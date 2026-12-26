@@ -868,43 +868,46 @@ export function deriveTaskStatusStrip(args: {
 
   const retryLabel =
     taskRetryLabel ??
-    (state === "working"
-      ? (deriveModelRetryLabel(args.retryEvents ?? args.events) ??
-        liveActivityLabel(args.retryEvents ?? args.events))
-      : undefined);
+    (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
+  const activityLabel =
+    !retryLabel && state === "working"
+      ? liveActivityLabel(args.retryEvents ?? args.events)
+      : undefined;
+  const nowLabel = retryLabel ?? activityLabel;
+  let phaseLabel = guidance || waitedFor || undefined;
+  if (!phaseLabel && !failureLabel && !automaticWait) {
+    const groupLabel = currentGroup?.latestActivityLabel;
+    if (nowLabel) phaseLabel = nowLabel;
+    // The strip already shows `primaryLabel`; a phase label that reads the same (a running
+    // group whose latest event resolves to "Working") would print the state twice.
+    else if (
+      groupLabel &&
+      !labelsAreEquivalent(groupLabel, primaryLabel) &&
+      (state === "working" || !readsAsInProgress(groupLabel))
+    ) {
+      phaseLabel = groupLabel;
+    } else if (
+      activeStep?.description &&
+      !labelsAreEquivalent(activeStep.description, primaryLabel)
+    ) {
+      phaseLabel =
+        state === "working"
+          ? planStepLabel(activeStep.description)
+          : // "Running …" would read as still running next to "Paused".
+            plainStepDescription(activeStep.description);
+    }
+  }
   return {
     visible,
     state,
     tone: state === "completed" && !outcome?.successful ? "warning" : toneForState(state),
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
-    // The strip already shows `primaryLabel`; a phase label that reads the same (a running
-    // group whose latest event resolves to "Working") would print the state twice.
-    ...(guidance
-      ? { phaseLabel: guidance }
-      : waitedFor
-        ? { phaseLabel: waitedFor }
-        : failureLabel || automaticWait
-          ? {}
-          : retryLabel
-            ? { phaseLabel: retryLabel }
-            : currentGroup?.latestActivityLabel &&
-                !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-                (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
-              ? { phaseLabel: currentGroup.latestActivityLabel }
-              : activeStep?.description &&
-                  !labelsAreEquivalent(activeStep.description, primaryLabel)
-                ? {
-                    phaseLabel:
-                      state === "working"
-                        ? planStepLabel(activeStep.description)
-                        : // "Running …" would read as still running next to "Paused".
-                          plainStepDescription(activeStep.description),
-                  }
-                : {}),
+    ...(phaseLabel ? { phaseLabel } : {}),
+    // Two counts leave no room for a label, and what goes on now says more than the second one.
     compactMetricSlots: selectTaskStatusMetricSlots(
       args.outcomeMetrics,
-      guidance || waitedFor ? 1 : 2,
+      guidance || waitedFor || (state === "working" && phaseLabel) ? 1 : 2,
     ),
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),

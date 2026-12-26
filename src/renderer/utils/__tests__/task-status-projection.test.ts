@@ -497,6 +497,23 @@ describe("activity and status projections", () => {
 
     expect(model.phaseLabel).toBe("Running a command");
   });
+
+  it("keeps room for what goes on now beside the counts", () => {
+    const metric = (kind: string) => ({ kind, value: 1, sourceEventIds: ["e"] });
+    const strip = (payload: Record<string, unknown>) =>
+      deriveTaskStatusStrip({
+        task: { id: "task-1", status: "executing", updatedAt: 1_001 } as Any,
+        events: [event("line", 1, "llm_streaming", payload)],
+        planSteps: [],
+        activityGroups: [],
+        outcomeMetrics: [metric("files_changed"), metric("artifacts_created")] as Any,
+        outputSummary: null,
+      });
+    const model = strip({ activity: true, text: "Writing a command (12 s)" });
+    expect(model.phaseLabel).toBe("Writing a command");
+    expect(model.compactMetricSlots).toHaveLength(1);
+    expect(strip({ text: "Hello" }).compactMetricSlots).toHaveLength(2);
+  });
 });
 
 describe("model provider retries", () => {

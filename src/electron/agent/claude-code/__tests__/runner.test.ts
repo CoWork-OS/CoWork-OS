@@ -326,6 +326,36 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
+  it("keeps with a result which file, page or words it was for", async () => {
+    const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
+    const step = (id: string, name: string, input: unknown) => [
+      {
+        print: { type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } },
+      },
+      {
+        print: {
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+        },
+      },
+    ];
+    steps(
+      { init: {} },
+      ...step("a", "Read", { file_path: "notes.txt" }),
+      ...step("b", "WebFetch", { url: `https://example.com/a?key=${key}`, prompt: "Read it" }),
+      ...step("c", "WebSearch", { query: "launch dates" }),
+      done(),
+    );
+    await create().prompt("Go");
+    const results = events.filter(({ type }) => type === "tool_result");
+    expect(results.map(({ payload }) => payload.result)).toMatchObject([
+      { output: "ok", path: expect.stringContaining("notes.txt") },
+      { url: expect.stringContaining("https://example.com/a") },
+      { query: "launch dates" },
+    ]);
+    expect(JSON.stringify(results)).not.toContain("sk-ant-api03");
+  });
+
   it("shows the picture it looked at, as it was then", async () => {
     const input = { file_path: "still.png" };
     const source = { type: "base64", media_type: "image/png", data: "eA==" };

@@ -21,6 +21,9 @@ function openConnectorSettings(): void {
   window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "connectors" } }));
 }
 
+/** The opened list names the newest files; the count covers all of them. */
+const MAX_LISTED_FILES = 20;
+
 /** One line of the section: what it is, a short value, and its details when opened. */
 function ContextRow({
   icon: Icon,
@@ -251,7 +254,7 @@ export const RightPanelContextSection = memo(
             )}
             {referencedFiles.length > 0 && (
               <ContextRow icon={FileText} label="Files read" value={String(referencedFiles.length)}>
-                {referencedFiles.map((file) => (
+                {referencedFiles.slice(0, MAX_LISTED_FILES).map((file) => (
                   <div key={file} className="context-detail">
                     <ClickableFilePath
                       path={file}
@@ -261,6 +264,12 @@ export const RightPanelContextSection = memo(
                     />
                   </div>
                 ))}
+                {referencedFiles.length > MAX_LISTED_FILES && (
+                  <div className="context-detail">
+                    {referencedFiles.length - MAX_LISTED_FILES} earlier{" "}
+                    {referencedFiles.length - MAX_LISTED_FILES === 1 ? "file" : "files"}
+                  </div>
+                )}
               </ContextRow>
             )}
           </div>

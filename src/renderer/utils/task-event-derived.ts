@@ -888,20 +888,25 @@ export function deriveToolUsage(events: TaskEvent[]): ToolUsage[] {
   return [...toolMap.values()].sort((a, b) => b.lastUsed - a.lastUsed);
 }
 
-function deriveReferencedFiles(events: TaskEvent[]): string[] {
+/** The files that were read, the newest first. */
+export function deriveReferencedFiles(events: TaskEvent[]): string[] {
   const files = new Set<string>();
+  const add = (file: string) => {
+    files.delete(file);
+    files.add(file);
+  };
   for (const event of events) {
     const payload = asObject(event.payload);
     const input = asObject(payload.input);
     if (getEffectiveTaskEventType(event) !== "tool_call") continue;
     if (payload.tool === "read_file" && typeof input.path === "string") {
-      files.add(input.path);
+      add(input.path);
     }
     if (payload.tool === "search_files" && typeof input.path === "string") {
-      files.add(input.path);
+      add(input.path);
     }
   }
-  return [...files].slice(0, 10);
+  return [...files].reverse();
 }
 
 function deriveUsedToolNames(events: TaskEvent[]): Set<string> {

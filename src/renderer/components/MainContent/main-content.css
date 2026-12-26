@@ -2913,57 +2913,62 @@
   animation: pulse 1s ease-in-out infinite;
 }
 
+/* Where a forked session came from: a quiet divider in the size and colors of the turn header. */
 .session-lineage-footer {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 6px;
   width: 100%;
-  margin: 28px 0 10px;
-  color: var(--color-text-muted);
+  margin: 16px 0 4px;
 }
 
 .session-lineage-footer-rule {
   flex: 1 1 0;
   min-width: 32px;
   height: 1px;
-  background: var(--color-border);
+  background: var(--color-border-subtle);
 }
 
 .session-lineage-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 0 2px;
+  gap: 6px;
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-accent);
-  font: inherit;
+  color: var(--color-text-secondary);
   /* The footer can sit inside monospace transcript blocks; it is UI, not output. */
   font-family: var(--font-ui);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.2;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.session-lineage-link svg {
+  flex-shrink: 0;
 }
 
 .session-lineage-link:hover {
-  color: var(--color-accent-hover);
+  background: var(--color-bg-hover);
+  color: var(--color-text);
 }
 
 .session-lineage-link:focus-visible {
   outline: 2px solid var(--color-focus, var(--color-accent));
-  outline-offset: 3px;
+  outline-offset: 1px;
 }
 
-.session-lineage-link.static {
+.session-lineage-link.static,
+.session-lineage-link.static:hover {
+  background: transparent;
   color: var(--color-text-muted);
   cursor: default;
-  text-decoration: none;
 }
 
 /* A reply to part of an answer carries that part above its own text, inside the bubble. Colors

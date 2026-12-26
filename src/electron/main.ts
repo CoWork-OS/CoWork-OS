@@ -7,6 +7,7 @@ import {
   getBrowserCredentialService,
 } from "./browser/credentials/browser-credential-service";
 import { registerBrowserVaultIpc } from "./browser/credentials/browser-vault-ipc";
+import { installGuestEventGate } from "./security/guest-event-gate";
 import { installGuestIpcGate } from "./security/guest-ipc-gate";
 import { registerSecretSourcesIpc } from "./security/secret-references/secret-sources-ipc";
 import { BROWSER_VAULT_IPC } from "../shared/browser-vault";
@@ -668,6 +669,8 @@ const logger = createLogger("Main");
 const cronLogger = createLogger("Cron");
 // Before any handler is registered: a guest window reaches only allowlisted channels.
 installGuestIpcGate(ipcMain);
+// Before any window is created: a guest window receives only allowlisted events.
+installGuestEventGate(app);
 let startupLaneStartedAt = Date.now();
 
 function shouldAutoEnableDesktopControlPlane(): boolean {

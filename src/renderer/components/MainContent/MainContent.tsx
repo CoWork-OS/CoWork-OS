@@ -3115,25 +3115,26 @@ function MainContentComponent({
     }, pool[0]).id;
   }, [canvasSessions, latestUserMessageTimestamp]);
 
-  const baseTimelineItems = useMemo<BaseTimelineItem[]>(() => {
+  // The rows and the events they were made from. Rows and commands find each other by position in
+  // that list, and `filteredEvents` can hold a few more or fewer, so it must not stand in for it.
+  const { baseTimelineItems, filteredEvents: timelineEvents } = useMemo<
+    Pick<SharedTaskEventUiState, "baseTimelineItems" | "filteredEvents">
+  >(() => {
     if (
       !verboseSteps &&
       effectiveSharedTaskEventUi &&
       task?.agentConfig?.botConversation !== true
     ) {
-      return effectiveSharedTaskEventUi.baseTimelineItems;
+      return effectiveSharedTaskEventUi;
     }
-    return measureRendererPerf(
-      "MainContent.baseTimelineItems",
-      rendererPerfLoggingEnabled,
-      () =>
-        deriveSharedTaskEventUiState({
-          rawEvents,
-          task,
-          workspace,
-          verboseSteps,
-          isReplayMode,
-        }).baseTimelineItems,
+    return measureRendererPerf("MainContent.baseTimelineItems", rendererPerfLoggingEnabled, () =>
+      deriveSharedTaskEventUiState({
+        rawEvents,
+        task,
+        workspace,
+        verboseSteps,
+        isReplayMode,
+      }),
     );
   }, [
     rawEvents,
@@ -3292,11 +3293,11 @@ function MainContentComponent({
   const commandOutputSessionsByInsertIndex = useMemo(
     () =>
       groupCommandsByInsertIndex(
-        filteredEvents,
+        timelineEvents,
         visibleCommandOutputSessions,
         toolCallPairing.claimedResultIds,
       ),
-    [filteredEvents, toolCallPairing.claimedResultIds, visibleCommandOutputSessions],
+    [timelineEvents, toolCallPairing.claimedResultIds, visibleCommandOutputSessions],
   );
 
   // Toggle verbose mode and persist to appearance settings

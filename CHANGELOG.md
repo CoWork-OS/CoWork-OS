@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fewer needless approval questions with **Full access**. Words such as "shutdown" or a variable named `dd` in a Python program or source file that a command writes, builds or runs are no longer taken for commands, also when the command builds in the background, runs a program with settings in front, or calls ffmpeg from Python. Real `rm`, `sudo` and `shutdown` commands still ask.
+- In a Claude Code session, a file a command downloaded for reference is no longer shown as the result of the turn. It is still shown when the reply names it.
+- Steps of a Claude Code session name the file they read, the site they fetched or the words they searched for. In the **Verbose** view, commands now stand where they ran instead of a few steps later.
+- **Files read** in the task panel counts every file instead of stopping at 10, and lists the newest 20.
+- The bar above the message box says what a running task is doing, for example "Writing a command", also when it shows changed files and results. The note about replies since your last visit goes away once you write in the session.
 - The final check of a task now gets time that fits what it has to look at. It always ended after 120 seconds, so finished work with a few pictures and a video was reported as failed although the check was still going. The limit is now 5 minutes plus more for each file, up to 15 minutes, and a check that makes no progress for 150 seconds ends earlier. The check is also no longer sent after temporary files the task has since moved or deleted.
 - A final check that runs out of time is now stopped. Before, the task was reported as unverified while the check went on in the background, still counted as running and still calling the model. The same goes for the sweep for stale notes and leftovers after a task. A check that was waiting when the app closed is no longer started again at the next launch.
 - Waiting for a sub-agent that is still at work no longer shows up as a failure. The step and the plan card said "Using wait for agent failed" or "An activity failed" when only the wait had ended; they now say that the sub-agent is still running. A sub-agent that failed, was cancelled or does not exist is still shown as a failure.

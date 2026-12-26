@@ -44,9 +44,7 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
   });
 
   it("marks a fallback phase by compact-slot position", () => {
-    expect(component).toContain(
-      "task-status-strip-phase phase-${model.compactMetricSlots.length + 1}",
-    );
+    expect(component).toContain("task-status-strip-phase phase-${metricSlots.length + 1}");
   });
 
   it("renders the wrapper only while the strip shows, clear of the composer", () => {

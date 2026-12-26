@@ -61,8 +61,35 @@ function names(answer: string, file: string): boolean {
   return false;
 }
 
+const DOWNLOADS =
+  /(?:^|[\s;&|({`])(?:curl|wget|aria2c|yt-dlp|youtube-dl|gh\s+release\s+download)\s|\burlretrieve\(/;
+const ASKS_THIS_COMPUTER = /\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
+const downloads = (command: string): boolean =>
+  command.split(/[;\n&|]+/).some((part) => DOWNLOADS.test(part) && !ASKS_THIS_COMPUTER.test(part));
+/** Programs that write a picture or video, at the start of a part of a command. */
+const MAKER =
+  /^(?:\w+=\S*\s+)*(?:ffmpeg|magick|convert|montage|gm|sox|rsvg-convert|python3?|node|blender|manim|\.{0,2}\/\S+)\s/;
+/** A script typed into the command, which can write any file it names. */
+const TYPED_SCRIPT = /(?:^|[\s;&|(])(?:python3?|node)\b[^\n]*<<[\s\S]*/;
+
+interface RanCommand {
+  command: string;
+  from: number;
+  to: number;
+}
+
+/** Whether the command itself makes this file, going by a part that names it as its output. */
+function makes(command: string, file: string): boolean {
+  if (names(TYPED_SCRIPT.exec(command)?.[0] ?? "", file)) return true;
+  return command
+    .split(/[;\n&|]+/)
+    .map((part) => part.trim())
+    .some((part) => MAKER.test(part) && names(part.replace(/\s-i\s+\S+/g, " "), file));
+}
+
 export class TurnFiles {
   private readonly startedAt = Date.now();
+  private readonly ran = new Map<string, RanCommand>();
   private readonly reported = new Set<string>();
   private readonly pictures = new Set<string>();
 
@@ -74,6 +101,33 @@ export class TurnFiles {
   /** Whether a file is there before it is written. */
   exists(file: string): boolean {
     return fsSync.existsSync(this.resolve(file));
+  }
+
+  /** A command as the conversation is told of it: its start, its output and its end. */
+  command({ commandId, command, type }: Record<string, unknown>): void {
+    const id = String(commandId);
+    if (type === "start") {
+      this.ran.set(id, { command: String(command), from: Date.now(), to: Infinity });
+    } else if (type === "end") {
+      const ran = this.ran.get(id);
+      if (ran) ran.to = Date.now();
+    }
+  }
+
+  /** Whether the file came from the internet, so it is material and not what was made. */
+  private wasDownloaded({ file, modifiedAt }: Found): boolean {
+    const during = [...this.ran.values()].filter(
+      // Some disks keep the time of a file in whole seconds or two.
+      ({ from, to }) => modifiedAt >= from - 2_000 && modifiedAt <= to + 1_000,
+    );
+    return (
+      during.some(({ command }) => downloads(command)) &&
+      // Another command that ran at that very moment may have made it.
+      !during.some(
+        ({ command, from, to }) =>
+          makes(command, file) || (!downloads(command) && modifiedAt >= from && modifiedAt <= to),
+      )
+    );
   }
 
   /** A file that Claude Code wrote or edited itself. */
@@ -131,8 +185,9 @@ export class TurnFiles {
     let results = found.filter(({ file }) => names(answer, file));
     if (!results.some(({ file }) => PICTURE.test(file) || VIDEO.test(file))) {
       // The answer names none, so take what is most likely the result and leave the pieces out.
-      const videos = found.filter(({ file }) => VIDEO.test(file)).slice(0, 1);
-      const pictures = found.filter(({ file }) => PICTURE.test(file) && !this.pictures.has(file));
+      const made = found.filter((entry) => !this.wasDownloaded(entry));
+      const videos = made.filter(({ file }) => VIDEO.test(file)).slice(0, 1);
+      const pictures = made.filter(({ file }) => PICTURE.test(file) && !this.pictures.has(file));
       const media =
         videos.length > 0 ? videos : pictures.length <= MAX_UNNAMED_PICTURES ? pictures : [];
       results = [...results, ...media];

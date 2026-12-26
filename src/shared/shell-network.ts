@@ -819,11 +819,18 @@ export function plainRelativeDeletes(command: string): {
   const tokens = text === undefined ? null : tokenizeShell(text);
   if (text === undefined || !tokens) return null;
   if (mayRedefineCommands(tokens, splitSegments(tokens, text.length))) return null;
-  const commands = simpleCommands(tokens);
+  const all = simpleCommands(tokens);
+  // What comes after the last `rm` can't change where it deletes, unless it runs again or beside it.
+  const last = all
+    .map(({ words }) => withoutReservedWords(words)[0]?.text === "rm")
+    .lastIndexOf(true);
+  const runsInOrder =
+    !/\b(?:for|while|until|select|trap|function|coproc)\b|(?<![&>])&(?![&>])|\(\s*\)/.test(text);
+  const commands = runsInOrder && last >= 0 ? all.slice(0, last + 1) : all;
   const folders: string[] = [];
-  const staysInside = commands.every(({ words: all }) => {
-    if (all[0]?.text === "for") return true;
-    const words = withoutReservedWords(all);
+  const staysInside = commands.every((simple) => {
+    if (simple.words[0]?.text === "for") return true;
+    const words = withoutReservedWords(simple.words);
     const written = words.find((word) => !/^(?:time$|\w+=)/.test(word.text))?.text;
     if (written === undefined) return true;
     // `B=/path/to/blender; $B …`, when the command sets it once.

@@ -12,7 +12,8 @@ describe("sqlite-ratchet", () => {
   it("keeps synchronous SQLite access on application threads at or below the register", () => {
     const result = checkRatchet();
     expect(formatReport(result)).toBe("");
-  });
+    // This parses every source file: about 2 s, but over 30 s on a very busy Mac.
+  }, 120_000);
 
   it("tracks only application-thread files with non-zero tracked counts", () => {
     const counts = (prepare: number, getDatabase = 0) => ({

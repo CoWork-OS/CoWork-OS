@@ -5388,16 +5388,12 @@ button.collab-timeline-thought-agent:hover {
   padding: 0;
 }
 
-/* The framed terminal keeps its full border inside the events column — a negative
-   left margin pushed its rounded left edge under the action block and clipped it. */
-.action-block-events > .command-output-container {
-  margin-left: 0;
-  margin-right: 0;
-  margin-bottom: 4px;
+/* Inside the events column the terminal window casts a smaller shadow. */
+.action-block-events .command-output-terminal > .command-output-container {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
 }
 
-/* The shell card keeps its full border inside the events column. */
+/* A command keeps its full border inside the events column. */
 .action-block-events > .command-output-minimal {
   margin-left: 0;
   margin-right: 0;
@@ -13235,7 +13231,6 @@ button.collab-timeline-thought-agent:hover {
 /* run_command keeps CoWork's own terminal frame — drop the outer card so the
    two chromes don't stack, and let it scroll instead of fading. */
 .step-feed-card .event-details.event-details-run-command,
-.step-feed-card .event-details:has(> .command-output-container),
 .step-feed-card .event-details:has(> .command-output-minimal) {
   padding: 0;
   border: none;

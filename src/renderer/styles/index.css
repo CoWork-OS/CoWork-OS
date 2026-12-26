@@ -13821,6 +13821,10 @@ a,
   box-shadow: none;
 }
 
+.command-output-terminal > .command-output-container {
+  margin: 0;
+}
+
 /* "Ran <command>" above the card, like the timeline's other step labels;
    clicking it folds the card away. */
 .command-shell-summary {
@@ -13956,16 +13960,40 @@ a,
   word-break: break-word;
 }
 
-/* Eight lines fit whole; a longer command shows half a line more, as a sign that it scrolls. */
+/* The command and the output each scroll in a box a whole number of lines high
+   (8 and 12 lines of 20px), with the padding outside the scroller, so neither
+   is cut through a line where they meet. */
 .command-shell-command {
-  flex-shrink: 0;
-  max-height: 178px;
-  overflow-y: auto;
-  padding: 8px 44px 6px 14px;
+  padding: 8px 44px 10px 14px;
+}
+
+.command-shell-output {
+  padding: 10px 0;
+  border-top: 1px solid var(--command-shell-border);
 }
 
 .command-shell .command-shell-command pre {
+  max-height: 160px;
+  overflow: auto;
   color: var(--color-text-primary);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;
+  /* Runs only when the command overflows, so a short one is never faded. */
+  animation: command-shell-more linear both;
+  animation-timeline: scroll(self);
+}
+
+/* Fades the last line until the command is scrolled to its end. */
+@keyframes command-shell-more {
+  0%,
+  99% {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  }
+  100% {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 .command-shell-prompt {
@@ -13976,7 +14004,7 @@ a,
 .command-shell-scroll {
   max-height: 240px;
   overflow: auto;
-  padding: 6px 44px 10px 14px;
+  padding: 0 44px 0 14px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;

@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- The `scrape_page`, `scrape_multiple`, `scrape_extract`, `scrape_session` and `scraping_status` agent tools and their Scrapling bridge. Nothing in the app could turn them on and every call failed. The Web Scraper, Price Tracker, Site Mapper, Lead Scraper, Content Monitor and Link Research skills now use `web_fetch` and the browser tools.
+- The `scrape_page`, `scrape_multiple`, `scrape_extract`, `scrape_session` and `scraping_status` agent tools and their Scrapling bridge. Nothing in the app could turn them on and every call failed. The Web Scraper, Price Tracker, Site Mapper, Lead Scraper, Content Monitor and Link Research skills now use `web_fetch` and the browser tools. An old `scraping-settings.json`, which could hold a proxy password in plain text, is deleted from a profile when it is next opened.
 - Claude subscription tokens (`sk-ant-oat...`) can no longer be used as a model credential, because Anthropic's terms don't allow it in third-party apps. The **Claude Subscription** tab is gone, and a saved token is deleted from CoWork's encrypted settings when they are next read; API keys and other settings stay. Deleting it does not revoke it at Anthropic, so revoke it in your account there and add an API key from the Claude Console. See [Claude subscription tokens](docs/providers.md#claude-subscription-tokens).
 
 ### Fixed

@@ -58,8 +58,12 @@ export function spawnClaude(
 
 function run(command: string, args: string[]): Promise<string> {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) =>
-      resolve(error ? "" : String(stdout)),
+    execFile(
+      command,
+      args,
+      // Dates in one known form.
+      { timeout: 5_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } },
+      (error, stdout) => resolve(error ? "" : String(stdout)),
     );
   });
 }
@@ -79,6 +83,98 @@ async function descendants(root: number): Promise<number[]> {
     queue.push(...direct);
   }
   return found;
+}
+
+/** What `ps` shows as one line per process, without line breaks and quoting. */
+const plain = (command: string): string => command.replace(/\\012|[^A-Za-z0-9]/g, "");
+
+/** Ends one command that the program runs, and what that command started. */
+export async function stopCommand(
+  root: number,
+  command: string,
+  force = false,
+  forceAfterMs = FORCE_KILL_AFTER_MS,
+): Promise<boolean> {
+  if (process.platform === "win32") return false;
+  const wanted = plain(command).slice(0, 2_000);
+  if (!wanted) return false;
+  const inside = new Set(await descendants(root));
+  const list = await run("ps", ["-axww", "-o", "pid=,args="]);
+  const shell = list
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+    .find((match) => match && inside.has(Number(match[1])) && plain(match[2]).includes(wanted));
+  if (!shell) return false;
+  const pid = Number(shell[1]);
+  const targets = [pid, ...(await descendants(pid))];
+  const send = (signal: NodeJS.Signals) => {
+    for (const target of targets) {
+      try {
+        process.kill(target, signal);
+      } catch {
+        // Already gone.
+      }
+    }
+  };
+  send(force ? "SIGKILL" : "SIGTERM");
+  if (!force) {
+    // Only what is still there and still belongs to it: a number can be given out again.
+    setTimeout(() => {
+      void descendants(root).then((now) => {
+        for (const target of targets) {
+          if (now.includes(target)) {
+            try {
+              process.kill(target, "SIGKILL");
+            } catch {
+              // Already gone.
+            }
+          }
+        }
+      });
+    }, forceAfterMs).unref();
+  }
+  return true;
+}
+
+/**
+ * Remembers the process groups of background commands. The program stops them itself when it
+ * ends; if it crashed instead, `end` does it, so that nothing outlives the task.
+ */
+export class BackgroundGroups {
+  private readonly groups = new Set<number>();
+  private readonly startedAt = Date.now();
+
+  async remember(root: number): Promise<void> {
+    if (process.platform === "win32") return;
+    const inside = new Set(await descendants(root));
+    for (const { pid, group } of await this.list()) {
+      if (inside.has(pid) && group !== root) this.groups.add(group);
+    }
+  }
+
+  async end(): Promise<void> {
+    if (this.groups.size === 0) return;
+    for (const { pid, group, startedAt } of await this.list()) {
+      // A process from before this turn can't belong to it, even if the numbers match.
+      if (!this.groups.has(group) || !(startedAt >= this.startedAt - 1_000)) continue;
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    this.groups.clear();
+  }
+
+  private async list(): Promise<Array<{ pid: number; group: number; startedAt: number }>> {
+    const lines = (await run("ps", ["-axo", "pid=,pgid=,lstart="])).split("\n");
+    return lines.flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+      return match
+        ? [{ pid: Number(match[1]), group: Number(match[2]), startedAt: Date.parse(match[3]) }]
+        : [];
+    });
+  }
 }
 
 /** Ends the program and everything it started. Resolves once it has exited. */

@@ -6,6 +6,7 @@
 import * as path from "node:path";
 import { redactForHistory } from "./process";
 
+const FIRST_MS = 200;
 const UPDATE_MS = 500;
 /** Reasoning can stay hidden, so the time that passed is shown again now and then. */
 const TICK_MS = 5_000;
@@ -15,7 +16,8 @@ const MAX_SHOWN_CHARS = 20_000;
 
 type Block =
   | { kind: "thinking" | "text"; text: string; since: number }
-  | { kind: "tool"; tool: string; head: string; lines: number; since: number };
+  | { kind: "tool"; tool: string; head: string; lines: number; since: number }
+  | { kind: "commands"; count: number; since: number };
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -56,6 +58,14 @@ export class ClaudeCodeProgress {
     this.timer = setTimeout(() => this.show(), WAIT_MS);
   }
 
+  /** The model is done for now, and commands it started in the background still run. */
+  waitingForCommands(count: number): void {
+    const since = this.block?.kind === "commands" ? this.block.since : Date.now();
+    this.clear();
+    this.block = { kind: "commands", count, since };
+    this.timer = setTimeout(() => this.show(), WAIT_MS);
+  }
+
   /** One event of the model's stream, as Claude Code passes it on. */
   observe(raw: unknown, toolRuns = false): void {
     const event = record(raw);
@@ -73,6 +83,7 @@ export class ClaudeCodeProgress {
       }
       this.schedule();
     } else if (event.type === "content_block_delta" && this.block) {
+      if (this.block.kind === "commands") return;
       const delta = record(event.delta);
       if (this.block.kind === "tool") {
         const piece = string(delta.partial_json);
@@ -105,7 +116,8 @@ export class ClaudeCodeProgress {
     clearTimeout(this.timer);
     this.timer = setTimeout(
       () => this.show(),
-      Math.max(0, this.lastShown + UPDATE_MS - Date.now()),
+      // What is over in a moment is not worth a line, and could arrive together with its end.
+      Math.max(FIRST_MS, this.lastShown + UPDATE_MS - Date.now()),
     );
   }
 
@@ -114,7 +126,9 @@ export class ClaudeCodeProgress {
     const { block } = this;
     if (!block) return;
     const written =
-      block.kind === "tool" ? "" : redactForHistory(block.text, MAX_SHOWN_CHARS).trim();
+      block.kind === "tool" || block.kind === "commands"
+        ? ""
+        : redactForHistory(block.text, MAX_SHOWN_CHARS).trim();
     const waited = Date.now() - block.since;
     if (block.kind === "thinking" && !written && waited < WAIT_MS) {
       this.timer = setTimeout(() => this.show(), WAIT_MS - waited);
@@ -133,6 +147,9 @@ export class ClaudeCodeProgress {
 
   private describe(block: Block): string {
     const time = elapsed(Date.now() - block.since);
+    if (block.kind === "commands") {
+      return `Waiting for ${block.count === 1 ? "a command" : `${block.count} commands`} to finish (${time})`;
+    }
     if (block.kind !== "tool") return `Thinking for ${time}`;
     if (["Write", "Edit", "NotebookEdit"].includes(block.tool)) {
       const name = fileNameIn(block.head);

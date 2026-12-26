@@ -1,0 +1,139 @@
+/**
+ * The files one turn of Claude Code made or changed, reported like those of CoWork's own tools:
+ * they are counted, listed, and a finished picture or video plays in the conversation.
+ *
+ * Its Write and Edit calls name their file. What a command writes shows only on disk, so the
+ * workspace is searched once, after the turn, when nothing is being written any more.
+ */
+import * as fsSync from "node:fs";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { modifiedSince } from "../../utils/file-freshness";
+import { isPathStrictlyInside } from "../../utils/path-containment";
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+const VIDEO = /\.(?:mp4|webm)$/i;
+const SKIPPED_FOLDERS = new Set(["node_modules", "venv", "__pycache__", "target"]);
+const MAX_ENTRIES = 20_000;
+const MAX_DEPTH = 8;
+const MAX_REPORTED = 20;
+/** More pictures than this are the frames of something, not results. */
+const MAX_UNNAMED_PICTURES = 4;
+
+interface Found {
+  file: string;
+  modifiedAt: number;
+}
+
+/** Whether the text names the file, and not only another one that ends the same way. */
+function names(answer: string, file: string): boolean {
+  const name = path.basename(file);
+  for (let at = answer.indexOf(name); at >= 0; at = answer.indexOf(name, at + 1)) {
+    const before = answer[at - 1] ?? " ";
+    const after = answer.slice(at + name.length, at + name.length + 2);
+    if (!/[\w-]/.test(before) && !/^(?:[\w-]|\.\w)/.test(after)) return true;
+  }
+  return false;
+}
+
+export class TurnFiles {
+  private readonly startedAt = Date.now();
+  private readonly reported = new Set<string>();
+  private readonly pictures = new Set<string>();
+
+  constructor(
+    private readonly root: string,
+    private readonly emit: (type: string, payload: Record<string, unknown>) => void,
+  ) {}
+
+  /** Whether a file is there before it is written. */
+  exists(file: string): boolean {
+    return fsSync.existsSync(this.resolve(file));
+  }
+
+  /** A file that Claude Code wrote or edited itself. */
+  changed(file: string, isNew: boolean): void {
+    const target = this.resolve(file);
+    this.reported.add(target);
+    if (!isPathStrictlyInside(this.root, target)) return;
+    this.emit(isNew ? "file_created" : "file_modified", { path: this.relative(target) });
+  }
+
+  /** A picture it looked at. Returns its path when the conversation can show it. */
+  lookedAt(file: string): string | undefined {
+    const target = this.resolve(file);
+    if (!PICTURE.test(target) || !isPathStrictlyInside(this.root, target)) return undefined;
+    this.pictures.add(target);
+    return this.relative(target);
+  }
+
+  /** Reports what commands made, as the answer presents it. Returns the paths. */
+  async finish(answer: string): Promise<string[]> {
+    const found = (await this.search()).filter(({ file }) => !this.reported.has(file));
+    found.sort((a, b) => b.modifiedAt - a.modifiedAt);
+    let results = found.filter(({ file }) => names(answer, file));
+    if (!results.some(({ file }) => PICTURE.test(file) || VIDEO.test(file))) {
+      // The answer names none, so take what is most likely the result and leave the pieces out.
+      const videos = found.filter(({ file }) => VIDEO.test(file)).slice(0, 1);
+      const pictures = found.filter(({ file }) => PICTURE.test(file) && !this.pictures.has(file));
+      const media =
+        videos.length > 0 ? videos : pictures.length <= MAX_UNNAMED_PICTURES ? pictures : [];
+      results = [...results, ...media];
+    }
+    results = results.slice(0, MAX_REPORTED).reverse();
+    for (const { file } of results) {
+      // "Created" also when it replaced an older one: this is the version to show now.
+      this.emit("file_created", {
+        path: this.relative(file),
+        ...(VIDEO.test(file) ? { type: "video" } : PICTURE.test(file) ? { type: "image" } : {}),
+      });
+    }
+    return results.map(({ file }) => file);
+  }
+
+  /** The program may name the workspace by its real path, as with /var and /private/var. */
+  private resolve(file: string): string {
+    const target = path.resolve(this.root, file);
+    if (isPathStrictlyInside(this.root, target)) return target;
+    try {
+      const real = fsSync.realpathSync(this.root);
+      if (isPathStrictlyInside(real, target)) {
+        return path.join(this.root, path.relative(real, target));
+      }
+    } catch {
+      // The workspace is gone; nothing is inside it.
+    }
+    return target;
+  }
+
+  private relative(file: string): string {
+    return path.relative(this.root, file).split(path.sep).join("/");
+  }
+
+  private async search(): Promise<Found[]> {
+    const found: Found[] = [];
+    let folders = [this.root];
+    let seen = 0;
+    for (let depth = 0; depth <= MAX_DEPTH && folders.length > 0; depth += 1) {
+      const next: string[] = [];
+      for (const folder of folders) {
+        const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+          // Links are not followed: they can lead out of the workspace.
+          if (entry.name.startsWith(".") || (seen += 1) > MAX_ENTRIES) continue;
+          const file = path.join(folder, entry.name);
+          if (entry.isDirectory()) {
+            if (!SKIPPED_FOLDERS.has(entry.name)) next.push(file);
+          } else if (entry.isFile()) {
+            const stat = await fs.stat(file).catch(() => null);
+            if (stat && stat.size > 0 && modifiedSince(stat.mtimeMs, this.startedAt)) {
+              found.push({ file, modifiedAt: stat.mtimeMs });
+            }
+          }
+        }
+      }
+      folders = next;
+    }
+    return found;
+  }
+}

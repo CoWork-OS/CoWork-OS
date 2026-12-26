@@ -305,6 +305,22 @@ export function getDefaultTranscriptMode(args: {
   return "inspect";
 }
 
+/**
+ * The line with what the agent does right now. Verbose shows every step as well, but the reader
+ * still follows the work; in a replay, a search result or older messages they don't.
+ */
+export function shouldShowLiveProgress(args: {
+  isTaskWorking: boolean;
+  isReplayMode: boolean;
+  isChatTask: boolean;
+  verboseSteps: boolean;
+  transcriptMode: TranscriptMode;
+  followsLatest: boolean;
+}): boolean {
+  if (!args.isTaskWorking || args.isReplayMode || args.isChatTask) return false;
+  return args.transcriptMode === "live" || (args.verboseSteps && args.followsLatest);
+}
+
 export function shouldShowBootstrapProgressRow(args: {
   isTaskWorking: boolean;
   visibleRenderableFeedRowsLength: number;
@@ -386,6 +402,15 @@ export function deriveAgentReasoningPanelState(args: {
       continue;
     }
     if (isAgentReasoningStreamingEvent(event)) {
+      // Sorted by time, a tool call of the same millisecond can come first. It ended this line.
+      const previous = args.events[index - 1];
+      if (
+        previous?.taskId === event.taskId &&
+        previous.timestamp === event.timestamp &&
+        getEffectiveTaskEventType(previous) === "tool_call"
+      ) {
+        break;
+      }
       const rawText =
         typeof event.payload?.text === "string"
           ? event.payload.text

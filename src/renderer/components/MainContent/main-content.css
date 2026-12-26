@@ -6046,6 +6046,21 @@ button.collab-timeline-thought-agent:hover {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
 }
 
+/* A picture the agent looked at: small, in line with the step's text. */
+.step-picture {
+  padding: 2px 0 8px 28px;
+}
+
+.step-picture .inline-image-preview-image {
+  max-width: 220px;
+  max-height: 140px;
+}
+
+.step-picture .inline-image-preview-meta,
+.step-picture .inline-image-preview-download-button {
+  display: none;
+}
+
 .inline-image-preview-button:hover .inline-image-preview-image {
   border-color: var(--color-border-light);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);

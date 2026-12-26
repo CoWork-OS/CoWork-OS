@@ -22,6 +22,20 @@ export function isSameDirectory(a: string, b: string | undefined): boolean {
   return Boolean(b) && normalize(a) === normalize(b as string);
 }
 
+/** The output without the prompt and command it opens with, which the card shows above it. */
+export function withoutCommandEcho(output: string, command: string): string {
+  const text = output.replace(/\n+$/, "");
+  const shown = command.trim();
+  if (!text.startsWith("$ ") || !shown) return text;
+  // A command of several lines is echoed whole, after "$ " or "$ dir % ".
+  const at = text.indexOf(shown);
+  if (at >= 2 && !text.slice(0, at).includes("\n")) {
+    const rest = text.slice(at + shown.length);
+    if (/^[ \t]*(?:\n|$)/.test(rest)) return rest.replace(/^[ \t]*\n?/, "");
+  }
+  return text;
+}
+
 /** Icon button that copies text, with a tooltip naming what it copies. */
 function CopyTextButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -65,6 +79,12 @@ interface CommandOutputProps {
   /** The task's own folder. A command that ran there doesn't name it. */
   workspacePath?: string;
   taskId?: string;
+  /** Names one of several commands that an external runtime runs. */
+  commandId?: string;
+  /** False for a command that takes no typed input. */
+  acceptsInput?: boolean;
+  /** False for a command that can only end with the whole task. */
+  canStop?: boolean;
   onClose?: () => void;
   /** "terminal" (default) renders the classic window; "minimal" renders a compact shell card. */
   variant?: CommandOutputStyle;
@@ -78,6 +98,9 @@ export function CommandOutput({
   cwd,
   workspacePath,
   taskId,
+  commandId,
+  acceptsInput = true,
+  canStop = true,
   onClose,
   variant = "terminal",
 }: CommandOutputProps) {
@@ -144,22 +167,22 @@ export function CommandOutput({
 
     try {
       setStopClicked(true);
-      await window.electronAPI.killCommand(taskId, false);
+      await window.electronAPI.killCommand(taskId, false, commandId);
     } catch (error) {
       console.error("Failed to kill command:", error);
     }
-  }, [taskId, isRunning]);
+  }, [taskId, commandId, isRunning]);
 
   // Force kill the running command (SIGKILL) - immediate termination
   const forceKillCommand = useCallback(async () => {
     if (!taskId || !isRunning) return;
 
     try {
-      await window.electronAPI.killCommand(taskId, true);
+      await window.electronAPI.killCommand(taskId, true, commandId);
     } catch (error) {
       console.error("Failed to force kill command:", error);
     }
-  }, [taskId, isRunning]);
+  }, [taskId, commandId, isRunning]);
 
   // Reset stopClicked when command finishes
   useEffect(() => {
@@ -203,15 +226,7 @@ export function CommandOutput({
   // full; its body scrolls under the pinned command. The stream opens with an
   // echo of the prompt and command ("$ dir % cmd"), which the pinned command
   // already shows, so that line is dropped.
-  const shell = useMemo(() => {
-    let text = output.replace(/\n+$/, "");
-    const firstBreak = text.indexOf("\n");
-    const firstLine = firstBreak === -1 ? text : text.slice(0, firstBreak);
-    if (firstLine.startsWith("$ ") && firstLine.trimEnd().endsWith(command.trim())) {
-      text = firstBreak === -1 ? "" : text.slice(firstBreak + 1);
-    }
-    return { text };
-  }, [output, command]);
+  const shell = useMemo(() => ({ text: withoutCommandEcho(output, command) }), [output, command]);
 
   const getStatusIndicator = () => {
     if (isRunning) {
@@ -270,7 +285,7 @@ export function CommandOutput({
                 </span>
               )}
               <div className="command-shell-actions">
-                {isRunning && taskId && !stopClicked && (
+                {isRunning && taskId && canStop && !stopClicked && (
                   <button
                     type="button"
                     className="command-shell-action"
@@ -280,7 +295,7 @@ export function CommandOutput({
                     Stop
                   </button>
                 )}
-                {isRunning && taskId && stopClicked && (
+                {isRunning && taskId && canStop && stopClicked && (
                   <button
                     type="button"
                     className="command-shell-action"
@@ -349,7 +364,7 @@ export function CommandOutput({
               </div>
             )}
 
-            {isRunning && taskId && (
+            {isRunning && taskId && acceptsInput && (
               <div className="command-shell-stdin">
                 <span className="command-shell-stdin-prompt" aria-hidden="true">
                   &gt;
@@ -393,7 +408,7 @@ export function CommandOutput({
           )}
         </div>
         <div className="command-output-actions">
-          {isRunning && taskId && !stopClicked && (
+          {isRunning && taskId && canStop && !stopClicked && (
             <button
               className="command-stop-btn"
               onClick={killCommand}
@@ -412,7 +427,7 @@ export function CommandOutput({
               Stop
             </button>
           )}
-          {isRunning && taskId && stopClicked && (
+          {isRunning && taskId && canStop && stopClicked && (
             <>
               <span className="command-stopping">Stopping...</span>
               <button
@@ -478,7 +493,7 @@ export function CommandOutput({
         </button>
       )}
       {/* Input field for interactive commands */}
-      {isRunning && taskId && (
+      {isRunning && taskId && acceptsInput && (
         <div className="command-stdin-container">
           <span className="command-stdin-prompt">&gt;</span>
           <input

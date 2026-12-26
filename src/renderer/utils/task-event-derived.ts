@@ -65,6 +65,11 @@ export interface CommandOutputSession {
   exitCode: number | null;
   startTimestamp: number;
   cwd?: string;
+  /** Set for a command that an external runtime runs; several of them can run at once. */
+  commandId?: string;
+  /** False when nothing can be typed into it, or when it can't be stopped alone. */
+  acceptsInput?: boolean;
+  canStop?: boolean;
 }
 
 export interface FileInfo {
@@ -901,7 +906,7 @@ function deriveUsedToolNames(events: TaskEvent[]): Set<string> {
   return names;
 }
 
-function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputSession[] {
+export function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputSession[] {
   const commandOutputEvents = events.filter(
     (event) => getEffectiveTaskEventType(event) === "command_output",
   );
@@ -910,6 +915,7 @@ function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputSession[
   const sessions: CommandOutputSession[] = [];
   let currentSession: CommandOutputSession | null = null;
   let syntheticIdCounter = 0;
+  const named = new Map<string, CommandOutputSession>();
 
   const finalizeCurrentSession = () => {
     if (!currentSession) return;
@@ -923,6 +929,35 @@ function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputSession[
     const payloadCommand = typeof payload.command === "string" ? payload.command : "";
     const payloadOutput = typeof payload.output === "string" ? payload.output : "";
     const payloadCwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
+
+    // These name their command, so the output of one can come between that of another.
+    if (typeof payload.commandId === "string") {
+      const { commandId } = payload;
+      let session = named.get(commandId);
+      if (!session) {
+        session = {
+          id: event.id || `command-${event.timestamp}-${syntheticIdCounter++}`,
+          command: payloadCommand,
+          output: "",
+          isRunning: true,
+          exitCode: null,
+          startTimestamp: event.timestamp,
+          cwd: payloadCwd,
+          commandId,
+          acceptsInput: payload.acceptsInput !== false,
+          canStop: payload.canStop !== false,
+        };
+        named.set(commandId, session);
+        sessions.push(session);
+      }
+      if (payloadType === "end") {
+        session.isRunning = false;
+        session.exitCode = typeof payload.exitCode === "number" ? payload.exitCode : null;
+      } else {
+        session.output = appendCommandOutputTail(session.output, payloadOutput);
+      }
+      continue;
+    }
 
     if (payloadType === "start") {
       finalizeCurrentSession();

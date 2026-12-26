@@ -332,6 +332,31 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   );
 }
 
+/**
+ * What happens now, while the task works. After a finished tool that is not the tool any more:
+ * another one that still runs, or else the model, which has the turn.
+ */
+function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+  if (getEffectiveTaskEventType(latest) !== "tool_result" || eventIsFailure(latest)) {
+    return activityLabel(latest, true);
+  }
+  const callId = (event: TaskEvent) => {
+    const { toolUseId, callId: id } = asObject(event.payload);
+    return typeof toolUseId === "string" ? toolUseId : typeof id === "string" ? id : "";
+  };
+  const finished = new Set<string>();
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") break;
+    const id = callId(event);
+    if (!id) continue;
+    if (type === "tool_result" || type === "tool_error") finished.add(id);
+    else if (type === "tool_call" && !finished.has(id)) return activityLabel(event, true);
+  }
+  return "Thinking";
+}
+
 function eventIsFailure(event: TaskEvent): boolean {
   const type = getEffectiveTaskEventType(event);
   return (
@@ -451,7 +476,9 @@ export function deriveActivityGroups(args: {
       status,
       summary,
       latestActivityLabel: latestEvent
-        ? activityLabel(latestEvent, status === "running")
+        ? status === "running"
+          ? currentActivityLabel(latestEvent, block.events)
+          : activityLabel(latestEvent, false)
         : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
       startedAt: block.events[0]?.timestamp ?? block.timestamp,
@@ -483,7 +510,11 @@ export function deriveActivityGroups(args: {
   const latestGroup = groups[groups.length - 1];
   const latestGroupTimestamp = latestGroup?.finishedAt ?? latestGroup?.startedAt ?? 0;
   if (latestGroup && !(fallbackEvent.timestamp >= latestGroupTimestamp)) return groups;
-  const fallbackLabel = activityLabel(fallbackEvent, taskWorking);
+  const fallbackLabel =
+    // Without a group the finished step shows nowhere else, so it keeps its name.
+    latestGroup && taskWorking && !args.isReplayMode
+      ? currentActivityLabel(fallbackEvent, fallbackEvents)
+      : activityLabel(fallbackEvent, taskWorking);
   if (latestGroup) {
     latestGroup.latestActivityLabel = fallbackLabel;
     latestGroup.activityIds = Array.from(new Set([...latestGroup.activityIds, fallbackEvent.id]));

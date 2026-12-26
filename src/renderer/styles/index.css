@@ -13958,6 +13958,7 @@ a,
 
 /* Eight lines fit whole; a longer command shows half a line more, as a sign that it scrolls. */
 .command-shell-command {
+  flex-shrink: 0;
   max-height: 178px;
   overflow-y: auto;
   padding: 8px 44px 6px 14px;

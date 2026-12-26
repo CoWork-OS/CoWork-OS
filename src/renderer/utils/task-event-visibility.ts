@@ -916,6 +916,10 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
       const message = typeof payload.message === "string" ? payload.message : "";
       return payload.internal === true && !hasAssistantMediaDirective(message);
     }
+    // CoWork's own tools show in the lanes of their batch. An external runtime has no batches.
+    if (effectiveType === "tool_call" || effectiveType === "tool_result") {
+      return asObject(event.payload).ownRow !== true;
+    }
     return true;
   }
 

@@ -8,6 +8,11 @@ import {
 
 /** Bound the review text shown on a single approval card. */
 export const MAX_APPROVAL_PREVIEW_LENGTH = 20_000;
+/**
+ * A command that asks in Full access can be longer than that: Claude Code writes whole source
+ * files in one. The card folds it, so it carries the whole text for the person to read.
+ */
+export const MAX_COMMAND_PREVIEW_LENGTH = 200_000;
 
 export type ApprovalDraftPreview = {
   reference: string;

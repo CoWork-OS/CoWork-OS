@@ -9,6 +9,7 @@ import type {
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   MAX_APPROVAL_PREVIEW_LENGTH,
+  MAX_COMMAND_PREVIEW_LENGTH,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../shared/approval-draft-presentation";
 import {
@@ -41,15 +42,17 @@ const MAX_REVIEW_PERMISSION_LENGTH = 720;
 
 /**
  * The exact content an approval covers, kept line for line: a tool supplies it as
- * `approvalPreview: { label, text }` in the approval details.
+ * `approvalPreview: { label, text }` in the approval details. A command can add its `purpose`.
  */
 function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   const raw = details?.approvalPreview;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const { label, text } = raw as Record<string, unknown>;
+  const { label, text, purpose } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !text.trim()) return undefined;
   const content = text.replace(/\r\n?/g, "\n");
-  const omittedChars = Math.max(0, content.length - MAX_APPROVAL_PREVIEW_LENGTH);
+  const maxLength = label === "Command" ? MAX_COMMAND_PREVIEW_LENGTH : MAX_APPROVAL_PREVIEW_LENGTH;
+  const omittedChars = Math.max(0, content.length - maxLength);
+  const purposeText = label === "Command" ? normalizeText(purpose, 160) : "";
   const { asks, risks, more } =
     label === "Command" ? describeCommandRisks(content) : { asks: false, risks: [], more: 0 };
   const profile = details?.accessProfile as { id?: unknown } | undefined;
@@ -63,11 +66,12 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
           : "";
   return {
     label: normalizeText(label, 40) || "Content",
-    text: omittedChars > 0 ? content.slice(0, MAX_APPROVAL_PREVIEW_LENGTH) : content,
+    text: omittedChars > 0 ? content.slice(0, maxLength) : content,
     ...(omittedChars > 0 ? { omittedChars } : {}),
     ...(risks.length > 0 ? { risks } : {}),
     ...(more > 0 ? { moreRisks: more } : {}),
     ...(why ? { why } : {}),
+    ...(purposeText ? { purpose: purposeText } : {}),
   };
 }
 

@@ -248,7 +248,7 @@ async function decideCommand(
       command,
       cwd: deps.workspace.path,
       params: { command, cwd: deps.workspace.path },
-      approvalPreview: { label: "Command", text: command },
+      approvalPreview: { label: "Command", text: command, purpose: text(input.description) },
     },
   });
   return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);

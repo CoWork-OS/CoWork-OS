@@ -9,6 +9,7 @@ import {
   formatLimitTime,
   summarizeClaudeCodeLimits,
 } from "../claude-code/limits-text";
+import { usePageVisible } from "../hooks/usePageVisible";
 import { useDismissable } from "./calm/useDismissable";
 import "./claude-code.css";
 
@@ -104,6 +105,22 @@ export function ClaudeCodeLimitsView({
 
 const RADIUS = 6;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+/** How often an open session asks for new figures. Each read starts the program once. */
+const READ_INTERVAL_MS = 10 * 60 * 1000;
+
+/**
+ * Asks for the figures now and while the session stays on screen. Otherwise they come only when a turn
+ * ends, so after a restart the ring would be missing for as long as the next turn takes. The main
+ * process leaves at least five minutes between two reads. Returns the way to stop.
+ */
+export function keepLimitsCurrent(): () => void {
+  const read = () => {
+    void window.electronAPI.getClaudeCodeLimits?.({ refresh: false }).catch(() => {});
+  };
+  read();
+  const timer = window.setInterval(read, READ_INTERVAL_MS);
+  return () => window.clearInterval(timer);
+}
 
 /**
  * Beside the task type of a Claude Code session: a ring filled as far as the fullest plan limit.
@@ -123,6 +140,10 @@ export function ClaudeCodeLimitRing({ state }: { state: ClaudeCodeState | null }
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, [state]);
+
+  const signedIn = Boolean(state?.enabled && state.status?.signedIn);
+  const shown = usePageVisible() && signedIn;
+  useEffect(() => (shown ? keepLimitsCurrent() : undefined), [shown]);
 
   const summary = state ? summarizeClaudeCodeLimits(state.limits, now) : null;
   if (!state || !summary) return null;

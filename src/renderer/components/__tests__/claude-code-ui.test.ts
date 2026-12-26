@@ -18,7 +18,7 @@ import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/li
 import { saveClaudeCodeNewSession } from "../../claude-code/use-claude-code";
 import { ClaudeCodeOption, ClaudeCodeOptionsPicker } from "../ClaudeCodeComposer";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
-import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
+import { ClaudeCodeLimitRing, ClaudeCodeLimitsView, keepLimitsCurrent } from "../ClaudeCodeLimits";
 import { ClaudeCodeSource } from "../MainContent/ClaudeCodeSource";
 import { ClaudeCodeQuickPanel } from "../MainContent/ModelDropdown";
 import {
@@ -160,6 +160,19 @@ describe("Claude Code plan limits", () => {
     expect(summarizeClaudeCodeLimits({ state: "not_applicable", windows: [] }, NOW)).toBeNull();
     const reset = { ...available, windows: [{ ...available.windows[0], resetsAt: NOW - 1 }] };
     expect(summarizeClaudeCodeLimits(reset, NOW)).toBeNull();
+  });
+
+  it("asks for the figures at once and now and then, until it is stopped", () => {
+    const getClaudeCodeLimits = vi.fn().mockRejectedValue(new Error("busy"));
+    vi.stubGlobal("window", { electronAPI: { getClaudeCodeLimits }, setInterval, clearInterval });
+
+    const stop = keepLimitsCurrent();
+    expect(getClaudeCodeLimits).toHaveBeenCalledExactlyOnceWith({ refresh: false });
+    vi.advanceTimersByTime(HOUR / 6);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);
+    stop();
+    vi.advanceTimersByTime(HOUR);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);
   });
 
   it("writes reset times in local time, with the day when it isn't today", () => {

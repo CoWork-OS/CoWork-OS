@@ -2900,93 +2900,43 @@ a,
   margin-bottom: 10px;
 }
 
+/* Same look as the quote in a sent reply: a thin line and two muted lines of text. */
 .composer-quoted-assistant {
-  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  margin-bottom: 8px;
-  padding: 10px 44px 10px 12px;
-  border-radius: 12px;
-  border: none;
-  border-left: 3px solid color-mix(in srgb, var(--color-accent) 66%, var(--color-border));
-  background:
-    radial-gradient(
-      circle at 0% 0%,
-      color-mix(in srgb, var(--color-accent) 15%, transparent),
-      transparent 48%
-    ),
-    color-mix(in srgb, var(--color-bg-secondary) 90%, black 10%);
-}
-
-.composer-quoted-assistant-copy {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.composer-quoted-assistant-icon {
-  flex-shrink: 0;
-  color: var(--color-accent);
-  font-size: 18px;
-  line-height: 1;
+  padding: 6px 4px 6px 10px;
 }
 
 .composer-quoted-assistant-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   min-width: 0;
-  max-height: 96px;
-  overflow: auto;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
   color: var(--color-text-secondary);
-  font-size: 12.5px;
-  line-height: 1.35;
-}
-
-.composer-quoted-assistant-text.markdown-content > :first-child {
-  margin-top: 0;
-}
-
-.composer-quoted-assistant-text.markdown-content > :last-child {
-  margin-bottom: 0;
-}
-
-.composer-quoted-assistant-text.markdown-content :where(p, ul, ol, blockquote, pre) {
-  margin-top: 2px;
-  margin-bottom: 2px;
-}
-
-.composer-quoted-assistant-text.markdown-content .markdown-table-wrapper {
-  margin: 4px 0;
-}
-
-.composer-quoted-assistant-text.markdown-content table {
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.composer-quoted-assistant-text.markdown-content th,
-.composer-quoted-assistant-text.markdown-content td {
-  padding: 3px 6px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .composer-quoted-assistant-clear {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
   flex-shrink: 0;
+  padding: 0;
   border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--color-accent) 16%, white 84%);
-  color: color-mix(in srgb, var(--color-accent) 78%, black 22%);
+  background: none;
+  color: var(--color-text-muted);
   cursor: pointer;
   transition:
     color 0.15s ease,
@@ -2995,7 +2945,7 @@ a,
 
 .composer-quoted-assistant-clear:hover {
   color: var(--color-text);
-  background: color-mix(in srgb, var(--color-accent) 24%, white 76%);
+  background: var(--color-bg-hover);
 }
 
 .composer-quoted-assistant-clear:focus-visible {
@@ -4198,13 +4148,6 @@ a,
 .pact-event-scopes {
   margin: 0;
   padding-left: 18px;
-}
-
-.theme-light .composer-quoted-assistant {
-  border-color: rgba(59, 130, 246, 0.22);
-  background:
-    radial-gradient(circle at 0% 0%, rgba(59, 130, 246, 0.1), transparent 44%),
-    rgba(255, 255, 255, 0.96);
 }
 
 @media (max-width: 768px) {

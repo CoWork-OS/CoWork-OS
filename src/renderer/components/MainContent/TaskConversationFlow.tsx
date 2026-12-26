@@ -136,7 +136,6 @@ import {
   UserMessageText,
   getIntegrationMentionsSignature,
   isLastAssistantMessageEvent,
-  summarizeQuotedAssistantMessage,
 } from "./message-ui";
 import { BotMessageAvatar } from "./BotEarlierConversations";
 import { InboundAgentMessage } from "./InboundAgentMessage";
@@ -3490,85 +3489,40 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         workspacePath={workspace?.path}
                         onOpenViewer={openFileInPanel}
                       />
-                      {quotedAssistantMessage?.message ? (
-                        <div className="user-message-line">
-                          <div className="quoted-follow-up-shell">
-                            <div className="quoted-follow-up-context">
-                              <span className="quoted-follow-up-context-icon">↪</span>
-                              <span className="quoted-follow-up-context-text">
-                                {summarizeQuotedAssistantMessage(
-                                  quotedAssistantMessage.message,
-                                  520,
-                                )}
+                      <CollapsibleUserBubble
+                        actions={userMessageActions}
+                        quote={quotedAssistantMessage?.message}
+                      >
+                        <UserMessageText
+                          text={messageText}
+                          integrationMentions={messageIntegrationMentions}
+                          markdownComponents={markdownComponents}
+                        />
+                        {nonImageAttachmentNames.length > 0 && (
+                          <div className="bubble-attachments">
+                            {nonImageAttachmentNames.map((name, i) => (
+                              <span className="bubble-attachment-chip" key={i}>
+                                <svg
+                                  width="12"
+                                  height="12"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                  <path d="M14 2v6h6" />
+                                </svg>
+                                <TruncatedText
+                                  className="bubble-attachment-name"
+                                  mode="middle"
+                                  text={name}
+                                />
                               </span>
-                            </div>
-                            <div className="quoted-follow-up-reply markdown-content">
-                              <UserMessageText
-                                text={messageText}
-                                integrationMentions={messageIntegrationMentions}
-                                markdownComponents={markdownComponents}
-                              />
-                            </div>
-                            {nonImageAttachmentNames.length > 0 && (
-                              <div className="bubble-attachments quoted-follow-up-attachments">
-                                {nonImageAttachmentNames.map((name, i) => (
-                                  <span className="bubble-attachment-chip" key={i}>
-                                    <svg
-                                      width="12"
-                                      height="12"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                    >
-                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                      <path d="M14 2v6h6" />
-                                    </svg>
-                                    <TruncatedText
-                                      className="bubble-attachment-name"
-                                      mode="middle"
-                                      text={name}
-                                    />
-                                  </span>
-                                ))}
-                              </div>
-                            )}
+                            ))}
                           </div>
-                          {userMessageActions}
-                        </div>
-                      ) : (
-                        <CollapsibleUserBubble actions={userMessageActions}>
-                          <UserMessageText
-                            text={messageText}
-                            integrationMentions={messageIntegrationMentions}
-                            markdownComponents={markdownComponents}
-                          />
-                          {nonImageAttachmentNames.length > 0 && (
-                            <div className="bubble-attachments">
-                              {nonImageAttachmentNames.map((name, i) => (
-                                <span className="bubble-attachment-chip" key={i}>
-                                  <svg
-                                    width="12"
-                                    height="12"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  >
-                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                    <path d="M14 2v6h6" />
-                                  </svg>
-                                  <TruncatedText
-                                    className="bubble-attachment-name"
-                                    mode="middle"
-                                    text={name}
-                                  />
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </CollapsibleUserBubble>
-                      )}
+                        )}
+                      </CollapsibleUserBubble>
                       {isTaskWorking && isWaitingToBeRead(event.payload) && (
                         <div className="user-message-unread">Not read yet</div>
                       )}

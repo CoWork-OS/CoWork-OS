@@ -26,6 +26,8 @@ import type { AgentContext } from "../../hooks/useAgentContext";
 import { getAgentMessageReceipt } from "../../utils/agent-message-receipt";
 import { getMessage } from "../../utils/agentMessages";
 import { findLatexPdfPair } from "../../utils/latex-artifacts";
+import { formatDuration } from "../../hooks/useTaskDuration";
+import { runStopLabel } from "../../utils/run-stops";
 import { getStepCompletionPreviewPath } from "../../utils/step-document-preview";
 import { getEffectiveTaskEventType, getTimelineErrorText } from "../../utils/task-event-compat";
 import type { CommandOutputSession } from "../../utils/task-event-derived";
@@ -819,6 +821,12 @@ export function renderEventTitle(
         return "Command failed: osascript";
       }
       return formatStepFailedTitleForDisplay(event.payload);
+    case "task_interrupted":
+      return runStopLabel(event);
+    case "task_resumed": {
+      const stoppedForMs = Number(event.payload?.stoppedForMs);
+      return stoppedForMs >= 1000 ? `Resumed after ${formatDuration(stoppedForMs)}` : "Resumed";
+    }
     case "continuation_decision":
       return "Deciding next steps";
     case "auto_continuation_started":

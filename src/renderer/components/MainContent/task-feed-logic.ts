@@ -1,4 +1,5 @@
 import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { stoppedMsBetween, type RunStop } from "../../utils/run-stops";
 import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
 import type { RefObject, MutableRefObject } from "react";
 import type { TaskEvent, Task, CustomSkill, CanvasSession } from "../../../shared/types";
@@ -785,7 +786,7 @@ export function getCommandOutputSessionsRevision(
   return sessions
     .map(
       (session) =>
-        `${session.id}:${session.isRunning ? 1 : 0}:${session.exitCode ?? "null"}:${session.output.length}`,
+        `${session.id}:${session.isRunning ? 1 : 0}:${session.stopped ? 1 : 0}:${session.exitCode ?? "null"}:${session.output.length}`,
     )
     .join("|");
 }
@@ -1047,6 +1048,8 @@ export function applyTurnDisclosures(
     omitInitialHeaderRow?: boolean;
     /** Per-turn counts for the header receipt (`collectTurnWorkStats`). */
     statsByTurnId?: ReadonlyMap<string, TurnWorkStats>;
+    /** When CoWork stopped the task: that time is not work. */
+    runStops?: readonly RunStop[];
     /** Messages that stay in view when their turn folds: the person's answers to questions. */
     keptEventIds?: { has(eventId: string): boolean };
   },
@@ -1101,7 +1104,7 @@ export function applyTurnDisclosures(
     const bodyTimestamps = segment.body
       .map(getTaskFeedRowTimestamp)
       .filter((timestamp): timestamp is number => timestamp !== null);
-    const startedAt = userTimestamp ?? options.taskStartedAt;
+    const openedAt = userTimestamp ?? options.taskStartedAt;
     // A turn stopped or failed after its last message ran until that end, not the message.
     const answerTimestamp =
       answerIndex >= 0 ? getTaskFeedRowTimestamp(segment.body[answerIndex]) : null;
@@ -1117,6 +1120,9 @@ export function applyTurnDisclosures(
           ? null
           : Math.max(answerTimestamp, runEndTimestamp ?? answerTimestamp)
         : (bodyTimestamps[bodyTimestamps.length - 1] ?? null);
+    // The header counts up from here, so the time the task stood still moves the start forward.
+    const startedAt =
+      openedAt + stoppedMsBetween(options.runStops ?? [], openedAt, endedAt ?? Infinity);
     const collapsible = !isRunning && answerIndex >= 0 && work.length > 0;
     const turn: TaskTurnSummary = {
       id: segment.id,
@@ -1143,7 +1149,7 @@ export function applyTurnDisclosures(
           estimatedHeight: 41,
           revision: `${turn.status}:${turn.expanded ? 1 : 0}:${turn.collapsible ? 1 : 0}:${
             turn.endedAt ?? "live"
-          }:${formatTurnWorkStats(turn.stats).join(",")}`,
+          }:${turn.startedAt}:${formatTurnWorkStats(turn.stats).join(",")}`,
           visiblePerfEventId: null,
         });
       }

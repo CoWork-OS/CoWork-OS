@@ -13,11 +13,20 @@ const TICK_MS = 5_000;
 /** A short pause between two steps is not worth a line. */
 const WAIT_MS = 2_000;
 const MAX_SHOWN_CHARS = 20_000;
+const MAX_NAME_CHARS = 60;
+
+/** A command that goes on while the model waits for it. */
+export interface BackgroundCommand {
+  /** What it is for, in the model's words, or the command itself. */
+  name: string;
+  /** When it last wrote something, if that is known. */
+  lastOutputAt: () => number | undefined;
+}
 
 type Block =
   | { kind: "thinking" | "text"; text: string; since: number }
   | { kind: "tool"; tool: string; head: string; lines: number; since: number }
-  | { kind: "commands"; count: number; since: number };
+  | { kind: "commands"; commands: BackgroundCommand[]; since: number };
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -26,6 +35,12 @@ const string = (value: unknown): string => (typeof value === "string" ? value : 
 function elapsed(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** One short line that names a command. */
+function shortName(name: string): string {
+  const line = redactForHistory(name, 2_000).replace(/\s+/g, " ").trim();
+  return line.length > MAX_NAME_CHARS ? `${line.slice(0, MAX_NAME_CHARS - 1).trimEnd()}…` : line;
 }
 
 /** The file named at the start of a tool's input, which is still incomplete JSON. */
@@ -59,10 +74,10 @@ export class ClaudeCodeProgress {
   }
 
   /** The model is done for now, and commands it started in the background still run. */
-  waitingForCommands(count: number): void {
+  waitingForCommands(commands: BackgroundCommand[]): void {
     const since = this.block?.kind === "commands" ? this.block.since : Date.now();
     this.clear();
-    this.block = { kind: "commands", count, since };
+    this.block = { kind: "commands", commands, since };
     this.timer = setTimeout(() => this.show(), WAIT_MS);
   }
 
@@ -148,7 +163,15 @@ export class ClaudeCodeProgress {
   private describe(block: Block): string {
     const time = elapsed(Date.now() - block.since);
     if (block.kind === "commands") {
-      return `Waiting for ${block.count === 1 ? "a command" : `${block.count} commands`} to finish (${time})`;
+      const { commands } = block;
+      const name = shortName(commands[0]?.name ?? "");
+      const what = commands.length === 1 ? "a command" : `${commands.length} commands`;
+      const more = commands.length > 1 ? ` and ${commands.length - 1} more` : "";
+      // A long wait looks stuck, so it says whether anything still happens.
+      const outputs = commands.map((command) => command.lastOutputAt() ?? 0);
+      const latest = Math.max(0, ...outputs);
+      const output = latest ? `, last output ${elapsed(Math.max(0, Date.now() - latest))} ago` : "";
+      return `Waiting for ${what} to finish${name ? `: ${name}${more}` : ""} (${time}${output})`;
     }
     if (block.kind !== "tool") return `Thinking for ${time}`;
     if (["Write", "Edit", "NotebookEdit"].includes(block.tool)) {

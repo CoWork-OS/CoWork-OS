@@ -907,6 +907,9 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
       effectiveType === "user_message" ||
       // The chat draws the pictures next to this event, so without it they would not show.
       effectiveType === "gpu_preview_shown" ||
+      // The transcript marks where the task stopped and went on.
+      effectiveType === "task_interrupted" ||
+      effectiveType === "task_resumed" ||
       PACT_TIMELINE_EVENT_TYPES.has(effectiveType)
     ) {
       return false;

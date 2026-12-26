@@ -6,6 +6,7 @@ import {
   deriveModelRetryLabel,
   deriveRevisionAwarePlanSteps,
   deriveTaskStatusStrip,
+  namedActivityLabel,
   plainStepDescription,
 } from "../task-status-projection";
 
@@ -365,6 +366,21 @@ describe("activity and status projections", () => {
     expect(groups[0].latestActivityLabel).not.toBe("Activity complete");
   });
 
+  it("names a finished group after the newest thing in it that has a name", () => {
+    const groupOf = (events: TaskEvent[]) =>
+      deriveActivityGroups({
+        timelineItems: [{ kind: "action_block", blockId: "group-1", timestamp: 1_001, events }],
+        planSteps: [],
+        task: { id: "task-1", status: "completed" } as Any,
+      })[0];
+    const call = event("call", 1, "tool_call", { tool: "read_file", input: { path: "a.md" } });
+    const nameless = event("note", 2, "progress_update", {});
+    const label = groupOf([call]).latestActivityLabel;
+    expect(namedActivityLabel(label)).toBe(label);
+    expect(groupOf([call, nameless]).latestActivityLabel).toBe(label);
+    expect(namedActivityLabel("Activity complete")).toBeUndefined();
+  });
+
   it("strips markdown emphasis from plan-step derived group summaries", () => {
     const groups = deriveActivityGroups({
       timelineItems: [
@@ -507,6 +523,34 @@ describe("model provider retries", () => {
     const model = strip({ status: "planning" }, events);
     expect(model.state).toBe("working");
     expect(model.phaseLabel).toBe("Model provider isn't responding. Retrying (2 of 5)");
+  });
+
+  it("says what the live line in the conversation says, without its running time", () => {
+    const live = (text: string, activity = true) =>
+      strip({ status: "executing" }, [
+        event("live", 1, "llm_streaming", { text, activity, streaming: true }),
+        event("output", 2, "command_output", { type: "output", output: "." }),
+      ]).phaseLabel;
+    expect(
+      live("Waiting for a command to finish: Run tests (all) (1 min 7 s, last output 2 s ago)"),
+    ).toBe("Waiting for a command to finish: Run tests (all)");
+    expect(live("Waiting for a command to finish (1 min 7 s)")).toBe(
+      "Waiting for a command to finish",
+    );
+    expect(live("Writing notes.md, 12 lines so far (8 s)")).toBe(
+      "Writing notes.md, 12 lines so far",
+    );
+    expect(live("Thinking for 1 min 20 s")).toBe("Thinking");
+    expect(live("Here is what I found", false)).not.toBe("Here is what I found");
+    // The tool call of the same moment ended the line.
+    const ended = strip({ status: "executing" }, [
+      event("call", 1, "tool_call", { tool: "run_command" }),
+      event("live", 1, "llm_streaming", {
+        text: "Preparing the next action (2 s)",
+        activity: true,
+      }),
+    ]);
+    expect(ended.phaseLabel).not.toBe("Preparing the next action");
   });
 
   it("names a rate limit or overload instead of saying the provider isn't responding", () => {

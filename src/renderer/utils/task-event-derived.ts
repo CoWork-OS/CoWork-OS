@@ -54,6 +54,7 @@ import {
   deriveRevisionAwarePlanSteps,
   deriveTaskStatusStrip,
 } from "./task-status-projection";
+import { deriveRunStops, wasCutOff, type RunStop } from "./run-stops";
 
 export type RendererEventVisibility = "live" | "inspect-only" | "debug-only";
 
@@ -63,6 +64,8 @@ export interface CommandOutputSession {
   output: string;
   isRunning: boolean;
   exitCode: number | null;
+  /** It was cut off before it finished: the task was stopped, or CoWork was closed. */
+  stopped?: boolean;
   startTimestamp: number;
   cwd?: string;
   /** Set for a command that an external runtime runs; several of them can run at once. */
@@ -250,6 +253,11 @@ function liveAnchorKey(event: TaskEvent): string | null {
   return null;
 }
 
+function isRunStopOrResumeEvent(event: TaskEvent): boolean {
+  const type = getEffectiveTaskEventType(event);
+  return type === "task_interrupted" || type === "task_resumed";
+}
+
 function isConversationMessageEvent(event: TaskEvent): boolean {
   const effectiveType = getEffectiveTaskEventType(event);
   return effectiveType === "user_message" || effectiveType === "assistant_message";
@@ -261,7 +269,7 @@ function selectLiveProjectionRawEvents(events: TaskEvent[], liveWindowSize: numb
   const keepIds = new Set<string>();
   const keepEvents = new Set<TaskEvent>();
   for (const event of events) {
-    if (isConversationMessageEvent(event)) keepEvents.add(event);
+    if (isConversationMessageEvent(event) || isRunStopOrResumeEvent(event)) keepEvents.add(event);
   }
   const anchorSeen = new Set<string>();
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -405,7 +413,7 @@ function filterLiveProjectionEvents(events: TaskEvent[]): TaskEvent[] {
 
   for (const event of events) {
     const lane = classifyLiveTaskEvent(event);
-    if (lane === "hiddenLiveNoise" && !isLiveAnchorEvent(event)) {
+    if (lane === "hiddenLiveNoise" && !isLiveAnchorEvent(event) && !isRunStopOrResumeEvent(event)) {
       continue;
     }
 
@@ -907,7 +915,10 @@ function deriveUsedToolNames(events: TaskEvent[]): Set<string> {
   return names;
 }
 
-export function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputSession[] {
+export function deriveCommandOutputSessions(
+  events: TaskEvent[],
+  runStops: readonly RunStop[] = deriveRunStops(events),
+): CommandOutputSession[] {
   const commandOutputEvents = events.filter(
     (event) => getEffectiveTaskEventType(event) === "command_output",
   );
@@ -917,6 +928,7 @@ export function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputS
   let currentSession: CommandOutputSession | null = null;
   let syntheticIdCounter = 0;
   const named = new Map<string, CommandOutputSession>();
+  const endedAt = new Map<CommandOutputSession, number>();
 
   const finalizeCurrentSession = () => {
     if (!currentSession) return;
@@ -954,6 +966,9 @@ export function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputS
       if (payloadType === "end") {
         session.isRunning = false;
         session.exitCode = typeof payload.exitCode === "number" ? payload.exitCode : null;
+        // An end without an exit code: the task ended while the command still ran.
+        if (session.exitCode === null && payload.success === false) session.stopped = true;
+        endedAt.set(session, event.timestamp);
       } else {
         session.output = appendCommandOutputTail(session.output, payloadOutput);
       }
@@ -1002,11 +1017,19 @@ export function deriveCommandOutputSessions(events: TaskEvent[]): CommandOutputS
     if (payloadType === "end") {
       currentSession.isRunning = false;
       currentSession.exitCode = typeof payload.exitCode === "number" ? payload.exitCode : null;
+      endedAt.set(currentSession, event.timestamp);
       finalizeCurrentSession();
     }
   }
 
   if (currentSession) sessions.push(currentSession);
+
+  for (const session of sessions) {
+    const command = { startedAt: session.startTimestamp, endedAt: endedAt.get(session) };
+    if (!wasCutOff(runStops, command)) continue;
+    session.isRunning = false;
+    session.stopped = true;
+  }
 
   return limitCommandOutputSessions(sessions);
 }
@@ -1126,6 +1149,7 @@ function deriveBaseTimelineItems(filteredEvents: TaskEvent[]): BaseTimelineItem[
     return (
       effectiveType === "user_message" ||
       effectiveType === "assistant_message" ||
+      isRunStopOrResumeEvent(event) ||
       effectiveType === "agent_message" ||
       effectiveType === "agent_follow_up_scheduled" ||
       effectiveType === "agent_follow_up_started" ||
@@ -1227,7 +1251,24 @@ export function deriveSharedTaskEventUiState(
     currentTurnIndex -= 1;
   }
 
+  const runStops = deriveRunStops(params.rawEvents);
+  const runStopsByEventId = new Map(
+    runStops.flatMap((stop) =>
+      [stop.stopEventId, stop.resumeEventId].flatMap((id) => (id ? [[id, stop] as const] : [])),
+    ),
+  );
+
   for (const [index, event] of projectedEvents.entries()) {
+    if (isRunStopOrResumeEvent(event)) {
+      const stop = runStopsByEventId.get(event.id);
+      if (!stop) debugOnlyEvents.push(event);
+      else if (event.id !== stop.resumeEventId) liveEvents.push(event);
+      else {
+        const stoppedForMs = event.timestamp - stop.stoppedAt;
+        liveEvents.push({ ...event, payload: { ...asObject(event.payload), stoppedForMs } });
+      }
+      continue;
+    }
     if (params.task?.status === "cancelled" && isLlmRequestCancelledEvent(event)) {
       debugOnlyEvents.push(event);
       continue;
@@ -1259,7 +1300,7 @@ export function deriveSharedTaskEventUiState(
   const suppressedParallelEventIds = parallelGroupProjection.suppressedEventIds;
   const toolCallPairing = deriveToolCallPairing(dedupedLiveEvents, suppressedParallelEventIds);
   const baseTimelineItems = deriveBaseTimelineItems(dedupedLiveEvents);
-  const commandOutputSessions = deriveCommandOutputSessions(normalizedEvents);
+  const commandOutputSessions = deriveCommandOutputSessions(normalizedEvents, runStops);
   const planSteps = deriveRevisionAwarePlanSteps(statusProjectionEvents);
   const checklistState = deriveChecklistState(normalizedEvents);
   const outputSummary = deriveOutputSummary(params.task, statusProjectionEvents);

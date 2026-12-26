@@ -3663,6 +3663,7 @@ function MainContentComponent({
           output={session.output}
           isRunning={session.isRunning}
           exitCode={session.exitCode}
+          stopped={session.stopped}
           cwd={session.cwd}
           workspacePath={workspace?.path}
           taskId={task?.id}

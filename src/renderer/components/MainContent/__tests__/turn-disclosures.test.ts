@@ -84,6 +84,23 @@ describe("applyTurnDisclosures", () => {
     expect(turns.map((turn) => turn.expanded)).toEqual([true, false]);
   });
 
+  it("takes a stop out of the time only as far as the turn counts it", () => {
+    const stop = { stopEventId: "s", stoppedAt: 150, recordedAt: 150, resumedAt: 190 };
+    const time = (runStops: Array<typeof stop>) => {
+      const [turn] = applyTurnDisclosures(firstTurn, {
+        isTaskWorking: false,
+        taskStartedAt: 100,
+        isTurnExpanded: () => false,
+        runStops,
+      }).turns;
+      return (turn.endedAt ?? 0) - turn.startedAt;
+    };
+    expect(time([])).toBe(100);
+    expect(time([stop])).toBe(60);
+    // The turn ended with its answer, before this stop.
+    expect(time([{ ...stop, stoppedAt: 250, recordedAt: 250, resumedAt: 900 }])).toBe(100);
+  });
+
   // Live 2026-11-09: "Show a sales dashboard in the canvas" finished with only "The dashboard is
   // in the canvas." The canvas card was folded behind "Worked for ..." with the tool rows.
   it("keeps a folded turn's latest canvas in view", () => {

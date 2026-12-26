@@ -14,6 +14,7 @@ import {
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../../../shared/approval-draft-presentation";
 import type { InputRequest } from "../../../../shared/types";
+import { CommandRisks } from "../StructuredQuestionCard";
 
 function request(
   questionId = RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
@@ -278,6 +279,23 @@ describe("StructuredInputPromptCard compact approval", () => {
     expect(html).not.toContain("Do you want CoWork to continue?");
     expect(html).not.toContain('role="radio"');
     expect(html.indexOf(">Deny<")).toBeLessThan(html.indexOf(">Allow once<"));
+  });
+
+  it("names the risky part of a command, also when it is far down", () => {
+    const risks = [{ reason: "Deletes files for good", text: "rm -r old" }];
+    const markup = renderToStaticMarkup(
+      createElement(CommandRisks, {
+        preview: { label: "Command", text: "ls", risks, moreRisks: 2 },
+      }),
+    );
+    expect(markup).toContain("Deletes files for good");
+    expect(markup).toContain("rm -r old");
+    expect(markup).toContain("And 2 more in this command");
+    expect(
+      renderToStaticMarkup(
+        createElement(CommandRisks, { preview: { label: "Command", text: "ls" } }),
+      ),
+    ).toBe("");
   });
 
   it("falls back to the approval sentence when there is no command", () => {

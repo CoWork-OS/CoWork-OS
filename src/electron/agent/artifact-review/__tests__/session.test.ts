@@ -163,6 +163,82 @@ describe("bounded turn-local artifact checks", () => {
       }
     },
   );
+  describe("a file corrected together with a reviewed one", () => {
+    const pair = ["order.csv", "order.pdf"];
+    /** The review of the CSV uses up the time, so the PDF is never opened. */
+    async function reviewSlowly(
+      { write, session, authorize }: ReturnType<typeof setup>,
+      beforeReview?: () => void,
+    ) {
+      write(pair[0], bad);
+      write(pair[1], "saved PDF");
+      beforeReview?.();
+      const started = Date.now();
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => started + (authorize.mock.calls.length ? 9000 : 0));
+      try {
+        expect(await session.reviewPending(true)).toContain("Check now");
+      } finally {
+        clock.mockRestore();
+      }
+      expect(session.current()[1]).toMatchObject({ path: pair[1], limit: "budget" });
+    }
+
+    it.each(["modified", "deleted", "revoked"])(
+      "refuses the correction when the unreviewed file was %s",
+      async (mode) => {
+        const context = setup();
+        await reviewSlowly(context);
+        const guard = context.session.guardForWrite(pair)!;
+        await expect(guard()).resolves.toBeUndefined();
+        const pdf = path.join(root, pair[1]);
+        if (mode === "modified") fs.writeFileSync(pdf, "newer work");
+        else if (mode === "deleted") fs.unlinkSync(pdf);
+        else context.authorize.mockImplementation(async (file) => file !== pair[1]);
+        await expect(guard()).rejects.toThrow("Correction stopped");
+        expect(context.session.current()[1]).toMatchObject({ path: pair[1], limit: "changed" });
+        await expect(context.session.guardForWrite(pair)!()).rejects.toThrow("Correction stopped");
+        await expect(context.session.guardForWrite([pair[0]])!()).resolves.toBeUndefined();
+      },
+    );
+
+    it("refuses the correction when the other file was changed before its review", async () => {
+      const { write, session } = setup();
+      write(pair[0], bad);
+      write(pair[1], "saved PDF");
+      fs.writeFileSync(path.join(root, pair[1]), "newer work");
+      expect(await session.reviewPending(true)).toContain("Check now");
+      expect(session.current()[1].limit).toBe("changed");
+      await expect(session.guardForWrite(pair)!()).rejects.toThrow("Correction stopped");
+    });
+
+    it("compares a file that is too large to review", async () => {
+      const { write, session } = setup();
+      write(pair[0], bad);
+      write(pair[1], Buffer.alloc(16 * 1024 * 1024 + 1, "a"));
+      expect(await session.reviewPending(true)).toContain("Check now");
+      expect(session.current()[1].limit).toBe("budget");
+      const guard = session.guardForWrite(pair)!;
+      await expect(guard()).resolves.toBeUndefined();
+      fs.appendFileSync(path.join(root, pair[1]), "newer work");
+      await expect(guard()).rejects.toThrow("Correction stopped");
+    });
+
+    it("allows the correction after the agent itself saved the other file again", async () => {
+      const context = setup();
+      await reviewSlowly(context);
+      context.write(pair[1], "second PDF");
+      await expect(context.session.guardForWrite(pair)!()).resolves.toBeUndefined();
+    });
+
+    it("does not guess about a file whose saved bytes are unknown", async () => {
+      const context = setup();
+      await reviewSlowly(context, () => context.session.recordWrite(pair[1], 0));
+      fs.writeFileSync(path.join(root, pair[1]), "later command output");
+      await expect(context.session.guardForWrite(pair)!()).resolves.toBeUndefined();
+    });
+  });
   it("binds write guards to one task and run, including nested calls", async () => {
     const { save, session } = setup();
     await save("order.csv", bad);

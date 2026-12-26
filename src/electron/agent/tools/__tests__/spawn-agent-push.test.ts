@@ -218,6 +218,12 @@ function scenario(
       message: "Timeout waiting for delegated work child-1 (15s)",
       error: "TIMEOUT",
     })),
+    lookAtDelegatedNode: vi.fn(async () => ({
+      success: false,
+      status: "timeout",
+      message: "",
+      error: "TIMEOUT",
+    })),
     canReceiveCompletionAfterTurn: () => options.afterTurn ?? true,
   };
 
@@ -450,7 +456,7 @@ describe("spawn_agent results arrive as events", () => {
 
   it("holds a plan step until the result event is in the queue", async () => {
     const s = scenario();
-    s.toolDaemon.waitForDelegatedNode.mockImplementationOnce(async () => {
+    s.toolDaemon.lookAtDelegatedNode.mockImplementationOnce(async () => {
       await s.finishChild("completed", "Parser handles all 12 fixtures.");
       return { success: false, status: "timeout", message: "", error: "TIMEOUT" };
     });

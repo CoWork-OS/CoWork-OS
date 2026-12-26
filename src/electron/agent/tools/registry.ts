@@ -15268,7 +15268,7 @@ ${skillDescriptions}`;
   private async lookAtPushedAgent(handle: string, signal: AbortSignal): Promise<SubAgentLook> {
     const node = await this.findPushedAgentNode(handle);
     if (!node) return undefined;
-    const result = await this.daemon.waitForDelegatedNode(this.taskId, handle, 1, signal);
+    const result = await this.daemon.lookAtDelegatedNode(this.taskId, handle, signal);
     if (result.status === "timeout" || result.error === WAIT_STOPPED) return "running";
     if (result.status === "not_found") return undefined;
     this.takeOnOutputOfNode(result.node ?? node);

@@ -7262,6 +7262,11 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** Waits about a second at most, also while a person's answer holds the node's task up. */
+  async lookAtDelegatedNode(rootTaskId: string, handle: string, signal?: AbortSignal) {
+    return this.orchestrationGraphEngine.waitForHandle(rootTaskId, handle, 1, undefined, signal);
+  }
+
   async cancelDelegatedNode(rootTaskId: string, handle: string): Promise<boolean> {
     return this.orchestrationGraphEngine.cancelHandle(rootTaskId, handle);
   }

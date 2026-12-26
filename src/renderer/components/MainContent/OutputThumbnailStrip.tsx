@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createVideoObjectUrl } from "../../utils/videoPlayback";
+import { recallPicture, rememberPicture, rememberPictureSize } from "../../utils/shown-pictures";
 import type { GeneratedImageCard } from "./artifact-logic";
 import { getOutputTileLabel, getVisibleOutputStripItems } from "./output-strip-logic";
 import "./output-thumbnail-strip.css";
@@ -7,7 +8,28 @@ import "./output-thumbnail-strip.css";
 type ThumbnailState =
   | { status: "loading" }
   | { status: "failed" }
-  | { status: "ready"; kind: "image" | "video"; src: string };
+  | {
+      status: "ready";
+      kind: "image" | "video";
+      src: string;
+      width?: number;
+      height?: number;
+      /** It was on screen a moment ago, so it is there at once instead of fading in. */
+      recalled?: boolean;
+    };
+
+function recallThumbnail(filePath: string, workspacePath: string): ThumbnailState {
+  const picture = recallPicture(filePath, workspacePath);
+  if (!picture?.file.content) return { status: "loading" };
+  return {
+    status: "ready",
+    kind: "image",
+    src: picture.file.content,
+    width: picture.width,
+    height: picture.height,
+    recalled: true,
+  };
+}
 
 /** Loads one tile's thumbnail through the same file read the large previews use. */
 function useOutputThumbnail(
@@ -15,12 +37,19 @@ function useOutputThumbnail(
   workspacePath: string,
   kind: "image" | "video",
 ): [ThumbnailState, () => void] {
-  const [state, setState] = useState<ThumbnailState>({ status: "loading" });
+  const [state, setState] = useState<ThumbnailState>(() =>
+    recallThumbnail(filePath, workspacePath),
+  );
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | null = null;
-    setState({ status: "loading" });
+    const before = recallThumbnail(filePath, workspacePath);
+    setState(before);
+    // A picture that was shown stays, even when its file can't be read any more.
+    const fail = () => {
+      if (before.status !== "ready") setState({ status: "failed" });
+    };
 
     const run = async () => {
       try {
@@ -29,7 +58,10 @@ function useOutputThumbnail(
         const data = response.success ? response.data : undefined;
         if (kind === "image") {
           if (data?.fileType === "image" && data.content) {
-            setState({ status: "ready", kind: "image", src: data.content });
+            rememberPicture(filePath, workspacePath, data);
+            if (before.status !== "ready" || before.src !== data.content) {
+              setState({ status: "ready", kind: "image", src: data.content });
+            }
             return;
           }
         } else if (data?.fileType === "video" && data.playbackUrl) {
@@ -40,9 +72,9 @@ function useOutputThumbnail(
             return;
           }
         }
-        setState({ status: "failed" });
+        fail();
       } catch {
-        if (!cancelled) setState({ status: "failed" });
+        if (!cancelled) fail();
       }
     };
 
@@ -100,10 +132,14 @@ function OutputStripTile({
         <span className="output-strip-thumb">
           {thumbnail.status === "ready" && thumbnail.kind === "image" && (
             <img
-              className="output-strip-media"
+              className={`output-strip-media${thumbnail.recalled ? " is-recalled" : ""}`}
               src={thumbnail.src}
+              width={thumbnail.width}
+              height={thumbnail.height}
+              decoding={thumbnail.recalled ? "sync" : undefined}
               alt=""
               draggable={false}
+              onLoad={(event) => rememberPictureSize(item.path, workspacePath, event.currentTarget)}
               onError={markFailed}
             />
           )}

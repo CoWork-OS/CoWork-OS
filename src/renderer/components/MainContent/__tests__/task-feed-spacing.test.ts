@@ -68,6 +68,8 @@ describe("getFeedTailSpacing", () => {
     expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "step")).toBe(0);
     expect(getFeedTailSpacing([blockRow("block-1"), empty], new Map(), "reply")).toBe(8);
     expect(getFeedTailSpacing([question], new Map(), "reply")).toBe(16);
+    expect(getFeedTailSpacing([question], new Map(), "line")).toBe(8);
+    expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "line")).toBe(0);
   });
 });
 

@@ -6,13 +6,10 @@ import {
   needsSalesforceVerdictReview,
 } from "./executor-salesforce-verification";
 import { belongsToTaskRun } from "../../shared/run-recovery";
-import { classifyRunOutcome } from "../../shared/run-outcome";
+import { classifyRunOutcome, isSubAgentStillRunning } from "../../shared/run-outcome";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
-import {
-  isSubAgentStillRunning,
-  SUB_AGENT_STILL_RUNNING_LABEL,
-} from "../../shared/sub-agent-still-running";
+import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presentation";
 import { taskModelOptionsFor } from "../../shared/task-model-options";
 import { verifiedPhoneScreenshotPath } from "../phone/phone-screenshot-evidence";
 import {

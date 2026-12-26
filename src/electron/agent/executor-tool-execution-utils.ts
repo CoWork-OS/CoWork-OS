@@ -1,4 +1,4 @@
-import { isSubAgentStillRunning } from "../../shared/sub-agent-still-running";
+import { isSubAgentStillRunning } from "../../shared/run-outcome";
 import { truncateToolResult } from "./context-manager";
 import { takeGpuPreviewImages } from "./gpu-preview-images";
 import type { LLMImageMimeType, LLMToolResult, LLMToolResultCompanionContent } from "./llm";

@@ -3,10 +3,8 @@
  * Prefer plain language over raw tool ids (snake_case).
  */
 
-import {
-  isSubAgentStillRunning,
-  SUB_AGENT_STILL_RUNNING_LABEL,
-} from "../../shared/sub-agent-still-running";
+import { isSubAgentStillRunning } from "../../shared/run-outcome";
+import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presentation";
 
 const TRUNC = 72;
 

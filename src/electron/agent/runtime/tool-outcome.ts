@@ -3,7 +3,7 @@ import {
   projectApplicationOperation,
   type ApplicationOperation,
 } from "../../../shared/application-execution";
-import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
+import { isSubAgentStillRunning } from "../../../shared/run-outcome";
 import type {
   ToolAttemptEffect,
   ToolCoverage,

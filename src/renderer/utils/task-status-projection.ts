@@ -1,7 +1,12 @@
-import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  isSubAgentStillRunning,
+} from "../../shared/run-outcome";
 import {
   canRespondToTaskRequest,
   describeOutcomeFollowUp,
+  SUB_AGENT_STILL_RUNNING_LABEL,
 } from "../../shared/run-outcome-presentation";
 import type {
   ActivityGroupViewModel,
@@ -19,10 +24,6 @@ import {
   isToolBatchLabel,
 } from "../../shared/timeline-v2";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
-import {
-  isSubAgentStillRunning,
-  SUB_AGENT_STILL_RUNNING_LABEL,
-} from "../../shared/sub-agent-still-running";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { findLatestActivityEvent } from "./task-event-visibility";
 import { friendlyToolLaneCompletedLabel, friendlyToolRunningLabel } from "./timeline-tool-labels";

@@ -43,7 +43,7 @@ import { snapshotToolInput } from "./tool-input-snapshot";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import { isFullAccessProfile } from "../../../shared/access-profiles";
 import { looksLikeSecretReference } from "../../../shared/secret-references";
-import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
+import { isSubAgentStillRunning } from "../../../shared/run-outcome";
 import { isCodexComputerUseServer } from "../../mcp/codex-computer-use";
 import {
   computerToolKind,

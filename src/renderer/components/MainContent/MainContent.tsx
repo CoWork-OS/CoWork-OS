@@ -1,8 +1,11 @@
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
-import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  isSubAgentStillRunning,
+} from "../../../shared/run-outcome";
 import { isEventWaitMessage } from "../../../shared/event-wait-message";
-import { isSubAgentStillRunning } from "../../../shared/sub-agent-still-running";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";

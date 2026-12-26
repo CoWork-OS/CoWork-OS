@@ -3033,6 +3033,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       import("../shared/queued-task-input").QueuedTaskInput
     >,
 
+  sendQueuedInputNow: (
+    input: import("../shared/queued-task-input").SendQueuedNowInput,
+  ): Promise<void> => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SEND_QUEUED_NOW, input),
+
   // Send follow-up message to a task (optionally with image attachments)
   sendMessage: (
     taskId: string,
@@ -6816,6 +6820,10 @@ export interface ElectronAPI {
   editQueuedTaskInput: (
     input: import("../shared/queued-task-input").EditQueuedTaskInput,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput>;
+  /** Desktop only: adds a waiting message to the running Claude Code turn. */
+  sendQueuedInputNow?: (
+    input: import("../shared/queued-task-input").SendQueuedNowInput,
+  ) => Promise<void>;
   sendMessage: (
     taskId: string,
     message: string,

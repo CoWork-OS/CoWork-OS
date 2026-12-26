@@ -32,6 +32,7 @@ describe("the arguments Claude Code is started with", () => {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-mode",
         "manual",
         "--setting-sources",
@@ -41,6 +42,8 @@ describe("the arguments Claude Code is started with", () => {
         "/tmp/mcp.json",
         "--permission-prompt-tool",
         "mcp__cowork__approve",
+        "--append-system-prompt",
+        "The person reads this conversation in the CoWork OS desktop app, not in a terminal. Files you make in the working folder are listed under your answer and open from there with a click; a video that your answer names by its file name, or a picture you just made, is shown right there. So name the result and don't give commands to copy, open or play it, unless they ask for one. If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
         "--disable-slash-commands",
         "--no-chrome",
         "--tools",
@@ -347,6 +350,61 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(events.find((event) => event.type === "tool_result")?.payload).toMatchObject({
       picturePath: expect.stringMatching(/^\.cowork\/tmp\/seen-pictures\/still-\w+\.png$/),
       pictureSource: "still.png",
+    });
+  });
+
+  describe("a message added during the turn", () => {
+    const added = () =>
+      fs
+        .readFileSync(`${log}.added`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).message.content[0].text);
+    /** Adds the message once the program said "Working". */
+    const run = async (onRead: (read: boolean) => void) => {
+      const runner = create();
+      const turn = runner.prompt("Go");
+      await vi.waitFor(() =>
+        expect(events.some(({ payload }) => payload.message === "Working")).toBe(true),
+      );
+      return { runner, turn, taken: runner.addMessage("How long?", [], onRead) };
+    };
+
+    it("is read in the same turn, whose last answer counts", async () => {
+      steps(
+        { init: {} },
+        say("Working"),
+        { message: true },
+        done({ result: "First answer" }),
+        { init: {} },
+        { read: true },
+        done({ result: "Two minutes" }),
+      );
+      const onRead = vi.fn();
+      const { runner, turn, taken } = await run(onRead);
+      expect(taken).toBe(true);
+      expect((await turn).assistantText).toBe("Two minutes");
+      expect(onRead.mock.calls).toEqual([[true]]);
+      expect(added()).toEqual(["How long?"]);
+      expect(starts()).toHaveLength(1);
+      // Nothing runs any more, so the next message needs a turn of its own.
+      expect(runner.addMessage("Again", [], onRead)).toBe(false);
+    });
+
+    it("is reported as unread when the turn ends or is stopped first", async () => {
+      steps({ init: {} }, say("Working"), { message: true }, { exit: 1 });
+      const onRead = vi.fn();
+      const crashed = await run(onRead);
+      await expect(crashed.turn).rejects.toThrow();
+      expect(onRead.mock.calls).toEqual([[false]]);
+
+      events = [];
+      onRead.mockClear();
+      steps({ init: {} }, say("Working"), { message: true }, { hang: true });
+      const stopped = await run(onRead);
+      await stopped.runner.cancel();
+      expect((await stopped.turn).stopReason).toBe("cancelled");
+      expect(onRead.mock.calls).toEqual([[false]]);
     });
   });
 

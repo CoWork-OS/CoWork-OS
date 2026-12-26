@@ -65,7 +65,11 @@ import { formatSpawnedAgentLabel } from "../../shared/subagent-presentation";
 import type { BackgroundProcessSummary } from "./tools/background-processes";
 import { editQueuedFollowUp, listQueuedTaskInputs } from "./queued-task-input";
 import { findUndeliveredFollowUpIds, withoutPendingFollowUps } from "./fork-history";
-import type { EditQueuedTaskInput, QueuedTaskInput } from "../../shared/queued-task-input";
+import type {
+  EditQueuedTaskInput,
+  QueuedTaskInput,
+  SendQueuedNowInput,
+} from "../../shared/queued-task-input";
 import {
   botWorkspaceId,
   isBotWorkspaceId,
@@ -22439,6 +22443,20 @@ export class AgentDaemon extends EventEmitter {
     return true;
   }
 
+  /** Closes the receipt of a message that Claude Code read during a turn. */
+  async markQueuedUserFollowUpRead(taskId: string, messageId: string): Promise<void> {
+    if (!(await this.markQueuedUserFollowUpAccepted(taskId, messageId))) return;
+    await this.markQueuedUserFollowUpProviderDispatchStarted(taskId, messageId);
+    await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
+  }
+
+  /** Adds a waiting message to the running Claude Code turn, on the person's click. */
+  async sendQueuedInputNow({ taskId, id }: SendQueuedNowInput): Promise<void> {
+    const executor = this.getExecutorForTask(taskId);
+    if (!executor) throw new Error("This session is not running.");
+    await executor.sendQueuedMessageNow(id);
+  }
+
   /**
    * A person's Resume of a Claude Code session carries the interrupted message itself, so its
    * receipt is closed first: recovery must not send the same message a second time. Read from
@@ -23816,12 +23834,18 @@ export class AgentDaemon extends EventEmitter {
   getQueuedTaskInputs(taskId: string): QueuedTaskInput[] {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error("Task not found.");
+    const executor = this.getExecutorForTask(taskId);
     return listQueuedTaskInputs(
       task,
       this.queueManager.isQueued(taskId),
       readDurableTaskEvents(this, taskId, "user_message"),
-      this.getExecutorForTask(taskId)?.runtime,
-    );
+      executor?.runtime,
+    ).map((item) => {
+      if (item.kind !== "follow_up" || !isClaudeCodeRuntime(task.agentConfig)) return item;
+      const state = executor?.queuedMessageState(item.id);
+      if (state === "sending") return { ...item, sending: true };
+      return state === "can_send" ? { ...item, canSendNow: true } : item;
+    });
   }
 
   async editQueuedTaskInput(input: EditQueuedTaskInput): Promise<QueuedTaskInput> {
@@ -23846,6 +23870,8 @@ export class AgentDaemon extends EventEmitter {
     } else {
       if (["cancelled", "failed"].includes(task.status))
         throw new Error("This task is no longer accepting queue edits.");
+      if (this.getExecutorForTask(task.id)?.queuedMessageState?.(input.id) === "sending")
+        throw new Error("This message was already sent to Claude Code.");
       result = editQueuedFollowUp(
         input,
         readDurableTaskEvents(this, task.id, "user_message"),

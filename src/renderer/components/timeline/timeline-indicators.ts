@@ -269,8 +269,12 @@ export function resolveTimelineIndicator(
   }
 
   if (
-    // A tool's result is the end of that tool, whatever carries it.
-    (event.type === "timeline_step_updated" && effectiveType !== "tool_result") ||
+    // A tool's result is the end of that tool, whatever carries it, and a follow-up that was
+    // queued or started is a note of what happened, not work that goes on.
+    (event.type === "timeline_step_updated" &&
+      effectiveType !== "tool_result" &&
+      effectiveType !== "agent_follow_up_scheduled" &&
+      effectiveType !== "agent_follow_up_started") ||
     effectiveType === "progress_update" ||
     effectiveType === "executing"
   ) {

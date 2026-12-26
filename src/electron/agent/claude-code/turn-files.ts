@@ -46,6 +46,8 @@ export interface SeenPicture {
 interface Found {
   file: string;
   modifiedAt: number;
+  /** From an earlier turn. Only videos of these are kept: a later answer can point at one. */
+  earlier: boolean;
 }
 
 /** Whether the text names the file, and not only another one that ends the same way. */
@@ -124,8 +126,8 @@ export class TurnFiles {
 
   /** Reports what commands made, as the answer presents it. Returns the paths. */
   async finish(answer: string): Promise<string[]> {
-    const found = (await this.search()).filter(({ file }) => !this.reported.has(file));
-    found.sort((a, b) => b.modifiedAt - a.modifiedAt);
+    const all = (await this.search()).sort((a, b) => b.modifiedAt - a.modifiedAt);
+    const found = all.filter(({ file, earlier }) => !earlier && !this.reported.has(file));
     let results = found.filter(({ file }) => names(answer, file));
     if (!results.some(({ file }) => PICTURE.test(file) || VIDEO.test(file))) {
       // The answer names none, so take what is most likely the result and leave the pieces out.
@@ -143,7 +145,27 @@ export class TurnFiles {
         ...(VIDEO.test(file) ? { type: "video" } : PICTURE.test(file) ? { type: "image" } : {}),
       });
     }
+    if (!results.some(({ file }) => VIDEO.test(file))) this.playAgain(answer, all);
     return results.map(({ file }) => file);
+  }
+
+  /**
+   * An answer about a video of an earlier turn plays it too: that turn's player can be far up,
+   * and a path is no use to somebody who wants to watch it. Nothing new was made here, so this
+   * is only the player, not a file of this turn.
+   */
+  private playAgain(answer: string, all: Found[]): void {
+    const named = all.filter(({ file, earlier }) => earlier && names(answer, file));
+    // Two folders can hold the same name; the path tells them apart, else the newest is meant.
+    const video = named.find(({ file }) => answer.includes(this.relative(file))) ?? named[0];
+    if (!video) return;
+    const videoPath = JSON.stringify(this.relative(video.file));
+    const title = JSON.stringify(path.basename(video.file));
+    this.emit("assistant_message", {
+      message: `::video{path=${videoPath} title=${title}}`,
+      internal: true,
+      generatedBy: "media_preview",
+    });
   }
 
   /** The program may name the workspace by its real path, as with /var and /private/var. */
@@ -181,8 +203,10 @@ export class TurnFiles {
             if (!SKIPPED_FOLDERS.has(entry.name)) next.push(file);
           } else if (entry.isFile()) {
             const stat = await fs.stat(file).catch(() => null);
-            if (stat && stat.size > 0 && modifiedSince(stat.mtimeMs, this.startedAt)) {
-              found.push({ file, modifiedAt: stat.mtimeMs });
+            if (!stat || stat.size === 0) continue;
+            const earlier = !modifiedSince(stat.mtimeMs, this.startedAt);
+            if (!earlier || VIDEO.test(file)) {
+              found.push({ file, modifiedAt: stat.mtimeMs, earlier });
             }
           }
         }

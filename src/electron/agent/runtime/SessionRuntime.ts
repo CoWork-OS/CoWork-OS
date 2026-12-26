@@ -1794,15 +1794,19 @@ export class SessionRuntime {
     const pending = this.state.queues.pendingFollowUps[0];
     // The user asked this message to wait for the run to finish: the turn-boundary drain
     // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
-    if (!pending || pending.waitForTurn) return false;
+    return Boolean(pending) && !pending.waitForTurn && !this.changesInteractionMode(pending);
+  }
+
+  /** Whether this message was written for another mode, which only a new turn can start. */
+  changesInteractionMode(pending: TaskFollowUpInput): boolean {
     const requested = pending.interactionMode;
     const active = getInteractionModeSelection(this.deps.getTask().agentConfig);
-    return !(
+    return Boolean(
       requested &&
       (requested.mode !== active?.mode ||
         (requested.mode === "smart" &&
           active.mode === "smart" &&
-          requested.executionOverride !== active.executionOverride))
+          requested.executionOverride !== active.executionOverride)),
     );
   }
 

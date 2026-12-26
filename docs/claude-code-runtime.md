@@ -52,13 +52,14 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 
 ## What happens in a turn
 
-1. The main process checks that the feature is on, that you sent this message in the desktop window, and that Claude Code can keep to the session's access profile. Each message you send allows one turn.
+1. The main process checks that the feature is on, that you sent this message in the desktop window, and that Claude Code can keep to the session's access profile. Each message you send allows one turn, or can join the running one.
 2. It finds `claude` on your `PATH`, in `~/.local/bin`, or in the usual Homebrew folders. One inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 3. It starts the program without a shell and passes the message through standard input. `COWORK_*` variables and markers of a surrounding Claude Code session are left out. Your own `ANTHROPIC_*` variables stay, because they may be how you sign in. If an API key is in use, Settings says that the key is billed instead of your plan.
 4. If the program does not report the expected permission mode, tools and approval connection, CoWork stops it before it answers.
 5. Every action passes a check in CoWork before it happens, through a server on `127.0.0.1` with a random port and a random token for that turn. If that check can't be reached, the action does not happen.
-6. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, CoWork ends the background commands it had seen start. A program that a command detached from it on purpose can keep running.
-7. After the turn, CoWork looks for files the turn made in the workspace. A picture or video that the answer names, or else the newest video or a few pictures, shows in the conversation. A picture that Claude Code looked at during the turn shows there too and stays, also when its file is drawn over later: CoWork keeps a copy in `.cowork/tmp/seen-pictures`. Changed files are counted and listed like those of other sessions.
+6. A message you send while it works waits above the message box, marked **Queued**, and starts when the turn is done. **Send now** adds it to the running turn instead: Claude Code reads it when the current step ends, or at once while it only waits for background commands. If the turn ends or you stop it first, the message is still in the queue.
+7. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, CoWork ends the background commands it had seen start. A program that a command detached from it on purpose can keep running.
+7. After the turn, CoWork looks for files the turn made in the workspace. A picture or video that the answer names, or else the newest video or a few pictures, shows in the conversation. A video from an earlier turn plays again under a later answer that names it. A picture that Claude Code looked at during the turn shows there too and stays, also when its file is drawn over later: CoWork keeps a copy in `.cowork/tmp/seen-pictures`. Changed files are counted and listed like those of other sessions.
 
 ### Permissions
 
@@ -99,11 +100,13 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | Option | Why |
 | --- | --- |
 | `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose` | One turn with structured messages, and no prompt text in the process list |
+| `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one |
 | `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
 | `--strict-mcp-config`, `--mcp-config <file>` | Only the approval connection, no other MCP servers. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
 | `--tools <list>` | Only the ten tools CoWork has a decision for |
+| `--append-system-prompt <note>` | Says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
 | `--disable-slash-commands`, `--no-chrome` | No skills or browser control that would act another way |
 | `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores. In auto mode this is a private file, removed after the turn, with a hook that sends each action to CoWork first instead of the asking rule |
 | `--resume <id>` | Continues the conversation. If Claude Code no longer has it, a new one starts and CoWork says so |
@@ -153,6 +156,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Decisions, protected paths, `@file` mentions | `src/electron/agent/claude-code/__tests__/permission.test.ts` |
 | Token, address and request checks of the local server | `src/electron/agent/claude-code/__tests__/approval-server.test.ts` |
 | Who can start it | `src/electron/agent/claude-code/__tests__/admission.test.ts`, `src/electron/agent/__tests__/executor-claude-code.test.ts` |
+| **Send now** | `src/electron/agent/claude-code/__tests__/runner.test.ts`, `src/electron/agent/__tests__/executor-claude-code.test.ts` |
 | Finding the program, planted copies, environment | `src/electron/agent/claude-code/__tests__/environment-locate.test.ts` |
 | Sign-in status without account details | `src/electron/agent/claude-code/__tests__/status.test.ts`, `src/electron/ipc/__tests__/claude-code-handlers.test.ts` |
 | Plan limits, timing and back-off | `src/electron/agent/claude-code/__tests__/usage-limits.test.ts` |

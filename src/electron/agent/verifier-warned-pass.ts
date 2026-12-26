@@ -30,29 +30,44 @@ function samePicture(left: string, right: string): boolean {
   return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 
+/** Records of the looks a verifier asked for. */
+export const PICTURE_LOOK_EVENT_TYPES = ["tool_call", "tool_result", "tool_error", "tool_blocked"];
+/** `reason` of the `tool_blocked` record of a look that got no consent on a card. */
+export const PICTURE_LOOK_REFUSED = "picture_look_refused";
+
+/** Blocked because the same look was asked for before, so that look's outcome counts. */
+const REPEATED_LOOK_REASONS = new Set(["duplicate_call", "loop_critical_threshold"]);
+
 /**
  * Whether a picture or PDF page the verifier asked to look at was never shown to it. A later
  * look at the same file settles a failed one, also when it names the file by a longer path.
+ *
+ * One look is recorded twice: by the runtime, with the call's ID, input and result, and in
+ * between by the tool itself (`VisionTools`), without any of them. Only the runtime's records
+ * say which look they belong to, so only they count. It gives each error an ID, also one for a
+ * call it never recorded (`enrichToolEventPayload`).
  */
 export function hasUnseenPicture(events: readonly TaskEvent[]): boolean {
   const calls = new Map<string, { path: string; pages: string }>();
   let unseen: { path: string; pages: string }[] = [];
-  // A refused call can end before it is recorded as a call, so nothing says what it was for.
+  // A call refused before it was recorded as one: nothing says which file it was for.
   let refusedLook = false;
   for (const event of events) {
     const payload = event.payload ?? {};
     if (!isVisualAnalysisTool(payload.tool)) continue;
     const type = event.legacyType ?? event.type;
     const id = String(payload.toolUseId ?? "");
-    if (type === "tool_call") {
+    if ((type === "tool_call" && id) || payload.reason === PICTURE_LOOK_REFUSED) {
       const look = {
         path: String(payload.input?.path ?? "").trim(),
         pages: String(payload.input?.pages ?? ""),
       };
-      calls.set(id, look);
+      if (id) calls.set(id, look);
       unseen.push(look);
-    } else if (type === "tool_error" && !calls.has(id)) {
+    } else if (type === "tool_error" && id && !calls.has(id)) {
       refusedLook = true;
+    } else if (type === "tool_blocked") {
+      refusedLook ||= !REPEATED_LOOK_REASONS.has(payload.reason);
     } else if (type === "tool_result" && payload.result && payload.result.success !== false) {
       const seen = calls.get(id);
       if (!seen) continue;

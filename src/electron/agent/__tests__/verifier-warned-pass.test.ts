@@ -13,7 +13,7 @@ const look = (id: string, path: string, pages?: string) =>
   event("tool_call", { tool: "analyze_image", toolUseId: id, input: { path, pages } });
 const shown = (id: string, success = true) =>
   event("tool_result", { tool: "analyze_image", toolUseId: id, result: { success } });
-const refused = (id?: string) =>
+const refused = (id: string) =>
   event("tool_error", { tool: "analyze_image", toolUseId: id, error: "Not allowed" });
 
 const check = (changes: Partial<WarnedCheck> = {}): WarnedCheck => ({
@@ -59,11 +59,87 @@ describe("a verifier's pass with a non-blocking warning", () => {
   });
 });
 
+/** One look as the event log holds it: the tool's own two records lie inside the runtime's. */
+const recordedLook = (id: string, path: string, success = true) => [
+  event("tool_call", { tool: "analyze_image", input: { path, prompt: "?" }, toolUseId: id }),
+  event("tool_call", { tool: "analyze_image", path, maxTokens: 1200 }),
+  success
+    ? event("tool_result", { tool: "analyze_image", success, provider: "openai", model: "m" })
+    : event("tool_error", { tool: "analyze_image", error: "Timed out" }),
+  event("tool_result", {
+    tool: "analyze_image",
+    result: success ? { success, text: "Rain" } : { success, error: "Timed out" },
+    envelope: { status: success ? "success" : "error" },
+    toolUseId: id,
+  }),
+];
+
+describe("looks recorded by the runtime and by the tool", () => {
+  const seen = [
+    ...recordedLook("1", "a.png"),
+    ...recordedLook("2", "b.png"),
+    ...recordedLook("3", "a.png"),
+    ...recordedLook("4", "b.png"),
+  ];
+  it.each<[string, TaskEvent[], boolean]>([
+    ["two pictures looked at several times", seen, false],
+    ["a failed look that worked later", [...recordedLook("0", "b.png", false), ...seen], false],
+    [
+      "one picture that keeps failing",
+      [
+        ...recordedLook("1", "a.png"),
+        ...recordedLook("2", "b.png", false),
+        ...recordedLook("3", "a.png"),
+        ...recordedLook("4", "b.png", false),
+      ],
+      true,
+    ],
+    ["a refusal by the runtime after a good look", [...seen, refused("analyze_image:1")], true],
+    [
+      "a look blocked by policy",
+      [...seen, event("tool_blocked", { tool: "analyze_image", reason: "mode_domain_policy" })],
+      true,
+    ],
+    [
+      "a repeated look that was skipped",
+      [...seen, event("tool_blocked", { tool: "analyze_image", reason: "duplicate_call" })],
+      false,
+    ],
+    [
+      "a consent card answered no",
+      [
+        ...recordedLook("1", "a.png"),
+        event("tool_blocked", {
+          tool: "analyze_image",
+          reason: "picture_look_refused",
+          input: { path: "b.png" },
+        }),
+      ],
+      true,
+    ],
+    [
+      "a consent card answered no, then yes for the same picture",
+      [
+        event("tool_blocked", {
+          tool: "analyze_image",
+          reason: "picture_look_refused",
+          input: { path: "b.png" },
+        }),
+        ...seen,
+      ],
+      false,
+    ],
+  ])("%s", (_name, events, unseen) => {
+    expect(hasUnseenPicture(events)).toBe(unseen);
+    expect(isWarnedPass(check({ events }))).toBe(!unseen);
+  });
+});
+
 describe("pictures the verifier was not shown", () => {
   it.each<[string, TaskEvent[], boolean]>([
     ["none asked for", [], false],
     ["refused consent", [look("1", "a.png"), refused("1")], true],
-    ["refused before the call was recorded", [refused()], true],
+    ["refused before the call was recorded", [refused("analyze_image:1")], true],
     ["one of two missing", [look("1", "a.png"), shown("1"), look("2", "b.png")], true],
     [
       "a retry with the full path",

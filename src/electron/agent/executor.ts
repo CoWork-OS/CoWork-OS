@@ -94,7 +94,12 @@ import {
   toToolEnvelopeStatus,
 } from "./runtime/tool-outcome";
 import { NotCheckedLedger } from "./not-checked-ledger";
-import { isWarnedPass, listCheckWarnings } from "./verifier-warned-pass";
+import {
+  isWarnedPass,
+  listCheckWarnings,
+  PICTURE_LOOK_EVENT_TYPES,
+  PICTURE_LOOK_REFUSED,
+} from "./verifier-warned-pass";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
@@ -11330,6 +11335,13 @@ ${transcript}
       },
     );
     if (allowed) return;
+    // The call ends here, before anything else records it.
+    this.emitEvent("tool_blocked", {
+      tool: call.name,
+      reason: PICTURE_LOOK_REFUSED,
+      message: NO_PICTURE_CONSENT_MESSAGE,
+      input: call.input,
+    });
     return this.pictureRefusalResult(call.id);
   }
 
@@ -28451,7 +28463,7 @@ You are continuing a previous conversation. The context from the previous conver
         steps: this.plan?.steps || [],
         hasRefusedCheck: this.notCheckedLedger.hasBlocked(),
         events: this.daemon
-          .getTaskEvents(this.task.id, { types: ["tool_call", "tool_result", "tool_error"] })
+          .getTaskEvents(this.task.id, { types: PICTURE_LOOK_EVENT_TYPES })
           .filter((event) => belongsToTaskRun(this.task, event)),
       });
     } catch (error) {

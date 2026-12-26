@@ -211,7 +211,10 @@ describe("TaskExecutor terminal finalization state", () => {
         pass,
         (executor) =>
           executor.daemon.getTaskEvents.mockReturnValue([
-            { type: "tool_error", payload: { tool: "analyze_image", error: "Not allowed" } },
+            {
+              type: "tool_error",
+              payload: { tool: "analyze_image", error: "Not allowed", toolUseId: "look-1" },
+            },
           ]),
       ],
       [

@@ -1,5 +1,5 @@
 import { classifyRunOutcome } from "../../../shared/run-outcome";
-import type { Task } from "../../../shared/types";
+import type { OrchestrationGraphNode, Task } from "../../../shared/types";
 
 /** A legacy child can still contribute its saved text. Only a verified child can advance its parent. */
 export function delegatedTaskResult(task: Task) {
@@ -16,6 +16,20 @@ export function delegatedTaskResult(task: Task) {
     resultSummary: task.resultSummary,
     error: outcome.canAdvance ? undefined : reason,
   };
+}
+
+/**
+ * What a wait on a delegated node says. A blocked node holds the agent's report when its work was
+ * only partly done, and a note of its own when it was blocked for another reason.
+ */
+export function delegatedNodeMessage(
+  node: Pick<OrchestrationGraphNode, "status" | "summary" | "output">,
+): string {
+  if (node.status === "completed") return "Delegated work completed successfully";
+  if (node.status === "blocked" && node.output && node.output === node.summary) {
+    return "Delegated work did not fully succeed. The result is the agent's own report of what was done and what is missing.";
+  }
+  return `Delegated work ${node.status}`;
 }
 
 /**

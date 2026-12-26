@@ -565,6 +565,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "kimi-k3.1-pro-turbo",
       "deepseek-v4.1-flash-uncensored",
       "deepseek-v4.1-flash-uncensored-turbo",
+      "glm-5.4-uncensored",
       "glm-5.3-uncensored",
       "glm-5.3-flash-uncensored",
       "kimi-k3.1-pro-uncensored",

@@ -3786,7 +3786,9 @@ describe("SessionRuntime", () => {
   describe("tools offered earlier stay offered", () => {
     const graphTool = { name: "kg_create_entity", description: "Create a knowledge graph entity" };
     const registry = (deferredGraph = false) => {
-      const kg = deferredGraph ? { ...graphTool, runtime: { deferLoad: true, capabilityTags: [] } } : graphTool;
+      const kg = deferredGraph
+        ? { ...graphTool, runtime: { deferLoad: true, capabilityTags: [] } }
+        : graphTool;
       return {
         getTools: vi.fn(() => [{ name: "read_file" }, kg, { name: "web_search" }]),
         getDeferredTools: vi.fn(() => (deferredGraph ? [kg] : [])),

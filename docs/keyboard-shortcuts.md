@@ -111,7 +111,7 @@ See [Live session](live-session.md).
 While the agent is working, a message you send can go three ways ([watch it (28 s)](https://coworkosapp.com/clips/steer-while-it-works.mp4)):
 
 - **Steer now**: the agent reads it at its next step, inside the run it is doing. This is what Enter does by default and what CoWork always did.
-- **Send after this run**: it waits until the agent finishes, then starts a new turn with it. It shows under **Queued messages** marked **After this run**, and you can edit it there until it starts.
+- **Send after this run**: it waits until the agent finishes, then starts a new turn with it. It shows on a line above the message box, marked **After this run**, and you can edit it there until it starts. In a session that runs in your own Claude Code every message waits like this, and **Send now** beside it gives it to the running work.
 - **Run in the background**: a new session starts from this conversation (everything said so far) and works on the message while this session keeps going. You stay where you are; a notice names the new session and **Open** takes you there. It is listed in the sidebar like any session, titled after this one with **(background)**.
 
 | | macOS | Windows / Linux |

@@ -11671,6 +11671,7 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
+    sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
   });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.

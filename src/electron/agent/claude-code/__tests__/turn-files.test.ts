@@ -47,6 +47,33 @@ describe("the files a turn made", () => {
     expect(events).toEqual([["file_created", { path: "final.mp4", type: "video" }]]);
   });
 
+  it("plays an earlier video again when a later answer points at it", async () => {
+    write("old/film.mp4", 90_000);
+    write("out/film.mp4", 60_000);
+    write("other.mp4", 60_000);
+    write("notes.txt", 60_000);
+    const player = (file: string) => [
+      "assistant_message",
+      {
+        message: `::video{path="${file}" title="film.mp4"}`,
+        internal: true,
+        generatedBy: "media_preview",
+      },
+    ];
+    // It is not a file that this turn made.
+    expect(await files.finish("It's finished: `cp /tmp/x/film.mp4 ~/Movies`")).toEqual([]);
+    expect(events).toEqual([player("out/film.mp4")]);
+    events.length = 0;
+    await files.finish("The first cut is old/film.mp4");
+    expect(events).toEqual([player("old/film.mp4")]);
+    events.length = 0;
+    await files.finish("Nothing is running. See notes.txt");
+    expect(events).toEqual([]);
+    write("new.mp4");
+    await files.finish("new.mp4 replaces film.mp4");
+    expect(events).toEqual([["file_created", { path: "new.mp4", type: "video" }]]);
+  });
+
   it("shows a few pictures, but not the frames of something or one it only looked at", async () => {
     write("chart.png");
     write("check.png");

@@ -11,6 +11,7 @@ import {
   type ClaudeCodeState,
   type ClaudeCodeStatus,
 } from "../../shared/claude-code-runtime";
+import type { SendQueuedNowInput } from "../../shared/queued-task-input";
 import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS, type Task } from "../../shared/types";
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
 import { checkClaudeStatus } from "../agent/claude-code/status";
@@ -31,6 +32,10 @@ const taskOptionsSchema = z
   })
   .strict();
 
+const sendQueuedNowSchema = z
+  .object({ taskId: z.string().uuid(), id: z.string().trim().min(1).max(200) })
+  .strict();
+
 const newSessionSchema = z
   .object({
     chosen: z.boolean(),
@@ -46,6 +51,8 @@ export interface ClaudeCodeIpcDeps {
   authorizeTask: (event: IpcMainInvokeEvent, taskId: string) => Promise<unknown>;
   /** Saves the choice; it refuses a session that does not run in Claude Code. */
   setTaskOptions: (taskId: string, options: ClaudeCodeOptions) => Task;
+  /** Adds a waiting message to the running turn; it refuses one the person didn't send here. */
+  sendQueuedNow: (input: SendQueuedNowInput) => Promise<void>;
 }
 
 /** Whether a request came from the app's own window, not from a page or frame inside it. */
@@ -141,6 +148,16 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
       const { taskId, ...options } = validateInput(taskOptionsSchema, raw, "Claude Code options");
       await deps.authorizeTask(event, taskId);
       return deps.setTaskOptions(taskId, options);
+    },
+  );
+
+  handle(
+    CLAUDE_CODE_IPC_CHANNELS.SEND_QUEUED_NOW,
+    RATE_LIMIT_CONFIGS.standard,
+    async (raw, event) => {
+      const input = validateInput(sendQueuedNowSchema, raw, "queued message");
+      await deps.authorizeTask(event, input.taskId);
+      await deps.sendQueuedNow(input);
     },
   );
 

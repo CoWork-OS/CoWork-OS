@@ -52,6 +52,7 @@ const READY: ClaudeCodeStatus = {
 };
 const checkStatus = vi.fn(async () => READY);
 const setTaskOptions = vi.fn((id: string) => ({ id }) as Task);
+const sendQueuedNow = vi.fn(async () => {});
 const authorizeTask = vi.fn(async (_event: unknown, _taskId: string): Promise<unknown> => ({}));
 const call = (channel: string, raw?: unknown, event: unknown = fromMainWindow) =>
   registered.get(channel)!(event, raw);
@@ -65,6 +66,7 @@ beforeEach(() => {
     checkStatus,
     authorizeTask,
     setTaskOptions,
+    sendQueuedNow,
   });
 });
 
@@ -81,6 +83,7 @@ describe("Claude Code IPC", () => {
         CHANNELS.GET_LIMITS,
         CHANNELS.SET_TASK_OPTIONS,
         CHANNELS.SET_NEW_SESSION,
+        CHANNELS.SEND_QUEUED_NOW,
       ]) {
         await expect(call(channel, { enabled: false }, event)).rejects.toThrow("main window");
       }
@@ -113,6 +116,20 @@ describe("Claude Code IPC", () => {
     );
     expect(authorizeTask).toHaveBeenCalledWith(fromMainWindow, taskId);
     expect(setTaskOptions).not.toHaveBeenCalled();
+  });
+
+  it("sends a waiting message now only for a window that may manage its session", async () => {
+    const input = { taskId: "11111111-2222-4333-8444-555555555555", id: "message-1" };
+    await call(CHANNELS.SEND_QUEUED_NOW, input);
+    expect(sendQueuedNow).toHaveBeenCalledExactlyOnceWith(input);
+    sendQueuedNow.mockClear();
+    // The text is never taken from the window: only the waiting message itself is sent.
+    for (const raw of [{ ...input, message: "Other" }, { ...input, id: " " }, { id: "x" }]) {
+      await expect(call(CHANNELS.SEND_QUEUED_NOW, raw)).rejects.toThrow();
+    }
+    authorizeTask.mockRejectedValueOnce(new Error("Not allowed"));
+    await expect(call(CHANNELS.SEND_QUEUED_NOW, input)).rejects.toThrow("Not allowed");
+    expect(sendQueuedNow).not.toHaveBeenCalled();
   });
 
   it("starts nothing for the composer while the runtime is off", async () => {

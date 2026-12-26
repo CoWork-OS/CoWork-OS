@@ -111,6 +111,73 @@ describe("a task that runs in the person's Claude Code", () => {
     expect(claudeCodeTurnPermits.takeMessage(id, "Add music", "m2")).toBe(true);
   });
 
+  describe("sending a waiting message now", () => {
+    const setUp = (more: object = {}) => {
+      const executor = create();
+      const item = { message: "How long?", messageId: "m1", deliveryMode: "follow_up", ...more };
+      const queue = [item] as Any[];
+      const consumed: string[] = [];
+      const runtime = {
+        state: { queues: { pendingFollowUps: queue } },
+        changesInteractionMode: () => false,
+        markFollowUpMessageConsumed: (id: string) => consumed.push(id),
+        removeFollowUpAtTurnBoundary: (id: string) => {
+          queue.splice(0, queue.length, ...queue.filter((entry) => entry.messageId !== id));
+        },
+        saveSnapshot: vi.fn(),
+      };
+      Object.defineProperty(executor, "isRunning", { value: true, writable: true });
+      executor.sendingNow = new Set();
+      executor.getSessionRuntime = () => runtime;
+      executor.daemon.markQueuedUserFollowUpRead = vi.fn(async () => {});
+      executor.getAcpxRuntimeRunner();
+      const add = vi.spyOn(ClaudeCodeRunner.prototype, "addMessage").mockReturnValue(true);
+      return { executor, queue, consumed, add, permits: claudeCodeTurnPermits };
+    };
+
+    it("takes it out of the queue only once it was read", async () => {
+      const { executor, queue, consumed, add, permits } = setUp();
+      const { id } = executor.task;
+      permits.permitMessage(id, "How long?", "m1");
+      expect(executor.queuedMessageState("m1")).toBe("can_send");
+      await executor.sendQueuedMessageNow("m1");
+      await executor.sendQueuedMessageNow("m1");
+      expect(add).toHaveBeenCalledOnce();
+      expect(executor.queuedMessageState("m1")).toBe("sending");
+      expect(queue).toHaveLength(1);
+
+      // The turn ended first: it waits again, and may still start a turn.
+      add.mock.calls[0][2](false);
+      expect(executor.queuedMessageState("m1")).toBe("can_send");
+      expect(consumed).toEqual([]);
+
+      await executor.sendQueuedMessageNow("m1");
+      add.mock.calls[1][2](true);
+      expect(queue).toEqual([]);
+      expect(consumed).toEqual(["m1"]);
+      expect(executor.daemon.markQueuedUserFollowUpRead).toHaveBeenCalledWith(id, "m1");
+      expect(permits.hasMessage(id, "How long?", "m1")).toBe(false);
+    });
+
+    it("refuses a message that the person did not send in this window", async () => {
+      for (const more of [{}, { messageSource: "agent" }, { surfaceOrigin: { channel: "x" } }]) {
+        const { executor, add, permits } = setUp(more);
+        if (Object.keys(more).length > 0) permits.permitMessage(executor.task.id, "How long?");
+        await expect(executor.sendQueuedMessageNow("m1")).rejects.toThrow("stays in the queue");
+        expect(add).not.toHaveBeenCalled();
+      }
+    });
+
+    it("leaves it waiting when the turn takes nothing more", async () => {
+      const { executor, queue, add, permits } = setUp();
+      permits.permitMessage(executor.task.id, "How long?", "m1");
+      add.mockReturnValue(false);
+      await expect(executor.sendQueuedMessageNow("m1")).rejects.toThrow("stays in the queue");
+      expect(executor.queuedMessageState("m1")).toBe("can_send");
+      expect(queue).toHaveLength(1);
+    });
+  });
+
   it("uses the direct runner, once for each start by the person", async () => {
     const executor = create();
     await expect(executor.executeWithAcpxRuntime("First")).rejects.toThrow("you send yourself");

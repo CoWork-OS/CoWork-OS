@@ -5,6 +5,7 @@
  * requests over a loopback connection. docs/claude-code-runtime.md explains every flag.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -65,6 +66,10 @@ const STARTUP_TIMEOUT_MS = 90_000;
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 /** A background command may be a long, silent job, or a server that nobody will stop. */
 const BACKGROUND_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+/** After a background command ended, the model normally goes on at once. */
+const GO_ON_WAIT_MS = 5_000;
+/** How long a message sent during a turn may stay unread after the turn's answer. */
+const UNREAD_WAIT_MS = 60_000;
 const MAX_LINE_CHARS = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_STDERR_CHARS = 64 * 1024;
@@ -130,6 +135,14 @@ const usesCloudProvider = (env: NodeJS.ProcessEnv): boolean =>
       name.startsWith("CLAUDE_CODE_USE_") && !/^(?:|0|false|no|off)$/i.test(value ?? ""),
   );
 
+/** The program assumes a terminal, where a finished file needs a command to copy and open it. */
+const WINDOW_NOTE = [
+  "The person reads this conversation in the CoWork OS desktop app, not in a terminal.",
+  "Files you make in the working folder are listed under your answer and open from there with a click; a video or picture that your answer names by its file name is shown right there.",
+  "So name the result and don't give commands to copy, open or play it, unless they ask for one.",
+  "If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
+].join(" ");
+
 export function buildClaudeArgs(input: {
   mcpConfigPath: string;
   /** Starts auto mode with this settings file, which holds the turn's token. */
@@ -150,6 +163,8 @@ export function buildClaudeArgs(input: {
     "stream-json",
     "--verbose",
     "--include-partial-messages",
+    // Reports each message once it is read, so one sent during a turn is known to have arrived.
+    "--replay-user-messages",
     "--permission-mode",
     input.autoSettingsPath ? "auto" : "manual",
     "--setting-sources",
@@ -159,6 +174,8 @@ export function buildClaudeArgs(input: {
     input.mcpConfigPath,
     "--permission-prompt-tool",
     `mcp__${APPROVAL_SERVER_NAME}__${APPROVAL_TOOL_NAME}`,
+    "--append-system-prompt",
+    WINDOW_NOTE,
     "--disable-slash-commands",
     "--no-chrome",
     "--tools",
@@ -313,6 +330,26 @@ export interface ClaudeCodeRunnerInput {
   timeouts?: { startupMs?: number; idleMs?: number; backgroundIdleMs?: number };
 }
 
+/** Told once whether Claude Code read a message that was sent during a turn. */
+export type OnMessageRead = (read: boolean) => void;
+
+/** One line of input: what the person wrote and the pictures they attached. */
+function userMessage(
+  prompt: string,
+  images: readonly LLMImageContent[],
+  workspace: Workspace,
+  uuid: string = randomUUID(),
+): string {
+  const content = [
+    { type: "text", text: neutralizeMentions(prompt, workspace) },
+    ...images.map((image) => ({
+      type: "image",
+      source: { type: "base64", media_type: image.mimeType, data: image.data },
+    })),
+  ];
+  return `${JSON.stringify({ type: "user", uuid, message: { role: "user", content } })}\n`;
+}
+
 interface TurnOutcome {
   result: AcpxPromptResult;
   /** The saved conversation is gone from Claude Code's own storage. */
@@ -328,6 +365,8 @@ export class ClaudeCodeRunner {
     abort: AbortController;
     /** Ends the command with this id, if it runs. */
     stopCommand?: (id: string, force?: boolean) => Promise<boolean>;
+    /** Adds a message to the turn, while it still takes one. */
+    addMessage?: (line: string, uuid: string, onRead: OnMessageRead) => boolean;
   } | null = null;
 
   constructor(private readonly input: ClaudeCodeRunnerInput) {}
@@ -358,6 +397,17 @@ export class ClaudeCodeRunner {
   /** Ends one command of the running turn. Claude Code sees that it was stopped and goes on. */
   async stopCommand(id: string, force = false): Promise<boolean> {
     return (await this.active?.stopCommand?.(id, force)) ?? false;
+  }
+
+  /**
+   * Adds a message to the running turn. Claude Code reads it when the current step ends, or at
+   * once while it only waits for background commands. False when the turn takes no message now;
+   * otherwise `onRead` tells whether it was read before the turn ended.
+   */
+  addMessage(prompt: string, images: readonly LLMImageContent[], onRead: OnMessageRead): boolean {
+    const uuid = randomUUID();
+    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid);
+    return this.active?.addMessage?.(line, uuid, onRead) ?? false;
   }
 
   /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
@@ -565,14 +615,8 @@ export class ClaudeCodeRunner {
           touch = callback;
         },
       });
-      const content = [
-        { type: "text", text: neutralizeMentions(prompt, workspace) },
-        ...images.map((image) => ({
-          type: "image",
-          source: { type: "base64", media_type: image.mimeType, data: image.data },
-        })),
-      ];
-      child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
+      // Stays open for messages the person adds; readStream closes it when the turn is done.
+      child.stdin.write(userMessage(prompt, images, workspace));
       const outcome = await reading;
       const { result } = outcome;
       if (!outcome.missingSession && !active.abort.signal.aborted) {
@@ -585,6 +629,7 @@ export class ClaudeCodeRunner {
       return outcome;
     } finally {
       active.stopCommand = undefined;
+      active.addMessage = undefined;
       stopTurn();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
@@ -639,6 +684,30 @@ export class ClaudeCodeRunner {
       return stopCommand(child.pid, command, force, undefined, commands.othersThan(id));
     };
     options.active.stopCommand = stopOne;
+    // The program ends once its input is closed and its work is done.
+    const unread = new Map<string, OnMessageRead>();
+    let answered = false;
+    let inputOpen = true;
+    let inputTimer: NodeJS.Timeout | undefined;
+    const closeInput = () => {
+      clearTimeout(inputTimer);
+      if (!inputOpen) return;
+      inputOpen = false;
+      child.stdin.end();
+    };
+    const closeInputWhenDone = (goesOn = false) => {
+      clearTimeout(inputTimer);
+      if (!answered || background.size > 0) return;
+      if (unread.size > 0) inputTimer = setTimeout(closeInput, UNREAD_WAIT_MS);
+      else if (goesOn) inputTimer = setTimeout(closeInput, GO_ON_WAIT_MS);
+      else closeInput();
+    };
+    options.active.addMessage = (line, uuid, onRead) => {
+      if (!started || !inputOpen || failure || options.cancelled.aborted) return false;
+      unread.set(uuid, onRead);
+      child.stdin.write(line);
+      return true;
+    };
     // Commands that go on while Claude Code does something else, by the id of their call.
     const background = new Map<string, { name: string; outputFile?: string }>();
     const groups = new BackgroundGroups();
@@ -778,6 +847,7 @@ export class ClaudeCodeRunner {
         return;
       }
       if (message.subtype !== "task_notification" || !background.delete(id)) return;
+      closeInputWhenDone(true);
       const file = text(message.output_file);
       const output = options.commandOutputs.has(file) ? readTail(file) : "";
       const success = message.status === "completed";
@@ -802,7 +872,9 @@ export class ClaudeCodeRunner {
       }
       if (message.type === "system") {
         if (message.subtype === "init") {
-          // Again when a background command ended: the model goes on with the turn.
+          // Again when a background command ended or a message came in: the model goes on.
+          answered = false;
+          clearTimeout(inputTimer);
           if (started) progress.waiting();
           return onInit(message);
         }
@@ -817,6 +889,8 @@ export class ClaudeCodeRunner {
       }
       if (message.type === "result") {
         result = message;
+        answered = true;
+        closeInputWhenDone();
         if (background.size > 0) {
           progress.waitingForCommands(
             [...background.values()].map((command) => ({
@@ -844,6 +918,12 @@ export class ClaudeCodeRunner {
         return;
       }
       if (message.type !== "assistant" && message.type !== "user") return;
+      if (message.type === "user" && message.isReplay === true) {
+        const onRead = unread.get(text(message.uuid));
+        unread.delete(text(message.uuid));
+        onRead?.(true);
+        return;
+      }
       // Nothing may happen in the conversation before the checks have been seen in place.
       if (!started) return fail(claudeCodeErrors.unsafeStart("it began without reporting them"));
       if (options.checksMissing()) {
@@ -925,6 +1005,10 @@ export class ClaudeCodeRunner {
         options.onAllowed(() => {});
         commands.stop();
         void groups.end();
+        inputOpen = false;
+        clearTimeout(inputTimer);
+        for (const onRead of unread.values()) onRead(false);
+        unread.clear();
         clearTimeout(startupTimer);
         clearTimeout(idleTimer);
         options.onTouch(() => {});

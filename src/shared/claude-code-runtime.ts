@@ -17,6 +17,7 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_LIMITS: "claudeCode:getLimits",
   SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
   SET_NEW_SESSION: "claudeCode:setNewSession",
+  SEND_QUEUED_NOW: "claudeCode:sendQueuedNow",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
 } as const;

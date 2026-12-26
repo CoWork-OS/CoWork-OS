@@ -558,7 +558,7 @@ import {
 } from "./AcpxRuntimeRunner";
 import { resolveClaudeCodeAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
-import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
@@ -1799,6 +1799,8 @@ export class TaskExecutor {
 
   /** Follow-up messages queued while the executor is busy (mutex held). */
   private pendingFollowUps: TaskFollowUpInput[] = [];
+  /** Waiting messages that were added to the running Claude Code turn and not read yet. */
+  private readonly sendingNow = new Set<string>();
   private transientQueuedConfigActive = false;
   /** When true, sendMessageUnified skips emitting user_message (already emitted by daemon). */
   private _suppressNextUserMessageEvent = false;
@@ -49184,6 +49186,70 @@ Return ONLY a JSON object:
    */
   killShellProcess(force?: boolean): boolean {
     return this.toolRegistry.killShellProcess(force);
+  }
+
+  /** Whether a waiting message can be added to the running Claude Code turn, or already was. */
+  queuedMessageState(messageId: string): "can_send" | "sending" | "waiting" {
+    if (this.sendingNow.has(messageId)) return "sending";
+    const runner = this.acpxRuntimeRunner;
+    const runtime = this.getSessionRuntime();
+    const pending = runtime.state.queues.pendingFollowUps.find(
+      (followUp) => followUp.messageId === messageId,
+    );
+    return pending &&
+      this.isRunning &&
+      runner &&
+      "addMessage" in runner &&
+      isClaudeCodeRuntime(this.task.agentConfig) &&
+      canAddToClaudeCodeTurn(this.task.id, pending) &&
+      !runtime.changesInteractionMode(pending)
+      ? "can_send"
+      : "waiting";
+  }
+
+  /**
+   * Adds a waiting message to the running Claude Code turn. It leaves the queue only once Claude
+   * Code has read it. If the turn ends before that, it starts as the next turn as usual.
+   */
+  async sendQueuedMessageNow(messageId: string): Promise<void> {
+    const state = this.queuedMessageState(messageId);
+    if (state === "sending") return;
+    const runner = this.acpxRuntimeRunner;
+    const runtime = this.getSessionRuntime();
+    const find = () =>
+      runtime.state.queues.pendingFollowUps.find((followUp) => followUp.messageId === messageId);
+    const unavailable = () =>
+      new Error("Claude Code can't take this message right now. It stays in the queue.");
+    if (state !== "can_send" || !runner || !("addMessage" in runner)) throw unavailable();
+    this.sendingNow.add(messageId);
+    let added = false;
+    try {
+      const images = await loadClaudeImages(find()?.images);
+      // Read after the wait: the turn may have ended and taken the message meanwhile.
+      const pending = find();
+      if (!pending || !this.isRunning) throw unavailable();
+      const text = this.buildQuotedAssistantContextMessage(
+        pending.message,
+        pending.quotedAssistantMessage,
+      );
+      added = runner.addMessage(text, images, (read) => {
+        this.sendingNow.delete(messageId);
+        if (!read) return;
+        // At once, so that the end of the turn doesn't find the message still waiting.
+        runtime.markFollowUpMessageConsumed(messageId);
+        runtime.removeFollowUpAtTurnBoundary(messageId);
+        runtime.saveSnapshot();
+        claudeCodeTurnPermits.takeMessage(this.task.id, pending.message, messageId);
+        void this.daemon
+          .markQueuedUserFollowUpRead(this.task.id, messageId)
+          .catch((error: unknown) =>
+            logger.warn(`${this.logTag} Could not record that a message was read:`, error),
+          );
+      });
+      if (!added) throw unavailable();
+    } finally {
+      if (!added) this.sendingNow.delete(messageId);
+    }
   }
 
   /** Stop one command that Claude Code runs in this task. */

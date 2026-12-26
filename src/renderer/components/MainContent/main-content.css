@@ -6211,6 +6211,15 @@ button.collab-timeline-thought-agent:hover {
 }
 
 /* A message the user sent by approving an answer's action (SurfaceActions). */
+.chat-message.user-message .user-message-unread {
+  align-self: flex-end;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
 .chat-message.user-message .user-message-surface-origin {
   align-self: flex-end;
   margin-bottom: 4px;

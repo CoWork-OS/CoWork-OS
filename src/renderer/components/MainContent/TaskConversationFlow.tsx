@@ -45,6 +45,7 @@ import { approvalReplyDisplayText } from "../../../shared/approval-reply-message
 import { MESSAGE_FEEDBACK_REASON_OPTIONS } from "../../../shared/message-feedback-reasons";
 import { type CodeBlockRunTarget } from "../../utils/code-block-runs";
 import type { ChatInlineFrame } from "../../../shared/mailbox";
+import { isWaitingToBeRead } from "../../../shared/queued-task-input";
 import { parseUserMessageAttachmentMetadata } from "../../../shared/user-message-attachments";
 import { CollaborativeSummaryPanel } from "../CollaborativeSummaryPanel";
 import { AgentLifecycleRow } from "../timeline/AgentLifecycleRow";
@@ -3548,6 +3549,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             </div>
                           )}
                         </CollapsibleUserBubble>
+                      )}
+                      {isTaskWorking && isWaitingToBeRead(event.payload) && (
+                        <div className="user-message-unread">Not read yet</div>
                       )}
                     </div>
                     {renderCommandOutputs(commandOutputsAfterEvent)}

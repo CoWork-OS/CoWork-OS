@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { editQueuedFollowUp, listQueuedTaskInputs } from "../queued-task-input";
+import { isWaitingToBeRead } from "../../../shared/queued-task-input";
 import type { Task, TaskEvent } from "../../../shared/types";
 import type { SessionRuntime } from "../runtime/SessionRuntime";
 
@@ -41,6 +42,13 @@ function setup(payload = {}) {
 }
 
 describe("server-owned queued inputs", () => {
+  it("knows a message that nobody has read yet", () => {
+    expect(isWaitingToBeRead(setup().receipt.payload)).toBe(true);
+    for (const payload of [{ deliveryStatus: "accepted" }, { deliveryMode: "message" }]) {
+      expect(isWaitingToBeRead(setup(payload).receipt.payload)).toBe(false);
+    }
+    expect(isWaitingToBeRead(undefined)).toBe(false);
+  });
   it("refuses edits whose text could be truncated in the recovery receipt", () => {
     const { receipt, runtime, input } = setup();
     expect(() =>

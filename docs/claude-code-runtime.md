@@ -100,7 +100,7 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | Option | Why |
 | --- | --- |
 | `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose` | One turn with structured messages, and no prompt text in the process list |
-| `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one |
+| `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one, and a turn after a restart is not taken as done too early |
 | `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
 | `--strict-mcp-config`, `--mcp-config <file>` | Only the approval connection, no other MCP servers. The file is readable by you alone and removed after the turn |

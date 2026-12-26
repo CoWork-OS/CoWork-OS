@@ -421,6 +421,28 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       expect(runner.addMessage("Again", [], onRead)).toBe(false);
     });
 
+    it("is taken when a cut-off command had a short turn of its own first", async () => {
+      steps(
+        { leftover: true },
+        { wait: 50 },
+        { init: {} },
+        say("Working"),
+        { message: true },
+        { read: true },
+        done({ result: "Two minutes" }),
+      );
+      const onRead = vi.fn();
+      const { turn, taken } = await run(onRead);
+      expect(taken).toBe(true);
+      expect((await turn).assistantText).toBe("Two minutes");
+      expect(onRead.mock.calls).toEqual([[true]]);
+    });
+
+    it("does not take the end of that short turn for an answer", async () => {
+      steps({ leftover: true }, { init: {} }, say("Working"), { exit: 1 });
+      await expect(create().prompt("Go")).rejects.toThrow();
+    });
+
     it("is reported as unread when the turn ends or is stopped first", async () => {
       steps({ init: {} }, say("Working"), { message: true }, { exit: 1 });
       const onRead = vi.fn();

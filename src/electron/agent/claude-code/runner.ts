@@ -351,7 +351,7 @@ function userMessage(
   prompt: string,
   images: readonly LLMImageContent[],
   workspace: Workspace,
-  uuid: string = randomUUID(),
+  uuid: string,
 ): string {
   const content = [
     { type: "text", text: neutralizeMentions(prompt, workspace) },
@@ -619,6 +619,7 @@ export class ClaudeCodeRunner {
       );
       active.child = child;
       const files = new TurnFiles(workspace.path, this.input.emitEvent);
+      const promptId = randomUUID();
       const reading = this.readStream(child, {
         active,
         files,
@@ -632,13 +633,14 @@ export class ClaudeCodeRunner {
         },
         auto,
         checksMissing: () => auto && !hookSeen,
+        promptId,
         hasOpenRequest: () => openRequests > 0,
         onTouch: (callback) => {
           touch = callback;
         },
       });
       // Stays open for messages the person adds; readStream closes it when the turn is done.
-      child.stdin.write(userMessage(prompt, images, workspace));
+      child.stdin.write(userMessage(prompt, images, workspace, promptId));
       const outcome = await reading;
       const { result } = outcome;
       if (!outcome.missingSession && !active.abort.signal.aborted) {
@@ -674,6 +676,8 @@ export class ClaudeCodeRunner {
       auto: boolean;
       /** The hook reports before the first model call, so it is in place or the turn ends. */
       checksMissing: () => boolean;
+      /** The id of the message that started the turn. */
+      promptId: string;
       hasOpenRequest: () => boolean;
       onTouch: (callback: () => void) => void;
     },
@@ -710,7 +714,9 @@ export class ClaudeCodeRunner {
     };
     options.active.stopCommand = stopOne;
     // The program ends once its input is closed and its work is done.
-    const unread = new Map<string, OnMessageRead>();
+    // After a restart it may first end a short turn about a command that was cut off. The turn is
+    // not done before it has read the message that started it.
+    const unread = new Map<string, OnMessageRead>([[options.promptId, () => {}]]);
     let answered = false;
     let inputOpen = true;
     let inputTimer: NodeJS.Timeout | undefined;
@@ -899,6 +905,7 @@ export class ClaudeCodeRunner {
         if (message.subtype === "init") {
           // Again when a background command ended or a message came in: the model goes on.
           answered = false;
+          if (unread.has(options.promptId)) result = undefined;
           clearTimeout(inputTimer);
           if (started) progress.waiting();
           return onInit(message);

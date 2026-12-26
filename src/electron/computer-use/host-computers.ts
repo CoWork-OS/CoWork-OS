@@ -1,6 +1,6 @@
 import { environmentControlKey } from "../../shared/execution-environment";
 import type { ComputerViewState } from "../../shared/computer-view";
-import type { TaughtTask } from "../../shared/bot-computer";
+import type { TaskComputerCapacity, TaughtTask } from "../../shared/bot-computer";
 import type { AgentDaemon } from "../agent/daemon";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { BotDesktopManager } from "./bot-desktop-manager";
@@ -42,6 +42,11 @@ export class HostComputers {
 
   private get desktops(): BotDesktopManager {
     return BotDesktopManager.getInstance();
+  }
+
+  /** Whether this machine can give tasks computers of their own, and how many at once. */
+  capacity(): Promise<TaskComputerCapacity> {
+    return this.desktops.taskComputerCapacity();
   }
 
   /** Ties the task to the computer it already has, so its state shows who has control. */

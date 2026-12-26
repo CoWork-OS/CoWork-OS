@@ -30,6 +30,8 @@ import * as net from "net";
 import * as path from "path";
 import {
   BOT_DESKTOP_LIMITS,
+  taskComputerLimit,
+  type TaskComputerCapacity,
   isValidDesktopGroup,
   isValidDesktopHost,
   normalizeBotDesktopNetwork,
@@ -335,6 +337,8 @@ export class BotDesktopManager {
   private runtimeMissingAt: number | null = null;
   private readonly records = new Map<string, DesktopRecord>();
   private readonly starting = new Map<string, Promise<void>>();
+  /** Each host's memory in bytes; "" is this computer. */
+  private readonly memoryByHost = new Map<string, number>();
   /** The image build per place (this computer is ""), so each server builds it once. */
   private readonly imagePromises = new Map<string, Promise<string>>();
   private readonly queues = new Map<string, Array<() => void>>();
@@ -558,6 +562,47 @@ export class BotDesktopManager {
       state: (await this.isRunning(botId)) ? "running" : "stopped",
       runtime: runtime.name,
     };
+  }
+
+  /** Whether task computers can run on this machine, and how many at once. */
+  async taskComputerCapacity(): Promise<TaskComputerCapacity> {
+    const runtime = await this.detectRuntime();
+    return {
+      available: runtime !== null,
+      ...(runtime ? {} : { reason: RUNTIME_MISSING_REASON }),
+      limit: await this.environmentLimit(undefined),
+      running: this.allocatedEnvironments(undefined).size,
+    };
+  }
+
+  private allocatedEnvironments(host: string | undefined): Set<string> {
+    return new Set(
+      [...this.records.keys(), ...this.starting.keys()].filter(
+        (key) =>
+          /^(task|bot)-computer:/.test(key) &&
+          (this.records.get(key)?.host ?? this.desktopHost(key)) === host,
+      ),
+    );
+  }
+
+  /** The person's setting, or what the memory of the machine that runs the containers allows. */
+  private async environmentLimit(host: string | undefined): Promise<number> {
+    const configured = this.deps.maxEnvironmentDesktops ?? process.env.COWORK_MAX_TASK_COMPUTERS;
+    return taskComputerLimit(configured, configured ? undefined : await this.machineMemory(host));
+  }
+
+  private async machineMemory(host: string | undefined): Promise<number | undefined> {
+    const known = this.memoryByHost.get(host ?? "");
+    if (known) return known;
+    const runtime = await this.detectRuntime();
+    if (!runtime) return undefined;
+    const format = runtime.name === "podman" ? "{{.Host.MemTotal}}" : "{{.MemTotal}}";
+    const bytes = await this.container(host, ["info", "--format", format], { timeoutMs: 10_000 })
+      .then((result) => Number(result.stdout.toString().trim()))
+      .catch(() => 0);
+    if (!Number.isFinite(bytes) || bytes <= 0) return undefined;
+    this.memoryByHost.set(host ?? "", bytes);
+    return bytes;
   }
 
   containerName(botId: string): string {
@@ -1022,17 +1067,13 @@ export class BotDesktopManager {
         return;
       }
     }
+    const dedicated = /^(task|bot)-computer:/.test(botId);
+    // Read before the check below, so nothing can start between counting and taking a slot.
+    const limit = dedicated ? await this.environmentLimit(this.desktopHost(botId)) : 0;
     let pending = this.starting.get(botId);
     if (!pending) {
-      if (/^(task|bot)-computer:/.test(botId)) {
-        const configured =
-          this.deps.maxEnvironmentDesktops ?? Number(process.env.COWORK_MAX_TASK_COMPUTERS || 2);
-        const limit = Number.isInteger(configured) ? Math.max(1, Math.min(8, configured)) : 2;
-        const allocated = new Set(
-          [...this.records.keys(), ...this.starting.keys()].filter((key) =>
-            /^(task|bot)-computer:/.test(key),
-          ),
-        );
+      if (dedicated) {
+        const allocated = this.allocatedEnvironments(this.desktopHost(botId));
         if (!allocated.has(botId) && allocated.size >= limit)
           throw Object.assign(
             new Error(

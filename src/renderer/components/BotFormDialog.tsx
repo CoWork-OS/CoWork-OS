@@ -13,6 +13,10 @@ import { BotModelField } from "./BotModelField";
 import { BotExamplesField } from "./BotExamplesField";
 import type { BotExampleDraft } from "../../shared/bot-examples";
 import {
+  describeTaskComputerCapacity,
+  useTaskComputerCapacity,
+} from "../hooks/useTaskComputerCapacity";
+import {
   BOT_DESKTOP_NETWORK_OPTIONS,
   BOT_WORKS_ON_OPTIONS,
   isValidDesktopGroup,
@@ -112,6 +116,9 @@ export function BotFormDialog({
   onExamplesChange,
 }: BotFormDialogProps) {
   const dialogRef = useRef<HTMLFormElement>(null);
+  const capacity = useTaskComputerCapacity(
+    values.worksOn === "own_desktop" && values.executionEnvironment?.backend !== "cua",
+  );
   const requestClose = () => {
     if (!busy) onClose();
   };
@@ -283,6 +290,11 @@ export function BotFormDialog({
                     ?.description ?? ""}
                 </small>
               </label>
+              {capacity && !capacity.available ? (
+                <p className="bot-form-hint" role="status">
+                  {describeTaskComputerCapacity(capacity)}
+                </p>
+              ) : null}
               {values.worksOn === "own_desktop" ? (
                 <>
                   <label className="bot-form-field">
@@ -310,6 +322,9 @@ export function BotFormDialog({
                     <small className="bot-form-hint">
                       Commands, files and browser work share one computer. Unsupported host tools
                       are unavailable.
+                      {capacity?.available && values.executionEnvironment?.backend === "bot-desktop"
+                        ? ` ${describeTaskComputerCapacity(capacity)}`
+                        : null}
                     </small>
                   </label>
                   {values.executionEnvironment ? (

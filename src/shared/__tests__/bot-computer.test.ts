@@ -5,6 +5,7 @@ import {
   isValidDesktopHost,
   narrowestBotWorksOn,
   normalizeBotWorksOn,
+  taskComputerLimit,
 } from "../bot-computer";
 
 describe("bot computer settings", () => {
@@ -72,5 +73,22 @@ describe("desktop servers", () => {
     expect(isValidDesktopHost("-oProxyCommand=evil")).toBe(false);
     expect(isValidDesktopHost("host name")).toBe(false);
     expect(isValidDesktopHost(undefined)).toBe(false);
+  });
+});
+
+describe("taskComputerLimit", () => {
+  const gb = (value: number) => value * 1024 ** 3;
+
+  it("plans for the machine's memory, from one to eight", () => {
+    expect(
+      [1, 4, 7.6, 15.6, 31, 125].map((size) => taskComputerLimit(undefined, gb(size))),
+    ).toEqual([1, 1, 2, 4, 8, 8]);
+  });
+
+  it("follows the person's setting within the same bounds", () => {
+    expect(taskComputerLimit("3", gb(4))).toBe(3);
+    expect(taskComputerLimit("40", undefined)).toBe(8);
+    expect(taskComputerLimit("many", undefined)).toBe(2);
+    expect(taskComputerLimit(undefined, undefined)).toBe(2);
   });
 });

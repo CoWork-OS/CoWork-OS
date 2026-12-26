@@ -44,7 +44,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 | Live canvas | `npx electron scripts/qa/smoke-canvas-security.cjs` | Canvas pages cannot reach what they should not |
 | Daemon, remote sessions, CLI | `node scripts/qa/smoke-remote-outcomes.cjs`, and with `--stored` for older sessions | The CLI reaches a real daemon and reports outcomes |
 | Agent loop in the daemon | `node scripts/qa/smoke_native_battery.cjs`, and with `--false-completion` | A task finishes, and a false "done" is caught |
-| Bots' own desktops on a server (`src/electron/computer-use/`) | `node scripts/qa/smoke-daemon-bot-desktop.cjs` | Two bots use separate desktops at once in the daemon, a person watches one in the browser app, takes it over and hands it back, and none is left running. Needs Docker and `npm run build:web` |
+| Bots' own desktops on a server (`src/electron/computer-use/`) | `node scripts/qa/smoke-daemon-bot-desktop.cjs` | Two bots use separate desktops at once in the daemon, a person watches one in the browser app, takes it over and hands it back, starts a build on a fresh computer and creates a bot that works on one, and none is left running. Needs Docker and `npm run build:web` |
 | Browser version, `src/renderer/host/` | `node scripts/qa/smoke-browser-preview.mjs` | The web build talks to the daemon |
 | Always-on inbox | `node scripts/qa/smoke-always-on-inbox.mjs` | Desktop, daemon and browser work together. Takes about 2 minutes, opens the development app and fails if another one is running |
 | Bots, triggers, notifications | the `scripts/qa/bot-*-smoke.mjs` script closest to the change, or `node scripts/qa/notification-inbox-smoke.mjs` | See the comment at the top of each script |

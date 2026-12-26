@@ -8317,6 +8317,8 @@ export interface ElectronAPI {
   handBackComputer: (taskId: string) => Promise<ComputerViewState>;
   /** Opens the bot's own desktop in a window (full view; you can use it after taking over). */
   openBotDesktop: (taskId: string) => Promise<{ opened: boolean }>;
+  /** Browser app only: the server's room for computers of their own. */
+  getTaskComputerCapacity?: () => Promise<import("../shared/bot-computer").TaskComputerCapacity>;
   stopBotDesktop: (taskId: string) => Promise<{ stopped: boolean }>;
   /** The newest files in the bot's work folder on its own desktop. */
   listBotDesktopFiles: (

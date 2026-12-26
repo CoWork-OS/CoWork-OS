@@ -12945,6 +12945,63 @@ describe("a step that needs the result of a sub-agent it started", () => {
     ).toEqual([]);
   });
 
+  // Live 2026-12-26: a reviewer had to name a correction before the step could make its picture.
+  // The model asked after it with task_get, and the step failed for not having written yet.
+  describe("when the model keeps asking after the sub-agent", () => {
+    const ask = (turn: number, tool = "task_get") => toolUseResponse(tool, { turn });
+    const write = () =>
+      toolUseResponse("write_file", { path: "/tmp/report.md", content: "Corrected." });
+    const reviewStep = () => ({
+      ...sceneStep(["spawn_agent", "write_file"]),
+      description: "Have a sub-agent review it, then write the correction to /tmp/report.md.",
+    });
+    const askTimes = (count: number, tool?: string) =>
+      Array.from({ length: count }, (_, turn) => ask(turn, tool));
+    const escalations = (executor: Any) =>
+      executor.daemon.logEvent.mock.calls.filter((call: Any[]) =>
+        JSON.stringify(call).includes("step_contract_escalated"),
+      );
+    /** The sub-agent's result arrives with the given call of a tool that only looks. */
+    function buildAsking(responses: LLMResponse[], doneAtCall: number) {
+      const built = build(responses, finish);
+      const executeTool = built.executor.toolRegistry.executeTool;
+      let asked = 0;
+      built.executor.getAvailableTools = vi.fn().mockReturnValue(
+        [...Object.keys(results), "task_get", "list_directory"].map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      );
+      built.executor.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
+        if (name in results) return executeTool(name, input);
+        asked += 1;
+        if (asked === doneAtCall) finish(built.executor);
+        return { success: true, summary: `Look ${asked}` };
+      });
+      return built;
+    }
+
+    it.each(["task_get", "list_directory"])("lets the step look on with %s", async (tool) => {
+      const { executor } = buildAsking(
+        [spawn(), ...askTimes(9, tool), write(), textResponse("The correction is written.")],
+        9,
+      );
+      const step = reviewStep();
+      await executor.executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(escalations(executor)).toEqual([]);
+    });
+
+    it("still fails a step that does not write once the sub-agent is done", async () => {
+      const { executor } = buildAsking([spawn(), ...askTimes(24)], 2);
+      const step = reviewStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("artifact_write_checkpoint_failed");
+    });
+  });
+
   it("goes on with a step that only started a sub-agent", async () => {
     const { executor, waits } = build([spawn(), textResponse("It is at work.")], finish);
     const step = {

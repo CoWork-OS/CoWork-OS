@@ -67,6 +67,7 @@ import {
 } from "./sub-agent-reports";
 import {
   describeSubAgentWaitLimit,
+  hasRunningSubAgent,
   STEP_SUB_AGENT_WAIT_LIMIT_MS,
   type StepSubAgentWaitEnd,
   subAgentsNeededByStep,
@@ -38455,6 +38456,7 @@ Return ONLY a JSON object:
       const toolLoopProgress = new ToolLoopProgressTracker();
       let firstWriteInvestigationTurns = 0;
       let firstWriteCommandTurns = 0;
+      let firstWriteSubAgentTurns = 0;
       let structuredInputEnforcementAttempts = 0;
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
@@ -42083,6 +42085,11 @@ Return ONLY a JSON object:
             currentStepBrowserVerificationObserved:
               currentStepBrowserVerificationObservedForCheckpoint,
           });
+          const ownSubAgentRuns = hasRunningSubAgent(
+            this.unfinishedSubAgents,
+            askedSubAgents,
+            startedSubAgents,
+          );
           if (
             !stepFailed &&
             stepContract.requiresMutation &&
@@ -42094,7 +42101,11 @@ Return ONLY a JSON object:
               pendingRequiredMutationToolsAtCheckpoint.length > 0
                 ? hasRequiredMutationToolUseThisIteration || requiredMutationAttemptedForCheckpoint
                 : hasMutationToolUseThisIteration || mutationAttempted;
-            if (mutationAttemptedForStarvation || toolLoopProgress.turnInvestigated) {
+            if (
+              mutationAttemptedForStarvation ||
+              toolLoopProgress.turnInvestigated ||
+              ownSubAgentRuns
+            ) {
               mutationStarvationExploratoryStreak = 0;
             } else if (responseHasToolUse && exploratoryOnlyToolUseThisIteration) {
               mutationStarvationExploratoryStreak += 1;
@@ -42152,7 +42163,11 @@ Return ONLY a JSON object:
             this.isScaffoldCreateStep(step) ||
             descriptionHasWriteIntent(step.description || "") ||
             /\b(render)\b/i.test(step.description || "");
-          if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
+          if (ownSubAgentRuns && !mutationSatisfiedForCheckpoint) {
+            // The write may need the sub-agent's result, whatever the model does until it comes.
+            // The step's own turn limit still ends a step that never gets on.
+            firstWriteSubAgentTurns += 1;
+          } else if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
             (awaitedSubAgents.length > 0 ||
@@ -42170,7 +42185,9 @@ Return ONLY a JSON object:
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =
-            Math.min(firstWriteInvestigationTurns, 6) + Math.min(firstWriteCommandTurns, 12);
+            Math.min(firstWriteInvestigationTurns, 6) +
+            Math.min(firstWriteCommandTurns, 12) +
+            firstWriteSubAgentTurns;
           const firstWriteCheckpointEscalationIteration =
             (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =

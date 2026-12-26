@@ -45,6 +45,15 @@ export function subAgentsNeededByStep(step: {
   return unfinished.filter((id) => step.asked.has(id));
 }
 
+/** Whether a sub-agent that the step asked about or started still runs. */
+export function hasRunningSubAgent(
+  unfinished: ReadonlySet<string> | undefined,
+  asked: ReadonlySet<string>,
+  started: ReadonlySet<string>,
+): boolean {
+  return [...(unfinished ?? [])].some((id) => asked.has(id) || started.has(id));
+}
+
 /** What one look at a sub-agent found; undefined when no result of it will come to this task. */
 export type SubAgentLook = "running" | BackgroundCompletionNotice | undefined;
 

@@ -331,7 +331,7 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
 }
 
 .sidebar-panel-new .sidebar-panel-new-label {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -409,19 +409,13 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   color: var(--color-text-primary);
 }
 
-/* The 18px glyph overhangs the 16px slot by 1px each side; without this the
-   flex slot squeezes it to 16px. */
-.sidebar-search-icon-slot > svg {
-  flex-shrink: 0;
-}
-
 .sidebar.sidebar-panel.cli-sidebar
   .sidebar-panel-search
   .sidebar-sessions-search
   input[type="search"] {
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .sidebar.sidebar-panel.cli-sidebar

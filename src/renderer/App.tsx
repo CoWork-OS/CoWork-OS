@@ -9717,7 +9717,7 @@ export function App() {
             title="Back"
             aria-label="Back"
           >
-            <ArrowLeft size={18} strokeWidth={1.9} aria-hidden="true" />
+            <ArrowLeft size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -9727,7 +9727,7 @@ export function App() {
             title="Forward"
             aria-label="Forward"
           >
-            <ArrowRight size={18} strokeWidth={1.9} aria-hidden="true" />
+            <ArrowRight size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
           {/* Settings and the full-screen browser have no sidebar to toggle. */}
           <button

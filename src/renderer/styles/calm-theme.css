@@ -689,6 +689,10 @@ html.visual-calm:not(.theme-light) .calm-welcome .welcome-input-container {
 }
 
 html.visual-calm .calm-main .input-container {
+  /* The only padding around the row: with 32px controls the round send button sits 9px from
+     the top, right and bottom edges, and one line of text makes a 50px box. */
+  padding: 6px 8px;
+  border-radius: 25px;
   box-shadow:
     var(--calm-shadow-soft),
     0 8px 24px rgba(24, 24, 20, 0.05);
@@ -706,9 +710,15 @@ html.visual-calm .calm-main .welcome-input-footer {
 
 html.visual-calm .calm-main .welcome-input,
 html.visual-calm .calm-main .input-textarea {
-  font-size: 15.5px;
+  font-size: 15px;
   font-family: var(--font-ui);
   color: var(--calm-text);
+}
+
+/* A 36px line: 24px of text at the feed's 15px, 6px above and below. */
+html.visual-calm .calm-main .input-container .input-textarea {
+  padding: 6px 0;
+  line-height: 24px;
 }
 
 html.visual-calm .calm-main .welcome-input-footer .permission-dropdown-container,
@@ -720,16 +730,26 @@ html.visual-calm .calm-task .input-container .permission-dropdown-container {
   display: none;
 }
 
-html.visual-calm .calm-main .input-left-actions,
-html.visual-calm .calm-main .input-row {
+html.visual-calm .calm-main .input-left-actions {
   gap: 6px;
   align-items: center;
 }
 
+/* The container pads the row. The 32px controls stay on the last line, centred on its 36px. */
+html.visual-calm .calm-main .input-row {
+  gap: 6px;
+  align-items: flex-end;
+  padding: 0;
+}
+
+html.visual-calm .calm-main .input-row > :not(.mention-autocomplete-wrapper) {
+  margin-bottom: 2px;
+}
+
 html.visual-calm .calm-main .attachment-btn {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
   border-radius: 50%;
   border: none;
   background: transparent;
@@ -737,8 +757,8 @@ html.visual-calm .calm-main .attachment-btn {
 }
 
 html.visual-calm .calm-main .attachment-btn svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
 html.visual-calm .calm-main .attachment-btn:hover:not(:disabled) {
@@ -762,26 +782,28 @@ html.visual-calm .calm-main .voice-input-btn:hover {
   color: var(--calm-text);
 }
 
-/* Composer controls share one size: 34px round icon buttons with 18px
-   glyphs (attach keeps a 20px "+", whose thin cross reads smaller), a 34px
-   Ask/Do switch, and the 36px send button as the one larger target. */
+/* Composer controls share one size: 32px round icon buttons with 16px glyphs
+   (attach keeps an 18px "+", whose thin cross reads smaller), a 32px Ask/Do
+   switch and a 32px send button. */
 html.visual-calm .calm-main .welcome-input-footer .overflow-menu-btn,
 html.visual-calm .calm-main .voice-input-btn {
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
   padding: 0;
 }
 
 html.visual-calm .calm-main .welcome-input-footer .overflow-menu-btn svg,
-html.visual-calm .calm-main .voice-input-btn svg {
-  width: 18px;
-  height: 18px;
+html.visual-calm .calm-main .voice-input-btn svg,
+html.visual-calm .calm-access-menu .calm-access-button svg {
+  width: 16px;
+  height: 16px;
 }
 
 html.visual-calm .calm-main .welcome-input-footer .calm-mode-toggle > button {
-  height: 28px;
+  height: 26px;
+  font-size: 13px;
   padding-top: 0;
   padding-bottom: 0;
 }
@@ -814,12 +836,12 @@ html.visual-calm .calm-task .input-status-domain svg {
   height: 14px;
 }
 
-/* Task composer rhythm: the access shield sits 4px tighter to what precedes it
-   and 4px further from the prompt, so the visible gaps around it match (20px
+/* Task composer rhythm: the access shield sits 1px tighter to what precedes it
+   and 4px further from the prompt, so the visible gaps around it match (18px
    glyph to glyph, and glyph to text). The model name and its effort level read
    as one 13px label, the effort muted. */
 html.visual-calm .calm-task .input-row .calm-access-menu {
-  margin-left: -4px;
+  margin-left: -1px;
   margin-right: 4px;
 }
 
@@ -838,11 +860,11 @@ html.visual-calm .calm-main .model-selector-effort {
   font-size: inherit;
 }
 
-/* Full density's "/" skills button matches the other 34px composer buttons. */
+/* Full density's "/" skills button matches the other 32px composer buttons. */
 html.visual-calm .calm-main .skills-menu-btn {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
   padding: 0;
   font-family: var(--font-ui);
 }
@@ -850,10 +872,10 @@ html.visual-calm .calm-main .skills-menu-btn {
 /* Round ink send button (welcome + task composers). */
 html.visual-calm .calm-main .lets-go-btn,
 html.visual-calm .calm-main .lets-go-btn.lets-go-btn-sm {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -1339,7 +1361,7 @@ html.visual-calm .calm-build-composer {
   gap: 10px;
   width: 100%;
   margin-top: 28px;
-  padding: 12px 12px 12px 20px;
+  padding: 10px 10px 10px 20px;
   border-radius: 26px;
   border: 1px solid var(--calm-border);
   background: var(--calm-surface);
@@ -1352,11 +1374,11 @@ html.visual-calm .calm-build-composer:focus-within {
   border-color: var(--calm-border-strong);
 }
 
-/* One line is exactly the buttons' 36px (24px line + 6px padding each side),
+/* One line is exactly the buttons' 32px (24px line + 4px padding each side),
    so the text centers on the +, model picker and send button. */
 html.visual-calm .calm-build-composer textarea {
   flex: 1;
-  min-height: 36px;
+  min-height: 32px;
   max-height: 200px;
   resize: none;
   border: none;
@@ -1364,14 +1386,14 @@ html.visual-calm .calm-build-composer textarea {
   background: transparent;
   color: var(--calm-text);
   font: 400 16px/1.5 var(--font-ui);
-  padding: 6px 0;
+  padding: 4px 0;
 }
 
 /* Attachment chips take the composer's first row; the + button, textarea,
    model picker and send button share the row below. */
 html.visual-calm .calm-build-composer {
   flex-wrap: wrap;
-  padding-left: 12px;
+  padding-left: 10px;
 }
 
 html.visual-calm .calm-build-attachments {
@@ -1379,10 +1401,15 @@ html.visual-calm .calm-build-attachments {
   padding: 4px 0 0 8px;
 }
 
+html.visual-calm .calm-build-composer .calm-send-button {
+  width: 32px;
+  height: 32px;
+}
+
 html.visual-calm .calm-build-composer .calm-build-attach {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
   flex-shrink: 0;
   border-radius: 50%;
   border: none;
@@ -2560,13 +2587,13 @@ html.visual-calm .dp-device-card:hover {
 }
 
 /* Build's composer bottom-aligns its children; keep the model picker on the
-   send button's row (same 36px height, vertically centered) rather than
+   send button's row (same 32px height, vertically centered) rather than
    centering it against the taller textarea. */
 html.visual-calm .calm-build-composer .model-dropdown-container {
   align-self: flex-end;
   display: flex;
   align-items: center;
-  height: 36px;
+  height: 32px;
   flex-shrink: 0;
 }
 
@@ -2632,8 +2659,8 @@ html.visual-calm .calm-popover.calm-popover-up {
 }
 
 html.visual-calm .calm-access-menu .calm-access-button {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
 }
 

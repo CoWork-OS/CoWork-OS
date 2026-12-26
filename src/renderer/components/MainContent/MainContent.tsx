@@ -9881,7 +9881,7 @@ function MainContentComponent({
                     }
                   }}
                 >
-                  <Ellipsis size={18} strokeWidth={2.4} aria-hidden="true" />
+                  <Ellipsis size={16} strokeWidth={2.4} aria-hidden="true" />
                 </button>
                 {showTaskHeaderMenu && (
                   <div

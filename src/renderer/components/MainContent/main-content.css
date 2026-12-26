@@ -8989,7 +8989,7 @@ button.collab-timeline-thought-agent:hover {
   background: none;
   border: none;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   transition: color 0.15s ease;
@@ -10112,12 +10112,12 @@ button.collab-timeline-thought-agent:hover {
 }
 
 /* Stop button in input area: a still ink rounded square while a task runs
-   (no spinner). The button matches the 34px mic target and the 14px square sits
-   at the same visual weight as the 18px mic glyph and the model label. */
+   (no spinner). The button matches the 32px mic target and the 12px square sits
+   at the same visual weight as the 16px mic glyph and the model label. */
 .stop-btn-simple {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
   padding: 0;
   border: none;
   background: transparent;
@@ -10129,9 +10129,9 @@ button.collab-timeline-thought-agent:hover {
 
 .stop-btn-glyph {
   display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
   background: var(--calm-ink, var(--color-text));
   transition:
     opacity 0.15s ease,
@@ -10246,7 +10246,7 @@ button.collab-timeline-thought-agent:hover {
   padding: 8px 16px 0;
   /* Sits in the footer's own bottom padding, which stays for layouts that hide this line. */
   margin-bottom: -6px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--color-text-muted);
   opacity: 0.7;
 }
@@ -11719,8 +11719,8 @@ button.collab-timeline-thought-agent:hover {
 
 .input-container .attachment-btn,
 .input-container .voice-input-btn {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -12437,7 +12437,7 @@ button.collab-timeline-thought-agent:hover {
 .lets-go-btn.lets-go-btn-sm {
   padding: 8px 12px;
   min-width: auto;
-  min-height: 36px;
+  min-height: 32px;
   gap: 0;
 }
 
@@ -13408,8 +13408,8 @@ button.task-status-strip::after {
 }
 
 .task-status-strip-icon {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   margin-right: 4px;
   flex: 0 0 auto;
 }
@@ -13441,7 +13441,7 @@ button.task-status-strip::after {
 .task-status-strip-primary {
   flex: 0 0 auto;
   color: var(--color-text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -14503,10 +14503,10 @@ button.live-plan-subagents:focus-visible {
 .bot-conversation .input-container .attachment-btn-left,
 .bot-conversation .input-container .voice-input-btn,
 .bot-conversation .input-container .lets-go-btn.lets-go-btn-sm {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   border-radius: 50%;
 }
 

@@ -21384,8 +21384,13 @@ a,
 }
 
 .density-focused .input-row {
-  padding: 8px 14px;
+  padding: 6px 10px;
   gap: 10px;
+}
+
+/* The 32px controls stay on the last line, centred on its 36px. */
+.density-focused .input-row > :not(.mention-autocomplete-wrapper) {
+  margin-bottom: 2px;
 }
 
 .density-focused .input-row > .attachment-btn-left {
@@ -21401,10 +21406,12 @@ a,
   margin-top: 6px;
 }
 
+/* The feed's text size, and a 36px line: 24px of text, 6px above and below. */
 .density-focused .input-textarea {
+  padding: 6px 0;
   font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 24px;
 }
 
 /* ---- Entrance animation ---- */
@@ -23908,8 +23915,8 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
 
 .input-container .attachment-btn,
 .input-container .voice-input-btn {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 0;
   background: transparent;

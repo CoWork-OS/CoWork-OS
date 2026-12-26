@@ -17,6 +17,7 @@ export function QueuedMessagesPanel({
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<{ id: string; text: string } | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -117,12 +118,13 @@ export function QueuedMessagesPanel({
   const sendNow = async (id: string) => {
     if (sendingId) return;
     setSendingId(id);
-    setSaveError(null);
+    setSendError(null);
     try {
       await window.electronAPI.sendQueuedInputNow?.({ taskId, id });
     } catch (cause) {
       if (mounted.current) {
-        setSaveError(cause instanceof Error ? cause.message : "Unable to send this message now.");
+        const text = cause instanceof Error ? cause.message : "Unable to send this message now.";
+        setSendError({ id, text });
       }
     } finally {
       if (mounted.current) {
@@ -155,6 +157,7 @@ export function QueuedMessagesPanel({
                 <button
                   type="button"
                   className="queued-messages-btn"
+                  title="Your change reaches the agent before this message starts."
                   disabled={saving || Boolean(edit) || sendingId === item.id}
                   onClick={() => {
                     setEdit({ item, text: item.message });
@@ -223,6 +226,10 @@ export function QueuedMessagesPanel({
             Refresh queue
           </button>
         </div>
+      )}
+      {/* Only while that message waits: once it started, there is nothing left to tell. */}
+      {sendError && items.some((item) => item.id === sendError.id) && (
+        <div role="alert">{sendError.text}</div>
       )}
       {saveError && (
         <div role="alert">

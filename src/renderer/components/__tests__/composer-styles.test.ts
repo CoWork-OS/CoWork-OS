@@ -6,8 +6,17 @@ const stylesPath = fileURLToPath(new URL("../../styles/index.css", import.meta.u
 const mainContentStylesPath = fileURLToPath(
   new URL("../MainContent/main-content.css", import.meta.url),
 );
+const calmStylesPath = fileURLToPath(new URL("../../styles/calm-theme.css", import.meta.url));
 
 describe("Composer styles", () => {
+  it("pads the Calm message box once, so one line of text stays 50px tall", () => {
+    const source = readFileSync(calmStylesPath, "utf8");
+
+    // The row's own padding used to add to the container's and made the box 70px.
+    expect(source).toMatch(/\.calm-main \.input-container \{[^}]*padding: 6px 8px;/s);
+    expect(source).toMatch(/\.calm-main \.input-row \{[^}]*padding: 0;/s);
+  });
+
   it("does not reserve input-row space for an empty workspace dropdown anchor", () => {
     const source = readFileSync(stylesPath, "utf8");
 

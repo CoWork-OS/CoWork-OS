@@ -2485,6 +2485,11 @@ export function normalizeExternalRuntimeAgent(value: unknown): ExternalRuntimeAg
     : undefined;
 }
 
+/** The families a person can choose; CLAUDE_CODE_MODEL_IDS says which version each one is. */
+export const CLAUDE_CODE_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
+export type ClaudeCodeModel = (typeof CLAUDE_CODE_MODELS)[number];
+export const CLAUDE_CODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeCodeEffort = (typeof CLAUDE_CODE_EFFORTS)[number];
 export interface ExternalRuntimeConfig {
   /** Kept for every agent, so saved tasks stay readable. The agent decides how it is run. */
   kind: "acpx";
@@ -2493,6 +2498,9 @@ export interface ExternalRuntimeConfig {
   outputMode: "json";
   permissionMode: ExternalRuntimePermissionMode;
   ttlSeconds?: number;
+  /** Claude Code only: the person's choice. Unset means its own default. */
+  model?: ClaudeCodeModel;
+  effort?: ClaudeCodeEffort;
 }
 export type TurnBudgetPolicy = "hard_window" | "adaptive_unbounded";
 export type VerificationArtifactPathPolicy =

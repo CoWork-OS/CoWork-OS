@@ -1175,6 +1175,31 @@ describe("isTaskActivelyWorking", () => {
     expect(markup).not.toContain("`rg`");
   });
 
+  it("shows a line about what is going on without the reasoning card", () => {
+    const state = deriveAgentReasoningPanelState({
+      events: [
+        makeEvent("stream-1", 100, "timeline_step_updated", {
+          legacyType: "llm_streaming",
+          text: "Thinking for 20 s",
+          streaming: true,
+          reasoning: true,
+          activity: true,
+        }),
+      ],
+      taskId: "task-1",
+      isTaskWorking: true,
+    });
+    const markup = renderToStaticMarkup(
+      React.createElement(AgentReasoningPanel, {
+        currentStep: { description: "Thinking..." },
+        state,
+      }),
+    );
+
+    expect(markup).toContain("Thinking for 20 s");
+    expect(markup).not.toContain("Reasoning");
+  });
+
   // Progress lines, step names and replies already show in the status strip, the live
   // plan and the transcript, so the panel waits for reasoning that is streaming now.
   it("stays hidden without a live reasoning stream", () => {

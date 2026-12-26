@@ -2,13 +2,21 @@
  * The "Claude Code" runtime: a task run by the person's own installed copy of Claude Code, with
  * its own sign-in (docs/claude-code-runtime.md). Shared types, IPC channels and pure helpers.
  */
-import type { AgentConfig, ExternalRuntimeConfig, WorkspacePermissions } from "./types";
+import type {
+  AgentConfig,
+  ClaudeCodeEffort,
+  ClaudeCodeModel,
+  ExternalRuntimeConfig,
+} from "./types";
+import type { AccessApprovalPolicy, AccessReviewer, AccessSandboxMode } from "./access-profiles";
 
 export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_STATE: "claudeCode:getState",
   CHECK_STATUS: "claudeCode:checkStatus",
   SET_ENABLED: "claudeCode:setEnabled",
   GET_LIMITS: "claudeCode:getLimits",
+  SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
+  SET_NEW_SESSION: "claudeCode:setNewSession",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
 } as const;
@@ -16,16 +24,17 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
 /** The oldest version whose permission flags were checked against the real program. */
 export const CLAUDE_CODE_MIN_VERSION = "2.1.358";
 
-/** The person's own command for signing in. CoWork only shows it; it never runs it. */
+/** The person's own commands for signing in and out. CoWork only shows them; it never runs them. */
 export const CLAUDE_CODE_SIGN_IN_COMMAND = "claude auth login";
+export const CLAUDE_CODE_SIGN_OUT_COMMAND = "claude auth logout";
 
 /** Raise this when the disclosure changes in substance: everyone is then asked again. */
-export const CLAUDE_CODE_DISCLOSURE_VERSION = 1;
+export const CLAUDE_CODE_DISCLOSURE_VERSION = 2;
 
 export const CLAUDE_CODE_DISCLOSURE: readonly string[] = [
   "CoWork starts the Claude Code you installed yourself. Claude Code keeps its own sign-in; CoWork never reads or stores it.",
   "Usage counts against your own account and follows Anthropic's terms. Anthropic may bill it as extra usage, limit it or block it. Anthropic has not approved this integration.",
-  "Claude Code runs outside CoWork's sandbox and needs Full access. CoWork still asks you before it changes a file, runs a command or uses the network.",
+  "Claude Code runs outside CoWork's sandbox. Ask for approval shows you every change, command and web request first. With Approve for me, Claude Code's own auto mode decides. With Full access, it does not ask.",
   "Only tasks and messages you send yourself in this app can use it. For anything unattended or shared, use an API key under AI provider settings instead.",
 ];
 
@@ -99,6 +108,9 @@ export interface ClaudeCodeLimits {
 
 export interface ClaudeCodeState {
   enabled: boolean;
+  /** It was on, and is off until the person accepts the current notice. */
+  noticeChanged?: boolean;
+  newSession: ClaudeCodeNewSession;
   /** Null until the first check. */
   status: ClaudeCodeStatus | null;
   limits: ClaudeCodeLimits;
@@ -106,7 +118,7 @@ export interface ClaudeCodeState {
 
 export const CLAUDE_CODE_LIMITS_UNCHECKED: ClaudeCodeLimits = { state: "unchecked", windows: [] };
 
-/** The one runtime configuration a Claude Code task carries. */
+/** The runtime configuration of a Claude Code task, before the person's own options. */
 export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
   kind: "acpx",
   agent: "claude",
@@ -114,6 +126,54 @@ export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
   outputMode: "json",
   permissionMode: "deny-all",
 };
+
+/** What the person chose for a session. A missing field leaves it to Claude Code's settings. */
+export interface ClaudeCodeOptions {
+  model?: ClaudeCodeModel;
+  effort?: ClaudeCodeEffort;
+}
+
+/** The last choice for a new session. It is kept, so the next one starts with it. */
+export interface ClaudeCodeNewSession extends ClaudeCodeOptions {
+  /** Claude Code was picked last, not one of the models. */
+  chosen: boolean;
+}
+
+export const CLAUDE_CODE_MODEL_LABELS: Record<ClaudeCodeModel, string> = {
+  fable: "Fable 5.2",
+  opus: "Opus 5.6",
+  sonnet: "Sonnet 5.6",
+  haiku: "Haiku 5.5",
+};
+
+/** Sent instead of the family name, so an update of Claude Code can't make a label wrong. */
+export const CLAUDE_CODE_MODEL_IDS: Record<ClaudeCodeModel, string> = {
+  fable: "claude-fable-5-2",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
+  haiku: "claude-haiku-5-5",
+};
+
+export const CLAUDE_CODE_EFFORT_LABELS: Record<ClaudeCodeEffort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+/** The runtime configuration with these options in place of any earlier ones. */
+export function withClaudeCodeOptions(
+  config: ExternalRuntimeConfig,
+  options: ClaudeCodeOptions,
+): ExternalRuntimeConfig {
+  const { model: _model, effort: _effort, ...rest } = config;
+  return {
+    ...rest,
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.effort ? { effort: options.effort } : {}),
+  };
+}
 
 export function isClaudeCodeRuntime(config: AgentConfig | null | undefined): boolean {
   return config?.externalRuntime?.agent === "claude";
@@ -136,17 +196,40 @@ export function isClaudeCodeReady(state: ClaudeCodeState | null | undefined): bo
   );
 }
 
-/** Why this access cannot run Claude Code, or null when it can. Presentation only. */
-export function describeClaudeCodeAccessProblem(
-  permissions: Pick<WorkspacePermissions, "accessSandboxMode"> | null | undefined,
-): string | null {
-  return permissions?.accessSandboxMode === "danger-full-access"
-    ? null
-    : CLAUDE_CODE_FULL_ACCESS_MESSAGE;
+/**
+ * Who answers when Claude Code wants to act: the person, for every action ("ask"); Claude Code's
+ * own auto mode ("auto"); or nobody, because the person chose Full access ("full").
+ */
+export type ClaudeCodeAccess = "ask" | "auto" | "full";
+
+/**
+ * What an access profile means for Claude Code. Null when the profile promises something that
+ * can't be kept for a program outside the sandbox, such as read-only work.
+ */
+export function claudeCodeAccessFor(profile: {
+  sandbox?: AccessSandboxMode;
+  approval?: AccessApprovalPolicy;
+  reviewer?: AccessReviewer;
+}): ClaudeCodeAccess | null {
+  if (!profile.sandbox || profile.sandbox === "read-only") return null;
+  if (profile.approval === "never") {
+    return profile.sandbox === "danger-full-access" ? "full" : null;
+  }
+  return profile.approval === "on-request" && profile.reviewer === "auto-review" ? "auto" : "ask";
 }
 
-export const CLAUDE_CODE_FULL_ACCESS_MESSAGE =
-  "Claude Code runs outside CoWork's sandbox, so it needs the Full access profile. CoWork still asks before it changes files, runs commands or uses the network. Choose Full access yourself, or pick another model.";
+/** What the access menu says about a choice while Claude Code is selected. */
+export const CLAUDE_CODE_ACCESS_DESCRIPTIONS: Record<ClaudeCodeAccess, string> = {
+  ask: "Claude Code asks you before every change, command and web request. Reading in the workspace doesn't ask.",
+  auto: "Claude Code's own auto mode checks each action and decides, without asking you. CoWork's protected locations and blocked commands stay off limits.",
+  full: "Claude Code changes files, runs commands and uses the network without asking. CoWork's protected locations and blocked commands stay off limits.",
+};
+
+export const CLAUDE_CODE_NOTICE_CHANGED_MESSAGE =
+  "The Claude Code notice changed. Read and accept it in Settings to turn Claude Code on again.";
+
+export const CLAUDE_CODE_ACCESS_MESSAGE =
+  "Claude Code runs outside CoWork's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";
 
 const LIMIT_LABELS: Record<ClaudeCodeLimitKind, string> = {
   session: "5-hour limit",

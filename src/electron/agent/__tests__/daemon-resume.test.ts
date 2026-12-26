@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TranscriptStore } from "../../memory/TranscriptStore";
+import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
+import { claudeCodeTurnPermits } from "../claude-code/provenance";
+import { HELD_AFTER_RESTART_MESSAGE } from "../claude-code/resume";
 import { AgentDaemon, orphanedTaskRecovery } from "../daemon";
 
 function createDaemonLike(overrides?: Partial<Any>) {
@@ -202,6 +205,34 @@ describe("AgentDaemon bounded resume history", () => {
   );
 });
 
+describe("AgentDaemon.getTaskEventsForResume after another runtime", () => {
+  it.each([
+    ["before", 5, true],
+    ["after", 1, false],
+  ])("reads everything said when state was saved %s the return", (_case, returnSeq, whole) => {
+    const event = (id: string, type: string, seq: number, payload = {}) =>
+      ({ id, type, seq, timestamp: seq, payload }) as Any;
+    const snapshot = event("saved", "conversation_snapshot", 3);
+    const returned = event("back", "log", returnSeq, { leftExternalRuntime: true });
+    const said = event("said", "assistant_message", 2, { message: "Said elsewhere" });
+    const eventRepo = {
+      findLatestConversationSnapshot: () => snapshot,
+      findByTaskIdAndTypes: (_id: string, types: string[]) =>
+        [returned, said].filter((item) => types.includes(item.type)),
+      findReplayTailAfterCursor: () => [],
+    };
+    const events = (AgentDaemon.prototype as Any).getTaskEventsForResume.call(
+      { eventRepo },
+      "task-1",
+      "/workspace",
+      () => true,
+      null,
+    );
+    expect(events.includes(said)).toBe(whole);
+    expect(events).toContain(returned);
+  });
+});
+
 describe("AgentDaemon.resumeTask", () => {
   it.each(["interrupted", "paused"])(
     "restores an executor-less %s task from durable state",
@@ -372,6 +403,72 @@ describe("AgentDaemon.resumeTask", () => {
       status: "interrupted",
     });
     expect(daemonLike.taskRepo.update).toHaveBeenNthCalledWith(2, task.id, { status: "paused" });
+  });
+});
+
+describe("a Claude Code session after a restart", () => {
+  const task = {
+    id: "claude-held",
+    status: "interrupted",
+    workspaceId: "ws",
+    agentConfig: { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } },
+  };
+  const create = () =>
+    createDaemonLike({
+      activeTasks: new Map(),
+      taskRepo: { findById: vi.fn(() => ({ ...task })), update: vi.fn() },
+      workspaceRepo: { findById: vi.fn(() => undefined) },
+      updateTask: vi.fn(),
+      finishQueueSlotIfTracked: vi.fn(),
+    });
+
+  it("waits for the person instead of starting or failing", async () => {
+    const daemon = create();
+    await (AgentDaemon.prototype as Any).resumeInterruptedTask.call(daemon, { ...task });
+    expect(daemon.updateTask).toHaveBeenCalledWith(task.id, { error: HELD_AFTER_RESTART_MESSAGE });
+    expect(daemon.finishQueueSlotIfTracked).toHaveBeenCalledWith(task.id);
+    expect(daemon.workspaceRepo.findById).not.toHaveBeenCalled();
+  });
+
+  it("goes on only for a Resume by the person, and drops an unused one", async () => {
+    const daemon = create();
+    daemon.resumeInterruptedTask = (AgentDaemon.prototype as Any).resumeInterruptedTask;
+    await AgentDaemon.prototype.resumeTask.call(daemon, task.id);
+    expect(daemon.workspaceRepo.findById).not.toHaveBeenCalled();
+    await expect(
+      AgentDaemon.prototype.resumeTask.call(daemon, task.id, { byPerson: true }),
+    ).rejects.toThrow("Workspace ws not found");
+    expect(claudeCodeTurnPermits.hasResume(task.id)).toBe(false);
+  });
+
+  it("closes the interrupted message and names those that were still waiting", async () => {
+    const row = (id: string, message: string, deliveryStatus: string, more = {}) => ({
+      id,
+      payload: { message, messageId: id, deliveryMode: "follow_up", deliveryStatus, ...more },
+    });
+    const rows = [
+      { id: "first", payload: { message: "Make a video" } },
+      row("m1", "Add a scene", "accepted", { providerDispatchStatus: "pending" }),
+      row("m2", "Add music", "started", { sentInWindow: true }),
+      row("m3", "From a phone", "queued"),
+    ];
+    const daemon = createDaemonLike({
+      eventRepo: {
+        findByTaskIdAndTypes: () => rows,
+        updatePayloadById: (id: string, payload: Any) => {
+          rows.find((entry) => entry.id === id)!.payload = payload;
+        },
+      },
+      emitTaskEvent: vi.fn(),
+      timelineRowsCommitted: vi.fn(async () => {}),
+    });
+    // Only what was sent from the window follows; Resume must not start a remote message.
+    expect(await daemon.takeMessagesAtRestart(task.id)).toEqual({
+      interrupted: { message: "Add a scene", messageId: "m1" },
+      waiting: [{ message: "Add music", messageId: "m2" }],
+    });
+    expect(rows[1].payload).toMatchObject({ providerDispatchStatus: "completed" });
+    expect(daemon.isQueuedUserFollowUpProviderDispatchRecoverable(task.id, "m1")).toBe(false);
   });
 });
 

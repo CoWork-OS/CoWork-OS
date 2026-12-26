@@ -805,6 +805,45 @@ describe("SessionRuntime", () => {
     expect(restored.runtime.state.tooling.turnSuccessfulToolUsageCounts.get("write_file")).toBe(1);
   });
 
+  it("keeps whole answers of a conversation that another runtime held", () => {
+    const answer = `${"word ".repeat(400)}THE-END`;
+    const restoredText = (left: boolean) => {
+      const harness = createHarness();
+      harness.runtime.restoreFromEvents([
+        { type: "user_message", payload: { message: "Explain it" } } as Any,
+        { type: "assistant_message", payload: { message: answer } } as Any,
+        { type: "log", payload: { message: "Model set.", leftExternalRuntime: left } } as Any,
+      ]);
+      return JSON.stringify(harness.runtime.state.transcript.conversationHistory);
+    };
+    expect(restoredText(true)).toContain("THE-END");
+    expect(restoredText(false)).not.toContain("THE-END");
+  });
+
+  it("does not go back to state saved before another runtime took over", () => {
+    const source = createHarness();
+    source.runtime.appendConversationHistory({ role: "user", content: "BEFORE" });
+    source.runtime.saveSnapshot();
+    const snapshot = JSON.parse(
+      JSON.stringify(
+        source.emittedEvents.filter((event) => event.type === "conversation_snapshot").at(-1)!
+          .payload,
+      ),
+    );
+    const saved = { type: "conversation_snapshot", payload: snapshot };
+    const left = { type: "log", payload: { leftExternalRuntime: true } };
+    const restoredText = (events: Any[]) => {
+      const harness = createHarness();
+      harness.runtime.restoreFromEvents(
+        events.map((event, index) => ({ ...event, timestamp: index + 1 })) as Any,
+      );
+      return JSON.stringify(harness.runtime.state.transcript.conversationHistory);
+    };
+    const said = { type: "assistant_message", payload: { message: "SAID-ELSEWHERE" } };
+    expect(restoredText([saved, said, left])).toContain("SAID-ELSEWHERE");
+    expect(restoredText([said, left, saved])).toContain("BEFORE");
+  });
+
   it("restores an unconsumed receipt that was not yet added to a runtime snapshot", () => {
     const harness = createHarness();
     harness.runtime.restoreFromEvents([

@@ -1,6 +1,7 @@
 /**
  * The loopback MCP server Claude Code asks for permission. It lives for one turn, listens on
- * 127.0.0.1 only, and answers only requests that carry that turn's random token.
+ * 127.0.0.1 only, and answers only requests that carry that turn's random token. In auto mode
+ * it also answers the hook that Claude Code calls before each action.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
@@ -17,6 +18,7 @@ const KEEPALIVE_MS = 10_000;
 
 export interface ApprovalServer {
   url: string;
+  hookUrl: string;
   token: string;
   close: () => Promise<void>;
 }
@@ -26,6 +28,20 @@ export type DecideRequest = (request: {
   input: Record<string, unknown>;
   toolUseId?: string;
 }) => Promise<PermissionDecision>;
+
+/** What Claude Code reports before it acts. */
+export interface HookEvent {
+  event: string;
+  permissionMode: string;
+  tool: string;
+  input: Record<string, unknown>;
+  toolUseId?: string;
+}
+
+/** "ask" sends the action to the permission request instead; null has no objection. */
+export type HookAnswer =
+  | { decision: "deny" | "ask"; reason: string }
+  | { decision: null; updatedInput?: Record<string, unknown> };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -49,7 +65,11 @@ async function readBody(request: http.IncomingMessage): Promise<string | null> {
 
 export async function startApprovalServer(
   decide: DecideRequest,
-  options: { keepaliveMs?: number } = {},
+  options: {
+    keepaliveMs?: number;
+    /** Without it the hook address does not exist. */
+    onHook?: (event: HookEvent) => Promise<HookAnswer>;
+  } = {},
 ): Promise<ApprovalServer> {
   const token = randomBytes(32).toString("hex");
   let port = 0;
@@ -76,6 +96,36 @@ export async function startApprovalServer(
     }
   };
 
+  const answerHook = async (
+    onHook: NonNullable<typeof options.onHook>,
+    message: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => {
+    const event = typeof message.hook_event_name === "string" ? message.hook_event_name : "";
+    const answer = await onHook({
+      event,
+      permissionMode: typeof message.permission_mode === "string" ? message.permission_mode : "",
+      tool: typeof message.tool_name === "string" ? message.tool_name : "",
+      input: isRecord(message.tool_input) ? message.tool_input : {},
+      ...(typeof message.tool_use_id === "string" ? { toolUseId: message.tool_use_id } : {}),
+    }).catch((): HookAnswer => ({
+      decision: "deny",
+      reason: "CoWork could not check this, so it was not allowed.",
+    }));
+    if (event !== "PreToolUse") return {};
+    if (answer.decision) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: answer.decision,
+          permissionDecisionReason: answer.reason,
+        },
+      };
+    }
+    return answer.updatedInput
+      ? { hookSpecificOutput: { hookEventName: event, updatedInput: answer.updatedInput } }
+      : {};
+  };
+
   const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
     const refuse = (status: number) => {
       response.writeHead(status, { connection: "close" }).end();
@@ -85,7 +135,8 @@ export async function startApprovalServer(
     if (!tokenMatches(request.headers.authorization, token)) return refuse(401);
     // A web page that resolves its own name to 127.0.0.1 sends its own Host.
     if (request.headers.host !== `127.0.0.1:${port}` || request.headers.origin) return refuse(403);
-    if (request.url !== "/mcp") return refuse(404);
+    const onHook = request.url === "/hook" ? options.onHook : undefined;
+    if (request.url !== "/mcp" && !onHook) return refuse(404);
     if (request.method !== "POST") return refuse(405);
     if (open >= MAX_OPEN_REQUESTS) return refuse(503);
 
@@ -98,6 +149,11 @@ export async function startApprovalServer(
         message = JSON.parse(body);
       } catch {
         return refuse(400);
+      }
+      if (onHook && isRecord(message)) {
+        const answer = JSON.stringify(await answerHook(onHook, message));
+        response.writeHead(200, { "content-type": "application/json" }).end(answer);
+        return;
       }
       if (!isRecord(message) || typeof message.method !== "string") return refuse(400);
       // A notification has no id and gets no answer.
@@ -190,6 +246,7 @@ export async function startApprovalServer(
 
   return {
     url: `http://127.0.0.1:${port}/mcp`,
+    hookUrl: `http://127.0.0.1:${port}/hook`,
     token,
     close: () =>
       new Promise<void>((resolve) => {

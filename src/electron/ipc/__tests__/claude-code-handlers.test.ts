@@ -4,6 +4,7 @@ import {
   CLAUDE_CODE_IPC_CHANNELS as CHANNELS,
   type ClaudeCodeStatus,
 } from "../../../shared/claude-code-runtime";
+import type { Task } from "../../../shared/types";
 
 const { registered, store, limits } = vi.hoisted(() => ({
   registered: new Map<string, (event: unknown, raw?: unknown) => Promise<Any>>(),
@@ -23,6 +24,9 @@ vi.mock("../../agent/claude-code/usage-limits", () => ({ claudeCodeUsageLimits: 
 vi.mock("../../agent/claude-code/settings", () => ({
   ClaudeCodeSettingsManager: {
     isEnabled: () => store.enabled,
+    needsNewConsent: () => false,
+    getNewSession: () => ({ chosen: false }),
+    setNewSession: vi.fn(),
     enable: vi.fn(() => {
       store.enabled = true;
     }),
@@ -47,6 +51,8 @@ const READY: ClaudeCodeStatus = {
   checkedAt: 1,
 };
 const checkStatus = vi.fn(async () => READY);
+const setTaskOptions = vi.fn((id: string) => ({ id }) as Task);
+const authorizeTask = vi.fn(async (_event: unknown, _taskId: string): Promise<unknown> => ({}));
 const call = (channel: string, raw?: unknown, event: unknown = fromMainWindow) =>
   registered.get(channel)!(event, raw);
 
@@ -57,6 +63,8 @@ beforeEach(() => {
   setupClaudeCodeHandlers({
     getMainWindow: () => ({ isDestroyed: () => false, webContents }) as Any,
     checkStatus,
+    authorizeTask,
+    setTaskOptions,
   });
 });
 
@@ -71,6 +79,8 @@ describe("Claude Code IPC", () => {
         CHANNELS.CHECK_STATUS,
         CHANNELS.SET_ENABLED,
         CHANNELS.GET_LIMITS,
+        CHANNELS.SET_TASK_OPTIONS,
+        CHANNELS.SET_NEW_SESSION,
       ]) {
         await expect(call(channel, { enabled: false }, event)).rejects.toThrow("main window");
       }
@@ -78,13 +88,52 @@ describe("Claude Code IPC", () => {
     expect(checkStatus).not.toHaveBeenCalled();
   });
 
+  it("saves only known models and efforts for a session", async () => {
+    const taskId = "11111111-2222-4333-8444-555555555555";
+    const result = await call(CHANNELS.SET_TASK_OPTIONS, { taskId, model: "opus", effort: "high" });
+    expect(result).toEqual({ id: taskId });
+    expect(setTaskOptions).toHaveBeenCalledWith(taskId, { model: "opus", effort: "high" });
+    setTaskOptions.mockClear();
+    for (const raw of [
+      { taskId, model: "--resume" },
+      { taskId, effort: "all" },
+      { taskId, permissionMode: "approve-all" },
+      { taskId: "other", model: "opus" },
+    ]) {
+      await expect(call(CHANNELS.SET_TASK_OPTIONS, raw)).rejects.toThrow();
+    }
+    expect(setTaskOptions).not.toHaveBeenCalled();
+  });
+
+  it("leaves a session alone when its window may not manage it", async () => {
+    const taskId = "11111111-2222-4333-8444-555555555555";
+    authorizeTask.mockRejectedValueOnce(new Error("Not allowed"));
+    await expect(call(CHANNELS.SET_TASK_OPTIONS, { taskId, model: "opus" })).rejects.toThrow(
+      "Not allowed",
+    );
+    expect(authorizeTask).toHaveBeenCalledWith(fromMainWindow, taskId);
+    expect(setTaskOptions).not.toHaveBeenCalled();
+  });
+
   it("starts nothing for the composer while the runtime is off", async () => {
     expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: false, status: null });
     expect(checkStatus).not.toHaveBeenCalled();
+    // It answers at once, so the composer never waits for the program to open with a choice.
     store.enabled = true;
+    expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: true, status: null });
+    expect(checkStatus).not.toHaveBeenCalled();
+    await call(CHANNELS.CHECK_STATUS);
     expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: true, status: READY });
-    await call(CHANNELS.GET_STATE);
-    expect(checkStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves only a known choice for new sessions", async () => {
+    const choice = { chosen: true, model: "opus", effort: "high" };
+    await call(CHANNELS.SET_NEW_SESSION, choice);
+    expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledWith(choice);
+    for (const raw of [{}, { chosen: "yes" }, { chosen: true, model: "x" }, { ...choice, a: 1 }]) {
+      await expect(call(CHANNELS.SET_NEW_SESSION, raw)).rejects.toThrow();
+    }
+    expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledTimes(1);
   });
 
   it("turns on only with the accepted notice and refuses unknown fields", async () => {
@@ -130,7 +179,13 @@ describe("Claude Code IPC", () => {
   it("returns exactly the documented fields", async () => {
     store.enabled = true;
     const state = await call(CHANNELS.CHECK_STATUS);
-    expect(Object.keys(state).sort()).toEqual(["enabled", "limits", "status"]);
+    expect(Object.keys(state).sort()).toEqual([
+      "enabled",
+      "limits",
+      "newSession",
+      "noticeChanged",
+      "status",
+    ]);
     expect(Object.keys(state.status).sort()).toEqual([
       "checkedAt",
       "installed",

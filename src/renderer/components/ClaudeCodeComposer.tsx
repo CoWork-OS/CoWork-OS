@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useId } from "react";
 import { Check } from "lucide-react";
-import type { ClaudeCodeState } from "../../shared/claude-code-runtime";
-import { summarizeClaudeCodeLimits } from "../claude-code/limits-text";
+import {
+  CLAUDE_CODE_EFFORT_LABELS,
+  CLAUDE_CODE_MODEL_LABELS,
+  type ClaudeCodeOptions,
+} from "../../shared/claude-code-runtime";
+import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS } from "../../shared/types";
 import { LLMProviderIcon } from "./llm-provider-icons";
 import "./claude-code.css";
 
@@ -10,26 +14,25 @@ export interface ClaudeCodeChoice {
   /** Why it can't be chosen now; null when it can. */
   problem: string | null;
   onChoose: (chosen: boolean) => void;
+  /** Opens the settings page where a problem can be solved. */
+  onOpenSettings?: () => void;
+  options: ClaudeCodeOptions;
+  /** Rejects when a running session could not take the choice. */
+  onOptionsChange: (options: ClaudeCodeOptions) => void | Promise<void>;
+  /** Set for a session that already has messages; error is the last failed save. */
+  session?: { error: string };
 }
 
 /** The row under the models: this session runs in the person's own Claude Code instead. */
-export function ClaudeCodeOption({
-  choice,
-  onPicked,
-}: {
-  choice: ClaudeCodeChoice;
-  onPicked: () => void;
-}) {
+export function ClaudeCodeOption({ choice }: { choice: ClaudeCodeChoice }) {
+  const blocked = Boolean(choice.problem) && !choice.chosen;
   return (
     <button
       type="button"
       className={`claude-code-option${choice.chosen ? " selected" : ""}`}
       aria-pressed={choice.chosen}
-      disabled={Boolean(choice.problem) && !choice.chosen}
-      onClick={() => {
-        choice.onChoose(!choice.chosen);
-        onPicked();
-      }}
+      disabled={blocked && !choice.onOpenSettings}
+      onClick={() => (blocked ? choice.onOpenSettings?.() : choice.onChoose(!choice.chosen))}
     >
       <LLMProviderIcon provider="claude-code" />
       <span className="claude-code-option-copy">
@@ -44,40 +47,65 @@ export function ClaudeCodeOption({
   );
 }
 
-/** In a Claude Code session: what runs it, and how much of the plan is used when known. */
-export function ClaudeCodeRuntimeChip({
-  state,
-  onOpenSettings,
+function OptionGroup<T extends string>({
+  label,
+  values,
+  labels,
+  value,
+  onChange,
 }: {
-  state: ClaudeCodeState | null;
-  onOpenSettings?: () => void;
+  label: string;
+  values: readonly T[];
+  labels: Record<T, string>;
+  value: T | undefined;
+  onChange: (value: T | undefined) => void;
 }) {
-  // A limit's reset time passes without any event, so look again now and then.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, [state]);
-
-  const summary = state ? summarizeClaudeCodeLimits(state.limits, now) : null;
-  const title = [
-    "This session runs in your own Claude Code. The model can't be switched here.",
-    summary ? `${summary.text}. Reported by Claude Code; it may lag.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const name = useId();
   return (
-    <button
-      type="button"
-      className={`claude-code-chip${summary?.tone === "warning" ? " warning" : ""}`}
-      title={title}
-      aria-label={summary ? `Claude Code, ${summary.text}` : "Claude Code"}
-      onClick={onOpenSettings}
-      disabled={!onOpenSettings}
-    >
-      <LLMProviderIcon provider="claude-code" size={14} />
-      {summary && <span className="claude-code-chip-limit">{summary.text}</span>}
-    </button>
+    <fieldset className="claude-code-choice">
+      <legend>{label}</legend>
+      <div>
+        {[undefined, ...values].map((item) => (
+          <label key={item ?? "default"} className={item === value ? "selected" : undefined}>
+            <input
+              type="radio"
+              name={name}
+              checked={item === value}
+              onChange={() => onChange(item)}
+            />
+            {item ? labels[item] : "Default"}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Which model Claude Code uses and how much it reasons. Default leaves it to its own settings. */
+export function ClaudeCodeOptionsPicker({
+  options,
+  onChange,
+}: {
+  options: ClaudeCodeOptions;
+  onChange: (options: ClaudeCodeOptions) => void;
+}) {
+  return (
+    <div className="claude-code-options">
+      <OptionGroup
+        label="Model"
+        values={CLAUDE_CODE_MODELS}
+        labels={CLAUDE_CODE_MODEL_LABELS}
+        value={options.model}
+        onChange={(model) => onChange({ ...options, model })}
+      />
+      <OptionGroup
+        label="Reasoning"
+        values={CLAUDE_CODE_EFFORTS}
+        labels={CLAUDE_CODE_EFFORT_LABELS}
+        value={options.effort}
+        onChange={(effort) => onChange({ ...options, effort })}
+      />
+      <p>Default follows your own Claude Code settings. Your plan decides which models work.</p>
+    </div>
   );
 }

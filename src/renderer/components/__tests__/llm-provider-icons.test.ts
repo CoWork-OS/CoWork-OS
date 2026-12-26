@@ -40,7 +40,13 @@ describe("LLM provider icons", () => {
           selectedProvider: "anthropic",
           variant: "label",
           onModelChange: () => {},
-          claudeCode: { chosen, problem: null, onChoose: () => {} },
+          claudeCode: {
+            chosen,
+            problem: null,
+            onChoose: () => {},
+            options: {},
+            onOptionsChange: () => {},
+          },
         }),
       );
     expect(button(false)).toContain(icon("anthropic").match(/ d="([^"]+)"/)![1]);
@@ -56,7 +62,13 @@ describe("LLM provider icons", () => {
         selectedModel: "opus",
         selectedProvider: "anthropic",
         onModelChange: () => {},
-        claudeCode: { chosen: true, problem: null, onChoose: () => {} },
+        claudeCode: {
+          chosen: true,
+          problem: null,
+          onChoose: () => {},
+          options: {},
+          onOptionsChange: () => {},
+        },
       }),
     ).replace(/<[^>]*>/g, "");
     expect(text).toBe("");

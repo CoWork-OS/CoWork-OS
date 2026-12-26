@@ -35,6 +35,13 @@ export function AgentReasoningPanel(props: {
   }, [currentStep?.description, state.isStreaming]);
 
   if (!hasAgentReasoningPanelContent(state)) return null;
+  if (state.isActivity) {
+    return (
+      <div className="agent-live-activity">
+        <span className="work-sweep">{activeStreamText}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="agent-reasoning-panel">

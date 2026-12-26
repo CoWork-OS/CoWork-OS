@@ -5791,7 +5791,9 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated, "manage");
     // Resume daemon first. The daemon owns lifecycle transitions and may finish the
     // task before this call returns, so do not force a stale "executing" write here.
-    const resumed = await agentDaemon.resumeTask(validated);
+    const resumed = isMainWindowSender(event, computerUseMainWindow())
+      ? await agentDaemon.resumeTask(validated, { byPerson: true })
+      : await agentDaemon.resumeTask(validated);
     if (!resumed) {
       logger.warn(
         `[IPC] TASK_RESUME ignored for task ${validated}: no active executor available to resume`,
@@ -6553,6 +6555,11 @@ export async function setupIpcHandlers(
     checkRateLimit(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT);
     const input = validateInput(EditQueuedTaskInputSchema, data, "queued message edit");
     await authorizeTaskForEvent(event, input.taskId, "contribute");
+    // A waiting message keeps its owner's permission to start Claude Code, whatever it says.
+    const task = await taskRepo.findById(input.taskId);
+    if (!isLocalOwner(event) && isClaudeCodeRuntime(task?.agentConfig)) {
+      throw new Error("Only the owner can edit a message that is waiting for Claude Code.");
+    }
     return agentDaemon.editQueuedTaskInput(input);
   });
 
@@ -11860,7 +11867,11 @@ export async function setupIpcHandlers(
   setWorkspaceRootsSource(async () =>
     (await workspaceRepo.findAll()).map((workspace) => workspace.path),
   );
-  setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
+  setupClaudeCodeHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
+  });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.
   setupMeshyHandlers({

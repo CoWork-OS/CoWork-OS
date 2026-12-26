@@ -1,5 +1,5 @@
 // Stands in for the installed program in runner.test.ts. It plays the steps in FAKE_STEPS and
-// writes what it was started with to FAKE_LOG. It never contacts anything but the approval URL.
+// writes what it was started with to FAKE_LOG. It never contacts anything but the approval and hook URLs.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 
@@ -82,11 +82,22 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
       },
     });
   }
+  if (step.hook) {
+    const { hooks } = JSON.parse(fs.readFileSync(value("--settings"), "utf8"));
+    const [{ url, headers }] = hooks[step.hook.hook_event_name][0].hooks;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify(step.hook),
+    });
+    fs.appendFileSync(`${process.env.FAKE_LOG}.hooks`, `${await response.text()}\n`);
+  }
   if (step.leaveRunning) {
     const left = spawn("sleep", ["30"], { stdio: ["ignore", "inherit", "inherit"] });
     fs.writeFileSync(`${process.env.FAKE_LOG}.pid`, String(left.pid));
     left.unref();
   }
+  if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.hang) await new Promise((resolve) => setTimeout(resolve, 60_000));
   if (step.exit !== undefined) process.exit(step.exit);
 }

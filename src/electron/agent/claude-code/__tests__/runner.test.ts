@@ -3,7 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
-import { buildClaudeArgs, ClaudeCodeRunner, findUnsafeStart } from "../runner";
+import {
+  buildAutoModeSettings,
+  buildClaudeArgs,
+  ClaudeCodeRunner,
+  findUnsafeStart,
+} from "../runner";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const FAKE = path.join(__dirname, "fake-claude.mjs");
@@ -26,6 +31,7 @@ describe("the arguments Claude Code is started with", () => {
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--permission-mode",
         "manual",
         "--setting-sources",
@@ -48,6 +54,7 @@ describe("the arguments Claude Code is started with", () => {
     expect(parsed).toMatchObject({
       disableAllHooks: true,
       sandbox: { autoAllowBashIfSandboxed: false },
+      showThinkingSummaries: true,
       permissions: {
         ask: [
           "Bash",
@@ -66,6 +73,25 @@ describe("the arguments Claude Code is started with", () => {
     expect(parsed.permissions.allow).toBeUndefined();
     expect(parsed.permissions.deny).toContain("Read(~/.ssh/**)");
     expect(args).not.toContain("--dangerously-skip-permissions");
+  });
+
+  it("passes on only a known model and effort", () => {
+    const args = (options: object) =>
+      buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", options }).slice(-4);
+    expect(args({ model: "opus", effort: "xhigh" })).toEqual([
+      "--model",
+      "claude-opus-5-6",
+      "--effort",
+      "xhigh",
+    ]);
+    const cloud = buildClaudeArgs({
+      mcpConfigPath: "/tmp/mcp.json",
+      options: { model: "opus" },
+      cloud: true,
+    });
+    expect(cloud.slice(-2)).toEqual(["--model", "opus"]);
+    const unknown = args({ model: "--dangerously-skip-permissions", effort: "all" }).join(" ");
+    expect(unknown).not.toMatch(/--model|--effort|--dangerously/);
   });
 
   it("recognizes a start without the checks in place", () => {
@@ -103,7 +129,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
   let ask: ReturnType<typeof vi.fn>;
   let saved: string | undefined;
   let observe: ReturnType<typeof vi.fn>;
-  let assertAuthority: ReturnType<typeof vi.fn>;
+  let getAccess: ReturnType<typeof vi.fn>;
 
   const starts = () =>
     fs
@@ -130,7 +156,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
             accessSandboxMode: "danger-full-access",
           },
         }) as Workspace,
-      assertAuthority: assertAuthority as unknown as () => void,
+      getAccess: getAccess as never,
       delegated: false,
       emitEvent: (type, payload) => events.push({ type, payload }),
       ask: ask as never,
@@ -167,7 +193,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     events = [];
     ask = vi.fn().mockResolvedValue(true);
     observe = vi.fn(() => null);
-    assertAuthority = vi.fn();
+    getAccess = vi.fn(() => "ask");
     saved = undefined;
   });
   afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -207,6 +233,19 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(starts()).toHaveLength(1);
   });
 
+  it("reads the chosen model and effort again for every turn", async () => {
+    steps({ init: {} }, done());
+    env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done()]);
+    let options: object = {};
+    const runner = create({ getOptions: () => options });
+    await runner.prompt("One");
+    options = { model: "sonnet", effort: "low" };
+    runner.admitTurn();
+    await runner.prompt("Two");
+    expect(starts()[0].args).not.toContain("--model");
+    expect(starts()[1].args.join(" ")).toContain("--model claude-sonnet-5-6 --effort low --resume");
+  });
+
   it("does not start when the person stopped it before it began", async () => {
     steps({ init: {} }, done());
     const runner = create();
@@ -216,6 +255,44 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     await expect(runner.prompt("One")).rejects.toThrow("you send yourself");
     runner.admitTurn();
     expect((await runner.prompt("Two")).assistantText).toBe("All done");
+  });
+
+  it("shows what it is writing, but not before the checks are in place", async () => {
+    const stream = (event: object) => ({ print: { type: "stream_event", event } });
+    const block = { type: "content_block_start", content_block: { type: "text", text: "Early" } };
+    steps(
+      stream(block),
+      { init: {} },
+      stream({ ...block, content_block: { type: "text", text: "Half an ans" } }),
+      { wait: 300 },
+      done(),
+    );
+    await create().prompt("One");
+    const shown = events.filter((event) => event.type === "llm_streaming");
+    expect(shown.map((event) => event.payload.text)).toEqual(["Half an ans"]);
+  });
+
+  it("does not say it is thinking while a command runs", async () => {
+    const content = [{ type: "tool_use", id: "a", name: "Bash", input: { command: "sleep 9" } }];
+    steps(
+      { init: {} },
+      { print: { type: "assistant", message: { content } } },
+      // The program ends the message only after it has sent the call.
+      { print: { type: "stream_event", event: { type: "content_block_stop", index: 0 } } },
+      { print: { type: "stream_event", event: { type: "message_stop" } } },
+      { wait: 2_600 },
+      {
+        print: {
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] },
+        },
+      },
+      done(),
+    );
+    await create().prompt("One");
+    const types = events.map((event) => event.type);
+    const during = types.slice(types.indexOf("tool_call"), types.indexOf("tool_result"));
+    expect(during).not.toContain("llm_streaming");
   });
 
   it("keeps secrets in a tool's output out of the task's history", async () => {
@@ -240,9 +317,10 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     );
     await create().prompt("Go");
     const kept = events.filter(({ type }) => ["command_output", "tool_result"].includes(type));
-    expect(kept).toHaveLength(3);
+    expect(kept).toHaveLength(5);
     expect(JSON.stringify(kept)).not.toContain("sk-ant-api03");
-    expect(JSON.stringify(kept[0])).toContain("REDACTED");
+    expect(kept[1].payload.type).toBe("stdout");
+    expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
   it("finishes normally when it goes on after a reported problem", async () => {
@@ -263,12 +341,12 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
 
   it("gives a fork the earlier messages once, and says so", async () => {
     steps({ init: {} }, done());
-    const runner = create({ forkedHistory: () => "User: Fix file one\n\nAssistant: Fixed" });
+    const runner = create({ earlierHistory: () => "User: Fix file one\n\nAssistant: Fixed" });
     await runner.prompt("Same for file two");
     const sent = starts()[0].stdin.message.content[0].text;
     expect(sent).toContain("Assistant: Fixed");
     expect(sent).toMatch(/Same for file two$/);
-    expect(JSON.stringify(events)).toContain("This session is a fork");
+    expect(JSON.stringify(events)).toContain("starts a new conversation for this session");
     env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done()]);
     runner.admitTurn();
     await runner.prompt("Next");
@@ -302,7 +380,7 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       done(),
     );
     ask.mockImplementation(async () => {
-      assertAuthority.mockImplementation(() => {
+      getAccess.mockImplementation(() => {
         throw new Error("no longer allowed");
       });
       return true;
@@ -322,6 +400,88 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     const [{ pid }] = starts();
     expect(() => process.kill(pid, 0)).toThrow();
     expect(events).toEqual([]);
+  });
+
+  it("tells the person's side in which access a request came", async () => {
+    getAccess.mockReturnValue("full");
+    steps(
+      { init: {} },
+      { approve: { tool_name: "Bash", tool_use_id: "a", input: { command: "ls" } } },
+      done(),
+    );
+    await create().prompt("Run");
+    expect(ask).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "full");
+    const [{ args }] = starts();
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+  });
+
+  describe("in Claude Code's auto mode", () => {
+    const hook = (tool_name: string, tool_input: object, permission_mode = "auto") => ({
+      hook: { hook_event_name: "PreToolUse", permission_mode, tool_name, tool_input },
+    });
+    const ready = [
+      { init: { permissionMode: "auto" } },
+      { hook: { hook_event_name: "UserPromptSubmit" } },
+    ];
+    const answers = () =>
+      fs
+        .readFileSync(`${log}.hooks`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).hookSpecificOutput?.permissionDecision ?? "none");
+    beforeEach(() => getAccess.mockReturnValue("auto"));
+
+    it("lets it decide, inside CoWork's hard limits, and keeps the token off the command line", async () => {
+      steps(
+        ...ready,
+        hook("Bash", { command: "npm test" }),
+        hook("Write", { file_path: path.join(root, ".git/config"), content: "x" }),
+        // It fell back to its asking mode.
+        hook("Bash", { command: "npm test" }, "default"),
+        done(),
+      );
+      await create().prompt("Go");
+      expect(answers()).toEqual(["none", "none", "deny", "ask"]);
+      const [{ args }] = starts();
+      expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");
+      const settings = args[args.indexOf("--settings") + 1];
+      expect(settings).toMatch(/settings\.json$/);
+      expect(args.join(" ")).not.toContain("Bearer");
+      expect(fs.existsSync(settings)).toBe(false);
+    });
+
+    it("asks the person as soon as they choose to be asked", async () => {
+      getAccess.mockReturnValueOnce("auto").mockReturnValue("ask");
+      steps(...ready, hook("Bash", { command: "npm test" }), done());
+      await create().prompt("Go");
+      expect(answers()).toEqual(["none", "ask"]);
+    });
+
+    it("keeps a brief from another agent in its own, narrower rules", async () => {
+      steps({ init: {} }, done());
+      await create({ delegated: true }).prompt("Go");
+      const [{ args }] = starts();
+      expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+    });
+
+    it("ends the turn when CoWork's own checks are not running", async () => {
+      steps({ init: { permissionMode: "auto" } }, say("Hi"), { hang: true });
+      await expect(create().prompt("Go")).rejects.toMatchObject({ reason: "unsafe_start" });
+      expect(events).toEqual([]);
+    });
+
+    it("blocks an action when a check fails, and leaves credential stores closed", () => {
+      const settings = JSON.parse(
+        JSON.stringify(buildAutoModeSettings({ url: "http://127.0.0.1:1/hook", token: "t" })),
+      );
+      expect(settings.hooks.PreToolUse[0]).toMatchObject({
+        matcher: "*",
+        hooks: [{ type: "http", onFailure: "block" }],
+      });
+      expect(settings.permissions.deny).toContain("Read(~/.ssh/**)");
+      expect(settings.permissions.disableBypassPermissionsMode).toBe("disable");
+      expect(settings.permissions.allow).toBeUndefined();
+    });
   });
 
   it("stops the program and withdraws the open card on cancel", async () => {

@@ -543,7 +543,10 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
+import { resolveClaudeCodeAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
+import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
@@ -4446,9 +4449,13 @@ export class TaskExecutor {
   private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
-    assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
     const runtime = this.getAcpxExternalRuntimeConfig();
     if (!runtime) throw new Error("Missing ACP runtime configuration.");
+    if (runtime.agent === "claude") {
+      resolveClaudeCodeAccess(this.workspace.permissions, loadPolicies().runtime);
+    } else {
+      assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
+    }
     const scope = JSON.stringify([
       this.workspace.id,
       this.workspace.path,
@@ -4538,6 +4545,38 @@ export class TaskExecutor {
     const result = await this.promptExternalRuntime(prompt, this.initialImages);
     if (!this.isCurrentProviderRun(expectedRunId)) return;
     this.applyAcpPromptResult(result, "initial", { prompt, startedAt });
+  }
+
+  /** Goes on with the conversation that the app's closing cut off, after the person's Resume. */
+  private async continueClaudeCodeTurn(): Promise<void> {
+    const expectedRunId = this.task.runId ?? this.task.id;
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    this.admitExternalRuntimeTurn({ kind: "resume" });
+    this.emitEvent("executing", {
+      message: `Continuing with ${this.getExternalRuntimeLabel()}`,
+    });
+    // This turn carries the interrupted message. Those that were still waiting follow as their
+    // own turns, under the same Resume.
+    const { interrupted, waiting } = await this.daemon.takeMessagesAtRestart(this.task.id);
+    const last = interrupted?.message;
+    for (const message of waiting) {
+      claudeCodeTurnPermits.permitMessage(this.task.id, message.message, message.messageId);
+    }
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    const runner = this.getAcpxRuntimeRunner();
+    const started = "hasConversation" in runner && runner.hasConversation();
+    const prompt = started ? continueAfterRestart(last) : last || this.getContractPrompt() || "";
+    const startedAt = Date.now();
+    const result = await this.promptExternalRuntime(
+      prompt,
+      started ? undefined : this.initialImages,
+    );
+    if (!this.isCurrentProviderRun(expectedRunId)) return;
+    // Files made before the restart don't count as missing from this turn.
+    this.applyAcpPromptResult(result, "follow_up", {
+      prompt: started ? CONTINUE_AFTER_RESTART_PROMPT : prompt,
+      startedAt,
+    });
   }
 
   private getTaskEventCount(taskId: string): number {
@@ -43235,6 +43274,10 @@ Return ONLY a JSON object:
     >,
   ): Promise<void> {
     try {
+      if (isClaudeCodeRuntime(this.task.agentConfig)) {
+        await this.runSelectedAcpx("follow_up", () => this.continueClaudeCodeTurn());
+        return;
+      }
       if (!this.plan || recoveredBotHandoff?.messageSource === "user") {
         if (recoveredBotHandoff?.message) {
           // A bot handoff may already be durably delivered when the process

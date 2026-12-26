@@ -11,6 +11,9 @@ export const WEB_WORKSPACE_FILE_UPLOAD_PATH = `${WEB_API_PATH}/workspace-files/u
 export const WEB_WORKSPACE_FILE_MEDIA_PATH_PREFIX =
   `${WEB_API_PATH}/workspace-files/media/` as const;
 export const WEB_ARTIFACT_DOWNLOAD_PATH = `${WEB_API_PATH}/artifacts/download` as const;
+/** The socket that carries one computer's live screen, and how a page names that screen. */
+export const WEB_COMPUTER_SCREEN_PATH = `${WEB_API_PATH}/computer-screen` as const;
+export const WEB_COMPUTER_SCREEN_PROTOCOL_PREFIX = "cowork-screen." as const;
 
 export const HOST_CAPABILITIES = [
   "tasks.read",
@@ -40,6 +43,7 @@ export const HOST_CAPABILITIES = [
   "devices.manage",
   "mailbox.manage",
   "browser.interactive",
+  "computers.control",
   "pact.manage",
 ] as const;
 

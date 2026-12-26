@@ -1,0 +1,129 @@
+.computer-screen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 45%);
+}
+
+.computer-screen-dialog {
+  /* The desktops are 16:10; the rest is the header and padding. */
+  width: min(1280px, 100%, calc((100dvh - 110px) * 1.6));
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 30%);
+}
+
+.computer-screen-dialog:focus {
+  outline: none;
+}
+
+.computer-screen-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 8px 4px;
+}
+
+.computer-screen-dialog h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.computer-screen-dialog header span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.computer-screen-button,
+.computer-screen-close {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.computer-screen-button {
+  padding: 5px 10px;
+}
+
+.computer-screen-close {
+  display: inline-flex;
+  padding: 5px;
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+
+.computer-screen-button:hover:not(:disabled),
+.computer-screen-close:hover {
+  background: var(--color-bg-hover);
+}
+
+.computer-screen-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.computer-screen-button:focus-visible,
+.computer-screen-close:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.computer-screen-view {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+  box-shadow: 0 0 0 1px var(--color-border-subtle);
+}
+
+.computer-screen-view.is-controlling {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.computer-screen-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.computer-screen-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--color-text-secondary);
+}
+
+.computer-screen-message p,
+.computer-screen-error {
+  max-width: 480px;
+  margin: 0;
+  text-align: center;
+}
+
+.computer-screen-error {
+  padding-top: 8px;
+  color: var(--color-error);
+}

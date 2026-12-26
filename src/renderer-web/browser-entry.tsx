@@ -5,6 +5,7 @@ import { BROWSER_APP_SIGN_IN_PARAM, readBrowserAppSignInCode } from "../shared/b
 import { installBrowserHostBridge } from "../renderer/host/browser-host-bridge";
 import { allowHostRestartReload, tabSessionStorage } from "./host-restart-reload";
 import { BrowserHostTransport, webEndpoint } from "./transport";
+import { ComputerScreenHost } from "./ComputerScreenHost";
 import "../renderer/react-refresh-ignored-exports";
 import "../renderer/styles/index.css";
 import "../renderer/styles/browser-workbench.css";
@@ -386,6 +387,7 @@ function BrowserEntry() {
     return (
       <>
         <App />
+        <ComputerScreenHost />
         {updateAvailable && (
           <div className="browser-host-update-banner" role="status">
             <span>A newer CoWork interface is available.</span>

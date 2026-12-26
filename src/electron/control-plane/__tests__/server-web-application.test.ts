@@ -106,23 +106,27 @@ describe("Control Plane browser application mount", () => {
       }),
     });
     await server.setWebApplication(app);
-    const socket = new WebSocket(
-      `ws://127.0.0.1:${port}${WEB_API_PATH}/ws`,
-      ["cowork-web-v1", "cowork-ticket.not-a-valid-ticket"],
-      {
-        headers: { Origin: `http://127.0.0.1:${port}` },
-      },
-    );
-    const status = await new Promise<number>((resolve, reject) => {
-      socket.once("unexpected-response", (_request, response) => {
-        response.resume();
-        resolve(response.statusCode ?? 0);
+    const refusal = (path: string) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${port}${WEB_API_PATH}/${path}`,
+        ["cowork-web-v1", "cowork-ticket.not-a-valid-ticket"],
+        {
+          headers: { Origin: `http://127.0.0.1:${port}` },
+        },
+      );
+      return new Promise<number>((resolve, reject) => {
+        socket.once("unexpected-response", (_request, response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        });
+        socket.once("open", () => reject(new Error("Unauthenticated browser socket was accepted")));
+        socket.once("error", (error) => {
+          if (!socket.listenerCount("unexpected-response")) reject(error);
+        });
       });
-      socket.once("open", () => reject(new Error("Unauthenticated browser socket was accepted")));
-      socket.once("error", (error) => {
-        if (!socket.listenerCount("unexpected-response")) reject(error);
-      });
-    });
-    expect(status).toBe(401);
+    };
+    expect(await refusal("ws")).toBe(401);
+    expect(await refusal("computer-screen")).toBe(401);
+    expect(await refusal("other")).toBe(404);
   });
 });

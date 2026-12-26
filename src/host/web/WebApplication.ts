@@ -6,6 +6,7 @@ import http from "http";
 import path from "path";
 import type { Duplex } from "stream";
 import { WebSocket, WebSocketServer } from "ws";
+import { bridgeComputerScreen } from "./computer-screen-bridge";
 import type { PersistedWebSession, WebSessionStore } from "./session-store";
 import {
   WEB_API_PATH,
@@ -15,6 +16,8 @@ import {
   WEB_WORKSPACE_FILE_DOWNLOAD_PATH,
   WEB_WORKSPACE_FILE_UPLOAD_PATH,
   WEB_ARTIFACT_DOWNLOAD_PATH,
+  WEB_COMPUTER_SCREEN_PATH,
+  WEB_COMPUTER_SCREEN_PROTOCOL_PREFIX,
   type HostCapabilities,
   type HostCapabilityName,
   type HostIdentity,
@@ -80,6 +83,14 @@ export interface WebRpcMethod {
   handler: (context: WebRequestContext, params: unknown) => unknown | Promise<unknown>;
 }
 
+/** A desktop's live screen on this computer, for one page that may see it. */
+export interface ComputerScreenConnection {
+  /** The desktop's own viewer socket, on loopback. */
+  url: string;
+  /** Told how to cut the connection; returns what to run once it has ended. */
+  onOpen: (close: () => void) => () => void;
+}
+
 export interface WebApplicationOptions {
   /** Must be true to expose any browser route. Omission is fail-closed. */
   enabled?: boolean;
@@ -126,6 +137,11 @@ export interface WebApplicationOptions {
     req: http.IncomingMessage,
     res: http.ServerResponse,
   ) => Promise<boolean>;
+  /** Exchanges a screen's one-use name, given to this session, for its connection. */
+  takeComputerScreen?: (
+    context: WebRequestContext,
+    screenId: string,
+  ) => ComputerScreenConnection | null;
   onSessionRevoked?: (sessionId: string) => void;
   onClose?: () => void;
   /**
@@ -510,7 +526,8 @@ export class WebApplication {
     head: Buffer,
   ): Promise<boolean> {
     const url = parseRequestUrl(req.url);
-    if (url.pathname !== `${WEB_API_PATH}/ws`) return false;
+    const forScreen = url.pathname === WEB_COMPUTER_SCREEN_PATH;
+    if (!forScreen && url.pathname !== `${WEB_API_PATH}/ws`) return false;
     const mount = this.mounts.get(audience);
     if (!this.enabled || !mount) {
       rejectUpgrade(socket, 404, "Not Found");
@@ -551,7 +568,16 @@ export class WebApplication {
       identity: this.options.getHostIdentity(),
       sessionId: sessionResult.session.id,
     };
-    await mount.acceptWebSocket(req, socket, head, wsContext, sessionResult.session, protocols);
+    if (forScreen) {
+      const screenId = protocols
+        .find((protocol) => protocol.startsWith(WEB_COMPUTER_SCREEN_PROTOCOL_PREFIX))
+        ?.slice(WEB_COMPUTER_SCREEN_PROTOCOL_PREFIX.length);
+      mount.acceptComputerScreen(req, socket, head, wsContext.sessionId, () =>
+        screenId ? (this.options.takeComputerScreen?.(wsContext, screenId) ?? null) : null,
+      );
+      return true;
+    }
+    await mount.acceptWebSocket(req, socket, head, sessionResult.session, protocols);
     return true;
   }
 
@@ -1647,7 +1673,8 @@ export class WebApplicationMount {
   private readonly wsServer: WebSocketServer;
   private readonly sockets = new Map<
     WebSocket,
-    { sessionId: string; context: WebRequestContext }
+    /** `cut` ends a live screen at once; a polite close would still pass input for a while. */
+    { sessionId: string; cut?: () => void }
   >();
   private closed = false;
 
@@ -1690,7 +1717,10 @@ export class WebApplicationMount {
     this.closed = true;
     this.app.suspendSessions(this.audience);
     this.app.unregisterMount(this.audience, this);
-    for (const ws of this.sockets.keys()) ws.close(1001, "Browser listener stopped");
+    for (const [ws, { cut }] of this.sockets) {
+      if (cut) cut();
+      else ws.close(1001, "Browser listener stopped");
+    }
     this.sockets.clear();
     if (this.wsServer.clients.size === 0) {
       await new Promise<void>((resolve) => this.wsServer.close(() => resolve()));
@@ -1705,16 +1735,46 @@ export class WebApplicationMount {
   closeSessionSockets(sessionId: string): void {
     for (const [ws, connection] of this.sockets) {
       if (connection.sessionId !== sessionId) continue;
-      ws.close(4001, "Session revoked");
+      if (connection.cut) connection.cut();
+      else ws.close(4001, "Session revoked");
       this.sockets.delete(ws);
     }
+  }
+
+  /** Runs without a pause from the check of who has control to the screen being registered. */
+  acceptComputerScreen(
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    sessionId: string,
+    take: () => ComputerScreenConnection | null,
+  ): void {
+    if (this.closed || this.sockets.size >= this.app.getWebSocketConnectionLimit()) {
+      rejectUpgrade(socket, 429, "Too many browser connections");
+      return;
+    }
+    const screen = take();
+    if (!screen) {
+      rejectUpgrade(socket, 403, "This screen is unavailable. Open it again.");
+      return;
+    }
+    this.wsServer.handleUpgrade(req, socket, head, (ws) => {
+      const cut = bridgeComputerScreen(ws, screen.url, (error) =>
+        this.app.logMountError("Computer screen connection failed", describeError(error)),
+      );
+      const forget = screen.onOpen(cut);
+      this.sockets.set(ws, { sessionId, cut });
+      ws.once("close", () => {
+        this.sockets.delete(ws);
+        forget();
+      });
+    });
   }
 
   async acceptWebSocket(
     req: http.IncomingMessage,
     socket: Duplex,
     head: Buffer,
-    context: WebRequestContext,
     session: SessionRecord,
     protocols: string[],
   ): Promise<WebSocket | null> {
@@ -1730,8 +1790,7 @@ export class WebApplicationMount {
 
     return new Promise((resolve) => {
       this.wsServer.handleUpgrade(req, socket, head, (ws) => {
-        const connectionContext = { ...context, sessionId: session.id };
-        this.sockets.set(ws, { sessionId: session.id, context: connectionContext });
+        this.sockets.set(ws, { sessionId: session.id });
         ws.on("message", async (data, isBinary) => {
           if (isBinary) {
             ws.close(1003, "Binary frames are unsupported");

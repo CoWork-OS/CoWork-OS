@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentSelection } from "../../shared/execution-environment";
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import type { Task, Workspace } from "../../shared/types";
 import { isTempWorkspaceId } from "../../shared/types";
@@ -115,9 +116,49 @@ export function toBrowserTask(task: Task): Task {
     semanticSummary: task.semanticSummary,
     bestKnownOutcome: task.bestKnownOutcome,
     // The shared task composer must show the task's actual access boundary.
-    // Expose only the profile identifier, not the full agent configuration.
-    agentConfig: task.agentConfig?.accessProfileId
-      ? { accessProfileId: task.agentConfig.accessProfileId }
-      : undefined,
+    // The bot view and its computer panel need to know what they show. Expose only those, not
+    // the full agent configuration.
+    agentConfig: toBrowserAgentConfig(task.agentConfig),
+  };
+}
+
+function toBrowserAgentConfig(config: Task["agentConfig"]): Task["agentConfig"] {
+  const selection = config?.executionEnvironment;
+  const binding = config?.executionEnvironmentBinding;
+  if (!config?.accessProfileId && !config?.botConversation && !selection && !binding) {
+    return undefined;
+  }
+  const pick = (value: ExecutionEnvironmentSelection): ExecutionEnvironmentSelection => ({
+    backend: value.backend,
+    lifetime: value.lifetime,
+    inputPaths: [],
+    outputPaths: [],
+  });
+  return {
+    ...(config.accessProfileId ? { accessProfileId: config.accessProfileId } : {}),
+    ...(config.botConversation ? { botConversation: true } : {}),
+    ...(config.botConversation && config.botTeamId ? { botTeamId: config.botTeamId } : {}),
+    ...(selection ? { executionEnvironment: pick(selection) } : {}),
+    ...(binding
+      ? {
+          executionEnvironmentBinding: {
+            version: binding.version,
+            id: binding.id,
+            generation: binding.generation,
+            taskId: binding.taskId,
+            workspaceId: binding.workspaceId,
+            selection: pick(binding.selection),
+            // The host's own name for the computer stays on the host.
+            resourceId: "",
+            owned: binding.owned,
+            os: binding.os,
+            cwd: binding.cwd,
+            state: binding.state,
+            exported: [],
+            error: binding.error,
+            createdAt: binding.createdAt,
+          },
+        }
+      : {}),
   };
 }

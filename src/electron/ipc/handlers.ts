@@ -1,15 +1,11 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
-import {
-  ExecutionEnvironmentSelectionSchema,
-  environmentControlKey,
-} from "../../shared/execution-environment";
+import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import {
   loadSessionRetentionSettings,
   saveSessionRetentionSettings,
 } from "../sessions/session-retention-settings";
 import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
-import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
@@ -612,7 +608,8 @@ import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
 import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
 import { botDesktopDeps, configureTaughtTasks } from "../computer-use/host-desktops";
-import { normalizeTaughtTaskName, parseRecording } from "../computer-use/bot-task-recordings";
+import { computerScreens } from "../computer-use/computer-screens";
+import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
@@ -1605,15 +1602,19 @@ export async function setupIpcHandlers(
     // An open viewer window (after take-over) is use: the desktop is not stopped as idle.
     // Viewers are per bot, desktops per key (bots can share one).
     inUse: (desktopKey) =>
+      computerScreens.isOpen(desktopKey) ||
       [...desktopViewers].some(
         ([botId, viewer]) => !viewer.isDestroyed() && botDesktops.desktopKey(botId) === desktopKey,
       ),
   });
   void botDesktops.stopLeftovers();
   _app.on("will-quit", () => botDesktops.stopAllOnQuit());
+  configureTaughtTasks(() => _app.getPath("userData"));
   const computerView = ComputerViewService.getInstance();
+  const computers = new HostComputers(agentDaemon);
   computerView.configure({
     revokeViewer: (taskId) => {
+      computerScreens.revokeControl(taskId);
       desktopViewers.get(taskId)?.destroy();
       const botId = agentDaemon.getTask(taskId)?.assignedAgentRoleId;
       if (botId) desktopViewers.get(botId)?.destroy();
@@ -1624,23 +1625,7 @@ export async function setupIpcHandlers(
     },
     logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type as Any, payload),
     captureBrowser: (taskId) => getBrowserWorkbenchService().capturePreview(taskId),
-    captureDesktop: async (taskId) => {
-      const task = agentDaemon.getTask(taskId);
-      if (task?.agentConfig?.executionEnvironmentBinding) {
-        const workspace = agentDaemon.getEffectiveWorkspaceForTask(taskId);
-        if (!workspace) return null;
-        const computer = new ExecutionEnvironmentController(workspace, agentDaemon, taskId);
-        try {
-          const png = await computer.capture();
-          return png ? { png, label: "Task computer" } : null;
-        } finally {
-          await computer.close();
-        }
-      }
-      const botId = task?.assignedAgentRoleId;
-      const png = botId ? await botDesktops.captureIfRunning(botId) : null;
-      return png ? { png, label: "Its own desktop" } : null;
-    },
+    captureDesktop: (taskId) => computers.capture(taskId),
     setBrowserPaused: (taskId, paused) =>
       getBrowserWorkbenchService().setPausedByUserForTask(taskId, paused),
   });
@@ -1663,17 +1648,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_WATCH, (event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_WATCH);
     const id = readComputerViewTaskId(taskId);
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) {
-      computerView.bindEnvironment(id, environmentControlKey(binding));
-      computerView.publishEnvironment(id, {
-        id: binding.id,
-        backend: binding.selection.backend,
-        lifetime: binding.selection.lifetime,
-        state: binding.state,
-        error: binding.error,
-      });
-    }
+    computers.syncEnvironment(id);
     const senderId = event.sender.id;
     let watched = computerViewWatches.get(senderId);
     if (!watched) {
@@ -1705,189 +1680,96 @@ export async function setupIpcHandlers(
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER);
-    const id = readComputerViewTaskId(taskId);
-    if (!(await agentDaemon.getTaskById(id))) throw new Error("Task not found");
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) computerView.bindEnvironment(id, environmentControlKey(binding));
-    const state = computerView.takeOver(id);
-    if (binding) await ExecutionEnvironmentController.quiesce(environmentControlKey(binding));
-    return state;
+    return computers.takeOver(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK, (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK);
-    const id = readComputerViewTaskId(taskId);
-    return computerView.handBack(id);
+    return computers.handBack(readComputerViewTaskId(taskId));
   });
-  const taskComputer = async (taskId: unknown): Promise<ExecutionEnvironmentController | null> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    if (!task) throw new Error("Task not found");
-    const role = task.assignedAgentRoleId
-      ? agentDaemon.getAgentRoleById(task.assignedAgentRoleId)
-      : undefined;
-    if (
-      !task.agentConfig?.executionEnvironment &&
-      !task.agentConfig?.executionEnvironmentBinding &&
-      !role?.executionEnvironment
-    )
-      return null;
-    const workspace = agentDaemon.getEffectiveWorkspaceForTask(task.id);
-    if (!workspace) throw new Error("Task workspace not found");
-    return new ExecutionEnvironmentController(workspace, agentDaemon, task.id);
-  };
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_ENVIRONMENT_ACTION,
-    async (_event, taskId: unknown, action: unknown) => {
-      const id = readComputerViewTaskId(taskId);
-      if (!["status", "reconcile", "finish"].includes(String(action)))
-        throw new Error("Unsupported computer action");
-      const computer = await taskComputer(id);
-      if (!computer) throw new Error("This task has no isolated computer");
-      try {
-        return await computer.execute("computer_environment", { action });
-      } finally {
-        await computer.close();
-      }
-    },
+    (_event, taskId: unknown, action: unknown) =>
+      computers.environmentAction(readComputerViewTaskId(taskId), action),
   );
   // The bot's own desktop in a window of its own: the full, interactive view for take-over.
-  const desktopBotForTask = async (taskId: unknown): Promise<{ botId: string; name: string }> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    const botId = task?.assignedAgentRoleId;
-    const role = botId ? agentDaemon.getAgentRoleById(botId) : undefined;
-    if (
-      task?.agentConfig?.executionEnvironment ||
-      task?.agentConfig?.executionEnvironmentBinding ||
-      role?.executionEnvironment
-    )
-      throw new Error(
-        "Use the task computer file tools; legacy desktop teaching is unavailable for this environment.",
-      );
-    if (!botId || role?.worksOn !== "own_desktop") {
-      throw new Error("This bot doesn't work on its own desktop.");
-    }
-    return { botId, name: role.displayName || "Bot" };
-  };
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP);
-    const computer = await taskComputer(taskId);
-    try {
-      const { botId, name } = computer
-        ? { botId: readComputerViewTaskId(taskId), name: "Task computer" }
-        : await desktopBotForTask(taskId);
-      // Establish the current generation's resource mapping before checking viewer authority.
-      if (computer) await computer.ensure();
-      const viewOnly = !computerView.ownsControl(readComputerViewTaskId(taskId));
-      const url = computer
-        ? await computer.viewer(viewOnly)
-        : await botDesktops.viewerUrl(botId, { viewOnly });
-      // A hand-back may have happened while the backend prepared its viewer URL.
-      if (!viewOnly && !computerView.ownsControl(readComputerViewTaskId(taskId))) {
-        throw new Error("Computer control changed while opening the desktop. Open it again.");
-      }
-      if (!url) return { opened: true };
-      const origin = new URL(url).origin;
-      if (await reuseDesktopViewer(desktopViewers.get(botId), url)) return { opened: true };
-      const viewer = new BrowserWindow({
-        width: 1300,
-        height: 860,
-        title: `${name}'s desktop`,
-        autoHideMenuBar: true,
-        webPreferences: {
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          partition: "cowork-bot-desktop-viewer",
-        },
-      });
-      // The viewer stays on the desktop's own loopback address.
-      viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      viewer.webContents.on("will-navigate", (navigation, target) => {
-        if (new URL(target).origin !== origin) navigation.preventDefault();
-      });
-      viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
-      viewer.on("closed", () => desktopViewers.delete(botId));
-      desktopViewers.set(botId, viewer);
-      await viewer.loadURL(url);
-      return { opened: true };
-    } finally {
-      await computer?.close();
-    }
+    const { viewerId, name, url } = await computers.openScreen(readComputerViewTaskId(taskId));
+    if (!url) return { opened: true };
+    const origin = new URL(url).origin;
+    if (await reuseDesktopViewer(desktopViewers.get(viewerId), url)) return { opened: true };
+    const viewer = new BrowserWindow({
+      width: 1300,
+      height: 860,
+      title: `${name}'s desktop`,
+      autoHideMenuBar: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: "cowork-bot-desktop-viewer",
+      },
+    });
+    // The viewer stays on the desktop's own loopback address.
+    viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    viewer.webContents.on("will-navigate", (navigation, target) => {
+      if (new URL(target).origin !== origin) navigation.preventDefault();
+    });
+    viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
+    viewer.on("closed", () => desktopViewers.delete(viewerId));
+    desktopViewers.set(viewerId, viewer);
+    await viewer.loadURL(url);
+    return { opened: true };
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES);
-    const { botId } = await desktopBotForTask(taskId);
-    return botDesktops.listFiles(botId, 20);
+    return computers.listFiles(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE,
     async (_event, taskId: unknown, filePath: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE);
-      const { botId } = await desktopBotForTask(taskId);
-      // Resolved inside the bot's own work folder only (no "..", no links out of it).
-      shell.showItemInFolder(botDesktops.localFilePath(botId, filePath));
+      shell.showItemInFolder(
+        await computers.localFilePath(readComputerViewTaskId(taskId), filePath),
+      );
       return { revealed: true };
     },
   );
-  // Teach a task: after taking over, the person records doing a task once on the bot's own
-  // desktop, and the bot can replay it. Recordings live in CoWork's app data, never on the
-  // desktop, encrypted with the OS keychain when it is available.
-  const taughtTasks = configureTaughtTasks(() => _app.getPath("userData"));
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING);
-    const { botId } = await desktopBotForTask(taskId);
-    // You teach by doing the task yourself, so the bot must be handed off first.
-    if (!computerView.isHeldByPerson(readComputerViewTaskId(taskId))) {
-      throw new Error("Take over first, then record the task on the bot's desktop.");
-    }
-    await botDesktops.startRecording(botId);
+    await computers.startRecording(readComputerViewTaskId(taskId));
     return { recording: true };
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING,
     async (_event, taskId: unknown, name: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING);
-      const { botId } = await desktopBotForTask(taskId);
-      if (name === null) {
-        await botDesktops.finishRecording(botId, false);
-        return null;
-      }
-      // Checked before stopping, so a bad name doesn't lose the recording.
-      const taskName = normalizeTaughtTaskName(name);
-      const events = parseRecording(await botDesktops.finishRecording(botId, true));
-      return taughtTasks.save(botId, taskName, events);
+      return computers.finishRecording(readComputerViewTaskId(taskId), name);
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS);
-    const { botId } = await desktopBotForTask(taskId);
-    return taughtTasks.list(botId);
+    return computers.listTaughtTasks(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK,
     async (_event, taskId: unknown, taughtTaskId: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK);
-      const { botId } = await desktopBotForTask(taskId);
       return {
-        deleted: taughtTasks.delete(botId, validateInput(UUIDSchema, taughtTaskId, "taught task")),
+        deleted: await computers.deleteTaughtTask(
+          readComputerViewTaskId(taskId),
+          validateInput(UUIDSchema, taughtTaskId, "taught task"),
+        ),
       };
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP);
-    const computer = await taskComputer(taskId);
-    if (computer) {
-      try {
-        desktopViewers.get(readComputerViewTaskId(taskId))?.close();
-        await computer.finish();
-        return { stopped: true };
-      } finally {
-        await computer.close();
-      }
-    }
-    const { botId } = await desktopBotForTask(taskId);
-    desktopViewers.get(botId)?.close();
-    await botDesktops.stop(botId);
-    computerView.noteReleased(readComputerViewTaskId(taskId), "own_desktop");
+    const id = readComputerViewTaskId(taskId);
+    const botId = agentDaemon.getTask(id)?.assignedAgentRoleId;
+    desktopViewers.get(id)?.close();
+    if (botId) desktopViewers.get(botId)?.close();
+    await computers.stop(id);
     return { stopped: true };
   });
 

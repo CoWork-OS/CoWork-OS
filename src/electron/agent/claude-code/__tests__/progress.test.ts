@@ -30,8 +30,28 @@ describe("Claude Code's live progress", () => {
   it("shows hidden reasoning as time passing", () => {
     start({ type: "thinking", thinking: "" });
     delta({ type: "signature_delta", signature: "abc" });
-    vi.advanceTimersByTime(20_100);
-    expect(last()).toEqual({ text: "Thinking for 20 s", streaming: true, reasoning: true });
+    vi.advanceTimersByTime(22_100);
+    expect(last()).toEqual({
+      text: "Thinking for 22 s",
+      streaming: true,
+      reasoning: true,
+      activity: true,
+    });
+  });
+
+  it("shows the wait itself, also when nothing arrives and once a block has ended", () => {
+    progress.waiting();
+    vi.advanceTimersByTime(1_900);
+    expect(emit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10_200);
+    expect(last().text).toBe("Thinking for 12 s");
+    start({ type: "thinking", thinking: "" });
+    vi.advanceTimersByTime(600);
+    expect(last().text).toBe("Thinking for 12 s");
+    progress.observe({ type: "content_block_stop" });
+    emit.mockClear();
+    vi.advanceTimersByTime(7_100);
+    expect(last().text).toBe("Thinking for 7 s");
   });
 
   it("shows the answer as it grows, at most twice a second, and hides keys", () => {

@@ -9663,6 +9663,7 @@ export class AgentDaemon extends EventEmitter {
     }
     let evaluation = PermissionEngine.evaluate({
       trustedLocalComputerUse,
+      askInFullAccess: details?.askInFullAccess === true,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -10036,6 +10037,8 @@ export class AgentDaemon extends EventEmitter {
       {
         ...(opts.details && typeof opts.details === "object" ? opts.details : {}),
         tool: opts.toolName,
+        // Only requestApproval sets this (see its option).
+        askInFullAccess: undefined,
       },
       opts.allowPersistence !== false,
     );

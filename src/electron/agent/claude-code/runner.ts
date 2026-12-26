@@ -74,6 +74,8 @@ export function buildClaudeSettings(): Record<string, unknown> {
   return {
     disableAllHooks: true,
     sandbox: { autoAllowBashIfSandboxed: false },
+    // Otherwise recent models send no reasoning at all, only its end.
+    showThinkingSummaries: true,
     permissions: {
       ask: CLAUDE_CODE_TOOLS.filter((tool) => tool !== "AskUserQuestion"),
       deny: credentialStoreDenyRules(),
@@ -104,6 +106,8 @@ export function buildAutoModeSettings(hook: {
   return {
     disableAllHooks: false,
     sandbox: { autoAllowBashIfSandboxed: false },
+    // Otherwise recent models send no reasoning at all, only its end.
+    showThinkingSummaries: true,
     permissions: { deny: credentialStoreDenyRules(), disableBypassPermissionsMode: "disable" },
     hooks: { PreToolUse: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] },
   };
@@ -696,6 +700,8 @@ export class ClaudeCodeRunner {
       progress.clear();
       if (message.type === "assistant") onAssistant(message);
       else onUser(message);
+      // While a tool runs, its own row shows it. Otherwise the model has the turn.
+      if (calls.size === 0) progress.waiting();
     };
 
     return new Promise<TurnOutcome>((resolve, reject) => {

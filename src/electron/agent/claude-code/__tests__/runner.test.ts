@@ -54,6 +54,7 @@ describe("the arguments Claude Code is started with", () => {
     expect(parsed).toMatchObject({
       disableAllHooks: true,
       sandbox: { autoAllowBashIfSandboxed: false },
+      showThinkingSummaries: true,
       permissions: {
         ask: [
           "Bash",

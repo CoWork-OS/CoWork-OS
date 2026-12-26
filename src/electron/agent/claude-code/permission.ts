@@ -53,8 +53,8 @@ export interface PermissionDeps {
   ) => Promise<Record<string, { optionLabel?: string; otherText?: string }> | null>;
 }
 
-const DENIED_BY_PERSON =
-  "The user declined this. Don't try another way to do the same thing; continue without it or explain what you need.";
+const NOT_APPROVED =
+  "This was not approved. Don't try another way to do the same thing; continue without it or explain what you need.";
 const DELEGATED =
   "This run may only read files in the workspace. Report what you would change in your reply instead.";
 const ASK_IN_REPLY =
@@ -149,7 +149,7 @@ async function decideRead(
       approvalPreview: { label: "Path", text: access.path },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: read.input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: read.input } : deny(NOT_APPROVED);
 }
 
 function editPreview(tool: string, input: Record<string, unknown>): string {
@@ -203,7 +203,7 @@ async function decideWrite(
       },
     },
   });
-  if (!approved) return deny(DENIED_BY_PERSON);
+  if (!approved) return deny(NOT_APPROVED);
   // A link swapped in while the card was open would move the write somewhere else.
   const after = evaluate();
   if (after.decision !== "allow" || after.path !== access.path || after.reason !== access.reason) {
@@ -240,7 +240,7 @@ async function decideCommand(
       approvalPreview: { label: "Command", text: command },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);
 }
 
 async function decideWeb(
@@ -267,7 +267,7 @@ async function decideWeb(
       approvalPreview: { label: tool === "WebFetch" ? "Address" : "Search", text: subject },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);
 }
 
 /** One to three single-choice questions with two or three options; anything else is refused. */

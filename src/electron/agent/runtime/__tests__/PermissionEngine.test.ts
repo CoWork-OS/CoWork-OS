@@ -91,6 +91,30 @@ describe("PermissionEngine", () => {
     });
   });
 
+  it("keeps a delete a question in Full access only for an external runtime", () => {
+    const request = {
+      workspace: {
+        ...workspace,
+        permissions: {
+          ...workspace.permissions,
+          accessProfileId: "full_access",
+          accessSandboxMode: "danger-full-access" as const,
+          accessApprovalPolicy: "never" as const,
+        },
+      },
+      toolName: "run_command",
+      approvalType: "run_command" as const,
+      command: "npm run build; rm -f out/s/f_*.png",
+      mode: "bypass_permissions" as const,
+    };
+
+    expect(evaluate(request).decision).toBe("deny");
+    expect(evaluate({ ...request, askInFullAccess: true }).decision).toBe("ask");
+    expect(evaluate({ ...request, askInFullAccess: true, command: "npm test" }).decision).toBe(
+      "allow",
+    );
+  });
+
   describe("configured MCP authority", () => {
     const fullWorkspace = {
       ...workspace,

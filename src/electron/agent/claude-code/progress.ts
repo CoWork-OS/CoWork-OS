@@ -9,6 +9,8 @@ import { redactForHistory } from "./process";
 const UPDATE_MS = 500;
 /** Reasoning can stay hidden, so the time that passed is shown again now and then. */
 const TICK_MS = 5_000;
+/** A short pause between two steps is not worth a line. */
+const WAIT_MS = 2_000;
 const MAX_SHOWN_CHARS = 20_000;
 
 type Block =
@@ -44,6 +46,16 @@ export class ClaudeCodeProgress {
 
   constructor(private readonly emit: (payload: Record<string, unknown>) => void) {}
 
+  /**
+   * It is the model's turn. Nothing may arrive for minutes, not even the start of a block, so
+   * the wait itself is shown.
+   */
+  waiting(): void {
+    this.clear();
+    this.block = { kind: "thinking", text: "", since: Date.now() };
+    this.timer = setTimeout(() => this.show(), WAIT_MS);
+  }
+
   /** One event of the model's stream, as Claude Code passes it on. */
   observe(raw: unknown): void {
     const event = record(raw);
@@ -55,7 +67,9 @@ export class ClaudeCodeProgress {
       } else if (block.type === "text") {
         this.block = { kind: "text", text: string(block.text), since };
       } else {
-        this.block = { kind: "thinking", text: string(block.thinking), since };
+        // The wait before it belongs to the same reasoning.
+        const from = this.block?.kind === "thinking" ? this.block.since : since;
+        this.block = { kind: "thinking", text: string(block.thinking), since: from };
       }
       this.schedule();
     } else if (event.type === "content_block_delta" && this.block) {
@@ -71,7 +85,7 @@ export class ClaudeCodeProgress {
       }
       this.schedule();
     } else if (event.type === "content_block_stop") {
-      this.clear();
+      this.waiting();
     }
   }
 
@@ -97,18 +111,27 @@ export class ClaudeCodeProgress {
     this.updating = false;
     const { block } = this;
     if (!block) return;
+    const written =
+      block.kind === "tool" ? "" : redactForHistory(block.text, MAX_SHOWN_CHARS).trim();
+    const waited = Date.now() - block.since;
+    if (block.kind === "thinking" && !written && waited < WAIT_MS) {
+      this.timer = setTimeout(() => this.show(), WAIT_MS - waited);
+      return;
+    }
     this.lastShown = Date.now();
     this.timer = setTimeout(() => this.show(), TICK_MS);
-    const text = this.describe(block);
-    this.emit({ text, streaming: true, ...(block.kind === "thinking" ? { reasoning: true } : {}) });
+    this.emit({
+      text: written || this.describe(block),
+      streaming: true,
+      ...(block.kind === "thinking" ? { reasoning: true } : {}),
+      // CoWork's own line about what is going on, not the model's words.
+      ...(written ? {} : { activity: true }),
+    });
   }
 
   private describe(block: Block): string {
     const time = elapsed(Date.now() - block.since);
-    if (block.kind !== "tool") {
-      const text = redactForHistory(block.text, MAX_SHOWN_CHARS).trim();
-      return text || `Thinking for ${time}`;
-    }
+    if (block.kind !== "tool") return `Thinking for ${time}`;
     if (["Write", "Edit", "NotebookEdit"].includes(block.tool)) {
       const name = fileNameIn(block.head);
       const count = block.lines > 0 ? `, ${block.lines} lines so far` : "";

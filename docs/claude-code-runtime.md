@@ -67,7 +67,7 @@ The access menu keeps its choices. With Claude Code selected they mean:
 | --- | --- | --- |
 | **Ask for approval** | Its asking mode (`manual`) | You, for every change, command and web request. This is stricter than CoWork's own agent, which may edit workspace files without asking |
 | **Approve for me** | Its own auto mode (`auto`) | Claude Code. It edits files in the workspace and sends other actions to Anthropic's safety check, which allows or blocks them. If auto mode isn't available to you, you are asked instead |
-| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile still ask |
+| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask |
 | A custom profile | By its approval setting and reviewer, as above | Profiles that are read-only, turn off commands or the network, or have folder or site rules are refused, because a program outside the sandbox can't be held to them |
 
 In every choice, the places and commands in the last rows of the next table stay refused. CoWork never uses Claude Code's own bypass mode, and turns it off, because it would skip that check too.
@@ -156,7 +156,8 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Sign-in status without account details | `src/electron/agent/claude-code/__tests__/status.test.ts`, `src/electron/ipc/__tests__/claude-code-handlers.test.ts` |
 | Plan limits, timing and back-off | `src/electron/agent/claude-code/__tests__/usage-limits.test.ts` |
 | What each access choice allows | `src/electron/agent/claude-code/__tests__/access.test.ts` |
-| Full access answers by CoWork's rules | `src/electron/agent/__tests__/daemon-approval.test.ts` |
+| Full access answers by CoWork's rules | `src/electron/agent/__tests__/daemon-approval.test.ts`, `src/electron/agent/runtime/__tests__/PermissionEngine.test.ts` |
+| What it is doing, shown while it works | `src/electron/agent/claude-code/__tests__/progress.test.ts`, `src/renderer/utils/__tests__/task-event-append.test.ts` |
 | No route through acpx | `src/electron/agent/__tests__/AcpxRuntimeRunner.test.ts` |
 | Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |
 | All of it with the real program | `scripts/qa/local-agent-cli-smoke.mjs`, with Claude Code 2.1.358, a dummy key and a local stand-in for the model |

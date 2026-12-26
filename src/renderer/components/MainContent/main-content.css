@@ -3260,8 +3260,16 @@
   font-feature-settings: "tnum";
 }
 
+.agent-live-activity {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .agent-reasoning-panel {
-  margin-bottom: 12px;
+  margin: 12px 0;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--color-accent) 22%, var(--color-border));

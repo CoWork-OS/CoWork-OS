@@ -473,7 +473,13 @@ const TaskConversationRenderedRows = memo(
       taskId ? `task:${taskId}` : "task:none",
       rendererPerfLoggingEnabled,
     );
-    void reasoningPanelSignature;
+    // The live line sits below the rows, so a reader at the latest message stays with it.
+    useLayoutEffect(() => {
+      const container = mainBodyRef.current;
+      if (reasoningPanelSignature && container?.dataset.followingLatest === "true") {
+        container.scrollTop = container.scrollHeight;
+      }
+    }, [mainBodyRef, reasoningPanelSignature]);
 
     const historyPrependAnchorRef = useRef<{
       taskId: string | undefined;
@@ -1124,7 +1130,6 @@ const TaskConversationRenderedRows = memo(
             </button>
           </div>
         )}
-        {reasoningPanel}
         {newActivityCount > 0 && (
           <button
             type="button"
@@ -1190,6 +1195,8 @@ const TaskConversationRenderedRows = memo(
             ))}
           </div>
         )}
+        {/* After the rows, where the reader follows a long session. */}
+        {reasoningPanel}
       </div>
     );
   },
@@ -2077,6 +2084,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     ? [
         currentStep?.description || "",
         reasoningPanelState.isStreaming ? "1" : "0",
+        reasoningPanelState.isActivity ? "1" : "0",
         reasoningPanelState.activeStreamText,
       ].join("::")
     : "";
@@ -2205,6 +2213,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   row.revision,
                   getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
+                  timelineIndex === lastActionBlockTimelineIndex && showReasoningPanel ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events)
                     ? 1
@@ -2523,7 +2532,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   durationMs,
                   outputTokens,
                 } = buildActionBlockSummary(renderableEvents, events, {
-                  isActive,
+                  // While the model is thinking or writing, its last action is over.
+                  isActive: isActive && !showReasoningPanel,
                   showApprovalNarration: verboseSteps,
                 });
                 if (
@@ -4033,6 +4043,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       feedTranscriptMode,
       defaultTranscriptMode,
       lastActionBlockTimelineIndex,
+      showReasoningPanel,
       lastAssistantMessage,
       stepMessageEventIds,
       midTurnReplyEventIds,

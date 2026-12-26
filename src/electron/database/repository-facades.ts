@@ -132,6 +132,7 @@ const TOOL_ATTEMPT_METHODS = [
   "settleJob",
   "settleApplication",
   "reconcileApplications",
+  "reconcileAgentStarts",
   "finish",
   "listForTask",
   "unresolvedTaskIds",

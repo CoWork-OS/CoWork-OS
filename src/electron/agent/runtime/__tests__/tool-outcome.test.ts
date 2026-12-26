@@ -295,3 +295,33 @@ describe("projectToolResult", () => {
     ).toMatchObject({ error: "error" });
   });
 });
+
+describe("sub-agent results", () => {
+  const context = { toolName: "spawn_agent", effect: "write" } as const;
+
+  it("does not doubt a start because the wait for the agent timed out", () => {
+    const outcome = normalizeToolOutcome(
+      { success: false, task_id: "child", message: "Timeout waiting", error: "TIMEOUT" },
+      undefined,
+      context,
+    );
+    expect(outcome).toMatchObject({ status: "error", agentRunning: true });
+  });
+
+  it("does not doubt a start because the agent's own work timed out", () => {
+    const value = { success: false, task_id: "child", message: "x", error: "Request timed out" };
+    const outcome = normalizeToolOutcome(value, undefined, context);
+    expect(outcome.status).toBe("error");
+    expect(outcome.agentRunning).toBeUndefined();
+    // Another tool cannot claim this with the same fields.
+    expect(
+      normalizeToolOutcome(value, undefined, { ...context, toolName: "mcp_x_send" }).status,
+    ).toBe("unknown");
+  });
+
+  it("keeps a failed hand-over without an agent uncertain", () => {
+    expect(
+      normalizeToolOutcome({ success: false, error: "ECONNRESET" }, undefined, context).status,
+    ).toBe("unknown");
+  });
+});

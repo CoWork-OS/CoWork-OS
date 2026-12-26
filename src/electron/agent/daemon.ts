@@ -1757,7 +1757,8 @@ export class AgentDaemon extends EventEmitter {
         // The next page reads only rows still marked started.
       }
       await repository.reconcileApplications?.();
-      return new Set(await repository.unresolvedTaskIds());
+      const agentTaskIds = (await repository.reconcileAgentStarts?.()) ?? [];
+      return new Set([...(await repository.unresolvedTaskIds()), ...agentTaskIds]);
     } catch (error) {
       log.warn("Could not recover interrupted tool attempts:", error);
       return null;
@@ -1802,7 +1803,17 @@ export class AgentDaemon extends EventEmitter {
             outcomeReason: "provider_refusal",
             failureClass: "contract_error",
           });
-        } else protectedIds.delete(id);
+          continue;
+        }
+        // Only sub-agent starts were unclear, and CoWork's own records settled them.
+        if (task.outcomeReason === "tool_outcome_unknown") {
+          this.commitRunTransition(task, { outcomeReason: "effects_reviewed" }, "task_status", {
+            status: task.status,
+            terminalStatus: task.terminalStatus,
+            message: "CoWork checked its own records of the sub-agents. No action was repeated.",
+          });
+        }
+        protectedIds.delete(id);
         continue;
       }
       const reason = open ? "tool_outcome_unknown" : "ledger_unavailable";

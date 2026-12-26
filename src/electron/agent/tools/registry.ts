@@ -5267,6 +5267,7 @@ export class ToolRegistry {
         this.spawnAgent(
           request.input,
           request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          readToolAttempt(request.runtime)?.attemptId,
         ),
       exclusiveSchedulerSpec,
     );
@@ -5282,6 +5283,7 @@ export class ToolRegistry {
         this.orchestrateAgents(
           request.input,
           request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          readToolAttempt(request.runtime)?.attemptId,
         ),
       exclusiveSchedulerSpec,
     );
@@ -7500,6 +7502,7 @@ ${skillDescriptions}`;
       return await this.spawnAgent(
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+        readToolAttempt(_runtime)?.attemptId,
       );
     }
     if (name === "wait_for_agent") {
@@ -7512,6 +7515,7 @@ ${skillDescriptions}`;
       return await this.orchestrateAgents(
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+        readToolAttempt(_runtime)?.attemptId,
       );
     }
     if (name === "get_agent_status") {
@@ -14685,8 +14689,11 @@ ${skillDescriptions}`;
       max_turns?: number;
     },
     signal?: AbortSignal,
+    toolAttemptId?: string,
   ): Promise<{
     success: boolean;
+    /** False when nothing was started. */
+    dispatched?: false;
     task_id?: string;
     title?: string;
     message: string;
@@ -14788,6 +14795,7 @@ ${skillDescriptions}`;
       const message = error?.message || String(error);
       return {
         success: false,
+        dispatched: false,
         message,
         error:
           /not found/i.test(message) && typeof input.acp_agent_id === "string"
@@ -14840,7 +14848,11 @@ ${skillDescriptions}`;
           kind: "delegation",
           maxParallel: 1,
           // wait: true returns the result from this call; otherwise it arrives as an event.
-          metadata: { createdBy: "spawn_agent", ...(wait ? { resultDelivery: "inline" } : {}) },
+          metadata: {
+            createdBy: "spawn_agent",
+            ...(wait ? { resultDelivery: "inline" } : {}),
+            ...(toolAttemptId ? { toolAttemptId } : {}),
+          },
           nodes: [
             {
               key: "spawn-1",
@@ -14929,7 +14941,12 @@ ${skillDescriptions}`;
           ...(result.error === WAIT_STOPPED ? { status: result.status } : {}),
           task_id: handle,
           title: prepared.taskTitle,
-          message: result.message + roleNote,
+          message:
+            result.message +
+            (result.error === "TIMEOUT"
+              ? " The agent is still running; do not start it again. Use wait_for_agent with this task_id for its result."
+              : "") +
+            roleNote,
           result: result.resultSummary,
           error: result.error,
         };
@@ -15417,6 +15434,7 @@ ${skillDescriptions}`;
       timeout_seconds?: number;
     },
     signal?: AbortSignal,
+    toolAttemptId?: string,
   ): Promise<{
     success: boolean;
     status?: string;
@@ -15529,7 +15547,7 @@ ${skillDescriptions}`;
       workspaceId: this.workspace.id,
       kind: "delegation",
       maxParallel,
-      metadata: { createdBy: "orchestrate_agents" },
+      metadata: { createdBy: "orchestrate_agents", ...(toolAttemptId ? { toolAttemptId } : {}) },
       nodes: preparedNodes.map((entry) => entry.node),
     });
 

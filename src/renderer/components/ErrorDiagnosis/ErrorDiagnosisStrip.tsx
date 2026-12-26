@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  CHECK_AGAIN_MESSAGE,
   diagnoseError,
   RETRY_AFTER_ERROR_MESSAGE,
   type ErrorFacts,
@@ -12,9 +13,16 @@ const STEP_LABEL: Record<ErrorNextStep, string> = {
   open_providers: "Open AI settings",
   switch_model: "Switch model",
   retry: "Try again",
+  check_again: "Check again",
   status_page: "Provider status",
   open_permissions: "Open permissions",
   diagnostics: "Diagnostics",
+};
+
+/** The fixed message that a button sends to the session. */
+const STEP_MESSAGE: Partial<Record<ErrorNextStep, string>> = {
+  retry: RETRY_AFTER_ERROR_MESSAGE,
+  check_again: CHECK_AGAIN_MESSAGE,
 };
 
 function openSettings(tab: "llm" | "system") {
@@ -23,7 +31,7 @@ function openSettings(tab: "llm" | "system") {
 
 /**
  * Under an error: what happened in plain words, and the next steps that fit it. "Try again"
- * sends a fixed message; nothing from the error text is sent anywhere.
+ * and "Check again" send a fixed message; nothing from the error text is sent anywhere.
  */
 export function ErrorDiagnosisStrip({
   facts,
@@ -35,7 +43,7 @@ export function ErrorDiagnosisStrip({
 }: {
   facts: ErrorFacts;
   taskId?: string;
-  /** Only the newest error, on a session that isn't working, offers Try again. */
+  /** Only the newest error, on a session that isn't working, offers Try again or Check again. */
   canRetry?: boolean;
   /** Replaces the general advice when the run itself calls for something more specific. */
   guidance?: string;
@@ -64,16 +72,18 @@ export function ErrorDiagnosisStrip({
       case "diagnostics":
         requestTaskDiagnostics();
         return;
-      case "retry":
-        if (!taskId) return;
+      default: {
+        const message = STEP_MESSAGE[step];
+        if (!taskId || !message) return;
         setRetry("sending");
-        void Promise.resolve(window.electronAPI.sendMessage(taskId, RETRY_AFTER_ERROR_MESSAGE))
+        void Promise.resolve(window.electronAPI.sendMessage(taskId, message))
           .then(() => setRetry("sent"))
           .catch(() => setRetry("failed"));
+      }
     }
   };
 
-  const steps = diagnosis.steps.filter((step) => step !== "retry" || canSend);
+  const steps = diagnosis.steps.filter((step) => !STEP_MESSAGE[step] || canSend);
   return (
     <NoticeMessage
       label="What happened"
@@ -88,12 +98,14 @@ export function ErrorDiagnosisStrip({
             key={step}
             type="button"
             className={`notice-btn${step === steps[0] && step !== "diagnostics" ? " primary" : ""}`}
-            disabled={step === "retry" && (retry === "sending" || retry === "sent")}
+            disabled={Boolean(STEP_MESSAGE[step]) && (retry === "sending" || retry === "sent")}
             onClick={() => run(step)}
           >
-            {step === "retry" && retry === "sent"
-              ? "Asked to try again"
-              : step === "retry" && retry === "failed"
+            {STEP_MESSAGE[step] && retry === "sent"
+              ? step === "check_again"
+                ? "Asked to check again"
+                : "Asked to try again"
+              : STEP_MESSAGE[step] && retry === "failed"
                 ? "Couldn't send. Try again"
                 : STEP_LABEL[step]}
           </button>

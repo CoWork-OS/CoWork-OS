@@ -44,6 +44,10 @@ const SHOULD_RUN = [
   // dd that only reads, or is only named
   'dd if="$archive" bs=1 skip="$offset" count=160 2>/dev/null | od -An -tx1 -c',
   'for x in ls dd od; do command -v "$x"; done',
+  // sudo that is only looked up
+  "command -v sudo",
+  "if command -v sudo >/dev/null 2>&1; then echo yes; fi",
+  'for x in apt-get sudo; do echo "$x: $(command -v "$x")"; done',
 ];
 
 const MUST_BLOCK = [
@@ -96,6 +100,8 @@ const MUST_BLOCK = [
   "echo ok\nsudo id",
   "/usr/bin/sudo id",
   "if true; then sudo id; fi",
+  "command -v sudo && sudo id",
+  "command sudo id",
   // everything else that was already blocked
   ":(){ :|:& };:",
   ":() { : | : & }; :",

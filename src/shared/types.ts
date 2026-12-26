@@ -5586,6 +5586,18 @@ export interface RequestUserInputPreview {
   text: string;
   /** Characters left out when the content was longer than the card shows. */
   omittedChars?: number;
+  /** For a command: what in it needs the person's yes. */
+  risks?: CommandRisk[];
+  /** Risks beyond the listed ones. */
+  moreRisks?: number;
+  /** For a command without such a risk: why the person is asked anyway. */
+  why?: string;
+}
+
+/** One reason a command needs consent, and the part of the command it is about. */
+export interface CommandRisk {
+  reason: string;
+  text: string;
 }
 
 export interface RequestUserInputArgs {

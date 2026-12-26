@@ -15,6 +15,7 @@ import {
   actionCardButtonLabel,
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
+import { describeCommandRisks } from "./runtime/command-risks";
 
 // Shared so the needs-you queue can tell approval decisions from ordinary questions.
 export { ASSISTANT_APPROVAL_QUESTION_ID };
@@ -49,10 +50,19 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   if (typeof text !== "string" || !text.trim()) return undefined;
   const content = text.replace(/\r\n?/g, "\n");
   const omittedChars = Math.max(0, content.length - MAX_APPROVAL_PREVIEW_LENGTH);
+  const isCommand = label === "Command";
+  const { risks, more } = isCommand ? describeCommandRisks(content) : { risks: [], more: 0 };
+  const profile = details?.accessProfile as { id?: unknown } | undefined;
+  const asksForEverything = profile?.id === "ask_for_approval";
   return {
     label: normalizeText(label, 40) || "Content",
     text: omittedChars > 0 ? content.slice(0, MAX_APPROVAL_PREVIEW_LENGTH) : content,
     ...(omittedChars > 0 ? { omittedChars } : {}),
+    ...(risks.length > 0 ? { risks } : {}),
+    ...(more > 0 ? { moreRisks: more } : {}),
+    ...(isCommand && risks.length === 0 && asksForEverything
+      ? { why: "Ask for approval is on" }
+      : {}),
   };
 }
 

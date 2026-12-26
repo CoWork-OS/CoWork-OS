@@ -3262,6 +3262,7 @@
 
 .agent-live-activity {
   margin: 12px 0;
+  font-family: var(--cw-transcript-font, var(--font-ui));
   font-size: 13px;
   line-height: 1.55;
   color: var(--color-text-secondary);

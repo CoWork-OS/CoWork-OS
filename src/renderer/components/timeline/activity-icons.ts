@@ -97,7 +97,7 @@ const LABEL_KINDS: [RegExp, ActivityIconKind][] = [
   [/^(?:search|find|found|explor|discover|research|matched)/i, "search"],
   [/^read(?!y)/i, "read"],
   [/^(?:verif|check|test|confirm|validat)/i, "verify"],
-  [/^(?:run|ran|execut|install|build|built)(?:n?ing|ed|s)?\b/i, "command"],
+  [/^(?:run|ran|stopped|execut|install|build|built)(?:n?ing|ed|s)?\b/i, "command"],
   [/^(?:brows|open|visit|fetch|navigat)/i, "web"],
   [/^(?:writ|wrote|edit|creat|updat|add(?:ing|ed)?\b|draft|sav|chang|fix|prepar)/i, "write"],
   [/^(?:generat|design)/i, "generate"],

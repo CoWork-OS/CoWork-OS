@@ -303,6 +303,26 @@ export function labelsAreEquivalent(a: string | undefined, b: string | undefined
   return left.length > 0 && left === normalize(b);
 }
 
+/** What a finished group is called when nothing in it says what was done. */
+const UNNAMED_ACTIVITY = "Activity complete";
+
+/** A group's label, or undefined when it says nothing and the reader is better off without it. */
+export function namedActivityLabel(label: string | undefined): string | undefined {
+  return label && label !== UNNAMED_ACTIVITY ? label : undefined;
+}
+
+/** The newest thing a finished group did that has a name. */
+function finishedActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+  const label = activityLabel(latest, false);
+  if (label !== UNNAMED_ACTIVITY) return label;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const earlier = findLatestActivityEvent([events[index]]);
+    const name = earlier && namedActivityLabel(activityLabel(earlier, false));
+    if (name) return name;
+  }
+  return label;
+}
+
 function activityLabel(event: TaskEvent, running: boolean): string {
   const payload = asObject(event.payload);
   const step = asObject(payload.step);
@@ -334,7 +354,7 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   }
   return (
     inferTimelineSubStageLabel(type as TaskEvent["type"]) ||
-    (running ? "Working" : "Activity complete")
+    (running ? "Working" : UNNAMED_ACTIVITY)
   );
 }
 
@@ -476,7 +496,7 @@ export function deriveActivityGroups(args: {
           ? "Activity failed"
           : status === "blocked"
             ? "Waiting"
-            : stepLabel || "Activity complete";
+            : stepLabel || UNNAMED_ACTIVITY;
     return {
       id: block.blockId,
       status,
@@ -484,7 +504,7 @@ export function deriveActivityGroups(args: {
       latestActivityLabel: latestEvent
         ? status === "running"
           ? currentActivityLabel(latestEvent, block.events)
-          : activityLabel(latestEvent, false)
+          : finishedActivityLabel(latestEvent, block.events)
         : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
       startedAt: block.events[0]?.timestamp ?? block.timestamp,
@@ -647,6 +667,22 @@ const MODEL_PROGRESS_EVENT_TYPES = new Set([
   "error",
   "user_message",
 ]);
+
+/**
+ * What the live line in the conversation says, when that is CoWork's own ("Waiting for a command
+ * to finish"), without its running time. The strip then says the same thing.
+ */
+function liveActivityLabel(events: TaskEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const type = getEffectiveTaskEventType(events[index]);
+    if (type === "log" || type === "llm_usage" || type === "command_output") continue;
+    const payload = asObject(events[index].payload);
+    if (type !== "llm_streaming" || payload.activity !== true) return undefined;
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    return text.replace(/ (?:\([^()]*\)|for (?:\d+ min )?\d+ s)$/, "") || undefined;
+  }
+  return undefined;
+}
 
 /**
  * While the latest model call is being retried and nothing has answered since, say so:
@@ -824,7 +860,10 @@ export function deriveTaskStatusStrip(args: {
 
   const retryLabel =
     taskRetryLabel ??
-    (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
+    (state === "working"
+      ? (deriveModelRetryLabel(args.retryEvents ?? args.events) ??
+        liveActivityLabel(args.retryEvents ?? args.events))
+      : undefined);
   return {
     visible,
     state,

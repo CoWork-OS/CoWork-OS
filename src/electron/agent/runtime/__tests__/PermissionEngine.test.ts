@@ -1478,6 +1478,23 @@ describe("PermissionEngine", () => {
       expect(result.decision).toBe("allow");
     });
 
+    it.each(["tool -p /usage --output-format json", "npm run format"])(
+      "does not mistake the word in an option or a package script for disk format: %s",
+      (command) => {
+        const result = evaluate({
+          workspace: namedWorkspace({
+            accessSandboxMode: "danger-full-access",
+            accessApprovalPolicy: "never",
+            accessNetworkMode: "enabled",
+          }),
+          toolName: "run_command",
+          approvalType: "run_command",
+          command,
+        });
+        expect(result.decision).toBe("allow");
+      },
+    );
+
     it.each([
       "echo ready && format E:",
       "echo ready\nformat E:",

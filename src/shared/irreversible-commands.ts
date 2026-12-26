@@ -6,7 +6,7 @@
  * This reads the command text, so it guards against an agent's mistakes, not against code that
  * hides what it does (a package script, an alias, a script file).
  */
-import { someShellInvocation } from "./shell-network";
+import { someShellInvocation, type ShellInvocation } from "./shell-network";
 
 const PROGRAMS: ReadonlySet<string> = new Set([
   "git",
@@ -197,15 +197,30 @@ function isInfrastructureDestroy(args: readonly string[]): boolean {
   );
 }
 
+function isIrreversibleInvocation({ name, args }: ShellInvocation): boolean {
+  if (args.some((arg) => /^(?:-h|--?help)$/.test(arg))) return false;
+  if (name === "git") return isIrreversibleGit(args);
+  if (name === "gh") return isIrreversibleGh(args);
+  if (name === "terraform" || name === "tofu") return isInfrastructureDestroy(args);
+  return isPackagePublish(args);
+}
+
 /** Whether a shell command does something that can't be taken back. */
 export function isIrreversibleShellCommand(command: string | undefined | null): boolean {
   const text = typeof command === "string" ? command.trim() : "";
   if (!text) return false;
-  return someShellInvocation(text, PROGRAMS, ({ name, args }) => {
-    if (args.some((arg) => /^(?:-h|--?help)$/.test(arg))) return false;
-    if (name === "git") return isIrreversibleGit(args);
-    if (name === "gh") return isIrreversibleGh(args);
-    if (name === "terraform" || name === "tofu") return isInfrastructureDestroy(args);
-    return isPackagePublish(args);
+  return someShellInvocation(text, PROGRAMS, isIrreversibleInvocation);
+}
+
+/** The parts of a shell command that can't be taken back, each as "program arguments". */
+export function irreversibleShellInvocations(command: string): string[] {
+  const found = new Set<string>();
+  someShellInvocation(command.trim(), PROGRAMS, (invocation) => {
+    if (isIrreversibleInvocation(invocation)) {
+      found.add([invocation.name, ...invocation.args].join(" "));
+    }
+    // Never "true": the walk stops there, and every such part is wanted.
+    return false;
   });
+  return [...found];
 }

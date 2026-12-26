@@ -26,10 +26,11 @@ export interface StepRun {
 
 /** One command as a line: "Ran git status". */
 export function commandStepLabel(
-  session: Pick<CommandOutputSession, "command" | "isRunning">,
+  session: Pick<CommandOutputSession, "command" | "isRunning" | "stopped">,
 ): string {
   const firstLine = session.command.trim().split("\n")[0] ?? "";
-  return `${session.isRunning ? "Running" : "Ran"} ${firstLine}`.trim();
+  const verb = session.isRunning ? "Running" : session.stopped ? "Stopped" : "Ran";
+  return `${verb} ${firstLine}`.trim();
 }
 
 /**

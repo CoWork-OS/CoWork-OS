@@ -12,6 +12,7 @@ import {
 } from "../../../shared/approval-draft-presentation";
 import type { InputRequest } from "../../../shared/types";
 import {
+  CommandRisks,
   QuestionOptionContent,
   QuestionPreview,
   StructuredQuestionCard,
@@ -450,6 +451,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     const summary = command
       ? [
           "Shell command",
+          activeQuestion.preview?.why ?? "",
           /\bnetwork\b/i.test(activeQuestion.question) ? "may use the network" : "",
           /\bin the background\b/i.test(activeQuestion.question) ? "keeps running" : "",
         ]
@@ -584,6 +586,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
               ) : (
                 <div className="input-request-approval-title">{parts.title}</div>
               )}
+              {command && <CommandRisks preview={activeQuestion.preview} />}
               {parts.coverage && (
                 <p className="input-request-approval-coverage">{parts.coverage}</p>
               )}

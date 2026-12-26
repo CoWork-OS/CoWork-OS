@@ -5,12 +5,14 @@ import {
   Bot,
   Check,
   Circle,
+  CircleStop,
   FileOutput,
   FileText,
   Link2,
   ListTree,
   Loader2,
   Package,
+  Play,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -204,6 +206,14 @@ export function resolveTimelineIndicator(
 
   if (effectiveType === "retry_started") {
     return { icon: RotateCcw, tone: "active", label: "Retry started" };
+  }
+
+  if (effectiveType === "task_interrupted") {
+    return { icon: CircleStop, tone: "warning", label: "Stopped" };
+  }
+
+  if (effectiveType === "task_resumed") {
+    return { icon: Play, tone: "neutral", label: "Resumed" };
   }
 
   if (effectiveType === "context_compaction_started") {

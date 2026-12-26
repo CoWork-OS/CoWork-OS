@@ -71,6 +71,7 @@ import {
   type AccessFilesystemOperation,
 } from "../../security/access-profile-paths";
 import { ENVIRONMENT_BROWSER_TOOLS } from "../../../shared/execution-environment";
+import { isDiskFormatCommand, matchesDangerousCommandRule } from "./command-risks";
 import { EXPLICIT_CONSENT_KINDS, type ExplicitConsentKind } from "../../../shared/explicit-consent";
 
 const SOURCE_PRECEDENCE: Record<string, number> = {
@@ -184,24 +185,6 @@ const NON_WORKSPACE_SYSTEM_TOOLS = new Set([
   "get_app_paths",
   "run_applescript",
 ]);
-const DANGEROUS_COMMAND_PATTERNS = [
-  /\brm\s+-rf\b/i,
-  /\bgit\s+reset\s+--hard\b/i,
-  /\bgit\s+clean\b.*(?:^|\s)-f/i,
-  /\bmkfs(?:\.[a-z0-9_+-]+)?\b/i,
-  /\bdd\b/i,
-  /\bshutdown\b/i,
-  /\breboot\b/i,
-  /\bpoweroff\b/i,
-  /\bhalt\b/i,
-  /\bdiskutil\s+erase/i,
-  /\bformat-volume\b/i,
-  /\bdel\b.*(?:^|\s)\/f\b/i,
-];
-// Keep disk-format detection independent of shell quoting and nesting. The
-// command requires a following argument, while Swift's String(format: ...)
-// label has a colon and is not a disk-format invocation.
-const DISK_FORMAT_COMMAND_PATTERN = /\bformat(?:\.com|\.exe)?(?=\s|$)/i;
 const SAFE_DANGEROUS_ONLY_COMMAND_PREFIXES = [
   "pwd",
   "ls",
@@ -1554,8 +1537,8 @@ export class PermissionEngine {
       dangerous_shell:
         isShell &&
         (isIrreversibleCommand ||
-          DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(executableCommand)) ||
-          DISK_FORMAT_COMMAND_PATTERN.test(executableCommand) ||
+          matchesDangerousCommandRule(executableCommand) ||
+          isDiskFormatCommand(executableCommand) ||
           runsSensitiveShellCommand(executableCommand)),
       risk_gate: approvalType === "risk_gate",
       delete:
@@ -1761,7 +1744,7 @@ export class PermissionEngine {
     }
 
     const lowered = normalized.toLowerCase();
-    if (DANGEROUS_COMMAND_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    if (matchesDangerousCommandRule(normalized)) {
       return false;
     }
 

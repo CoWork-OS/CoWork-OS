@@ -95,6 +95,8 @@ import {
 import { Check as CheckIcon, Ellipsis, Loader2, ThumbsDown, ThumbsUp } from "lucide-react";
 import { GeneratedOutputStack } from "./GeneratedOutputStack";
 import { useVirtualList } from "../../hooks/useVirtualList";
+import { deriveRunStops } from "../../utils/run-stops";
+import { namedActivityLabel } from "../../utils/task-status-projection";
 import { isActivityBlockInLatestTurn } from "../../utils/task-turn-timing";
 import { TASK_FEED_MEASUREMENT_LAYOUT_VERSION } from "./main-content-constants";
 import type { SettingsTab } from "./main-content-types";
@@ -2037,6 +2039,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   // shows every row the turn projection kept instead of the task-wide delivery subset.
   const feedTranscriptMode: TranscriptMode =
     turnDisclosuresEnabled && transcriptMode === "delivery" ? "inspect" : transcriptMode;
+  const runStops = useMemo(() => deriveRunStops(events), [events]);
   const turnWorkStats = useMemo(
     () =>
       turnDisclosuresEnabled
@@ -2079,6 +2082,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
             isTaskWorking,
             taskStartedAt: task?.createdAt ?? 0,
             statsByTurnId: turnWorkStats,
+            runStops,
             keptEventIds: questionAnswers.answersByEventId,
             isTurnExpanded: (turnId) =>
               resolveDisclosureExpanded({
@@ -2096,6 +2100,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       task?.createdAt,
       turnDisclosuresEnabled,
       turnWorkStats,
+      runStops,
     ],
   );
   const transcriptRows = useMemo(
@@ -2231,7 +2236,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }, 0) || Math.max(1, toolCallCount),
           label: endsWithCommand
             ? commandStepLabel(newestCommand)
-            : activityGroupsById.get(item.blockId)?.latestActivityLabel ||
+            : namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
               activityPhrase ||
               summary,
           isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
@@ -2806,9 +2811,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   );
                 const lastStepLabel = showsLatestActivity
                   ? // The compact row joins several groups; what happens now is in the newest.
-                    (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
-                      ?.latestActivityLabel ||
-                    (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
+                    namedActivityLabel(
+                      (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
+                        ?.latestActivityLabel,
+                    ) || (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
                   : undefined;
                 const isFinishedActionBlockTask =
                   task.status === "completed" ||
@@ -2825,7 +2831,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       summary={
                         projectedActivityGroup &&
                         (isActive || projectedActivityGroup.status !== "running")
-                          ? projectedActivityGroup.summary
+                          ? namedActivityLabel(projectedActivityGroup.summary) || summary
                           : summary
                       }
                       iconKind={iconKind}

@@ -165,6 +165,7 @@ export const VERIFICATION_REPLY_GUIDANCE = `INTERNAL VERIFICATION RESPONSE (REQU
 - PENDING_USER_ACTION: only the user can do what is left, such as signing in. A tool you lack is not a user action.
 - FAIL_BLOCKING: a check failed or could not be carried out.
 Judge the condition the user asked to have verified, even if this step words it differently. If that condition does not hold, the check failed, also when the output reports the mismatch correctly.
+The plan may add rules of its own about how the work is done, for example that one particular sub-agent approves it. When the user's request sets no such rule, breaking it is not a failed check: do not fail for it, and mention it only if the user should know. What the user asked for, a review that found the final version faulty, and any fault in the work itself still count.
 Below it, write at most three short lines in plain words, without folder paths. They are used in the message to the user.
 - After OK, give the figures you measured (counts, totals, test results).
 - After any other word, start with the problem itself ("The totals do not match: 900 against 1300") or with what the user has to do. Leave out what passed.`;

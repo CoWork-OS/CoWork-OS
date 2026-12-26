@@ -67,6 +67,7 @@ import {
 } from "./sub-agent-reports";
 import {
   describeSubAgentWaitLimit,
+  hasRunningSubAgent,
   STEP_SUB_AGENT_WAIT_LIMIT_MS,
   type StepSubAgentWaitEnd,
   subAgentsNeededByStep,
@@ -35589,7 +35590,7 @@ PLANNING RULES:
 ${this.getPlanningStepCountRule()}
 - Use specific file names/paths when known.
 - For requests that specify literal file content, preserve the literal value exactly in the plan and write only that value; never use the task prompt, task context, or execution instructions as the file content.
-- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured'). When the user names a condition to verify, keep it as they put it ('the total equals the approved number'); do not turn it into a check that the output describes the result correctly." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
+- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured'). When the user names a condition to verify, keep it as they put it ('the total equals the approved number'); do not turn it into a check that the output describes the result correctly. Do not add a rule the user did not set about how the work is done, such as which sub-agent has to approve it." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
 - Avoid redundant review/verify steps and repeated file reads.
 - When the deliverable is a reply in chat (no files), the last non-verification step must produce the complete final answer; earlier step text is not shown to the user, so do not split the answer into one step per section.
 - If the plan needs user choices/preferences, include a concrete decision-collection step instead of vague free-text questioning.
@@ -38455,6 +38456,7 @@ Return ONLY a JSON object:
       const toolLoopProgress = new ToolLoopProgressTracker();
       let firstWriteInvestigationTurns = 0;
       let firstWriteCommandTurns = 0;
+      let firstWriteSubAgentTurns = 0;
       let structuredInputEnforcementAttempts = 0;
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
@@ -42083,6 +42085,11 @@ Return ONLY a JSON object:
             currentStepBrowserVerificationObserved:
               currentStepBrowserVerificationObservedForCheckpoint,
           });
+          const ownSubAgentRuns = hasRunningSubAgent(
+            this.unfinishedSubAgents,
+            askedSubAgents,
+            startedSubAgents,
+          );
           if (
             !stepFailed &&
             stepContract.requiresMutation &&
@@ -42094,7 +42101,11 @@ Return ONLY a JSON object:
               pendingRequiredMutationToolsAtCheckpoint.length > 0
                 ? hasRequiredMutationToolUseThisIteration || requiredMutationAttemptedForCheckpoint
                 : hasMutationToolUseThisIteration || mutationAttempted;
-            if (mutationAttemptedForStarvation || toolLoopProgress.turnInvestigated) {
+            if (
+              mutationAttemptedForStarvation ||
+              toolLoopProgress.turnInvestigated ||
+              ownSubAgentRuns
+            ) {
               mutationStarvationExploratoryStreak = 0;
             } else if (responseHasToolUse && exploratoryOnlyToolUseThisIteration) {
               mutationStarvationExploratoryStreak += 1;
@@ -42152,7 +42163,11 @@ Return ONLY a JSON object:
             this.isScaffoldCreateStep(step) ||
             descriptionHasWriteIntent(step.description || "") ||
             /\b(render)\b/i.test(step.description || "");
-          if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
+          if (ownSubAgentRuns && !mutationSatisfiedForCheckpoint) {
+            // The write may need the sub-agent's result, whatever the model does until it comes.
+            // The step's own turn limit still ends a step that never gets on.
+            firstWriteSubAgentTurns += 1;
+          } else if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
             (awaitedSubAgents.length > 0 ||
@@ -42170,7 +42185,9 @@ Return ONLY a JSON object:
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =
-            Math.min(firstWriteInvestigationTurns, 6) + Math.min(firstWriteCommandTurns, 12);
+            Math.min(firstWriteInvestigationTurns, 6) +
+            Math.min(firstWriteCommandTurns, 12) +
+            firstWriteSubAgentTurns;
           const firstWriteCheckpointEscalationIteration =
             (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =

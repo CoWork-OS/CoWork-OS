@@ -292,6 +292,28 @@ export function getWorkerRoleSpec(kind: WorkerRoleKind): WorkerRoleSpec {
   return BUILTIN_WORKER_ROLES[kind];
 }
 
+/**
+ * What a read-only agent is told about a request it can only do half of, such as "name a fault,
+ * stay open and check the next version": it has no shell to wait with, and a verifier cannot
+ * send notes either. Its final answer is all that reaches the agent that asked.
+ */
+export function describeSingleReport(role: WorkerRoleKind): string[] {
+  if (getWorkerRoleSpec(role).mutationAllowed) return [];
+  return [
+    "You report once, in your final answer, and you cannot wait for something that does not exist yet, such as a later version of a file. If the request asks you to wait, to keep checking or to send a note first, do the part that is possible now, put every finding in the final answer and end. The agent that asked can start a new agent for the rest.",
+    ...(role === "verifier"
+      ? [
+          "Give the verdict on what exists now and say what was left for later. Something that should be there already and is missing is a finding.",
+        ]
+      : []),
+  ];
+}
+
+/** The same for the agent that starts a verifier, so that it does not wait for notes from it. */
+export const VERIFIER_REPORTS_ONCE_NOTE =
+  "A verifier reports once, when it ends: it cannot send notes before that or wait for a later version. " +
+  "To have a corrected version checked, start a new verifier and give it the earlier finding.";
+
 export function resolveWorkerRoleKind(value?: string | null): WorkerRoleKind | undefined {
   const normalized = String(value || "")
     .trim()

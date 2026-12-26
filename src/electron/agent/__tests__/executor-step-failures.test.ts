@@ -7048,6 +7048,39 @@ relationship_memory:
     expect((executor as Any).callLLMWithRetry).toHaveBeenCalledTimes(1);
   });
 
+  // Live 2026-12-26: the plan wanted the reviewer who had asked for a correction to approve it too.
+  // Another reviewer did, and the final check failed finished work for a rule nobody had set.
+  it.each([
+    ["OK\nThe new frame was approved.", "completed"],
+    ["FAIL_BLOCKING\nThe last review found the new frame faulty.", "failed"],
+  ])(
+    "holds a check to the request and not to rules only the plan added: %s",
+    async (reply, end) => {
+      let context = "";
+      const runner = createExecutorWithLLMHandler((messages) => {
+        context ||= String(messages?.[0]?.content || "");
+        return textResponse(reply);
+      }) as Any;
+      const request =
+        "A third sub-agent reviews the frame. Apply its correction and have it checked.";
+      runner.task.rawPrompt = runner.task.prompt = runner.lastUserMessage = request;
+      const step: Any = {
+        id: "1",
+        description: "Verify that the third sub-agent itself approved the corrected frame",
+        kind: "verification",
+        status: "pending",
+      };
+      runner.plan = { description: "Plan", steps: [step] };
+
+      await runner.executeStep(step);
+
+      expect(step.status, String(step.error || "")).toBe(end);
+      expect(context).toContain(`Task context: ${request}`);
+      expect(context).toContain("When the user's request sets no such rule");
+      expect(context).toContain("a review that found the final version faulty");
+    },
+  );
+
   it("passes what a check measured on to the step that writes the final message", async () => {
     const contexts: string[] = [];
     const replies = ["OK\n440 words; all 6 headings covered.", "summary.md is ready (440 words)."];
@@ -12943,6 +12976,63 @@ describe("a step that needs the result of a sub-agent it started", () => {
         JSON.stringify(call).includes("step_contract_escalated"),
       ),
     ).toEqual([]);
+  });
+
+  // Live 2026-12-26: a reviewer had to name a correction before the step could make its picture.
+  // The model asked after it with task_get, and the step failed for not having written yet.
+  describe("when the model keeps asking after the sub-agent", () => {
+    const ask = (turn: number, tool = "task_get") => toolUseResponse(tool, { turn });
+    const write = () =>
+      toolUseResponse("write_file", { path: "/tmp/report.md", content: "Corrected." });
+    const reviewStep = () => ({
+      ...sceneStep(["spawn_agent", "write_file"]),
+      description: "Have a sub-agent review it, then write the correction to /tmp/report.md.",
+    });
+    const askTimes = (count: number, tool?: string) =>
+      Array.from({ length: count }, (_, turn) => ask(turn, tool));
+    const escalations = (executor: Any) =>
+      executor.daemon.logEvent.mock.calls.filter((call: Any[]) =>
+        JSON.stringify(call).includes("step_contract_escalated"),
+      );
+    /** The sub-agent's result arrives with the given call of a tool that only looks. */
+    function buildAsking(responses: LLMResponse[], doneAtCall: number) {
+      const built = build(responses, finish);
+      const executeTool = built.executor.toolRegistry.executeTool;
+      let asked = 0;
+      built.executor.getAvailableTools = vi.fn().mockReturnValue(
+        [...Object.keys(results), "task_get", "list_directory"].map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        })),
+      );
+      built.executor.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
+        if (name in results) return executeTool(name, input);
+        asked += 1;
+        if (asked === doneAtCall) finish(built.executor);
+        return { success: true, summary: `Look ${asked}` };
+      });
+      return built;
+    }
+
+    it.each(["task_get", "list_directory"])("lets the step look on with %s", async (tool) => {
+      const { executor } = buildAsking(
+        [spawn(), ...askTimes(9, tool), write(), textResponse("The correction is written.")],
+        9,
+      );
+      const step = reviewStep();
+      await executor.executeStep(step);
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(escalations(executor)).toEqual([]);
+    });
+
+    it("still fails a step that does not write once the sub-agent is done", async () => {
+      const { executor } = buildAsking([spawn(), ...askTimes(24)], 2);
+      const step = reviewStep();
+      await executor.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("artifact_write_checkpoint_failed");
+    });
   });
 
   it("goes on with a step that only started a sub-agent", async () => {

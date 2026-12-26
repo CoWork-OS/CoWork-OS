@@ -13,7 +13,6 @@ import {
   type LiHTMLAttributes,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
-  type TableHTMLAttributes,
 } from "react";
 import {
   File as FileIcon,
@@ -31,6 +30,7 @@ import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { replaceEmojisInChildren } from "../utils/emoji-replacer";
 import { CitationBadge } from "./CitationPanel";
 import { ClaimSources, type ClaimSource } from "./ClaimSources/ClaimSources";
+import { MarkdownTable } from "./MarkdownTable";
 import { MarkdownImagePreview } from "./MarkdownImagePreview";
 import { useFileActionMenu } from "./FileActionMenu";
 import { LazyHighlightedCodeBlock } from "./lazy-renderers";
@@ -1253,11 +1253,7 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
     h1: renderHeading("h1"),
     h2: renderHeading("h2"),
     h3: renderHeading("h3"),
-    table: ({ children, ...props }: TableHTMLAttributes<HTMLTableElement>) => (
-      <div className="markdown-table-wrapper">
-        <table {...props}>{children}</table>
-      </div>
-    ),
+    table: MarkdownTable,
     a: MarkdownLink,
     img: ({ src, alt, title }: MarkdownImageProps) => (
       <MarkdownImagePreview

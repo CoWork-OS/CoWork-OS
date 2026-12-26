@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { usePreviewFileReader } from "../utils/preview-files";
+import { markdownTableComponents } from "./MarkdownTable";
 import { TruncatedText } from "./TruncatedText";
 
 type InlineDocumentPreviewProps = {
@@ -13,14 +14,6 @@ type InlineDocumentPreviewProps = {
 type SupportedDocumentType = "pdf" | "docx" | "document" | "markdown" | "latex" | "text" | "code";
 
 const PREVIEW_MAX_CHARS = 1600;
-
-const markdownComponents = {
-  table: ({ children, ...props }: React.HTMLAttributes<HTMLTableElement>) => (
-    <div className="markdown-table-wrapper">
-      <table {...props}>{children}</table>
-    </div>
-  ),
-};
 
 function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -267,7 +260,7 @@ export function InlineDocumentPreview({
         </button>
       ) : fileType === "markdown" ? (
         <div className="inline-document-markdown markdown-content">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownTableComponents}>
             {preview.text}
           </ReactMarkdown>
         </div>

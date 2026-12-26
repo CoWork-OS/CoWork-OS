@@ -1787,23 +1787,28 @@ export class SessionRuntime {
     return `${stepId}\u0000${action}\u0000${message || ""}`;
   }
 
-  drainPendingFollowUp(): TaskFollowUpInput | undefined {
+  /** Whether the running turn can take the next queued message now. */
+  get hasDrainableFollowUp(): boolean {
     // Only a change in user preference requires a new turn. Keep ordinary
     // same-mode steering available, without letting later messages jump the queue.
     const pending = this.state.queues.pendingFollowUps[0];
     // The user asked this message to wait for the run to finish: the turn-boundary drain
     // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
-    if (pending?.waitForTurn) return undefined;
-    const requested = pending?.interactionMode;
+    if (!pending || pending.waitForTurn) return false;
+    const requested = pending.interactionMode;
     const active = getInteractionModeSelection(this.deps.getTask().agentConfig);
-    if (
+    return !(
       requested &&
       (requested.mode !== active?.mode ||
         (requested.mode === "smart" &&
           active.mode === "smart" &&
           requested.executionOverride !== active.executionOverride))
-    )
-      return undefined;
+    );
+  }
+
+  drainPendingFollowUp(): TaskFollowUpInput | undefined {
+    if (!this.hasDrainableFollowUp) return undefined;
+    const pending = this.state.queues.pendingFollowUps[0];
     // Preserve the complete queue-only payload until the executor's acceptance
     // snapshot commits. The acceptance helper removes this exact message ID;
     // pre-acceptance failures can therefore retry images and quoted context.

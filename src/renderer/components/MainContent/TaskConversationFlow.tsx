@@ -103,6 +103,7 @@ import type { SettingsTab } from "./main-content-types";
 import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
+  findShownAnchorEventId,
   type GeneratedImageStack,
   isReadableAssistantMessage,
 } from "./artifact-logic";
@@ -179,7 +180,6 @@ import {
   renderEventTitle,
 } from "./timeline-event-rendering";
 import { CanvasPreview } from "../CanvasPreview";
-import { InlineImagePreview } from "../InlineImagePreview";
 import { StepFeed } from "../timeline/StepFeed";
 import { ParallelGroupFeed } from "../timeline/ParallelGroupFeed";
 import { ActionBlock } from "../timeline/ActionBlock";
@@ -1628,13 +1628,24 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   );
   const feedRows = useMemo<TaskFeedRow[]>(() => {
     const rows: TaskFeedRow[] = [];
+    const getTimelineItemEvents = (item: TaskTimelineItem): TaskEvent[] =>
+      item.kind === "event"
+        ? [item.event]
+        : item.kind === "action_block" && Array.isArray(item.events)
+          ? item.events
+          : [];
+    const timelineEventIds = new Set(
+      timelineItems.flatMap((item) => getTimelineItemEvents(item).map((event) => event.id)),
+    );
     const imageStacks = collectGeneratedImageStacks(events);
     const imageStacksByAnchorIndex = new Map<number, GeneratedImageStack[]>();
     // Timeline item indices refer to the filtered live stream while stacks are computed
     // over all events, so anchor by event id when the anchor event has one.
     const imageStacksByAnchorEventId = new Map<string, GeneratedImageStack[]>();
     for (const stack of imageStacks) {
-      const anchorEventId = events[stack.anchorEventIndex]?.id;
+      const anchorEventId = findShownAnchorEventId(events, stack.anchorEventIndex, (id) =>
+        timelineEventIds.has(id),
+      );
       if (anchorEventId) {
         const existing = imageStacksByAnchorEventId.get(anchorEventId) || [];
         existing.push(stack);
@@ -1645,12 +1656,6 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       existing.push(stack);
       imageStacksByAnchorIndex.set(stack.anchorEventIndex, existing);
     }
-    const getTimelineItemEvents = (item: TaskTimelineItem): TaskEvent[] =>
-      item.kind === "event"
-        ? [item.event]
-        : item.kind === "action_block" && Array.isArray(item.events)
-          ? item.events
-          : [];
     const pushedImageStackKeys = new Set<string>();
     const pushImageStacksForTimelineItem = (item: TaskTimelineItem) => {
       const eventIndices =
@@ -1673,16 +1678,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         const rowKey = `image-stack:${stack.anchorEventIndex}`;
         if (pushedImageStackKeys.has(rowKey)) continue;
         pushedImageStackKeys.add(rowKey);
-        const expanded = expandedArtifactStacks.has(rowKey);
         rows.push({
           kind: "image-stack",
           key: rowKey,
-          estimatedHeight: estimateGeneratedImageStackHeight(stack.images, expanded),
+          estimatedHeight: estimateGeneratedImageStackHeight(stack.images, true),
           images: stack.images,
-          revision: [
-            expanded ? "expanded" : "collapsed",
-            stack.images.map((image) => `${image.path}:${image.eventId ?? "none"}`).join("|"),
-          ].join(":"),
+          revision: stack.images
+            .map((image) => `${image.path}:${image.eventId ?? "none"}`)
+            .join("|"),
           visiblePerfEventId: null,
         });
       }
@@ -1919,7 +1922,6 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     workspace?.path,
     getActionBlockRenderState,
     events,
-    expandedArtifactStacks,
     verboseSteps,
     suggestedTasksEnabled,
   ]);
@@ -1932,9 +1934,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       if (row.kind === "command-outputs") {
         return !isConversationOnlySurface && row.sessions.length > 0;
       }
-      if (row.kind === "image-stack" || row.kind === "turn-outputs") {
-        return Boolean(workspace?.path);
+      if (row.kind === "image-stack") {
+        // A chat shows what the agent made, not what it looked at on the way.
+        const onlySeen = row.images.every((image) => image.seen);
+        return Boolean(workspace?.path) && !(isConversationOnlySurface && onlySeen);
       }
+      if (row.kind === "turn-outputs") return Boolean(workspace?.path);
       if (row.kind !== "timeline") return true;
 
       const { item } = row;
@@ -2084,6 +2089,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
             statsByTurnId: turnWorkStats,
             runStops,
             keptEventIds: questionAnswers.answersByEventId,
+            isPictureRowExpanded: (rowKey) => expandedArtifactStacks.has(rowKey),
             isTurnExpanded: (turnId) =>
               resolveDisclosureExpanded({
                 intent: getDisclosureIntent(disclosureIntents, "group", turnId),
@@ -2093,6 +2099,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         : searchableFeedRows,
     [
       disclosureIntents,
+      expandedArtifactStacks,
       questionAnswers,
       searchableFeedRows,
       searchRowKey,
@@ -2558,7 +2565,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   <GeneratedOutputStack
                     items={row.images}
                     workspacePath={workspace.path}
-                    expanded={expandedArtifactStacks.has(row.key)}
+                    expanded={!row.folded || expandedArtifactStacks.has(row.key)}
                     onExpand={() => expandArtifactStack(row.key)}
                     onOpenViewer={openGeneratedOutput}
                   />
@@ -3097,10 +3104,6 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             )
                           );
                           const eventRecapLine = getAgentLifecycleRecapLine(renderEvent);
-                          // A picture the agent looked at shows small, below its row.
-                          const picturePath = renderEvent.payload?.picturePath;
-                          const lookedAtPicture =
-                            typeof picturePath === "string" ? picturePath : undefined;
                           const eventDetails = hasEventDetails(event)
                             ? renderEventDetails(event, voiceEnabled, markdownComponents, {
                                 workspacePath: workspace?.path,
@@ -3214,15 +3217,6 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 }
                                 replay={isReplayMode}
                               />
-                              {lookedAtPicture && workspace?.path && (
-                                <div className="step-picture">
-                                  <InlineImagePreview
-                                    filePath={lookedAtPicture}
-                                    workspacePath={workspace.path}
-                                    onOpenViewer={openFileInPanel}
-                                  />
-                                </div>
-                              )}
                               {renderCommandOutputs(perEventCmdSessions)}
                             </Fragment>
                           );

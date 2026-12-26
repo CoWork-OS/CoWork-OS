@@ -56,7 +56,7 @@ describe("getVisibleOutputStripItems", () => {
   it("past the cap, gives the last slot to a +N more tile that counts the rest", () => {
     const items = range(12);
     const { visible, hiddenCount } = getVisibleOutputStripItems(items, false);
-    expect(visible).toEqual(items.slice(0, OUTPUT_STRIP_COLLAPSED_LIMIT - 1));
+    expect(visible).toEqual(items.slice(1 - OUTPUT_STRIP_COLLAPSED_LIMIT));
     expect(hiddenCount).toBe(12 - (OUTPUT_STRIP_COLLAPSED_LIMIT - 1));
     expect(visible.length + hiddenCount).toBe(items.length);
   });
@@ -64,7 +64,7 @@ describe("getVisibleOutputStripItems", () => {
   it("shows everything once expanded, and honours a custom cap", () => {
     expect(getVisibleOutputStripItems(range(12), true).hiddenCount).toBe(0);
     expect(getVisibleOutputStripItems(range(5), false, 3)).toEqual({
-      visible: [0, 1],
+      visible: [3, 4],
       hiddenCount: 3,
     });
     expect(getVisibleOutputStripItems(range(3), false, 0).visible).toEqual([]);

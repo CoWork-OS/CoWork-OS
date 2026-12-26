@@ -818,7 +818,7 @@ describe("PermissionEngine", () => {
     for (const toolName of [
       "generate_image",
       "generate_video",
-      "scrape_page",
+      "browser_navigate",
       "youtube_ingest_video",
     ]) {
       const result = evaluate({

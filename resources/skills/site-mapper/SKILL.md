@@ -43,5 +43,5 @@ Crawl a website and build a structured content map with page summaries.
 
 ## Runtime Prompt
 
-- Current runtime prompt length: 972 characters.
+- Current runtime prompt length: 1211 characters.
 - Runtime prompt is defined directly in `../site-mapper.json`.

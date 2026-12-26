@@ -43,5 +43,5 @@ Track and compare prices across e-commerce websites using web scraping.
 
 ## Runtime Prompt
 
-- Current runtime prompt length: 856 characters.
+- Current runtime prompt length: 1051 characters.
 - Runtime prompt is defined directly in `../price-tracker.json`.

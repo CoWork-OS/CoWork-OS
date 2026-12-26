@@ -1794,12 +1794,6 @@ export type ToolType =
   | "dropbox_action"
   // SharePoint
   | "sharepoint_action"
-  // Scraping tools (Scrapling integration)
-  | "scrape_page"
-  | "scrape_multiple"
-  | "scrape_extract"
-  | "scrape_session"
-  | "scraping_status"
   // Memory tools
   | "memory_recall"
   | "memory_remember"
@@ -2088,12 +2082,6 @@ export const TOOL_GROUPS = {
     // Vision (image understanding via external provider)
     "analyze_image",
     "read_pdf_visual",
-    // Scraping (Scrapling integration)
-    "scrape_page",
-    "scrape_multiple",
-    "scrape_extract",
-    "scrape_session",
-    "scraping_status",
     // QA (Playwright visual QA)
     "qa_run",
     "qa_navigate",
@@ -2323,12 +2311,6 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   apple_calendar_action: "network",
   dropbox_action: "network",
   sharepoint_action: "network",
-  // Scraping (Scrapling)
-  scrape_page: "network",
-  scrape_multiple: "network",
-  scrape_extract: "network",
-  scrape_session: "network",
-  scraping_status: "read",
   // QA (Playwright visual QA)
   qa_run: "network",
   qa_navigate: "network",

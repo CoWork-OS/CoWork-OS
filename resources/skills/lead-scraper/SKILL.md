@@ -43,5 +43,5 @@ Extract business and contact information from directory pages and company websit
 
 ## Runtime Prompt
 
-- Current runtime prompt length: 959 characters.
+- Current runtime prompt length: 1136 characters.
 - Runtime prompt is defined directly in `../lead-scraper.json`.

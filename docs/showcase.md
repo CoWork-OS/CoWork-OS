@@ -872,9 +872,8 @@ For normal-user website testing, JavaScript-heavy app checks, forms, screenshots
 - Visible browser-use testing for live websites and local apps, including responsive viewport checks
 - Shared right-sidebar/fullscreen browser sessions with persistent workspace profile
 - Screenshots and screenshot annotation for visual feedback
-- Single and batch URL scraping, with a full browser for JavaScript-rendered pages
+- Reading pages over plain HTTP, with a full browser for JavaScript-rendered pages
 - Structured data extraction (tables, lists, metadata)
-- Persistent sessions for login→navigate→extract workflows
 - Price tracking and change detection
 - Site mapping and content monitoring
 
@@ -886,7 +885,7 @@ Extract plan names, prices, and feature lists into a comparison table.
 Set up weekly monitoring to alert me of any pricing changes.
 ```
 
-**Powered by:** Scrapling integration, `web-scraper` skill, `price-tracker` skill, `site-mapper` skill, `content-monitor` skill
+**Powered by:** `web_fetch` and the browser tools, `web-scraper` skill, `price-tracker` skill, `site-mapper` skill, `content-monitor` skill
 
 ---
 

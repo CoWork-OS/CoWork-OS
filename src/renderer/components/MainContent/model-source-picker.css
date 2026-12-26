@@ -261,6 +261,10 @@ html.visual-calm .model-dropdown-panel.msp {
   text-align: center;
 }
 
+.msp-empty p {
+  margin: 0 0 12px;
+}
+
 /* --- Footer: reasoning depth for the current model ------------------------ */
 
 .msp-footer {

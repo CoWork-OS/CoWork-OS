@@ -398,18 +398,19 @@ import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
-import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
   describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
-import { useClaudeCodeState } from "../../claude-code/use-claude-code";
+import { saveClaudeCodeNewSession, useClaudeCodeState } from "../../claude-code/use-claude-code";
 import {
+  CLAUDE_CODE_NOTICE_CHANGED_MESSAGE,
   CLAUDE_CODE_RUNTIME_CONFIG,
   isClaudeCodeRuntime,
   withClaudeCodeOptions,
+  type ClaudeCodeNewSession,
   type ClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
 
@@ -1527,26 +1528,33 @@ function MainContentComponent({
     },
     [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
   );
-  // The person's own Claude Code, chosen for one new session at a time.
+  // The person's own Claude Code. The last choice stays for the next new session.
   const claudeCodeState = useClaudeCodeState();
+  const openClaudeCodeSettings = onOpenSettings ? () => onOpenSettings("claudecode") : undefined;
   const claudeCodeProblem = newLocalWorkspaceId
     ? describeClaudeCodeOffer(claudeCodeState)
     : undefined;
-  const [claudeCodeRequested, setClaudeCodeRequested] = useState(false);
-  const claudeCodeChosen = claudeCodeRequested && claudeCodeProblem !== undefined;
-  const [claudeCodeOptions, setClaudeCodeOptions] = useState(loadClaudeCodeOptions);
+  const claudeCodeOptions: ClaudeCodeOptions = claudeCodeState?.newSession ?? {};
+  const claudeCodeChosen =
+    claudeCodeState?.newSession.chosen === true && claudeCodeProblem !== undefined;
+  // Picking a model there changes two things in one click; the second must see the first.
+  const claudeCodeStateRef = useRef(claudeCodeState);
+  claudeCodeStateRef.current = claudeCodeState;
+  const changeClaudeCodeNewSession = (change: Partial<ClaudeCodeNewSession>) => {
+    if (!claudeCodeStateRef.current) return;
+    claudeCodeStateRef.current = saveClaudeCodeNewSession(claudeCodeStateRef.current, change);
+  };
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
       : {
           chosen: claudeCodeChosen,
           problem: claudeCodeProblem,
-          onChoose: setClaudeCodeRequested,
+          onChoose: (chosen: boolean) => changeClaudeCodeNewSession({ chosen }),
+          onOpenSettings: openClaudeCodeSettings,
           options: claudeCodeOptions,
-          onOptionsChange: (options: ClaudeCodeOptions) => {
-            setClaudeCodeOptions(options);
-            saveClaudeCodeOptions(options);
-          },
+          onOptionsChange: ({ model, effort }: ClaudeCodeOptions) =>
+            changeClaudeCodeNewSession({ model, effort }),
         };
   const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
   const saveSessionClaudeCodeOptions = async ({ model, effort }: ClaudeCodeOptions) => {
@@ -1576,6 +1584,7 @@ function MainContentComponent({
           chosen: false,
           problem: sessionClaudeCodeProblem,
           onChoose: () => {},
+          onOpenSettings: openClaudeCodeSettings,
           options: claudeCodeOptions,
           onOptionsChange: saveSessionClaudeCodeOptions,
           session: { error: "" },
@@ -5192,7 +5201,9 @@ function MainContentComponent({
   // Said before sending, so the draft stays put. The main process refuses the same cases.
   const claudeCodeDraftProblem =
     claudeCodeChosen || runsClaudeCode
-      ? (claudeCodeChosen && claudeCodeProblem) ||
+      ? // While the first check runs, sending is fine: the main process checks again.
+        (claudeCodeChosen && claudeCodeState?.status && claudeCodeProblem) ||
+        (claudeCodeState?.noticeChanged && CLAUDE_CODE_NOTICE_CHANGED_MESSAGE) ||
         describeClaudeCodeDraftProblem({
           access: selectedAccessProfile,
           mode: selectedInteractionMode,
@@ -5984,7 +5995,6 @@ function MainContentComponent({
           return next;
         });
         // Reset task mode state
-        setClaudeCodeRequested(false);
         setAutonomousModeEnabled(false);
         setCollaborativeModeEnabled(false);
         setChronicleEnabledForTask(true);

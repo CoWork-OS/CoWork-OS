@@ -31,6 +31,14 @@ const taskOptionsSchema = z
   })
   .strict();
 
+const newSessionSchema = z
+  .object({
+    chosen: z.boolean(),
+    model: z.enum(CLAUDE_CODE_MODELS).optional(),
+    effort: z.enum(CLAUDE_CODE_EFFORTS).optional(),
+  })
+  .strict();
+
 export interface ClaudeCodeIpcDeps {
   getMainWindow: () => BrowserWindow | null;
   checkStatus?: () => Promise<ClaudeCodeStatus>;
@@ -58,6 +66,8 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
 
   const state = (): ClaudeCodeState => ({
     enabled: ClaudeCodeSettingsManager.isEnabled(),
+    noticeChanged: ClaudeCodeSettingsManager.needsNewConsent(),
+    newSession: ClaudeCodeSettingsManager.getNewSession(),
     status,
     limits: claudeCodeUsageLimits.get(),
   });
@@ -97,10 +107,13 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     }
   });
 
-  // While the runtime is off, nothing of Claude Code is started for the composer.
-  handle(CLAUDE_CODE_IPC_CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, async () => {
-    if (!status && ClaudeCodeSettingsManager.isEnabled()) await check();
-    return state();
+  // Answers at once, with what is known, so the composer opens with the last choice. It asks for
+  // a check itself when the runtime is on; while it is off, nothing of Claude Code is started.
+  handle(CLAUDE_CODE_IPC_CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, state);
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.SET_NEW_SESSION, RATE_LIMIT_CONFIGS.frequent, (raw) => {
+    const choice = validateInput(newSessionSchema, raw, "Claude Code choice");
+    ClaudeCodeSettingsManager.setNewSession(choice);
   });
 
   handle(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS, RATE_LIMIT_CONFIGS.standard, async () => {

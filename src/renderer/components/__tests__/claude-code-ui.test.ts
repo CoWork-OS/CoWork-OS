@@ -15,7 +15,7 @@ import {
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
 import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/limits-text";
-import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
+import { saveClaudeCodeNewSession } from "../../claude-code/use-claude-code";
 import { ClaudeCodeOption, ClaudeCodeOptionsPicker } from "../ClaudeCodeComposer";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
@@ -48,6 +48,7 @@ const available: ClaudeCodeLimits = {
 };
 const state = (more: Partial<ClaudeCodeState> = {}): ClaudeCodeState => ({
   enabled: true,
+  newSession: { chosen: false },
   status: status(),
   limits: available,
   ...more,
@@ -172,6 +173,10 @@ describe("Claude Code in the composer", () => {
   it("is offered only when turned on, and says what is missing", () => {
     expect(describeClaudeCodeOffer(null)).toBeUndefined();
     expect(describeClaudeCodeOffer(state({ enabled: false }))).toBeUndefined();
+    // It doesn't vanish when a changed notice turned it off.
+    expect(describeClaudeCodeOffer(state({ enabled: false, noticeChanged: true }))).toContain(
+      "notice changed",
+    );
     expect(describeClaudeCodeOffer(state())).toBeNull();
     expect(describeClaudeCodeOffer(state({ status: status({ signedIn: false }) }))).toContain(
       "claude auth login",
@@ -278,19 +283,36 @@ describe("Claude Code in the composer", () => {
     }
   });
 
-  it("remembers the last choice and drops anything unknown", () => {
-    let saved: string | null = null;
-    vi.stubGlobal("localStorage", {
-      getItem: () => saved,
-      setItem: (_key: string, value: string) => (saved = value),
+  it("saves the choice for new sessions, and a second change keeps the first", () => {
+    const save = vi.fn(async () => undefined);
+    vi.stubGlobal("window", {
+      dispatchEvent: vi.fn(),
+      electronAPI: { setClaudeCodeNewSession: save },
     });
-    expect(loadClaudeCodeOptions()).toEqual({});
-    saveClaudeCodeOptions({ model: "fable", effort: "max" });
-    expect(loadClaudeCodeOptions()).toEqual({ model: "fable", effort: "max" });
-    saved = JSON.stringify({ model: "old", effort: "low" });
-    expect(loadClaudeCodeOptions()).toEqual({ effort: "low" });
-    saved = "null";
-    expect(loadClaudeCodeOptions()).toEqual({});
+    const picked = saveClaudeCodeNewSession(state(), { chosen: true });
+    const next = saveClaudeCodeNewSession(picked, { model: "opus", effort: "high" });
+    expect(next.newSession).toEqual({ chosen: true, model: "opus", effort: "high" });
+    expect(save).toHaveBeenLastCalledWith(next.newSession);
+    expect(window.dispatchEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers the settings page where a problem can be solved", () => {
+    const onOpenSettings = () => {};
+    const choice = {
+      chosen: false,
+      problem: "The notice changed.",
+      onChoose: () => {},
+      onOpenSettings,
+      options: {},
+      onOptionsChange: () => {},
+    };
+    const row = renderToStaticMarkup(createElement(ClaudeCodeOption, { choice }));
+    expect(row).toContain("The notice changed.");
+    expect(row).not.toContain("disabled");
+    const list = renderToStaticMarkup(
+      createElement(ClaudeCodeSource, { choice, onPicked: () => {} }),
+    );
+    expect(list).toContain("Open Claude Code settings");
   });
 
   it("fills the ring to the fullest limit and is absent when none is known", () => {

@@ -13,6 +13,8 @@ export interface ClaudeCodeChoice {
   /** Why it can't be chosen now; null when it can. */
   problem: string | null;
   onChoose: (chosen: boolean) => void;
+  /** Opens the settings page where a problem can be solved. */
+  onOpenSettings?: () => void;
   options: ClaudeCodeOptions;
   /** Rejects when a running session could not take the choice. */
   onOptionsChange: (options: ClaudeCodeOptions) => void | Promise<void>;
@@ -22,13 +24,14 @@ export interface ClaudeCodeChoice {
 
 /** The row under the models: this session runs in the person's own Claude Code instead. */
 export function ClaudeCodeOption({ choice }: { choice: ClaudeCodeChoice }) {
+  const blocked = Boolean(choice.problem) && !choice.chosen;
   return (
     <button
       type="button"
       className={`claude-code-option${choice.chosen ? " selected" : ""}`}
       aria-pressed={choice.chosen}
-      disabled={Boolean(choice.problem) && !choice.chosen}
-      onClick={() => choice.onChoose(!choice.chosen)}
+      disabled={blocked && !choice.onOpenSettings}
+      onClick={() => (blocked ? choice.onOpenSettings?.() : choice.onChoose(!choice.chosen))}
     >
       <SquareTerminal size={16} aria-hidden="true" />
       <span className="claude-code-option-copy">

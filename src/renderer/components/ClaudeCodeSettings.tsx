@@ -186,6 +186,12 @@ export function ClaudeCodeSettings() {
         endorsed by Anthropic.
       </p>
 
+      {state?.noticeChanged && (
+        <p className="claude-code-warning" role="status">
+          This notice changed since you accepted it, so Claude Code is off. Read it, tick the box
+          and turn it on again.
+        </p>
+      )}
       <ul className="claude-code-notice">
         {CLAUDE_CODE_DISCLOSURE.map((line) => (
           <li key={line}>{line}</li>

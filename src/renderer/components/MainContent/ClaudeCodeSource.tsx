@@ -41,7 +41,12 @@ export function ClaudeCodeSource({
     return (
       <div className="msp-list">
         <div className="msp-empty" role="status">
-          {choice.problem}
+          <p>{choice.problem}</p>
+          {choice.onOpenSettings && (
+            <button type="button" className="button-secondary" onClick={choice.onOpenSettings}>
+              Open Claude Code settings
+            </button>
+          )}
         </div>
       </div>
     );

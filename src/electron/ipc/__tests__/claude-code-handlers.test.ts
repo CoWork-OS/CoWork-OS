@@ -24,6 +24,9 @@ vi.mock("../../agent/claude-code/usage-limits", () => ({ claudeCodeUsageLimits: 
 vi.mock("../../agent/claude-code/settings", () => ({
   ClaudeCodeSettingsManager: {
     isEnabled: () => store.enabled,
+    needsNewConsent: () => false,
+    getNewSession: () => ({ chosen: false }),
+    setNewSession: vi.fn(),
     enable: vi.fn(() => {
       store.enabled = true;
     }),
@@ -75,6 +78,7 @@ describe("Claude Code IPC", () => {
         CHANNELS.SET_ENABLED,
         CHANNELS.GET_LIMITS,
         CHANNELS.SET_TASK_OPTIONS,
+        CHANNELS.SET_NEW_SESSION,
       ]) {
         await expect(call(channel, { enabled: false }, event)).rejects.toThrow("main window");
       }
@@ -102,10 +106,22 @@ describe("Claude Code IPC", () => {
   it("starts nothing for the composer while the runtime is off", async () => {
     expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: false, status: null });
     expect(checkStatus).not.toHaveBeenCalled();
+    // It answers at once, so the composer never waits for the program to open with a choice.
     store.enabled = true;
+    expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: true, status: null });
+    expect(checkStatus).not.toHaveBeenCalled();
+    await call(CHANNELS.CHECK_STATUS);
     expect(await call(CHANNELS.GET_STATE)).toMatchObject({ enabled: true, status: READY });
-    await call(CHANNELS.GET_STATE);
-    expect(checkStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves only a known choice for new sessions", async () => {
+    const choice = { chosen: true, model: "opus", effort: "high" };
+    await call(CHANNELS.SET_NEW_SESSION, choice);
+    expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledWith(choice);
+    for (const raw of [{}, { chosen: "yes" }, { chosen: true, model: "x" }, { ...choice, a: 1 }]) {
+      await expect(call(CHANNELS.SET_NEW_SESSION, raw)).rejects.toThrow();
+    }
+    expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledTimes(1);
   });
 
   it("turns on only with the accepted notice and refuses unknown fields", async () => {
@@ -151,7 +167,13 @@ describe("Claude Code IPC", () => {
   it("returns exactly the documented fields", async () => {
     store.enabled = true;
     const state = await call(CHANNELS.CHECK_STATUS);
-    expect(Object.keys(state).sort()).toEqual(["enabled", "limits", "status"]);
+    expect(Object.keys(state).sort()).toEqual([
+      "enabled",
+      "limits",
+      "newSession",
+      "noticeChanged",
+      "status",
+    ]);
     expect(Object.keys(state.status).sort()).toEqual([
       "checkedAt",
       "installed",

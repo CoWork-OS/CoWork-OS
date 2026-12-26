@@ -16,6 +16,7 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
   SET_ENABLED: "claudeCode:setEnabled",
   GET_LIMITS: "claudeCode:getLimits",
   SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
+  SET_NEW_SESSION: "claudeCode:setNewSession",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
 } as const;
@@ -107,6 +108,9 @@ export interface ClaudeCodeLimits {
 
 export interface ClaudeCodeState {
   enabled: boolean;
+  /** It was on, and is off until the person accepts the current notice. */
+  noticeChanged?: boolean;
+  newSession: ClaudeCodeNewSession;
   /** Null until the first check. */
   status: ClaudeCodeStatus | null;
   limits: ClaudeCodeLimits;
@@ -127,6 +131,12 @@ export const CLAUDE_CODE_RUNTIME_CONFIG: ExternalRuntimeConfig = {
 export interface ClaudeCodeOptions {
   model?: ClaudeCodeModel;
   effort?: ClaudeCodeEffort;
+}
+
+/** The last choice for a new session. It is kept, so the next one starts with it. */
+export interface ClaudeCodeNewSession extends ClaudeCodeOptions {
+  /** Claude Code was picked last, not one of the models. */
+  chosen: boolean;
 }
 
 export const CLAUDE_CODE_MODEL_LABELS: Record<ClaudeCodeModel, string> = {
@@ -214,6 +224,9 @@ export const CLAUDE_CODE_ACCESS_DESCRIPTIONS: Record<ClaudeCodeAccess, string> =
   auto: "Claude Code's own auto mode checks each action and decides, without asking you. CoWork's protected locations and blocked commands stay off limits.",
   full: "Claude Code changes files, runs commands and uses the network without asking. CoWork's protected locations and blocked commands stay off limits.",
 };
+
+export const CLAUDE_CODE_NOTICE_CHANGED_MESSAGE =
+  "The Claude Code notice changed. Read and accept it in Settings to turn Claude Code on again.";
 
 export const CLAUDE_CODE_ACCESS_MESSAGE =
   "Claude Code runs outside CoWork's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";

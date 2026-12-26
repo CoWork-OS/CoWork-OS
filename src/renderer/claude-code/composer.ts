@@ -1,5 +1,6 @@
 import {
   CLAUDE_CODE_ACCESS_MESSAGE,
+  CLAUDE_CODE_NOTICE_CHANGED_MESSAGE,
   CLAUDE_CODE_SIGN_IN_COMMAND,
   CLAUDE_CODE_ACCESS_DESCRIPTIONS,
   claudeCodeAccessFor,
@@ -11,6 +12,7 @@ import type { InteractionModeSelection } from "../../shared/interaction-mode";
 
 /** Why Claude Code can't be picked now. Null when it can, undefined when it isn't offered. */
 export function describeClaudeCodeOffer(state: ClaudeCodeState | null): string | null | undefined {
+  if (state?.noticeChanged) return CLAUDE_CODE_NOTICE_CHANGED_MESSAGE;
   if (!state?.enabled) return undefined;
   const status = state.status;
   if (!status) return "Checking your installed Claude Code…";

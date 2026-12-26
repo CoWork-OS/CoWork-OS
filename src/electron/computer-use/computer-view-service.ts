@@ -142,6 +142,11 @@ export class ComputerViewService {
     );
   }
 
+  /** Whether the person holds the screen with this `BotDesktopManager.screenKey`. */
+  isScreenHeld(screenKey: string): boolean {
+    return [...this.environmentHolds.keys()].some((held) => held.endsWith(`:${screenKey}`));
+  }
+
   ownsControl(taskId: string): boolean {
     const resource = this.environments.get(taskId);
     return resource

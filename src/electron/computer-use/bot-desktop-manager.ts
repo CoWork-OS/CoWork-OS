@@ -182,6 +182,7 @@ const IMAGE_NAME = "cowork-bot-desktop";
 const BOT_DESKTOP_IMAGE_FILES = [
   "Dockerfile",
   "start-desktop.sh",
+  "start-screen.sh",
   "cowork-teach.py",
   "cowork-network.sh",
   "cowork-environment.py",
@@ -189,6 +190,11 @@ const BOT_DESKTOP_IMAGE_FILES = [
 /** Applies the network limit; see resources/bot-desktop/cowork-network.sh. */
 const NETWORK_LIMIT_PROGRAM = "/usr/local/bin/cowork-network";
 const VIEWER_PORT = 6080;
+/** A desktop's own screen is 1; each sub-agent on it gets one of the others. */
+const MAIN_SCREEN = 1;
+const MAX_SCREENS = 9;
+/** With no screen free, one unused for this long goes to the sub-agent that asks. */
+const SCREEN_RECLAIM_MS = 5 * 60 * 1000;
 const DEFAULT_IDLE_STOP_MS = 60 * 60 * 1000;
 const DEFAULT_WAIT_MS = 2 * 60 * 1000;
 const BUILD_TIMEOUT_MS = 20 * 60 * 1000;
@@ -284,6 +290,34 @@ export function normalizeDesktopFilePath(raw: unknown): string {
   return parts.join("/");
 }
 
+/** A sub-agent's own screen on a desktop it shares with other tasks. */
+interface ScreenRecord {
+  number: number;
+  password: string;
+  viewPassword: string;
+  lastUsedAt: number;
+  /** Settles once the screen can be used and watched. */
+  ready: Promise<void>;
+}
+
+/**
+ * How much a call needs the sub-agent's own screen: "required" fails without one, "optional"
+ * goes on without a display when none is free, and "none" does not open one.
+ */
+export type BotDesktopScreenNeed = "required" | "optional" | "none";
+
+/** What identifies one screen: the desktop's key, and the sub-agent's screen when it has one. */
+function joinScreenKey(desktopKey: string, screen: string | undefined): string {
+  return screen ? `${desktopKey}#${screen}` : desktopKey;
+}
+
+/** The viewer's password file: the full-access one, then the one that only watches. */
+function viewerPasswords(record: { password: string; viewPassword: string }): string {
+  return `${record.password}\n__BEGIN_VIEWONLY__\n${record.viewPassword}\n`;
+}
+
+const newPassword = () => randomBytes(6).toString("base64url").slice(0, 8);
+
 interface DesktopRecord {
   /** Full-access viewer password (after take-over). */
   password: string;
@@ -298,11 +332,15 @@ interface DesktopRecord {
   checkedAt?: number;
   /** The network limit applied when it started. */
   network?: BotDesktopNetwork;
+  /** Its sub-agents' screens, by screen id. */
+  screens: Map<string, ScreenRecord>;
 }
 
 /** One bot's running desktop, handed to a task while it holds its turn. */
 export interface BotDesktopSession {
   botId: string;
+  /** The number of the screen it works on, or undefined when it has no display. */
+  screen?: number;
   /** Runs a program inside the desktop as user "bot" (argument list, no shell). */
   exec: (
     args: string[],
@@ -392,6 +430,7 @@ export class BotDesktopManager {
       typeof value.key !== "string" ||
       !/^(task|bot)-computer:[A-Za-z0-9:@._-]{1,256}$/.test(value.key) ||
       (value.host !== undefined && !isValidDesktopHost(value.host)) ||
+      (value.screen !== undefined && !/^[A-Za-z0-9-]{1,100}$/.test(value.screen)) ||
       !["internet", "off"].includes(value.network)
     )
       throw new Error("Invalid computer placement");
@@ -404,13 +443,46 @@ export class BotDesktopManager {
     return value.key;
   }
 
+  /** The same computer, with a screen of its own for one sub-agent. */
+  bindScreen(resource: string, screen: string): string {
+    this.restoreEnvironment(resource);
+    const placement = JSON.parse(resource.slice("environment:".length));
+    // Only the binding that owns the computer may delete it.
+    const own = "environment:" + JSON.stringify({ ...placement, disposable: false, screen });
+    this.restoreEnvironment(own);
+    return own;
+  }
+
+  private screenOf(id: string): string | undefined {
+    if (!id.startsWith("environment:")) return undefined;
+    return JSON.parse(id.slice("environment:".length)).screen;
+  }
+
+  /** Identifies the one screen a bot or binding uses; see `desktopKey` for the whole desktop. */
+  screenKey(id: string): string {
+    return joinScreenKey(this.desktopKey(id), this.screenOf(id));
+  }
+
+  /** Whether there is something to see: a sub-agent's screen opens only when it needs one. */
+  hasScreen(id: string): boolean {
+    const screen = this.screenOf(id);
+    return !screen || Boolean(this.records.get(this.desktopKey(id))?.screens.has(screen));
+  }
+
+  /** Closes a sub-agent's screen and its browser; the desktop and its files stay. */
+  async closeScreen(id: string): Promise<void> {
+    const screen = this.screenOf(id);
+    if (!screen) return;
+    await this.closeScreenOf(this.desktopKey(id), screen);
+  }
+
   /** Removes only a task-owned desktop and its private storage; persistent desktops survive. */
   async deleteEnvironment(resource: string): Promise<void> {
     const key = this.restoreEnvironment(resource);
     if (!key.startsWith("task-computer:") || JSON.parse(resource.slice(12)).disposable !== true) {
       throw new Error("This computer is persistent and cannot be deleted by task cleanup.");
     }
-    if (this.busy.has(key)) throw new Error("Computer is still executing; cleanup is pending.");
+    if (this.isBusy(key)) throw new Error("Computer is still executing; cleanup is pending.");
     if (!(await this.detectRuntime()))
       throw new Error("Container runtime is unavailable for cleanup.");
     const host = this.desktopHost(key);
@@ -625,25 +697,122 @@ export class BotDesktopManager {
   }
 
   /**
-   * Runs `work` with the bot's desktop, starting it first if needed. Tasks of the same bot take
-   * turns, first come first served, and give up after the wait runs out.
+   * Runs `work` with the bot's desktop, starting it first if needed. Tasks that use the same
+   * screen take turns, first come first served, and give up after the wait runs out.
    */
   async withDesktop<T>(
     botId: string,
     work: (session: BotDesktopSession) => Promise<T>,
-    options: { onStarting?: () => void } = {},
+    options: { onStarting?: () => void; screen?: BotDesktopScreenNeed } = {},
   ): Promise<T> {
+    const screen = this.screenOf(botId);
     botId = this.desktopKey(botId);
-    await this.takeTurn(botId);
+    const turn = joinScreenKey(botId, screen);
+    await this.takeTurn(turn);
     try {
       await this.ensureRunning(botId, options.onStarting);
-      const record = this.records.get(botId)!;
-      record.lastUsedAt = this.now();
-      return await work(this.session(botId));
+      const number = screen
+        ? await this.openScreen(botId, screen, options.screen ?? "required")
+        : MAIN_SCREEN;
+      this.noteUsed(botId, screen);
+      return await work(this.session(botId, number));
     } finally {
-      const record = this.records.get(botId);
-      if (record) record.lastUsedAt = this.now();
-      this.releaseTurn(botId);
+      this.noteUsed(botId, screen);
+      this.releaseTurn(turn);
+    }
+  }
+
+  private noteUsed(key: string, screen: string | undefined): void {
+    const record = this.records.get(key);
+    if (!record) return;
+    record.lastUsedAt = this.now();
+    const own = screen ? record.screens.get(screen) : undefined;
+    if (own) own.lastUsedAt = record.lastUsedAt;
+  }
+
+  /** Whether any screen of the desktop is being worked on. */
+  private isBusy(key: string): boolean {
+    return [...this.busy].some((turn) => turn === key || turn.startsWith(`${key}#`));
+  }
+
+  /** The number of a sub-agent's screen, starting it if this call needs one; null without one. */
+  private async openScreen(
+    key: string,
+    id: string,
+    need: BotDesktopScreenNeed,
+  ): Promise<number | null> {
+    const { screens } = this.records.get(key)!;
+    let screen = screens.get(id);
+    if (!screen) {
+      if (need === "none") return null;
+      const number = this.takeScreenNumber(key, screens);
+      if (!number) {
+        if (need === "optional") return null;
+        throw Object.assign(
+          new Error(
+            "All screens of this computer are in use by other sub-agents. Wait for one to finish, or continue without a browser or desktop.",
+          ),
+          { notDispatched: true },
+        );
+      }
+      const passwords = { password: newPassword(), viewPassword: newPassword() };
+      const ready = this.session(key)
+        .exec(["start-screen", String(number)], {
+          input: viewerPasswords(passwords),
+          timeoutMs: 30_000,
+        })
+        .then(() => undefined);
+      screen = { number, ...passwords, lastUsedAt: this.now(), ready };
+      screens.set(id, screen);
+    }
+    try {
+      await screen.ready;
+    } catch (error) {
+      if (screens.get(id) === screen) screens.delete(id);
+      throw Object.assign(new Error("The sub-agent's screen did not start.", { cause: error }), {
+        notDispatched: true,
+      });
+    }
+    return screen.number;
+  }
+
+  /** A free screen number, if need be that of the screen unused for longest. */
+  private takeScreenNumber(key: string, screens: Map<string, ScreenRecord>): number | undefined {
+    const taken = new Set([...screens.values()].map((screen) => screen.number));
+    for (let number = MAIN_SCREEN + 1; number <= MAX_SCREENS; number += 1) {
+      if (!taken.has(number)) return number;
+    }
+    const [oldest] = [...screens]
+      .filter(([id, screen]) => this.isScreenIdle(key, id, screen, SCREEN_RECLAIM_MS))
+      .sort(([, a], [, b]) => a.lastUsedAt - b.lastUsedAt);
+    if (!oldest) return undefined;
+    // start-screen closes what the number's earlier user left open.
+    screens.delete(oldest[0]);
+    return oldest[1].number;
+  }
+
+  private isScreenIdle(key: string, id: string, screen: ScreenRecord, idleMs: number): boolean {
+    const own = joinScreenKey(key, id);
+    return (
+      !this.busy.has(own) && !this.deps.inUse?.(own) && this.now() - screen.lastUsedAt >= idleMs
+    );
+  }
+
+  private async closeScreenOf(key: string, id: string): Promise<void> {
+    const turn = joinScreenKey(key, id);
+    // Not while a call still works on it.
+    await this.takeTurn(turn);
+    try {
+      const record = this.records.get(key);
+      const screen = record?.screens.get(id);
+      if (!record || !screen) return;
+      // Its number stays taken until its programs are gone.
+      await this.session(key)
+        .exec(["start-screen", String(screen.number), "stop"], { timeoutMs: 30_000 })
+        .catch(() => undefined);
+      record.screens.delete(id);
+    } finally {
+      this.releaseTurn(turn);
     }
   }
 
@@ -652,9 +821,12 @@ export class BotDesktopManager {
    * view-only unless the person has taken over.
    */
   async viewerUrl(botId: string, options: { viewOnly?: boolean } = {}): Promise<string> {
+    const screenId = this.screenOf(botId);
     botId = this.desktopKey(botId);
     await this.ensureRunning(botId);
+    const number = screenId ? await this.openScreen(botId, screenId, "required") : MAIN_SCREEN;
     const record = this.records.get(botId)!;
+    const screen = (screenId && record.screens.get(screenId)) || record;
     if (
       !record.viewerPort ||
       (record.host && (!record.tunnel || record.tunnel.exitCode !== null))
@@ -665,7 +837,7 @@ export class BotDesktopManager {
         : remotePort;
     }
     const port = record.viewerPort;
-    record.lastUsedAt = this.now();
+    this.noteUsed(botId, screenId);
     const params = new URLSearchParams({
       autoconnect: "1",
       resize: "scale",
@@ -673,7 +845,9 @@ export class BotDesktopManager {
       view_only: options.viewOnly === false ? "0" : "1",
       // The view-only password cannot drive the desktop; the full one is handed out after
       // take-over only.
-      password: options.viewOnly === false ? record.password : record.viewPassword,
+      password: options.viewOnly === false ? screen.password : screen.viewPassword,
+      // Which of the desktop's screens to show; see start-desktop.sh.
+      path: `websockify?token=${number}`,
     });
     return `http://127.0.0.1:${port}/vnc.html?${params.toString()}`;
   }
@@ -950,12 +1124,22 @@ export class BotDesktopManager {
   private async stopIdleDesktops(): Promise<void> {
     const limit = this.deps.idleStopMs ?? DEFAULT_IDLE_STOP_MS;
     for (const [botId, record] of this.records) {
-      if (this.busy.has(botId) || this.deps.inUse?.(botId)) continue;
-      if (this.now() - record.lastUsedAt >= limit) await this.stop(botId);
+      if (
+        !this.isBusy(botId) &&
+        !this.deps.inUse?.(botId) &&
+        this.now() - record.lastUsedAt >= limit
+      ) {
+        await this.stop(botId);
+        continue;
+      }
+      for (const [id, screen] of record.screens) {
+        if (!this.isScreenIdle(botId, id, screen, limit)) continue;
+        await this.closeScreenOf(botId, id);
+      }
     }
   }
 
-  private session(botId: string): BotDesktopSession {
+  private session(botId: string, screen: number | null = MAIN_SCREEN): BotDesktopSession {
     const name = this.containerName(botId);
     const host = this.records.get(botId)?.host;
     const exec = (
@@ -971,7 +1155,7 @@ export class BotDesktopManager {
           "--user",
           "bot",
           "--env",
-          "DISPLAY=:1",
+          screen ? `DISPLAY=:${screen}` : "DISPLAY=",
           name,
           ...args,
         ],
@@ -979,6 +1163,7 @@ export class BotDesktopManager {
       );
     return {
       botId,
+      ...(screen ? { screen } : {}),
       exec,
       screenshot: async () => {
         // Its own file per capture: two captures at once must not read each other's write.
@@ -1103,8 +1288,7 @@ export class BotDesktopManager {
     const host = this.desktopHost(botId);
     const image = await this.ensureImage(host);
     const name = this.containerName(botId);
-    const password = randomBytes(6).toString("base64url").slice(0, 8);
-    const viewPassword = randomBytes(6).toString("base64url").slice(0, 8);
+    const passwords = { password: newPassword(), viewPassword: newPassword() };
     // A stopped container keeps its old passwords, so it is recreated; its files live in the
     // bot's home folder (a volume on a server), which is kept.
     await this.container(host, ["rm", "--force", name]).catch(() => undefined);
@@ -1136,8 +1320,9 @@ export class BotDesktopManager {
         `${BOT_DESKTOP_LIMITS.memoryGb}g`,
         "--cpus",
         String(BOT_DESKTOP_LIMITS.cpus),
+        // Threads count too: a browser takes about 200, and each sub-agent can have its own.
         "--pids-limit",
-        "512",
+        "2048",
         "--shm-size",
         "512m",
         "--publish",
@@ -1149,7 +1334,13 @@ export class BotDesktopManager {
       { timeoutMs: 2 * 60 * 1000 },
     );
     const network = this.networkFor(botId);
-    this.records.set(botId, { password, viewPassword, host, lastUsedAt: this.now(), network });
+    this.records.set(botId, {
+      ...passwords,
+      host,
+      lastUsedAt: this.now(),
+      network,
+      screens: new Map(),
+    });
     try {
       await this.limitNetwork(botId, host, image, network);
     } catch (error) {
@@ -1168,7 +1359,7 @@ export class BotDesktopManager {
       '&& mv "$HOME/.vnc/passwd.tmp" "$HOME/.vnc/passwd"',
     ].join(" ");
     await this.session(botId).exec(["sh", "-c", writePasswords], {
-      input: `${password}\n__BEGIN_VIEWONLY__\n${viewPassword}\n`,
+      input: viewerPasswords(passwords),
       timeoutMs: 30_000,
     });
     await this.waitUntilReady(botId);

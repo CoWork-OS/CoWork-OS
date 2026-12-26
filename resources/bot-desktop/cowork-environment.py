@@ -105,6 +105,10 @@ def dispatch(req):
     state = pathlib.Path(tempfile.gettempdir()) / "cowork-environments" / identity
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     tool, args = req["tool"], req.get("input", {})
+    # Which of this desktop's screens the task has; 1 is the desktop's own.
+    screen = int(req.get("screen", 1))
+    if not 1 <= screen <= 9:
+        raise ValueError("Invalid screen")
 
     def file(value, allow_root=False):
         raw = str(value or ".")
@@ -215,7 +219,7 @@ def dispatch(req):
                 subprocess.run(capture, check=True, timeout=10)
                 return {"success": True, "imageBase64": base64.b64encode(bounded_read(image)).decode(), "mediaType": "image/png"}
         if tool == "desktop_open_url":
-            return browser("browser_navigate", args, state, root)
+            return browser("browser_navigate", args, state, root, screen)
         if tool == "desktop_run":
             return command(str(args.get("command", "")), min(300, max(1, int(args.get("timeout_seconds", 60)))))
         argv = ["xdotool"]
@@ -431,13 +435,16 @@ def dispatch(req):
                 "stdout": bounded_read(folder / "stdout")[-102400:].decode("utf-8", "replace"),
                 "stderr": bounded_read(folder / "stderr")[-102400:].decode("utf-8", "replace")}
     if tool.startswith("browser_"):
-        return browser(tool, args, state, root)
+        return browser(tool, args, state, root, screen)
     raise ValueError("This tool is not supported in the selected computer: " + tool)
 
 
-def browser(tool, args, state, root):
+def browser(tool, args, state, root, screen):
     """Bounded CDP connection to Chromium's guest-loopback-only debugging port."""
-    base = "http://127.0.0.1:9222"
+    # Each screen of this desktop has its own browser and profile; screen 1 keeps its sign-ins.
+    port = 9221 + screen
+    base = "http://127.0.0.1:" + str(port)
+    profile = root / ".browser" if screen == 1 else pathlib.Path("/tmp/cowork-screen-" + str(screen)) / "browser"
 
     def http(route, method="GET"):
         with urllib.request.urlopen(urllib.request.Request(base + route, method=method), timeout=10) as response:
@@ -452,8 +459,8 @@ def browser(tool, args, state, root):
     except OSError:
         log = (state / "chromium.log").open("ab")
         subprocess.Popen(["chromium", "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
-                          "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222",
-                          "--user-data-dir=" + str(root / ".browser"), "about:blank"], stdout=log, stderr=log, start_new_session=True)
+                          "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + str(port),
+                          "--user-data-dir=" + str(profile), "about:blank"], stdout=log, stderr=log, start_new_session=True)
         log.close()
         for _ in range(50):
             try:
@@ -484,11 +491,11 @@ def browser(tool, args, state, root):
         raise ValueError("No browser tab is available")
     selected.write_text(tab["id"])
     url = urllib.parse.urlparse(tab["webSocketDebuggerUrl"])
-    if url.hostname not in ("127.0.0.1", "localhost") or url.port != 9222:
+    if url.hostname not in ("127.0.0.1", "localhost") or url.port != port:
         raise ValueError("Unexpected browser debugger endpoint")
-    sock = socket.create_connection(("127.0.0.1", 9222), timeout=15)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=15)
     key = base64.b64encode(os.urandom(16)).decode()
-    sock.sendall(("GET " + url.path + " HTTP/1.1\r\nHost: 127.0.0.1:9222\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    sock.sendall(("GET " + url.path + " HTTP/1.1\r\nHost: 127.0.0.1:" + str(port) + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
 
     def exact(n):
         result = b""

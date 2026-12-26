@@ -23,6 +23,7 @@ export interface HostComputerScreen {
   name: string;
   /** What a window showing it is kept under: the bot, or the task for a task computer. */
   viewerId: string;
+  /** The screen it shows; see `BotDesktopManager.screenKey`. */
   desktopKey: string;
   viewOnly: boolean;
   /** The viewer page on this computer's loopback; empty when another app on it shows it. */
@@ -144,7 +145,7 @@ export class HostComputers {
       const desktopKey =
         binding?.selection.backend === "cua"
           ? binding.resourceId
-          : this.desktops.desktopKey(binding?.resourceId ?? viewerId);
+          : this.desktops.screenKey(binding?.resourceId ?? viewerId);
       return { name, viewerId, desktopKey, viewOnly, url };
     } finally {
       await computer?.close();

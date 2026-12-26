@@ -25,6 +25,30 @@ import {
   resolveAgentDisplayName,
 } from "../utils/agent-lifecycle-rows";
 
+/** Task lists leave the agent's settings out; its computer panel is shown from them. */
+function useWithConfig(task: Task | null): Task | null {
+  const [loaded, setLoaded] = useState<Pick<Task, "id" | "agentConfig"> | null>(null);
+  const missingId = task && !task.agentConfig ? task.id : null;
+  useEffect(() => {
+    if (!missingId || typeof window.electronAPI?.getTask !== "function") return;
+    let current = true;
+    void window.electronAPI
+      .getTask(missingId)
+      .then((full: Task | null) => {
+        if (current && full) setLoaded({ id: full.id, agentConfig: full.agentConfig });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [missingId]);
+  const agentConfig = loaded && loaded.id === missingId ? loaded.agentConfig : undefined;
+  return useMemo(
+    () => (task && agentConfig ? { ...task, agentConfig } : task),
+    [task, agentConfig],
+  );
+}
+
 type SpawnedAgentSidebarProps = {
   parentTask: Task;
   childTasks: Task[];
@@ -151,7 +175,7 @@ export function SpawnedAgentSidebar({
       messageId?: string;
     };
   } | null>(null);
-  const selectedTask = resolveSpawnedAgentSidebarTask(childTasks, selectedTaskId);
+  const selectedTask = useWithConfig(resolveSpawnedAgentSidebarTask(childTasks, selectedTaskId));
   useEffect(() => {
     setSendError(null);
     setSendStatus(null);

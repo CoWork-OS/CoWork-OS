@@ -2402,6 +2402,7 @@ export class TaskExecutor {
     const persistedTask = this.daemon.getTask?.(this.task.id);
     if (
       persistedTask?.agentConfig?.executionEnvironmentBinding ||
+      persistedTask?.agentConfig?.executionEnvironment ||
       this.task.agentConfig?.executionEnvironmentBinding
     ) {
       const ready = await this.daemon.prepareTaskComputerCompletion(this.task.id);

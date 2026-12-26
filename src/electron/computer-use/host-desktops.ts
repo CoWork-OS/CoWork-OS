@@ -8,7 +8,8 @@ import {
   type BotDesktopDeps,
 } from "./bot-desktop-manager";
 import { BotTaskRecordings } from "./bot-task-recordings";
-import type { EncodedFrame } from "./computer-view-service";
+import { computerScreens } from "./computer-screens";
+import { ComputerViewService, type EncodedFrame } from "./computer-view-service";
 
 const log = createLogger("HostDesktops");
 
@@ -37,6 +38,17 @@ export function botDesktopDeps(roles: DesktopRoleSource, dataDir: () => string):
         .filter((host): host is string => typeof host === "string" && host.length > 0),
     hostUid: process.getuid?.(),
   };
+}
+
+/**
+ * Whether a person is using a desktop, or one screen of it: neither is closed as idle then. A
+ * sub-agent's screen also stays while it is held, since another sub-agent could be given it.
+ */
+export function isDesktopInUse(key: string): boolean {
+  return (
+    computerScreens.isOpen(key) ||
+    (key.includes("#") && ComputerViewService.getInstance().isScreenHeld(key))
+  );
 }
 
 /** Taught tasks, sealed with the host's safe storage when it can encrypt. */

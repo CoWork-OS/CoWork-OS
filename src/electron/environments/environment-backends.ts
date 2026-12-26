@@ -2,8 +2,17 @@ import { dispatchExternal } from "../agent/runtime/external-action";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
-import type { ExecutionEnvironmentBinding } from "../../shared/execution-environment";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
+import {
+  ENVIRONMENT_BROWSER_TOOLS,
+  ENVIRONMENT_DESKTOP_TOOLS,
+  type ExecutionEnvironmentBinding,
+} from "../../shared/execution-environment";
+import {
+  BotDesktopManager,
+  findBotDesktopResources,
+  type BotDesktopScreenNeed,
+  type BotDesktopSession,
+} from "../computer-use/bot-desktop-manager";
 import { StdioTransport } from "../mcp/client/transports/StdioTransport";
 import { MCP_METHODS } from "../mcp/types";
 
@@ -16,7 +25,10 @@ export interface EnvironmentBackend {
     operation: string,
     signal?: AbortSignal,
   ): Promise<Any>;
+  /** Gives up what the binding owns: its computer, or a sub-agent's own screen on a shared one. */
   release(binding: ExecutionEnvironmentBinding): Promise<void>;
+  /** False while there is nothing to capture. Left out when the desktop always has a screen. */
+  hasScreen?(binding: ExecutionEnvironmentBinding): boolean;
   screenshot?(binding: ExecutionEnvironmentBinding): Promise<Buffer>;
   viewer?(binding: ExecutionEnvironmentBinding, viewOnly: boolean): Promise<string>;
   close?(): Promise<void>;
@@ -29,6 +41,12 @@ function workerSource(): string {
   return readFileSync(join(folder, "cowork-environment.py"), "utf8");
 }
 
+/** Files and receipts need no display; a command may start a program that opens a window. */
+function screenNeed(tool: string): BotDesktopScreenNeed {
+  if (ENVIRONMENT_BROWSER_TOOLS.has(tool) || ENVIRONMENT_DESKTOP_TOOLS.has(tool)) return "required";
+  return tool === "run_command" || tool === "execute_code" ? "optional" : "none";
+}
+
 export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
   async allocate(binding: ExecutionEnvironmentBinding) {
     const manager = BotDesktopManager.getInstance();
@@ -37,7 +55,7 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
     const resourceId = binding.resourceId.startsWith("environment:")
       ? binding.resourceId
       : manager.bindEnvironment(binding.id, binding.botId, binding.selection.lifetime);
-    await manager.withDesktop(resourceId, async () => undefined);
+    await manager.withDesktop(resourceId, async () => undefined, { screen: "none" });
     return { resourceId, cwd: "/home/bot/work" };
   }
 
@@ -51,7 +69,7 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
     signal?.throwIfAborted();
     const manager = BotDesktopManager.getInstance();
     manager.restoreEnvironment(binding.resourceId);
-    return manager.withDesktop(binding.resourceId, async (desktop) => {
+    const work = async (desktop: BotDesktopSession) => {
       signal?.throwIfAborted();
       const cancel = () => {
         void this.cancel(binding, operation).catch(() => undefined);
@@ -68,6 +86,7 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
               tool,
               input,
               operation,
+              screen: desktop.screen,
             }),
             timeoutMs: 330_000,
           }),
@@ -77,7 +96,8 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
       }
       signal?.throwIfAborted();
       return JSON.parse(result.stdout.toString("utf8"));
-    });
+    };
+    return manager.withDesktop(binding.resourceId, work, { screen: screenNeed(tool) });
   }
 
   async cancel(binding: ExecutionEnvironmentBinding, operation: string) {
@@ -98,6 +118,11 @@ export class BotDesktopEnvironmentBackend implements EnvironmentBackend {
     manager.restoreEnvironment(binding.resourceId);
     if (binding.owned && binding.selection.lifetime === "task")
       await manager.deleteEnvironment(binding.resourceId);
+    else await manager.closeScreen(binding.resourceId);
+  }
+
+  hasScreen(binding: ExecutionEnvironmentBinding) {
+    return BotDesktopManager.getInstance().hasScreen(binding.resourceId);
   }
 
   async screenshot(binding: ExecutionEnvironmentBinding) {

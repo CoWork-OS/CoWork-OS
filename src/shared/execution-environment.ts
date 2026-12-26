@@ -202,14 +202,18 @@ export function isToolSupportedInEnvironment(name: string): boolean {
   );
 }
 
-/** Identity of the physical desktop; placement policy is not part of its control lease. */
+/**
+ * Identity of the screen a task works on; placement policy is not part of its control lease.
+ * Sub-agents with screens of their own on one computer have different keys.
+ */
 export function environmentControlKey(binding: ExecutionEnvironmentBinding): string {
   if (
     binding.selection.backend === "bot-desktop" &&
     binding.resourceId.startsWith("environment:")
   ) {
     const placement = JSON.parse(binding.resourceId.slice(12));
-    return `bot-desktop:${placement.host || "local"}:${placement.key}`;
+    const screen = placement.screen ? `#${placement.screen}` : "";
+    return `bot-desktop:${placement.host || "local"}:${placement.key}${screen}`;
   }
   return `${binding.selection.backend}:${binding.resourceId}`;
 }

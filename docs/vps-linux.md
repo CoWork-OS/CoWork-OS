@@ -325,7 +325,9 @@ choose **Fresh Linux computer** in **Build**. Both say how many can run at once 
 To watch a bot's desktop, open the browser app, then the bot's task or conversation, and choose
 **Open desktop**. The screen comes through CoWork OS's own signed-in connection, so there is no
 extra port to open. It only shows the desktop until you choose **Take over**. The bot then cannot
-use its computer until you choose **Hand back**.
+use its computer until you choose **Hand back**. When a task on a Linux computer starts
+sub-agents, each has its own screen there: open the task, choose the sub-agent under **Subagents**,
+and watch or take over that screen the same way.
 
 Desktops stop after an hour without use and when CoWork OS stops. Leftovers from a crash are
 stopped at the next start. See [Task computers](task-computers.md) for what they can do.

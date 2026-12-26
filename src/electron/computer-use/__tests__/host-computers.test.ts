@@ -7,7 +7,7 @@ describe("HostComputers", () => {
   const view = () => ComputerViewService.getInstance();
   let desktops: {
     viewerUrl: ReturnType<typeof vi.fn>;
-    desktopKey: (id: string) => string;
+    screenKey: (id: string) => string;
     stop: ReturnType<typeof vi.fn>;
     captureIfRunning: ReturnType<typeof vi.fn>;
   };
@@ -17,7 +17,7 @@ describe("HostComputers", () => {
     ComputerViewService.resetForTesting({ encodeFrame: () => null });
     desktops = {
       viewerUrl: vi.fn(async () => "http://127.0.0.1:4100/vnc.html?password=x"),
-      desktopKey: (id) => `key-${id}`,
+      screenKey: (id) => `key-${id}`,
       stop: vi.fn(async () => undefined),
       captureIfRunning: vi.fn(async () => Buffer.from("png")),
     };

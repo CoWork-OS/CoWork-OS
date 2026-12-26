@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Two bots use their own desktops at the same time in the real Node daemon, with real
-// containers and a synthetic local model. Then a person watches one of them in the browser app,
-// takes it over, types, and hands it back, starts a build on a fresh Linux computer and creates
+// containers and a synthetic local model, and two sub-agents of one task each use a browser on
+// their own screen of its computer. Then a person watches a bot and a sub-agent in the browser
+// app, takes each over, types, and hands it back, starts a build on a fresh Linux computer and creates
 // a bot that works on one. No account or paid model call.
 //
 //   npm run build:daemon && npm run build:web && node scripts/qa/smoke-daemon-bot-desktop.cjs
@@ -53,6 +54,38 @@ const steps = (bot) => [
 /** A build started in the browser app, which should run on a fresh computer. */
 const BUILD = { prompt: "Build the page for probe gamma", command: "hostname; pwd" };
 
+/**
+ * A task on its own computer that hands work to two sub-agents. Each opens a page in a browser on
+ * its own screen, types there with the real keyboard, and then waits while a person looks.
+ */
+const TEAM = {
+  prompt: "Start two sub-agents. Each opens its test page in the browser and types in it.",
+};
+const HELPERS = ["one", "two"].map((name, index) => ({
+  name,
+  prompt: `Open test page ${name} in the browser and type in its field.`,
+  marker: `typed-by-helper-${name}`,
+  port: 8801 + index,
+  step: 0,
+}));
+const helperSteps = ({ name, port, marker }) => [
+  [
+    "run_command",
+    {
+      command:
+        `mkdir -p ${name} && echo ${Buffer.from(page).toString("base64")} | base64 -d > ${name}/index.html; ` +
+        `cd ${name}; nohup python3 -m http.server ${port} --bind 127.0.0.1 >/dev/null 2>requests.log & sleep 1`,
+    },
+  ],
+  ["browser_navigate", { url: `http://127.0.0.1:${port}/` }],
+  ["desktop_click", { x: 500, y: 500 }],
+  ["desktop_type", { text: marker }],
+  ["desktop_screenshot", {}],
+];
+let letHelpersFinish;
+const personIsDone = new Promise((resolve) => (letHelpersFinish = resolve));
+const call = ([name, args]) => ({ function: { name, arguments: args } });
+
 /** Plays each bot's steps and keeps the tool results it is sent back. */
 const provider = http.createServer(async (req, res) => {
   let body = "";
@@ -101,6 +134,28 @@ const provider = http.createServer(async (req, res) => {
       message.tool_calls = [
         { function: { name: "run_command", arguments: { command: BUILD.command } } },
       ];
+    }
+  }
+  // A sub-agent's brief quotes the task that started it.
+  const helper =
+    text.includes("STRUCTURED DELEGATION BRIEF") &&
+    HELPERS.find(({ prompt }) => text.includes(prompt));
+  if (!helper && text.includes(TEAM.prompt) && tools.includes("spawn_agent") && !TEAM.asked) {
+    TEAM.asked = true;
+    message.content = "";
+    message.tool_calls = HELPERS.map(({ name, prompt }) =>
+      call(["spawn_agent", { prompt, title: `Helper ${name}`, worker_role: "implementer" }]),
+    );
+  } else if (helper && tools.includes("browser_navigate")) {
+    const plan = helperSteps(helper);
+    if (helper.step < plan.length) {
+      message.content = "";
+      message.tool_calls = [call(plan[helper.step])];
+      helper.step += 1;
+    } else {
+      // The model answers one request at a time, so this also holds the other sub-agent's.
+      TEAM.waiting = true;
+      await personIsDone;
     }
   }
   res.end(
@@ -166,12 +221,66 @@ function runningDesktops() {
     .filter(Boolean);
 }
 
-/** What the page inside a bot's desktop last had in its field. */
-function typedOn(bot) {
-  const name = runningDesktops().find((candidate) => candidate === bot.container);
-  return execFileSync(runtime, ["exec", name, "tail", "-n", "1", "/home/bot/work/requests.log"])
+/** What the page on a bot's or sub-agent's screen last had in its field. */
+function typedOn({ container, folder = "" }) {
+  const log = path.posix.join("/home/bot/work", folder, "requests.log");
+  return execFileSync(runtime, ["exec", container, "tail", "-n", "1", log])
     .toString()
     .match(/typed\?v=(\S*)/)?.[1];
+}
+
+/** With a live screen open: watching cannot type, taking over can, handing back ends it. */
+async function takeOverAndHandBack(page, user, title, shot) {
+  const dialog = page.getByRole("dialog", { name: title });
+  const canvas = dialog.locator("canvas");
+  await canvas.waitFor({ state: "visible" });
+  await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
+  await sleep(1500);
+  await shot(`watching-${user.name}`);
+  const type = async (text) => {
+    await canvas.click({ position: { x: 800, y: 487 } });
+    await page.keyboard.type(text, { delay: 40 });
+    await sleep(1000);
+  };
+  await type("watching");
+  assert.equal(typedOn(user), user.marker, "Watching must not type.");
+
+  await dialog.getByRole("button", { name: "Take over" }).click();
+  await dialog.locator(".is-controlling").waitFor();
+  await sleep(1000);
+  await type("-person");
+  await shot(`in-control-${user.name}`);
+  assert.equal(typedOn(user), `${user.marker}-person`, "The person types after taking over.");
+
+  await dialog.getByRole("button", { name: "Hand back" }).click();
+  await dialog.locator(".is-controlling").waitFor({ state: "detached" });
+  await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
+  await type("-after");
+  assert.equal(typedOn(user), `${user.marker}-person`, "Handing back ends the person's control.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+}
+
+/** The same on one sub-agent's own screen, while the other one's stays as it was. */
+async function useHelperScreen(page, shot) {
+  const [helper, other] = HELPERS;
+  await page.getByText("Team", { exact: true }).first().click();
+  await page.getByRole("button", { name: /Subagents/ }).click();
+  await page
+    .getByRole("button", { name: /Helper one/ })
+    .last()
+    .click();
+  const panel = page
+    .getByRole("complementary", { name: "Spawned agents", exact: true })
+    .getByRole("complementary", { name: "Task computer", exact: true });
+  await panel.getByRole("button", { name: "Open desktop" }).click();
+  await takeOverAndHandBack(page, helper, "Task computer", shot);
+  assert.equal(typedOn(other), other.marker, "The other sub-agent's screen was not touched.");
+  letHelpersFinish();
+  await until(
+    () => runningDesktops().length === BOTS.length,
+    "The computer the sub-agents shared was kept.",
+  );
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 }
 
 /** A person watches the bot's desktop in the browser app, takes it over and hands it back. */
@@ -201,37 +310,12 @@ async function useInBrowserApp(bot, origin, code) {
     const panel = page.getByRole("complementary", { name: "Task computer", exact: true });
     await panel.getByRole("button", { name: "Open desktop" }).click();
 
-    const dialog = page.getByRole("dialog", { name: bot.name });
-    const canvas = dialog.locator("canvas");
-    await canvas.waitFor({ state: "visible" });
-    await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
-    await sleep(1500);
-    await shot("watching");
-    const type = async (text) => {
-      await canvas.click({ position: { x: 1100, y: 487 } });
-      await page.keyboard.type(text, { delay: 40 });
-      await sleep(1000);
-    };
-    await type("watching");
-    assert.equal(typedOn(bot), bot.marker, "Watching must not type.");
-
-    await dialog.getByRole("button", { name: "Take over" }).click();
-    await dialog.locator(".is-controlling").waitFor();
-    await sleep(1000);
-    await type("-person");
-    await shot("in-control");
-    assert.equal(typedOn(bot), `${bot.marker}-person`, "The person types after taking over.");
-
-    await dialog.getByRole("button", { name: "Hand back" }).click();
-    await dialog.locator(".is-controlling").waitFor({ state: "detached" });
-    await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
-    await type("-after");
-    assert.equal(typedOn(bot), `${bot.marker}-person`, "Handing back ends the person's control.");
+    await takeOverAndHandBack(page, bot, bot.name, shot);
     assert.ok(
       sockets.every((url) => url.origin === origin.replace("http", "ws")),
       "The page talks to CoWork's own address only.",
     );
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await useHelperScreen(page, shot);
 
     await page.getByText("Chat", { exact: true }).first().click();
     await page.getByRole("button", { name: "Show panel" }).click();
@@ -329,6 +413,7 @@ async function main() {
         COWORK_LLM_PROVIDER: "ollama",
         OLLAMA_BASE_URL: `http://127.0.0.1:${provider.address().port}`,
         OLLAMA_MODEL: "fixture-model",
+        COWORK_OLLAMA_NUM_CTX: "65536",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -395,9 +480,33 @@ async function main() {
     assignedAgentRoleId: bot.id,
     agentConfig: { botConversation: true },
   });
+  const before = runningDesktops();
+  await request("task.create", {
+    title: "Team",
+    prompt: TEAM.prompt,
+    workspaceId,
+    agentConfig: {
+      permissionMode: "bypass_permissions",
+      accessProfileId: "full_access",
+      executionEnvironment: { backend: "bot-desktop", lifetime: "task" },
+    },
+  });
+  await until(
+    () => TEAM.waiting && HELPERS.every((helper) => helper.step === helperSteps(helper).length),
+    "The sub-agents did not open their pages.",
+  );
+  const shared = runningDesktops().filter((name) => !before.includes(name));
+  assert.equal(shared.length, 1, "The sub-agents share one computer.");
+  for (const helper of HELPERS) {
+    Object.assign(helper, { container: shared[0], folder: helper.name });
+    assert.equal(typedOn(helper), helper.marker, `Helper ${helper.name} typed on its own screen.`);
+  }
+  console.log("Two sub-agents used browsers on their own screens while both bots' stayed open.");
   const { code } = await request("web.pair", {});
   await useInBrowserApp(bot, `http://127.0.0.1:${port}`, code);
-  console.log("A person watched, took over and handed back a desktop in the browser app.");
+  console.log(
+    "A person watched, took over and handed back a bot's and a sub-agent's screen in the browser app.",
+  );
   console.log(
     "A build ran on a fresh computer and a bot was given one, both from the browser app.",
   );

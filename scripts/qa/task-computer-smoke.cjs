@@ -40,6 +40,7 @@ async function main() {
   };
   const daemon = {
     getTask: (id) => tasks.get(id),
+    getChildTasks: async (id) => [...tasks.values()].filter((task) => task.parentTaskId === id),
     updateTask: (id, update) => tasks.set(id, { ...tasks.get(id), ...structuredClone(update) }),
     logEvent: (_id, type, event) => {
       if (type === "artifact_created") console.log("Published:", event.path);
@@ -63,6 +64,84 @@ async function main() {
   };
   const a = make("computer-a"),
     b = make("computer-b");
+  const bindingOf = (id) => tasks.get(id).agentConfig.executionEnvironmentBinding;
+  const guest = (id, args) =>
+    execFileSync(runtime, [
+      "exec",
+      manager.containerName(manager.restoreEnvironment(bindingOf(id).resourceId)),
+      ...args,
+    ]).toString();
+  const guestPrograms = (name) =>
+    Number(guest("computer-a", ["sh", "-c", `pgrep -c -x ${name} || true`]).trim());
+
+  /** Two helpers of one task: same files, their own screens and browsers, all at once. */
+  async function helpersOnOwnScreens(parent) {
+    const started = ["helper-1", "helper-2"].map((id) => {
+      const computer = make(id);
+      const task = tasks.get(id);
+      task.parentTaskId = "computer-a";
+      task.agentConfig.executionEnvironmentParentTaskId = "computer-a";
+      task.agentConfig.executionEnvironment.outputPaths = [];
+      task.agentConfig.executionEnvironment.inputPaths = [];
+      return { id, computer };
+    });
+    const page = (id) =>
+      `<title>${id}</title><input aria-label="Name"><script>if(!document.cookie)document.cookie="who=${id}"</script>`;
+    await Promise.all(
+      started.map(async ({ id, computer }) => {
+        await computer.execute("write_file", { path: `${id}.html`, content: page(id) });
+        const url = `http://127.0.0.1:8765/${id}.html`;
+        const opened = await computer.execute("browser_navigate", { url });
+        assert.equal(opened.success, true, JSON.stringify(opened));
+      }),
+    );
+    assert.match(
+      (await parent.execute("read_file", { path: "helper-1.html" })).content,
+      /helper-1/,
+    );
+    await Promise.all(
+      started.map(async ({ id, computer }) => {
+        const snapshot = await computer.execute("browser_snapshot", {});
+        assert.equal(snapshot.title, id);
+        const { result } = await computer.execute("browser_evaluate", {
+          script: "document.cookie",
+        });
+        assert.equal(result, `who=${id}`, "helpers share a browser profile");
+        const field = snapshot.nodes.find((node) => node.name === "Name");
+        await computer.execute("browser_click", { ref: field.ref });
+        await computer.execute("desktop_type", { text: `typed by ${id}` });
+      }),
+    );
+    const images = [];
+    for (const { id, computer } of started) {
+      const typed = await computer.execute("browser_evaluate", {
+        script: "document.querySelector('input').value",
+      });
+      assert.equal(typed.result, `typed by ${id}`, JSON.stringify(typed));
+      const image = await computer.execute("desktop_screenshot", {});
+      images.push(image.imageBase64);
+      if (process.env.COWORK_QA_SHOTS)
+        fs.writeFileSync(
+          path.join(process.env.COWORK_QA_SHOTS, `${id}.png`),
+          Buffer.from(image.imageBase64, "base64"),
+        );
+    }
+    assert.notEqual(images[0], images[1]);
+    // The parent's page was not touched.
+    assert.equal((await parent.execute("browser_snapshot", {})).title, "Guest acceptance");
+    // Taking over one helper stops that helper only.
+    const view = ComputerViewService.getInstance();
+    view.takeOver("helper-1");
+    await assert.rejects(started[0].computer.execute("browser_snapshot", {}), /taken over/);
+    assert.equal((await started[1].computer.execute("browser_snapshot", {})).title, "helper-2");
+    assert.equal((await parent.execute("browser_snapshot", {})).title, "Guest acceptance");
+    view.handBack("helper-1");
+    assert.equal(guestPrograms("Xvfb"), 3);
+    console.log(
+      "Two helpers used their own screens and browsers at once on their task's computer.",
+    );
+    return started;
+  }
   let server;
   let database;
   let realDaemon;
@@ -129,13 +208,20 @@ async function main() {
     const image = await a.execute("desktop_screenshot", {});
     assert.ok(image.imageBase64?.length > 100);
     const view = ComputerViewService.getInstance();
+    const helpers = await helpersOnOwnScreens(a);
     view.takeOver("computer-a");
     await assert.rejects(a.execute("run_command", { command: "pwd" }), /taken over/);
     view.handBack("computer-a");
     await a.execute("stop_process", { process_id: server.process_id });
     server = undefined;
+    for (const helper of helpers) {
+      tasks.get(helper.id).status = "completed";
+      assert.deepEqual(await helper.computer.finish(), { retained: true });
+    }
+    assert.equal(guestPrograms("Xvfb"), 1, "a finished helper left its screen running");
     for (const computer of [a, b]) await computer.finish();
     for (const task of tasks.values()) {
+      if (task.parentTaskId) continue;
       const binding = task.agentConfig.executionEnvironmentBinding;
       assert.equal(binding.state, "released");
       assert.equal(binding.exported.length, 1);

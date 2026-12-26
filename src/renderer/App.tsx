@@ -4704,11 +4704,21 @@ export function App() {
     [addToast, syncPendingInputRequests],
   );
 
-  const handleSessionApproveAllConfirm = () => {
+  const handleSessionApproveAllConfirm = async () => {
+    // The main process keeps this setting so it survives HMR and renderer resets. It refuses a
+    // guest of a shared session, so nothing here may act as if it were on until it is saved.
+    try {
+      await window.electronAPI.setSessionAutoApprove(true);
+    } catch (error) {
+      console.error("Failed to turn on session auto-approve:", error);
+      addToast({
+        type: "error",
+        title: "Auto-approve is still off",
+        message: "It could not be turned on. In a shared session, only the owner can do this.",
+      });
+      return;
+    }
     setSessionAutoApproveAll(true);
-
-    // Persist to main process so it survives HMR / renderer state resets
-    void window.electronAPI.setSessionAutoApprove(true);
 
     setComputerUseAppGrantApproval(null);
     setGenericApproval(null);
@@ -10410,7 +10420,7 @@ export function App() {
             <ApproveAllSessionWarningDialog
               onConfirm={() => {
                 setApproveAllSessionWarningOpen(false);
-                handleSessionApproveAllConfirm();
+                void handleSessionApproveAllConfirm();
               }}
               onCancel={() => {
                 setApproveAllSessionWarningOpen(false);

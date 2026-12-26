@@ -17,7 +17,7 @@ vi.mock("electron", () => ({
 }));
 
 import { IPC_CHANNELS, type ManagedSession } from "../../../shared/types";
-import { InputRequestRepository } from "../../database/repository-facades";
+import { ArtifactRepository, InputRequestRepository } from "../../database/repository-facades";
 import { TaskStore } from "../../database/repositories";
 import { DatabaseManager } from "../../database/schema";
 import { ManagedSessionStore } from "../../managed/repositories";
@@ -321,6 +321,30 @@ describeWithSqlite("IPC handlers called from a window that accepted a session in
       await call(channel, OWNER, payload(hidden.sessionId));
       await call(channel, OWNER, payload(shared.sessionId));
       expect(sessions[method]).toHaveBeenCalledTimes(2);
+    });
+
+    it("lets a guest attach only artifacts from tasks shared with them", async () => {
+      const artifacts = new ArtifactRepository(manager.getDatabase());
+      const add = (taskId: string) =>
+        artifacts.create({
+          taskId,
+          path: path.join(directory, `${taskId}.txt`),
+          mimeType: "text/plain",
+          sha256: "0".repeat(64),
+          size: 1,
+          createdAt: Date.now(),
+        });
+      const send = (windowId: number, artifactId: string) =>
+        call(IPC_CHANNELS.MANAGED_SESSION_SEND_USER_MESSAGE_IPC, windowId, {
+          sessionId: shared.sessionId,
+          content: [{ type: "file", artifactId }],
+        });
+      const hiddenArtifact = await add(hidden.taskId);
+      await expect(send(CONTRIBUTOR, hiddenArtifact.id)).rejects.toThrow(NOT_MEMBER);
+      expect(sessions.sendUserMessage).not.toHaveBeenCalled();
+      await send(CONTRIBUTOR, (await add(shared.taskId)).id);
+      await send(OWNER, hiddenArtifact.id);
+      expect(sessions.sendUserMessage).toHaveBeenCalledTimes(2);
     });
 
     it("lists only shared sessions for a guest and passes the owner's request through", async () => {

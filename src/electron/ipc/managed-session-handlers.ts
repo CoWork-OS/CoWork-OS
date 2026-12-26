@@ -42,6 +42,16 @@ export function setupManagedSessionHandlers(deps: ManagedSessionHandlerDeps): vo
     if (principals.isLocalOwner(principalId)) return;
     await principals.authorizeManagedSession(sessionId, capability, principalId);
   };
+  /** The service gives the agent an attached artifact's path, so a guest must be able to see it. */
+  const authorizeAttachments = async (event: IpcMainInvokeEvent, content: Any): Promise<void> => {
+    const principalId = principals.principalForClient(event.sender.id);
+    if (principals.isLocalOwner(principalId)) return;
+    for (const item of content) {
+      if (item?.type === "file") {
+        await principals.authorizeArtifact(item.artifactId, "view", principalId);
+      }
+    }
+  };
 
   ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_LIST_IPC, async (event, params?: Any) => {
     const principalId = principals.principalForClient(event.sender.id);
@@ -72,9 +82,11 @@ export function setupManagedSessionHandlers(deps: ManagedSessionHandlerDeps): vo
     async (event, request: Any) => {
       const validatedSessionId = validateInput(StringIdSchema, request?.sessionId, "session ID");
       await authorizeSession(event, validatedSessionId, "contribute");
+      const content = request.content || [];
+      await authorizeAttachments(event, content);
       return managedSessionService.sendUserMessage(
         validatedSessionId,
-        request.content || [],
+        content,
         typeof request.expectedTurnId === "string" ? request.expectedTurnId : undefined,
       );
     },

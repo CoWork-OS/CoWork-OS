@@ -69,7 +69,6 @@ import {
   DEFAULT_WORKSPACE_PERMISSIONS,
   Task,
   TEMP_WORKSPACE_NAME,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
   AgentRole,
   Workspace,
   WorkspacePermissions,
@@ -80,7 +79,6 @@ import {
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { buildGatewayOriginRefs } from "../../shared/task-origin-refs";
-import * as os from "os";
 import { LLMProviderFactory, LLMSettings } from "../agent/llm/provider-factory";
 import { LLMProviderType } from "../agent/llm/types";
 import { recordLlmCallError, recordLlmCallSuccess } from "../agent/llm/usage-telemetry";
@@ -114,7 +112,10 @@ import { applyResearchChatRouting } from "./router-research-routing";
 import { extractJsonValues } from "../utils/json-utils";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
-  ensureTempWorkspaceDirectoryPathSync,
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
+  isTempWorkspacePath,
   pruneTempWorkspaces,
 } from "../utils/temp-workspace";
 import {
@@ -956,10 +957,7 @@ export class MessageRouter {
     workspacePath: string,
     existing?: Workspace,
   ): Promise<Workspace> {
-    const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-      path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
-      workspacePath,
-    );
+    const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(workspacePath);
 
     const createdAt = existing?.createdAt ?? Date.now();
     const lastUsedAt = Date.now();
@@ -1005,11 +1003,7 @@ export class MessageRouter {
 
     const workspacePath = typeof workspace.path === "string" ? workspace.path.trim() : "";
     if (workspacePath) {
-      const tempRoot = path.resolve(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
-      const resolvedPath = path.resolve(workspacePath);
-      if (resolvedPath === tempRoot || resolvedPath.startsWith(`${tempRoot}${path.sep}`)) {
-        return false;
-      }
+      if (isTempWorkspacePath(workspacePath)) return false;
     }
 
     return true;
@@ -1157,7 +1151,7 @@ export class MessageRouter {
     const createNew = options?.createNew === true;
     let workspace: Workspace;
     if (sessionId) {
-      const tempRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
+      const tempRoot = getTempWorkspaceRoot();
       const identity = createNew
         ? createUniqueScopedTempWorkspaceDirectorySync(
             tempRoot,
@@ -1186,7 +1180,7 @@ export class MessageRouter {
         );
       } else {
         const created = createUniqueScopedTempWorkspaceDirectorySync(
-          path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
+          getTempWorkspaceRoot(),
           "gateway",
         );
         workspace = await this.ensureTempWorkspaceRecord(created.workspaceId, created.path);
@@ -1196,7 +1190,8 @@ export class MessageRouter {
     try {
       await pruneTempWorkspaces({
         db: this.db,
-        tempWorkspaceRoot: path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });

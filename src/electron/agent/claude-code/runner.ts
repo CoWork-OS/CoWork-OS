@@ -23,6 +23,11 @@ import {
   type Workspace,
 } from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
+import {
+  recreateMissingTempWorkspaceDirectorySync,
+  TEMP_FOLDER_LOST_MESSAGE,
+  TEMP_FOLDER_LOST_NOTE,
+} from "../../utils/temp-workspace";
 import type { LLMImageContent } from "../llm/types";
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
 import {
@@ -448,6 +453,15 @@ export class ClaudeCodeRunner {
             "Claude Code starts a new conversation for this session. It gets the text of the earlier messages, but not what its tools returned.",
           state: "active",
         });
+      }
+      const { isTemp, path: folder } = this.input.getWorkspace();
+      if (isTemp && recreateMissingTempWorkspaceDirectorySync(folder)) {
+        this.input.emitEvent("progress_update", {
+          phase: "claude_code_runtime",
+          message: TEMP_FOLDER_LOST_MESSAGE,
+          state: "active",
+        });
+        prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
       }
       const first = history
         ? `This conversation continues from an earlier one. Its messages were:\n\n${history}\n\nThe user's new message is:\n\n${prompt}`

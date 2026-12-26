@@ -1,4 +1,4 @@
-import type { Task } from "../../shared/types";
+import { isTempWorkspaceId, type Task } from "../../shared/types";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -9,6 +9,7 @@ export interface TaskDeletionDeps<Refs> {
     isInTemporarySession(id: string): MaybePromise<boolean>;
     findStartedTaskIds(id: string): MaybePromise<string[]>;
     findTemporaryTaskIds(): MaybePromise<string[]>;
+    countByWorkspace(workspaceId: string): MaybePromise<number>;
     delete(id: string, options: { purgeDerivedMemory?: boolean }): MaybePromise<void>;
   };
   workspaces: { findById(id: string): MaybePromise<{ path?: string } | undefined> };
@@ -27,6 +28,8 @@ export interface TaskDeletionDeps<Refs> {
     workspacePath?: string | null;
     purgeDerivedMemory: boolean;
   }): Promise<unknown>;
+  /** Deletes the files in the folder a session without a folder of its own worked in. */
+  emptyTempFolder(workspacePath: string): Promise<void>;
   logger: { warn(message: string, error?: unknown): void };
 }
 
@@ -130,6 +133,18 @@ export function createTaskDeleter<Refs>(deps: TaskDeletionDeps<Refs>) {
     }
   };
 
+  /** The files of a temporary session go with it, unless another session works in the folder. */
+  const emptyUnusedTempFolder = async (workspaceId: string): Promise<void> => {
+    if (!isTempWorkspaceId(workspaceId)) return;
+    try {
+      if ((await tasks.countByWorkspace(workspaceId)) > 0) return;
+      const folder = (await deps.workspaces.findById(workspaceId))?.path;
+      if (folder) await deps.emptyTempFolder(folder);
+    } catch (error) {
+      logger.warn("[Temporary session] Could not delete its files:", error);
+    }
+  };
+
   /** Delete one task and everything derived from it (the TASK_DELETE path). */
   const deleteTaskCompletely = async (id: string): Promise<void> => {
     const existingTask = await tasks.findById(id);
@@ -149,6 +164,7 @@ export function createTaskDeleter<Refs>(deps: TaskDeletionDeps<Refs>) {
     if (inTemporarySession) await deleteStartedTasks(id);
 
     await removeStoppedTask(id, existingTask, queuedAttachmentRefs);
+    if (inTemporarySession && existingTask) await emptyUnusedTempFolder(existingTask.workspaceId);
   };
 
   /**

@@ -752,6 +752,38 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(fs.existsSync(log)).toBe(false);
   });
 
+  it("goes on in an empty folder when a restart removed the temporary one", async () => {
+    vi.stubEnv("COWORK_USER_DATA_DIR", base);
+    try {
+      const folder = path.join(base, "cowork-os-temp", "ui-session-a");
+      const workspace = {
+        id: "__temp_workspace__:ui-session-a",
+        path: folder,
+        isTemp: true,
+        permissions: { read: true, write: true, shell: true, network: true },
+      } as Workspace;
+      saved = SESSION;
+      steps({ init: {} }, done());
+      env.FAKE_RESUME_STEPS = JSON.stringify([{ init: {} }, done({ result: "Continued" })]);
+      const more = { getWorkspace: () => workspace };
+      expect((await create(more).prompt("More")).assistantText).toBe("Continued");
+      expect(starts()[0].cwd).toBe(folder);
+      expect(starts()[0].args.slice(-2)).toEqual(["--resume", SESSION]);
+      expect(starts()[0].stdin.message.content[0].text).toMatch(/made again, empty[^]*More$/);
+      const lost = () =>
+        events.filter((event) =>
+          String(event.payload.message).includes("temporary folder was gone"),
+        );
+      expect(lost()).toHaveLength(1);
+
+      await create(more).prompt("Again");
+      expect(lost()).toHaveLength(1);
+      expect(starts()[1].stdin.message.content[0].text).toBe("Again");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("continues the saved conversation, or says so when it is gone", async () => {
     saved = SESSION;
     steps({ init: {} }, done());

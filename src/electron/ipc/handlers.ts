@@ -322,7 +322,6 @@ import {
   UpdateInfo,
   UpdatePreferences,
   TEMP_WORKSPACE_NAME,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
   Workspace,
   AgentRole as _AgentRole,
   Task,
@@ -758,7 +757,10 @@ import { VoiceSettingsManager } from "../voice/voice-settings-manager";
 import { getVoiceService } from "../voice/VoiceService";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
-  ensureTempWorkspaceDirectoryPathSync,
+  emptyTempWorkspaceDirectory,
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
   pruneTempWorkspaces,
 } from "../utils/temp-workspace";
 import type { TriggerEvent } from "../triggers/types";
@@ -2510,8 +2512,6 @@ export async function setupIpcHandlers(
     }
   };
 
-  const tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
-
   const normalizeTempPermissions = (existing?: Workspace): Workspace["permissions"] => ({
     ...existing?.permissions,
     read: true,
@@ -2527,10 +2527,7 @@ export async function setupIpcHandlers(
     workspacePath: string,
     existing?: Workspace,
   ): Promise<Workspace> => {
-    const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-      tempWorkspaceRoot,
-      workspacePath,
-    );
+    const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(workspacePath);
     const createdAt = existing?.createdAt ?? Date.now();
     const lastUsedAt = Date.now();
     const permissions = normalizeTempPermissions(existing);
@@ -2564,17 +2561,19 @@ export async function setupIpcHandlers(
     let workspace: Workspace;
 
     if (!createNew) {
-      const existingTemp = (await workspaceRepo.findAll()).find((workspace) =>
-        isTempWorkspaceInScope(workspace.id, "ui"),
+      // One whose folder is gone belongs to a session that still needs its path to resume.
+      const existingTemp = (await workspaceRepo.findAll()).find(
+        (workspace) =>
+          isTempWorkspaceInScope(workspace.id, "ui") && fsSync.existsSync(workspace.path),
       );
       if (existingTemp) {
         workspace = await ensureTempWorkspace(existingTemp.id, existingTemp.path, existingTemp);
       } else {
-        const created = createUniqueScopedTempWorkspaceDirectorySync(tempWorkspaceRoot, "ui");
+        const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "ui");
         workspace = await ensureTempWorkspace(created.workspaceId, created.path);
       }
     } else {
-      const created = createUniqueScopedTempWorkspaceDirectorySync(tempWorkspaceRoot, "ui");
+      const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "ui");
       workspace = await ensureTempWorkspace(created.workspaceId, created.path);
     }
 
@@ -2583,7 +2582,8 @@ export async function setupIpcHandlers(
     try {
       await pruneTempWorkspaces({
         db,
-        tempWorkspaceRoot,
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });
@@ -5930,6 +5930,7 @@ export async function setupIpcHandlers(
     daemon: agentDaemon,
     closeBrowserTabViews: closeBrowserTabViewsForTask,
     purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
+    emptyTempFolder: emptyTempWorkspaceDirectory,
     logger,
   });
 

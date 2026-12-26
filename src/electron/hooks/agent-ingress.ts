@@ -1,7 +1,6 @@
 import { WorkspaceRepository } from "../database/repository-facades";
 import path from "path";
 
-import * as os from "os";
 import { AgentDaemon } from "../agent/daemon";
 import { AgentConfig, Workspace } from "../../shared/types";
 
@@ -14,9 +13,14 @@ import {
   getActiveTempWorkspaceLeases,
   touchTempWorkspaceLease,
 } from "../utils/temp-workspace-lease";
-import { ensureTempWorkspaceDirectoryPathSync, pruneTempWorkspaces } from "../utils/temp-workspace";
+import {
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
+  pruneTempWorkspaces,
+} from "../utils/temp-workspace";
 import { HookSessionRepository } from "./hook-session-repository-facades";
-import { TEMP_WORKSPACE_NAME, TEMP_WORKSPACE_ROOT_DIR_NAME } from "../../shared/types";
+import { TEMP_WORKSPACE_NAME } from "../../shared/types";
 
 export interface AgentIngressAction {
   message: string;
@@ -60,7 +64,6 @@ const SESSION_WAIT_POLL_MS = 150;
 export class HookAgentIngress {
   private workspaceRepo: WorkspaceRepository;
   private sessionRepo: HookSessionRepository;
-  private tempWorkspaceRoot: string;
   private scope: TempWorkspaceScope;
   private defaultTempWorkspaceKey: string;
   private logger?: (...args: unknown[]) => void;
@@ -72,7 +75,6 @@ export class HookAgentIngress {
     const db = agentDaemon.getDatabase();
     this.workspaceRepo = new WorkspaceRepository(db);
     this.sessionRepo = new HookSessionRepository(db);
-    this.tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
     this.scope = options.scope || "hooks";
     this.defaultTempWorkspaceKey = options.defaultTempWorkspaceKey || "default";
     this.logger = options.logger;
@@ -187,10 +189,9 @@ export class HookAgentIngress {
 
   private async createTempWorkspace(key: string): Promise<Workspace> {
     const identity = createScopedTempWorkspaceIdentity(this.scope, sanitizeTempWorkspaceKey(key));
-    const workspacePath = path.join(this.tempWorkspaceRoot, identity.slug);
-    const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-      this.tempWorkspaceRoot,
-      workspacePath,
+    const saved = await this.workspaceRepo.findById(identity.workspaceId);
+    const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(
+      saved?.path ?? path.join(getTempWorkspaceRoot(), identity.slug),
     );
 
     const now = Date.now();
@@ -225,7 +226,8 @@ export class HookAgentIngress {
     try {
       await pruneTempWorkspaces({
         db: this.agentDaemon.getDatabase(),
-        tempWorkspaceRoot: this.tempWorkspaceRoot,
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });

@@ -110,6 +110,7 @@ describeWithSqlite("orchestration records of a deleted session", () => {
       },
       closeBrowserTabViews: vi.fn(),
       purgeTaskFiles: vi.fn(async () => ({})),
+      emptyTempFolder: vi.fn(async () => {}),
       logger: { warn: vi.fn() },
     });
   });

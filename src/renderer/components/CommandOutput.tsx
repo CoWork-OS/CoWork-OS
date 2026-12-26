@@ -22,6 +22,25 @@ export function isSameDirectory(a: string, b: string | undefined): boolean {
   return Boolean(b) && normalize(a) === normalize(b as string);
 }
 
+/**
+ * Drops the echo that opens a command's stream ("$ dir % <command>"), which can
+ * run over many lines. The open card already shows the command above its output.
+ */
+export function stripCommandEcho(output: string, command: string): string {
+  const text = output.replace(/\n+$/, "");
+  const echoed = command.trim();
+  if (!echoed || !text.startsWith("$ ")) return text;
+  const firstBreak = text.indexOf("\n");
+  const firstLineEnd = firstBreak === -1 ? text.length : firstBreak;
+  // The prompt can hold the same text as the command, such as a folder called "app".
+  for (let at = text.indexOf(echoed); at !== -1; at = text.indexOf(echoed, at + 1)) {
+    if (at >= firstLineEnd) break;
+    const rest = /^[^\S\n]*(?:\n|$)/.exec(text.slice(at + echoed.length));
+    if (rest) return text.slice(at + echoed.length + rest[0].length);
+  }
+  return text;
+}
+
 /** Icon button that copies text, with a tooltip naming what it copies. */
 function CopyTextButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -66,8 +85,10 @@ interface CommandOutputProps {
   workspacePath?: string;
   taskId?: string;
   onClose?: () => void;
-  /** "terminal" (default) renders the classic window; "minimal" renders a compact shell card. */
+  /** What a click opens: "terminal" (default) the classic window, "minimal" a compact shell card. */
   variant?: CommandOutputStyle;
+  /** Starts open, for a command shown inside a row the user has already opened. */
+  defaultOpen?: boolean;
 }
 
 export function CommandOutput({
@@ -80,6 +101,7 @@ export function CommandOutput({
   taskId,
   onClose,
   variant = "terminal",
+  defaultOpen = false,
 }: CommandOutputProps) {
   const outputRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -87,9 +109,8 @@ export function CommandOutput({
   const [stdinInput, setStdinInput] = useState("");
   const [stopClicked, setStopClicked] = useState(false);
   const [shellScroll, setShellScroll] = useState({ overflowing: false, atBottom: true });
-  // A finished command opens folded to its "Ran <command>" line; a running one
-  // opens so its Stop control is reachable.
-  const [shellCollapsed, setShellCollapsed] = useState(() => !isRunning);
+  // Running or finished, a command is one line until the user opens it.
+  const [collapsed, setCollapsed] = useState(!defaultOpen);
   const isMinimal = variant === "minimal";
 
   // The shell card fades its bottom edge while more output sits below.
@@ -112,7 +133,7 @@ export function CommandOutput({
       outputRef.current.scrollTop = outputRef.current.scrollHeight;
     }
     if (isMinimal) updateShellScroll();
-  }, [output, autoScroll, isMinimal, isRunning, updateShellScroll]);
+  }, [output, autoScroll, collapsed, isMinimal, isRunning, updateShellScroll]);
 
   // Detect manual scrolling
   const handleScroll = () => {
@@ -200,18 +221,8 @@ export function CommandOutput({
   })();
 
   // The shell card shows the raw command output (no shell prompt chrome) in
-  // full; its body scrolls under the pinned command. The stream opens with an
-  // echo of the prompt and command ("$ dir % cmd"), which the pinned command
-  // already shows, so that line is dropped.
-  const shell = useMemo(() => {
-    let text = output.replace(/\n+$/, "");
-    const firstBreak = text.indexOf("\n");
-    const firstLine = firstBreak === -1 ? text : text.slice(0, firstBreak);
-    if (firstLine.startsWith("$ ") && firstLine.trimEnd().endsWith(command.trim())) {
-      text = firstBreak === -1 ? "" : text.slice(firstBreak + 1);
-    }
-    return { text };
-  }, [output, command]);
+  // full; its body scrolls under the pinned command.
+  const shellText = useMemo(() => stripCommandEcho(output, command), [output, command]);
 
   const getStatusIndicator = () => {
     if (isRunning) {
@@ -226,41 +237,44 @@ export function CommandOutput({
     return null;
   };
 
+  // What the agent ran, in the timeline's words; it opens and folds the command.
+  const summary = (
+    <button
+      type="button"
+      className="command-shell-summary"
+      onClick={() => {
+        // Opening a running command shows its newest output.
+        setAutoScroll(true);
+        setCollapsed((prev) => !prev);
+      }}
+      aria-expanded={!collapsed}
+      title={command}
+    >
+      <SquareTerminal size={15} strokeWidth={1.8} aria-hidden="true" />
+      <span className={`command-shell-summary-text${isRunning ? " work-sweep" : ""}`}>
+        {isRunning ? "Running" : "Ran"}{" "}
+        {/* The open command is shown whole below, so the line doesn't repeat it. */}
+        {collapsed ? (command.trim().split("\n")[0] ?? "") : "a command"}
+      </span>
+      {collapsed ? (
+        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+      ) : (
+        <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+      )}
+    </button>
+  );
+
   if (isMinimal) {
     const failed = !isRunning && exitCode !== null && exitCode !== undefined && exitCode !== 0;
     const succeeded = !isRunning && exitCode === 0;
     const statusClass = isRunning ? "running" : failed ? "error" : "success";
-    const hasOutput = shell.text.length > 0;
-    const commandLine = command.trim().split("\n")[0] ?? "";
+    const hasOutput = shellText.length > 0;
 
     return (
       <div className={`command-output-minimal command-shell ${statusClass}`}>
-        {/* What the agent ran, in the timeline's words; it folds the card. */}
-        <button
-          type="button"
-          className="command-shell-summary"
-          onClick={() => setShellCollapsed((prev) => !prev)}
-          aria-expanded={!shellCollapsed}
-          title={command}
-        >
-          <SquareTerminal size={15} strokeWidth={1.8} aria-hidden="true" />
-          <span className="command-shell-summary-text">
-            {isRunning ? "Running" : "Ran"}{" "}
-            {/* The open card has the whole command, so the line doesn't repeat it. */}
-            {shellCollapsed ? (
-              <span className="command-shell-summary-command">{commandLine}</span>
-            ) : (
-              "a command"
-            )}
-          </span>
-          {shellCollapsed ? (
-            <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-          )}
-        </button>
+        {summary}
 
-        {!shellCollapsed && (
+        {!collapsed && (
           <div className="command-shell-card">
             <div className="command-shell-header">
               <span className="command-shell-label">Shell</span>
@@ -322,9 +336,9 @@ export function CommandOutput({
                   className={`command-shell-scroll${shellScroll.overflowing && !shellScroll.atBottom ? " has-more" : ""}`}
                   onScroll={handleScroll}
                 >
-                  <pre>{hasOutput ? shell.text : "Waiting for output…"}</pre>
+                  <pre>{hasOutput ? shellText : "Waiting for output…"}</pre>
                 </div>
-                {hasOutput && <CopyTextButton text={shell.text} label="Copy output" />}
+                {hasOutput && <CopyTextButton text={shellText} label="Copy output" />}
               </div>
             )}
 
@@ -372,141 +386,146 @@ export function CommandOutput({
   }
 
   return (
-    <div className="command-output-container">
-      <div className="command-output-header">
-        <div className="command-output-title">
-          <div className="command-window-controls" aria-hidden="true">
-            <span className="command-window-dot close" />
-            <span className="command-window-dot minimize" />
-            <span className="command-window-dot zoom" />
+    <div className="command-output-minimal command-output-terminal">
+      {summary}
+      {!collapsed && (
+        <div className="command-output-container">
+          <div className="command-output-header">
+            <div className="command-output-title">
+              <div className="command-window-controls" aria-hidden="true">
+                <span className="command-window-dot close" />
+                <span className="command-window-dot minimize" />
+                <span className="command-window-dot zoom" />
+              </div>
+              <span className="command-prompt-glyph" aria-hidden="true">
+                &gt;_
+              </span>
+              <span className="command-text" title={command}>
+                {command}
+              </span>
+              {cwd && (
+                <span className="command-cwd" title={cwd}>
+                  {dirName}
+                </span>
+              )}
+            </div>
+            <div className="command-output-actions">
+              {isRunning && taskId && !stopClicked && (
+                <button
+                  className="command-stop-btn"
+                  onClick={killCommand}
+                  title="Stop command (Ctrl+C)"
+                >
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                  </svg>
+                  Stop
+                </button>
+              )}
+              {isRunning && taskId && stopClicked && (
+                <>
+                  <span className="command-stopping">Stopping...</span>
+                  <button
+                    className="command-force-kill-btn"
+                    onClick={forceKillCommand}
+                    title="Force kill (SIGKILL) - immediate termination"
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                    Force Kill
+                  </button>
+                </>
+              )}
+              {getStatusIndicator()}
+              {/* Close button - only show when not running */}
+              {!isRunning && onClose && (
+                <button className="command-close-btn" onClick={onClose} title="Close output">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                  Close output
+                </button>
+              )}
+            </div>
           </div>
-          <span className="command-prompt-glyph" aria-hidden="true">
-            &gt;_
-          </span>
-          <span className="command-text" title={command}>
-            {command}
-          </span>
-          {cwd && (
-            <span className="command-cwd" title={cwd}>
-              {dirName}
-            </span>
-          )}
-        </div>
-        <div className="command-output-actions">
-          {isRunning && taskId && !stopClicked && (
+          <div ref={outputRef} className="command-output-content" onScroll={handleScroll}>
+            <pre>
+              {isRunning
+                ? visibleOutput || "Waiting for output..."
+                : (visibleOutput || "") +
+                  (visibleOutput.endsWith("\n") ? "" : "\n") +
+                  `$ ${dirName ? dirName + " " : ""}%`}
+            </pre>
+          </div>
+          {!autoScroll && isRunning && (
             <button
-              className="command-stop-btn"
-              onClick={killCommand}
-              title="Stop command (Ctrl+C)"
+              className="command-scroll-to-bottom"
+              onClick={() => {
+                setAutoScroll(true);
+                if (outputRef.current) {
+                  outputRef.current.scrollTop = outputRef.current.scrollHeight;
+                }
+              }}
             >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-              </svg>
-              Stop
+              Scroll to bottom
             </button>
           )}
-          {isRunning && taskId && stopClicked && (
-            <>
-              <span className="command-stopping">Stopping...</span>
+          {/* Input field for interactive commands */}
+          {isRunning && taskId && (
+            <div className="command-stdin-container">
+              <span className="command-stdin-prompt">&gt;</span>
+              <input
+                ref={inputRef}
+                type="text"
+                className="command-stdin-input"
+                placeholder="Type input and press Enter..."
+                value={stdinInput}
+                onChange={(e) => setStdinInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+              />
               <button
-                className="command-force-kill-btn"
-                onClick={forceKillCommand}
-                title="Force kill (SIGKILL) - immediate termination"
+                className="command-stdin-send"
+                onClick={sendInput}
+                disabled={!stdinInput}
+                title="Send input (Enter)"
               >
                 <svg
-                  width="12"
-                  height="12"
+                  width="14"
+                  height="14"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="2"
                 >
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
+                  <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
                 </svg>
-                Force Kill
               </button>
-            </>
+            </div>
           )}
-          {getStatusIndicator()}
-          {/* Close button - only show when not running */}
-          {!isRunning && onClose && (
-            <button className="command-close-btn" onClick={onClose} title="Close output">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-              Close output
-            </button>
-          )}
-        </div>
-      </div>
-      <div ref={outputRef} className="command-output-content" onScroll={handleScroll}>
-        <pre>
-          {isRunning
-            ? visibleOutput || "Waiting for output..."
-            : (visibleOutput || "") +
-              (visibleOutput.endsWith("\n") ? "" : "\n") +
-              `$ ${dirName ? dirName + " " : ""}%`}
-        </pre>
-      </div>
-      {!autoScroll && isRunning && (
-        <button
-          className="command-scroll-to-bottom"
-          onClick={() => {
-            setAutoScroll(true);
-            if (outputRef.current) {
-              outputRef.current.scrollTop = outputRef.current.scrollHeight;
-            }
-          }}
-        >
-          Scroll to bottom
-        </button>
-      )}
-      {/* Input field for interactive commands */}
-      {isRunning && taskId && (
-        <div className="command-stdin-container">
-          <span className="command-stdin-prompt">&gt;</span>
-          <input
-            ref={inputRef}
-            type="text"
-            className="command-stdin-input"
-            placeholder="Type input and press Enter..."
-            value={stdinInput}
-            onChange={(e) => setStdinInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          <button
-            className="command-stdin-send"
-            onClick={sendInput}
-            disabled={!stdinInput}
-            title="Send input (Enter)"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-            </svg>
-          </button>
         </div>
       )}
     </div>

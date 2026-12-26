@@ -3740,7 +3740,7 @@ function MainContentComponent({
   }, []);
 
   const renderCommandOutputs = useCallback(
-    (sessions: CommandOutputSession[] | undefined) => {
+    (sessions: CommandOutputSession[] | undefined, options?: { defaultOpen?: boolean }) => {
       if (!sessions || sessions.length === 0) return null;
       return sessions.map((session) => (
         <CommandOutput
@@ -3753,6 +3753,7 @@ function MainContentComponent({
           workspacePath={workspace?.path}
           taskId={task?.id}
           variant={commandOutputStyle}
+          defaultOpen={options?.defaultOpen}
           onClose={() => handleDismissCommandOutput(session.id)}
         />
       ));

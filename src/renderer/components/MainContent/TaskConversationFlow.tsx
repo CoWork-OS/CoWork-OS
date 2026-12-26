@@ -58,6 +58,12 @@ import { AutoMailComposeFrame, MailComposeFrame } from "../MailComposeFrame";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
 import { normalizeApprovalActionCard } from "../../../shared/approval-action-card";
 import { ApprovalReceiptLine } from "./ApprovalReceiptLine";
+import {
+  collectStrandedCommandOutputs,
+  commandStepLabel,
+  foldStepRuns,
+  type StepRunPart,
+} from "./step-run-fold";
 import { QuestionAnswersCard } from "./QuestionAnswersCard";
 import { foldAdjacentAgentMessageRows, summarizeAgentMessageGroup } from "./agent-message-fold";
 import { deriveApprovalReceipts, getApprovalReceiptSignature } from "../../utils/approval-receipts";
@@ -96,6 +102,7 @@ import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
   type GeneratedImageStack,
+  isReadableAssistantMessage,
 } from "./artifact-logic";
 import { collectTurnOutputSummaries } from "./turn-outputs";
 import { TurnOutputsRow } from "./TurnOutputsRow";
@@ -174,6 +181,7 @@ import { InlineImagePreview } from "../InlineImagePreview";
 import { StepFeed } from "../timeline/StepFeed";
 import { ParallelGroupFeed } from "../timeline/ParallelGroupFeed";
 import { ActionBlock } from "../timeline/ActionBlock";
+import { StepRunLine } from "../timeline/StepRunLine";
 import { TurnHeader } from "../timeline/TurnHeader";
 import { FileChangeTitle } from "../timeline/FileChangeTitle";
 import { summarizeFileChange } from "../timeline/file-change-row";
@@ -1772,7 +1780,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
 
     if (leadingCommandOutputSessions.length > 0) {
       rows.push({
-        kind: "leading-command-outputs",
+        kind: "command-outputs",
         key: "command-outputs:-1",
         estimatedHeight: 180,
         sessions: leadingCommandOutputSessions,
@@ -1913,91 +1921,113 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     verboseSteps,
     suggestedTasksEnabled,
   ]);
-  const displayFeedRows = useMemo(
-    () =>
-      feedRows.filter((row) => {
-        if (row.kind === "history-control") return true;
-        if (row.kind === "leading-command-outputs") {
-          return !isConversationOnlySurface && row.sessions.length > 0;
-        }
-        if (row.kind === "image-stack" || row.kind === "turn-outputs") {
-          return Boolean(workspace?.path);
-        }
-        if (row.kind !== "timeline") return true;
+  // Commands get rows of their own, apart from the event they ran after, so they can fold with
+  // the steps around them.
+  const commandsListedApart = !isReplayMode && !isConversationOnlySurface;
+  const displayFeedRows = useMemo(() => {
+    const isShown = (row: TaskFeedRow): boolean => {
+      if (row.kind === "history-control") return true;
+      if (row.kind === "command-outputs") {
+        return !isConversationOnlySurface && row.sessions.length > 0;
+      }
+      if (row.kind === "image-stack" || row.kind === "turn-outputs") {
+        return Boolean(workspace?.path);
+      }
+      if (row.kind !== "timeline") return true;
 
-        const { item } = row;
-        if (
-          item.kind === "canvas" ||
-          item.kind === "cli-agent-frame" ||
-          item.kind === "dispatched-agents" ||
-          item.kind === "agent-lifecycle"
-        ) {
-          return !isConversationOnlySurface;
-        }
-        if (item.kind === "action_block") {
-          return !isConversationOnlySurface;
-        }
-        if (item.kind !== "event") return true;
+      const { item } = row;
+      if (
+        item.kind === "canvas" ||
+        item.kind === "cli-agent-frame" ||
+        item.kind === "dispatched-agents" ||
+        item.kind === "agent-lifecycle"
+      ) {
+        return !isConversationOnlySurface;
+      }
+      if (item.kind === "action_block") {
+        return !isConversationOnlySurface;
+      }
+      if (item.kind !== "event") return true;
 
-        const event = item.event as TaskEvent;
-        const effectiveType = getEffectiveTaskEventType(event);
-        const isUserMessage = effectiveType === "user_message";
-        const isAssistantMessage = effectiveType === "assistant_message";
-        const isCompletionSummaryMessage = getCompletionSummaryText(event).length > 0;
-        const commandOutputsAfterEvent =
-          item.eventIndex === undefined
-            ? undefined
-            : commandOutputSessionsByInsertIndex.get(item.eventIndex);
-        const hasCommandOutputs = Boolean(commandOutputsAfterEvent?.length);
+      const event = item.event as TaskEvent;
+      const effectiveType = getEffectiveTaskEventType(event);
+      const isUserMessage = effectiveType === "user_message";
+      const isAssistantMessage = effectiveType === "assistant_message";
+      const isCompletionSummaryMessage = getCompletionSummaryText(event).length > 0;
+      const commandOutputsAfterEvent =
+        item.eventIndex === undefined
+          ? undefined
+          : commandOutputSessionsByInsertIndex.get(item.eventIndex);
+      const hasCommandOutputs = !commandsListedApart && Boolean(commandOutputsAfterEvent?.length);
 
-        if (
-          isConversationOnlySurface &&
-          !isUserMessage &&
-          !isAssistantMessage &&
-          !isCompletionSummaryMessage
-        ) {
-          return effectiveType === "llm_streaming" && isTaskWorking;
-        }
+      if (
+        isConversationOnlySurface &&
+        !isUserMessage &&
+        !isAssistantMessage &&
+        !isCompletionSummaryMessage
+      ) {
+        return effectiveType === "llm_streaming" && isTaskWorking;
+      }
 
-        if (isUserMessage) {
-          const suppressedInitialPrompt = shouldSuppressInitialPromptUserEvent({
-            event,
-            initialPromptEventId,
-            trimmedPrompt,
-            taskCreatedAt: task?.createdAt,
-          });
-          return !suppressedInitialPrompt || hasCommandOutputs;
-        }
+      if (isUserMessage) {
+        const suppressedInitialPrompt = shouldSuppressInitialPromptUserEvent({
+          event,
+          initialPromptEventId,
+          trimmedPrompt,
+          taskCreatedAt: task?.createdAt,
+        });
+        return !suppressedInitialPrompt || hasCommandOutputs;
+      }
 
-        // The prompt that introduced an answered approval card folded into its receipt.
-        if (foldedAnsweredEventIds.has(event.id)) return hasCommandOutputs;
+      // The prompt that introduced an answered approval card folded into its receipt.
+      if (foldedAnsweredEventIds.has(event.id)) return hasCommandOutputs;
 
-        if (isAssistantMessage || isCompletionSummaryMessage) return true;
+      if (isAssistantMessage || isCompletionSummaryMessage) return true;
 
-        const parallelGroup = parallelGroupsByAnchorEventId.get(event.id);
-        if (suppressedParallelEventIds.has(event.id) && !parallelGroup) {
-          return hasCommandOutputs;
-        }
-        if (!parallelGroup && !shouldRenderTimelineEventInStepFeed(event)) {
-          return hasCommandOutputs;
-        }
-        return true;
-      }),
-    [
-      commandOutputSessionsByInsertIndex,
-      feedRows,
-      foldedAnsweredEventIds,
-      initialPromptEventId,
-      isConversationOnlySurface,
-      isTaskWorking,
-      parallelGroupsByAnchorEventId,
-      shouldRenderTimelineEventInStepFeed,
-      suppressedParallelEventIds,
-      task?.createdAt,
-      trimmedPrompt,
-      workspace?.path,
-    ],
-  );
+      const parallelGroup = parallelGroupsByAnchorEventId.get(event.id);
+      if (suppressedParallelEventIds.has(event.id) && !parallelGroup) {
+        return hasCommandOutputs;
+      }
+      if (!parallelGroup && !shouldRenderTimelineEventInStepFeed(event)) {
+        return hasCommandOutputs;
+      }
+      return true;
+    };
+    if (!commandsListedApart) return feedRows.filter(isShown);
+    return feedRows.flatMap((row): TaskFeedRow[] => {
+      const shown = isShown(row) ? [row] : [];
+      if (row.kind !== "timeline" || row.item.kind !== "event") return shown;
+      const { event, eventIndex } = row.item;
+      const sessions =
+        eventIndex === undefined ? undefined : commandOutputSessionsByInsertIndex.get(eventIndex);
+      if (!sessions?.length) return shown;
+      return [
+        ...shown.map((item) => ({ ...item, commandsListedBelow: true }) as TaskFeedRow),
+        {
+          kind: "command-outputs",
+          key: `command-outputs:${event.id}`,
+          estimatedHeight: sessions.length * 36,
+          sessions,
+          revision: getCommandOutputSessionsRevision(sessions),
+          visiblePerfEventId: null,
+        },
+      ];
+    });
+  }, [
+    commandOutputSessionsByInsertIndex,
+    commandsListedApart,
+    feedRows,
+    foldedAnsweredEventIds,
+    initialPromptEventId,
+    isConversationOnlySurface,
+    isTaskWorking,
+    parallelGroupsByAnchorEventId,
+    shouldRenderTimelineEventInStepFeed,
+    suppressedParallelEventIds,
+    task?.createdAt,
+    trimmedPrompt,
+    workspace?.path,
+  ]);
   const turnDisclosuresEnabled = shouldUseTurnDisclosures({
     verboseSteps,
     isReplayMode,
@@ -2068,10 +2098,109 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       turnWorkStats,
     ],
   );
-  const { visibleFeedRows } = useMemo(
-    () => selectVisibleTaskFeedRows(turnProjectedFeedRows, feedTranscriptMode),
+  const transcriptRows = useMemo(
+    () => selectVisibleTaskFeedRows(turnProjectedFeedRows, feedTranscriptMode).visibleFeedRows,
     [feedTranscriptMode, turnProjectedFeedRows],
   );
+  // The steps between two messages read as one line, the newest step, until the person opens it.
+  const visibleFeedRows = useMemo(() => {
+    if (!commandsListedApart) return transcriptRows;
+    const isNotCommand = (call: { tool?: unknown; toolName?: unknown }) =>
+      (call.toolName ?? call.tool) !== "run_command";
+    const describeCommands = (sessions: CommandOutputSession[]): StepRunPart => {
+      const newest = sessions.at(-1);
+      return {
+        lines: sessions.length,
+        steps: sessions.length,
+        label: newest ? commandStepLabel(newest) : "",
+        isRunning: Boolean(newest?.isRunning),
+      };
+    };
+    return foldStepRuns(transcriptRows, {
+      revealRowKey: searchRowKey,
+      isExpanded: (runId) =>
+        resolveDisclosureExpanded({
+          intent: getDisclosureIntent(disclosureIntents, "group", runId),
+          isCurrent: false,
+        }),
+      describe: (row) => {
+        if (row.kind === "command-outputs") return describeCommands(row.sessions);
+        if (row.kind !== "timeline") return null;
+        const { item } = row;
+        if (item.kind === "event") {
+          const event = item.event as TaskEvent;
+          const receipt = approvalReceipts.receiptByEventId.get(event.id);
+          if (receipt) {
+            const label = [receipt.label, receipt.subject].filter(Boolean).join(" · ");
+            return { lines: 1, steps: 1, label, isRunning: false };
+          }
+          // A turn that only called tools has nothing to read and draws no row.
+          return getEffectiveTaskEventType(event) === "assistant_message" &&
+            !isReadableAssistantMessage(event)
+            ? { lines: 0, steps: 0, label: "", isRunning: false }
+            : null;
+        }
+        if (item.kind !== "action_block") return null;
+        const blockEvents = item.events as TaskEvent[];
+        const block = getActionBlockRenderState(blockEvents, item.eventIndices, item.blockId);
+        if (block.renderableCount === 0) return describeCommands(block.commandOutputsForBlock);
+        const isActive =
+          isTaskWorking &&
+          row.timelineIndex === timelineItems.length - 1 &&
+          isActivityBlockInLatestTurn(blockEvents, events);
+        const { summary, activityPhrase, toolCallCount } = buildActionBlockSummary(
+          block.renderableEvents,
+          events,
+          { isActive, showApprovalNarration: verboseSteps },
+        );
+        if (
+          !verboseSteps &&
+          !isActive &&
+          isQuietActivityBlock(block.renderableEvents, toolCallCount)
+        ) {
+          return { lines: 0, steps: 0, label: "", isRunning: false };
+        }
+        const newestCommand = block.commandOutputsForBlock.at(-1);
+        const newestCall = block.renderableEvents
+          .filter((event) => getEffectiveTaskEventType(event) === "tool_call")
+          .at(-1);
+        const endsWithCommand =
+          newestCommand && newestCommand.startTimestamp >= (newestCall?.timestamp ?? 0);
+        return {
+          lines: 1,
+          // The summary reaches to the next message, so its count can hold a command that is
+          // listed after this block, such as one that waited for approval.
+          steps:
+            block.commandOutputsForBlock.length +
+              block.renderableEvents.reduce((count, event) => {
+                const group = parallelGroupsByAnchorEventId.get(event.id);
+                if (group) return count + group.lanes.filter(isNotCommand).length;
+                const isCall = getEffectiveTaskEventType(event) === "tool_call";
+                return count + (isCall && isNotCommand(event.payload ?? {}) ? 1 : 0);
+              }, 0) || Math.max(1, toolCallCount),
+          label: endsWithCommand
+            ? commandStepLabel(newestCommand)
+            : activityGroupsById.get(item.blockId)?.latestActivityLabel ||
+              activityPhrase ||
+              summary,
+          isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
+        };
+      },
+    });
+  }, [
+    activityGroupsById,
+    approvalReceipts,
+    commandsListedApart,
+    disclosureIntents,
+    events,
+    getActionBlockRenderState,
+    isTaskWorking,
+    parallelGroupsByAnchorEventId,
+    searchRowKey,
+    timelineItems.length,
+    transcriptRows,
+    verboseSteps,
+  ]);
   const reasoningPanelState = useMemo(
     () =>
       deriveAgentReasoningPanelState({
@@ -2170,7 +2299,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               if (row.kind === "history-control") {
                 return row.revision;
               }
-              if (row.kind === "leading-command-outputs") {
+              if (row.kind === "command-outputs" || row.kind === "step-run") {
                 return row.revision;
               }
               if (row.kind === "turn-outputs") {
@@ -2219,6 +2348,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   .join("|");
                 return [
                   row.revision,
+                  row.inOpenStepRun ? 1 : 0,
                   getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === currentActionBlockTimelineIndex ? 1 : 0,
@@ -2322,8 +2452,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   />
                 );
               }
-              if (row.kind === "leading-command-outputs") {
+              if (row.kind === "command-outputs") {
                 return renderCommandOutputs(row.sessions);
+              }
+              if (row.kind === "step-run") {
+                return (
+                  <StepRunLine
+                    run={row.run}
+                    onToggle={() => toggleDisclosureIntent("group", row.run.id, false)}
+                  />
+                );
               }
               if (row.kind === "suggested-tasks") {
                 return <ConnectedSuggestedTasksCard proposalIds={row.proposalIds} />;
@@ -2555,15 +2693,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 }
                 const projectedActivityGroup = activityGroupsById.get(item.blockId);
                 const expandSteps = verboseSteps || isReplayMode;
+                const opensByDefault = (expandSteps && isActive) || Boolean(row.inOpenStepRun);
                 const expanded = resolveDisclosureExpanded({
                   intent: getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   // Compact step groups start folded to their summary ("Read files, ran
-                  // a command"); verbose and replay views keep them open.
-                  isCurrent: expandSteps && isActive,
-                  defaultExpanded: expandSteps,
+                  // a command"); verbose and replay views keep them open, and so does a run
+                  // of steps the person opened to see all of them.
+                  isCurrent: opensByDefault,
                 });
                 const onToggle = () =>
-                  toggleDisclosureIntent("group", item.blockId, expandSteps && isActive);
+                  toggleDisclosureIntent("group", item.blockId, opensByDefault);
                 const indicatorPosition = stepFeedTimelineIndexPosition.get(timelineIndex);
                 const showConnectorAbove =
                   typeof indicatorPosition === "number" && indicatorPosition > 0;
@@ -2704,7 +2843,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             !suppressedParallelEventIds.has(event.id) &&
                             shouldRenderTimelineEventInStepFeed(event),
                         );
-                        return visibleBlockEvents.map((event: TaskEvent, idx: number) => {
+                        const rows = visibleBlockEvents.map((event: TaskEvent, idx: number) => {
                           if (nestedParallelEventIds.has(event.id)) return null;
 
                           const eventIndex = visibleBlockEventIndices[idx];
@@ -3024,6 +3163,21 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             </Fragment>
                           );
                         });
+                        // Commands that ran after an event without a row go where that event was.
+                        const strandedCommands = verboseSteps
+                          ? collectStrandedCommandOutputs(
+                              item.eventIndices,
+                              visibleBlockEventIndices,
+                              commandOutputSessionsByInsertIndex,
+                            )
+                          : [];
+                        if (strandedCommands.length === 0) return rows;
+                        return [...rows, null].map((stepRow, idx) => (
+                          <Fragment key={visibleBlockEvents[idx]?.id ?? "after-the-last-step"}>
+                            {renderCommandOutputs(strandedCommands[idx])}
+                            {stepRow}
+                          </Fragment>
+                        ));
                       })()}
                     </ActionBlock>
                   </Fragment>
@@ -3054,7 +3208,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               const isCompletionSummaryMessage = completionSummaryText.length > 0;
               const commandOutputsAfterEvent =
-                item.eventIndex === undefined
+                item.eventIndex === undefined || row.commandsListedBelow
                   ? undefined
                   : commandOutputSessionsByInsertIndex.get(item.eventIndex);
 

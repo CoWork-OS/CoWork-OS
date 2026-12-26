@@ -14,6 +14,7 @@ import {
   isReadableAssistantMessage,
   type GeneratedImageCard,
 } from "./artifact-logic";
+import type { StepRun } from "./step-run-fold";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
 import type { AgentLifecycleRow } from "../../utils/agent-lifecycle-rows";
@@ -58,7 +59,8 @@ export type TaskFeedRow =
       visiblePerfEventId: null;
     }
   | {
-      kind: "leading-command-outputs";
+      /** Commands with no step of their own to hang on. */
+      kind: "command-outputs";
       key: string;
       estimatedHeight: number;
       sessions: CommandOutputSession[];
@@ -101,6 +103,19 @@ export type TaskFeedRow =
       item: TaskFeedTimelineItem;
       revision: string;
       visiblePerfEventId: string | null;
+      /** The commands that ran after this event have a row of their own below it. */
+      commandsListedBelow?: boolean;
+      /** The person opened the run of steps this row is part of. */
+      inOpenStepRun?: boolean;
+    }
+  | {
+      /** The steps between two messages as one line; when open, their rows follow it. */
+      kind: "step-run";
+      key: string;
+      run: StepRun;
+      estimatedHeight: number;
+      revision: string;
+      visiblePerfEventId: null;
     }
   | {
       /** "Working for …" / "Worked for …" disclosure at the top of one conversation turn. */
@@ -1363,7 +1378,7 @@ function getFeedRowRole(
   row: TaskFeedRow,
   receiptEventIds: ReadonlyMap<string, unknown>,
 ): FeedRowRole {
-  if (row.kind === "leading-command-outputs") return "step";
+  if (row.kind === "command-outputs" || row.kind === "step-run") return "step";
   if (row.kind === "turn-header") return "turn-header";
   if (row.kind === "image-stack") return "images";
   if (row.kind !== "timeline") return "card";

@@ -1,0 +1,53 @@
+/* A folded run of steps: one line, set like the command lines it stands for. */
+.step-run {
+  display: flex;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.step-run-line {
+  display: inline-flex;
+  align-items: center;
+  /* A global button rule centres flex content. */
+  justify-content: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.step-run-line > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.step-run-line:hover,
+.step-run-line:hover > svg {
+  color: var(--color-text-primary);
+}
+
+.step-run-line:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.step-run-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-run-count {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}

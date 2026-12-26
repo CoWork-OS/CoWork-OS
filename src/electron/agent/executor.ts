@@ -803,6 +803,7 @@ import {
 } from "./final-answer-review";
 import {
   buildOutcomeReviewPrompt,
+  OUTCOME_REVIEW_MAX_TOKENS,
   OUTCOME_REVIEW_SYSTEM_PROMPT,
   parseOutcomeReview,
   type OutcomeReviewCommand,
@@ -31456,7 +31457,7 @@ You are continuing a previous conversation. The context from the previous conver
           this.createMessageWithTimeout(
             {
               model: this.modelId,
-              maxTokens: 512,
+              maxTokens: OUTCOME_REVIEW_MAX_TOKENS,
               system: OUTCOME_REVIEW_SYSTEM_PROMPT,
               messages: [
                 {
@@ -31629,7 +31630,8 @@ You are continuing a previous conversation. The context from the previous conver
           this.createMessageWithTimeout(
             {
               model: this.modelId,
-              maxTokens: 512,
+              // A model that thinks first spends part of this on its thinking.
+              maxTokens: 4000,
               system: FINAL_ANSWER_REVIEW_SYSTEM_PROMPT,
               messages: [
                 {

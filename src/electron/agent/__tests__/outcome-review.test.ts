@@ -11,16 +11,24 @@ describe("reading the outcome review's verdict", () => {
     ["**DELIVERED** — The report exists.", true, "The report exists."],
     ["NOT_DELIVERED\nThe tests never ran.", false, "The tests never ran."],
     ["NOT_DELIVERED: the file is empty", false, "the file is empty"],
+    [
+      "- Valid JSON: a command parsed it.\n- 75% of values: not shown.\n\nNOT_DELIVERED: the values were never compared.",
+      false,
+      "the values were never compared.",
+    ],
   ])("reads %j", (reply, delivered, reason) => {
     expect(parseOutcomeReview(reply)).toEqual({ delivered, reason });
   });
 
-  it.each(["", "The work looks DELIVERED to me.", "Yes", "MET"])(
-    "lets the checks' result stand for %j",
-    (reply) => {
-      expect(parseOutcomeReview(reply).delivered).toBe(false);
-    },
-  );
+  it.each([
+    "",
+    "The work looks DELIVERED to me.",
+    "Yes",
+    "MET",
+    "- The file exists: listed on disk.\n- Tests",
+  ])("lets the checks' result stand for %j", (reply) => {
+    expect(parseOutcomeReview(reply).delivered).toBe(false);
+  });
 });
 
 describe("the outcome review's material", () => {

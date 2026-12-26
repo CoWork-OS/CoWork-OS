@@ -20,11 +20,19 @@ export const OUTCOME_REVIEW_SYSTEM_PROMPT =
   "The checks compare records: whether a named tool returned success, whether a file was registered, whether a command exited with 0. " +
   "They can be wrong about finished work: the plan guessed a tool that was not needed, the work was done another way, an early attempt failed and a later one succeeded, or a check looked for the wrong kind of file.\n" +
   "Decide whether the user got what the request asked for.\n" +
-  "Answer DELIVERED only when the evidence shows it: the requested files are on disk with content, the later steps and commands that checked the work passed, or the answer itself is the requested result and agrees with the evidence.\n" +
-  "Answer NOT_DELIVERED when a requested part is missing, when the last run of a check that matters still fails, when the user asked for a test or check that never ran, " +
-  "when the answer admits a gap or gives a guess or fallback, or when only the agent's own claim says the work is done. " +
+  "First go through the request. List every requirement it states, one short line each, with what in the evidence shows that it is met. " +
+  "Include its limits: how much must be right, how fast or how small, what may and may not be changed, what must still work, where a value must come from.\n" +
+  "Evidence is a command's result, a file on disk, or a check whose result is reported in enough detail to follow. " +
+  "It has to be about that requirement: a file with the right format does not show that its content is right, a program that runs does not show that its results are right, and a check of some cases does not show a rule that covers all of them. " +
+  'Write "not shown" when only the agent\'s own claim supports a requirement, or when nothing looked at it. Do not add requirements the request does not state, and do not count a problem that a later step or command shows to be solved.\n' +
+  "Then answer. DELIVERED needs evidence for every requirement that decides whether the result is right. " +
+  "Answer NOT_DELIVERED when one of them is missing or not shown, when the last run of a check that matters still fails, when the user asked for a test or check that never ran, " +
+  "or when the answer admits a gap or gives a guess, a hint or a fallback in place of the real result. " +
   "When the evidence does not settle it, answer NOT_DELIVERED.\n" +
-  "Your first line is exactly DELIVERED or NOT_DELIVERED. Then write one short line in plain words, without file paths: what shows the work is done, or what is missing.";
+  "Your last line is DELIVERED or NOT_DELIVERED, a colon, and one short sentence in plain words, without file paths: what shows the work is done, or what is missing.";
+
+/** Room for the list of requirements, and for models whose thinking counts as reply. */
+export const OUTCOME_REVIEW_MAX_TOKENS = 6000;
 
 export interface OutcomeReviewStep {
   description: string;
@@ -106,18 +114,24 @@ export function buildOutcomeReviewPrompt(input: OutcomeReviewInput): string {
   ].join("\n\n");
 }
 
-/** The verdict in the model's reply. One that states none leaves the checks' result standing. */
+/**
+ * The verdict in the model's reply: the last line that opens with one. A reply that states none,
+ * such as one that was cut off, leaves the checks' result standing.
+ */
 export function parseOutcomeReview(reply: string): OutcomeReview {
   const lines = String(reply || "")
     .split("\n")
     .map((entry) => entry.replace(/^[*_`#>\s-]+/, "").trim())
     .filter((entry) => entry.length > 0);
-  const verdict = /^(NOT_DELIVERED|DELIVERED)\b[*_`]*[\s:\u2014\u2013-]*(.*)$/i.exec(
-    lines[0] || "",
-  );
-  if (!verdict) return { delivered: false, reason: "" };
-  return {
-    delivered: verdict[1].toUpperCase() === "DELIVERED",
-    reason: clip(verdict[2] || lines[1] || "", 300),
-  };
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const verdict = /^(NOT_DELIVERED|DELIVERED)\b[*_`]*[\s:\u2014\u2013-]*(.*)$/i.exec(
+      lines[index],
+    );
+    if (!verdict) continue;
+    return {
+      delivered: verdict[1].toUpperCase() === "DELIVERED",
+      reason: clip(verdict[2] || lines[index + 1] || "", 300),
+    };
+  }
+  return { delivered: false, reason: "" };
 }

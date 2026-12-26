@@ -42,7 +42,7 @@ export const claudeCodeErrors = {
   notPersonStarted: () =>
     new ClaudeCodeError(
       "not_person_started",
-      "Claude Code runs only for a task or message you send yourself in the CoWork app. Scheduled, automatic, remote and resumed runs are refused. To continue, send a message in this task.",
+      "Claude Code runs only for a task or message you send yourself in the CoWork app. Scheduled, automatic, remote and resumed runs are refused. To continue, press Resume or send a message in this task.",
     ),
   mode: (what: string) =>
     new ClaudeCodeError(

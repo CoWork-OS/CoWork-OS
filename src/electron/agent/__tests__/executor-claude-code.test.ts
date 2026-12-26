@@ -68,6 +68,29 @@ describe("a task that runs in the person's Claude Code", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("continues its own conversation after a restart, only when the person resumes it", async () => {
+    const executor = create();
+    executor.daemon.getTaskEvents = vi.fn(() => [{ payload: { message: "Make it blue" } }]);
+    const saved = vi.spyOn(ClaudeCodeRunner.prototype, "hasConversation").mockReturnValue(true);
+    await expect(executor.continueClaudeCodeTurn()).rejects.toThrow("press Resume");
+    expect(prompt).not.toHaveBeenCalled();
+
+    claudeCodeTurnPermits.permitResume(executor.task.id);
+    await executor.continueClaudeCodeTurn();
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(prompt.mock.calls[0][0]).toMatch(/Continue from where you left off[\s\S]*Make it blue$/);
+    expect(executor.emitEvent.mock.calls.map(([type]: [string]) => type)).not.toContain(
+      "user_message",
+    );
+    await expect(executor.continueClaudeCodeTurn()).rejects.toThrow("press Resume");
+
+    // Closed before a conversation began: the request itself is sent.
+    saved.mockReturnValue(false);
+    claudeCodeTurnPermits.permitResume(executor.task.id);
+    await executor.continueClaudeCodeTurn();
+    expect(prompt.mock.calls[1][0]).toBe("Make it blue");
+  });
+
   it("uses the direct runner, once for each start by the person", async () => {
     const executor = create();
     await expect(executor.executeWithAcpxRuntime("First")).rejects.toThrow("you send yourself");

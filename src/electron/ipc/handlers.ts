@@ -5794,7 +5794,9 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated, "manage");
     // Resume daemon first. The daemon owns lifecycle transitions and may finish the
     // task before this call returns, so do not force a stale "executing" write here.
-    const resumed = await agentDaemon.resumeTask(validated);
+    const resumed = isMainWindowSender(event, computerUseMainWindow())
+      ? await agentDaemon.resumeTask(validated, { byPerson: true })
+      : await agentDaemon.resumeTask(validated);
     if (!resumed) {
       logger.warn(
         `[IPC] TASK_RESUME ignored for task ${validated}: no active executor available to resume`,

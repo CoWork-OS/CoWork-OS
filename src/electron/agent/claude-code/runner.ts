@@ -310,6 +310,11 @@ export class ClaudeCodeRunner {
     await this.cancel();
   }
 
+  /** Whether there is a conversation of its own to go on with. */
+  hasConversation(): boolean {
+    return isClaudeSessionId(this.sessionId ?? this.input.loadSessionId());
+  }
+
   async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
     const { admitted } = this;
     this.admitted = "no";

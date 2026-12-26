@@ -11,12 +11,13 @@ import { ClaudeCodeSettingsManager } from "./settings";
 
 export type ClaudeCodeTurn =
   | { kind: "initial" }
+  | { kind: "resume" }
   | { kind: "follow_up"; message: string; messageId?: string; fromPerson: boolean };
 
 export interface AdmissionDeps {
   isEnabled?: () => boolean;
   headless?: () => boolean;
-  permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage">;
+  permits?: Pick<ClaudeCodeTurnPermits, "takeTask" | "takeMessage" | "takeResume">;
 }
 
 export function admitClaudeCodeTurn(
@@ -33,7 +34,9 @@ export function admitClaudeCodeTurn(
           parentTaskId: task.parentTaskId,
           prompt: task.rawPrompt || task.userPrompt || task.prompt,
         })
-      : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
+      : turn.kind === "resume"
+        ? permits.takeResume(task.id)
+        : turn.fromPerson && permits.takeMessage(task.id, turn.message, turn.messageId);
 
   if (!(deps.isEnabled ?? ClaudeCodeSettingsManager.isEnabled.bind(ClaudeCodeSettingsManager))()) {
     throw claudeCodeErrors.disabled();

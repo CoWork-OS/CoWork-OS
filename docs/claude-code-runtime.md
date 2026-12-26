@@ -113,6 +113,8 @@ Settings that your organization manages for Claude Code still apply.
 
 Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions. A message from another agent can't use it either.
 
+If the app closes during a turn, the session waits as interrupted. **Resume** continues the same conversation and doesn't repeat your message. Nothing starts again until you press it.
+
 One exception starts from an agent: in a session that you started, an agent may propose handing a brief to Claude Code. You see the whole brief and approve it once. That run may only read in the workspace; it can't change files, run commands or use the network.
 
 CoWork used to run Claude Code through the acpx adapter. That route is gone for Claude Code. See [ACP / acpx](acp-acpx-integration.md) for the other agents.

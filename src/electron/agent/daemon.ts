@@ -246,6 +246,7 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { HELD_AFTER_RESTART_MESSAGE } from "./claude-code/resume";
 import {
   CLAUDE_CODE_EFFORT_LABELS,
   CLAUDE_CODE_MODEL_LABELS,
@@ -3479,7 +3480,10 @@ export class AgentDaemon extends EventEmitter {
                 })),
               );
         const recovery = orphanedTaskRecovery({
-          hasSavedState: Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
+          hasSavedState:
+            // Claude Code keeps the conversation itself.
+            isClaudeCodeRuntime(task.agentConfig) ||
+            Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
           resumesOnStartup: this.shouldResumeTaskOnStartup(task),
           task,
         });
@@ -4136,7 +4140,9 @@ export class AgentDaemon extends EventEmitter {
       // slot now held by this queue entry, including for rows saved by older hosts.
       if (
         task.status === "queued" &&
-        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id)
+        (this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id) ||
+          // The person's Resume had to wait for a free slot.
+          (isClaudeCodeRuntime(task.agentConfig) && claudeCodeTurnPermits.hasResume(task.id)))
       ) {
         if (
           !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
@@ -4817,6 +4823,14 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
+    const runsInClaudeCode = isClaudeCodeRuntime(currentTask.agentConfig);
+    if (runsInClaudeCode && !claudeCodeTurnPermits.hasResume(task.id)) {
+      // Only the person may start it, so it waits, interrupted, for their Resume.
+      this.updateTask(task.id, { error: HELD_AFTER_RESTART_MESSAGE });
+      this.finishQueueSlotIfTracked(task.id);
+      return;
+    }
+
     const workspace = this.workspaceRepo.findById(task.workspaceId);
     if (!workspace) {
       throw new Error(`Workspace ${task.workspaceId} not found - cannot resume task`);
@@ -4862,7 +4876,9 @@ export class AgentDaemon extends EventEmitter {
       recoveredBotHandoff?.messageSource === "user" ? undefined : hasPlan,
       events,
     );
+    // Claude Code's own conversation records what it already did.
     if (
+      !runsInClaudeCode &&
       this.attemptStore.hasUncheckpointedEffect(
         task.id,
         task.runId ?? task.id,
@@ -4907,6 +4923,7 @@ export class AgentDaemon extends EventEmitter {
     // yet. Let resumeAfterInterruption replay that exact handoff instead of
     // falling back to the bot persona's synthetic starter prompt.
     if (
+      !runsInClaudeCode &&
       shouldRestartInterruptedTask({
         hasSnapshot,
         hasPlan: Boolean(hasPlan),
@@ -8981,7 +8998,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** Resume only the paused generation the person saw. A separate command retries verification. */
-  async resumeTask(taskId: string): Promise<boolean> {
+  async resumeTask(taskId: string, options?: { byPerson?: boolean }): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
     const task = this.taskRepo.findById(taskId);
     if (task?.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
@@ -9021,10 +9038,12 @@ export class AgentDaemon extends EventEmitter {
       return false;
     const interrupted = this.taskRepo.findById(taskId);
     if (interrupted?.status !== "interrupted") return false;
+    if (options?.byPerson) claudeCodeTurnPermits.permitResume(taskId);
     try {
       await this.resumeInterruptedTask(interrupted);
       return this.taskRepo.findById(taskId)?.outcomeReason !== "review_before_replay";
     } catch (error) {
+      claudeCodeTurnPermits.takeResume(taskId);
       if (task.status === "paused" && !this.interruptedDiscards?.has(taskId))
         this.commitRunTransition(interrupted, { status: "paused" }, "task_paused", {
           message: "The saved task could not be restored.",

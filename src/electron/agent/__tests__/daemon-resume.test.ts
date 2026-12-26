@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TranscriptStore } from "../../memory/TranscriptStore";
+import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
+import { claudeCodeTurnPermits } from "../claude-code/provenance";
+import { HELD_AFTER_RESTART_MESSAGE } from "../claude-code/resume";
 import { AgentDaemon, orphanedTaskRecovery } from "../daemon";
 
 function createDaemonLike(overrides?: Partial<Any>) {
@@ -400,6 +403,42 @@ describe("AgentDaemon.resumeTask", () => {
       status: "interrupted",
     });
     expect(daemonLike.taskRepo.update).toHaveBeenNthCalledWith(2, task.id, { status: "paused" });
+  });
+});
+
+describe("a Claude Code session after a restart", () => {
+  const task = {
+    id: "claude-held",
+    status: "interrupted",
+    workspaceId: "ws",
+    agentConfig: { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } },
+  };
+  const create = () =>
+    createDaemonLike({
+      activeTasks: new Map(),
+      taskRepo: { findById: vi.fn(() => ({ ...task })), update: vi.fn() },
+      workspaceRepo: { findById: vi.fn(() => undefined) },
+      updateTask: vi.fn(),
+      finishQueueSlotIfTracked: vi.fn(),
+    });
+
+  it("waits for the person instead of starting or failing", async () => {
+    const daemon = create();
+    await (AgentDaemon.prototype as Any).resumeInterruptedTask.call(daemon, { ...task });
+    expect(daemon.updateTask).toHaveBeenCalledWith(task.id, { error: HELD_AFTER_RESTART_MESSAGE });
+    expect(daemon.finishQueueSlotIfTracked).toHaveBeenCalledWith(task.id);
+    expect(daemon.workspaceRepo.findById).not.toHaveBeenCalled();
+  });
+
+  it("goes on only for a Resume by the person, and drops an unused one", async () => {
+    const daemon = create();
+    daemon.resumeInterruptedTask = (AgentDaemon.prototype as Any).resumeInterruptedTask;
+    await AgentDaemon.prototype.resumeTask.call(daemon, task.id);
+    expect(daemon.workspaceRepo.findById).not.toHaveBeenCalled();
+    await expect(
+      AgentDaemon.prototype.resumeTask.call(daemon, task.id, { byPerson: true }),
+    ).rejects.toThrow("Workspace ws not found");
+    expect(claudeCodeTurnPermits.hasResume(task.id)).toBe(false);
   });
 });
 

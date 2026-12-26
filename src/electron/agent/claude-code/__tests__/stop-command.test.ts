@@ -40,6 +40,35 @@ describe.skipIf(process.platform === "win32")("stopping one command", () => {
     await gone(stubborn.pid!);
   });
 
+  it("tells a command from a longer one with the same text", async () => {
+    const longer = run("sleep 45; echo built");
+    const wanted = run("sleep 45");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const others = ["sleep 45; echo built"];
+    expect(await stopCommand(process.pid, "sleep 45", false, 300, others)).toBe(true);
+    await gone(wanted.pid!);
+    expect(() => process.kill(longer.pid!, 0)).not.toThrow();
+    expect(await stopCommand(process.pid, "sleep 45", false, 300, others)).toBe(false);
+  });
+
+  it("ends a stubborn program whose shell is gone", async () => {
+    const child = spawn(
+      "/bin/sh",
+      ["-c", "sh -c \"trap '' TERM; while true; do sleep 1; done\" & echo $!; wait"],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    started.push(child.pid!);
+    const pid = Number(
+      await new Promise((resolve) => child.stdout.once("data", (data) => resolve(String(data)))),
+    );
+    started.push(pid);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await stopCommand(process.pid, "echo $!; wait", false, 500)).toBe(true);
+    await gone(child.pid!);
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await gone(pid);
+  });
+
   it("ends the groups it remembered, and nothing else", async () => {
     const groups = new BackgroundGroups();
     const mine = run("sleep 43; true", true);

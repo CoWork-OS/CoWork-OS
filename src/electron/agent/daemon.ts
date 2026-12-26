@@ -13894,7 +13894,8 @@ export class AgentDaemon extends EventEmitter {
     }
 
     const previewKind = isPreviewableVideo ? "video" : "frame";
-    const dedupeKey = `${previewKind}:${normalizedPath}`;
+    // Once per run: a later message can make the same file again, and its answer shows that one.
+    const dedupeKey = `${previewKind}:${storedTask?.runId ?? taskId}:${normalizedPath}`;
     let emittedForTask = this.mediaPreviewMessagesByTask.get(taskId);
     if (!emittedForTask) {
       emittedForTask = new Set<string>();

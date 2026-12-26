@@ -33,6 +33,11 @@ export class CommandOutputs {
     return this.running.get(id)?.command;
   }
 
+  /** The commands that run beside this one. */
+  othersThan(id: string): string[] {
+    return [...this.running].filter(([other]) => other !== id).map(([, { command }]) => command);
+  }
+
   /** The turn ended, so nothing runs any more. */
   stop(): void {
     for (const id of this.running.keys()) this.send(id, { type: "end", success: false });

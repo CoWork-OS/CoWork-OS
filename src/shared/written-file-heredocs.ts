@@ -4,7 +4,7 @@
  *
  * Security: this only ever removes text from that search, so anything unusual keeps the whole
  * command. The file must be source code or prose by its name, nothing in it may start another
- * program, and the command around it may not hand files to a shell.
+ * program, and every other command in the text must be on a short list that can't run it.
  */
 
 export const WRITTEN_FILE_PLACEHOLDER = "WRITTEN_FILE_CONTENT";
@@ -35,6 +35,32 @@ const HANDS_FILES_TO_A_SHELL =
 const RUNS_TEXT = /`|[$<>]\(|<<<|(?:^|[;&|(\n]|\b(?:do|then|else|time|nohup|command)\b)\s*["']?\$/;
 const HARMLESS_SUBSTITUTION = /\$\((?:seq|date|nproc|pwd)\b[^()`$]*\)/g;
 
+/** What may stand beside the heredoc. None of these runs a file, except the last two groups. */
+const HARMLESS_COMMAND =
+  /^(?:cat|cd|cmp|date|diff|du|echo|egrep|false|ffmpeg|ffprobe|fgrep|file|grep|head|ls|mkdir|printf|pwd|seq|sleep|stat|tail|test|touch|true|wait|wc|done|fi)$/;
+/** These run a script by its name. What is written to that script is searched for programs. */
+const SCRIPT_RUNNER = /^(?:(?:\.\/)?\.?venv\/bin\/)?(?:python(?:3(?:\.\d+)?)?|node)$/;
+const SCRIPT_ARGUMENTS = /^(?:-[uB]\s+)*["']?[\w./@+-]+\.(?:py|js|mjs|cjs)["']?(?:\s|$)/;
+const HARMLESS_REDIRECT =
+  /(?:\d|&)?>>?[ \t]*(?:&\d|\/dev\/null|[\w./@+-]+\.(?:log|txt|csv|tsv|json|md))(?=$|[\s;&|)])/g;
+
+/** Whether nothing in this text, the heredocs left out, could run a file. */
+function onlyHarmlessCommands(text: string): boolean {
+  const plain = text.replace(HARMLESS_REDIRECT, " ");
+  // Escapes and braces can spell a command name in another way.
+  if (/[<>\\{}]/.test(plain) || STARTS_PROGRAMS.test(plain)) return false;
+  // Also splits inside of strings: a piece of one is not on the list, so that is read in full.
+  return plain.split(/[;&|\n]/).every((piece) => {
+    const command = piece
+      .trim()
+      .replace(/^(?:(?:do|then|else|if|while|until|time|nohup|!)(?:\s+|$))+/, "");
+    if (!command || command.startsWith("#") || /^for\s+\w+\s+in\s/.test(command)) return true;
+    const [name] = command.split(/\s/, 1);
+    if (HARMLESS_COMMAND.test(name)) return true;
+    return SCRIPT_RUNNER.test(name) && SCRIPT_ARGUMENTS.test(command.slice(name.length).trim());
+  });
+}
+
 const unquote = (word: string): string => word.replace(/^(['"])(.*)\1$/, "$2");
 
 /** Whether every quote in this text is closed, so the next line starts outside of a string. */
@@ -54,11 +80,13 @@ export function maskWrittenFileContents(command: string): string {
   if (!command.includes("<<")) return command;
   const lines = command.split("\n");
   const outer: string[] = [];
+  const beside: string[] = [];
   const bodies: Array<{ file: string; at: number; body: string }> = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!line.includes("<<")) {
       outer.push(line);
+      beside.push(line);
       continue;
     }
     const operator = HEREDOC_OPERATOR.exec(line);
@@ -75,6 +103,11 @@ export function maskWrittenFileContents(command: string): string {
     const end = lines.findIndex((text, position) => position > index && isEnd(text));
     if (end < 0) return command;
     outer.push(line);
+    // The command of the heredoc itself is known by now; what is before and after it is not.
+    const rest = line.slice(operator.index + operator[0].length);
+    beside.push(
+      line.slice(0, before.index) + "\n" + rest.slice(after[0].replace(/(?:&&|;)$/, "").length),
+    );
     bodies.push({
       file: unquote(files[0]),
       at: outer.length,
@@ -86,7 +119,8 @@ export function maskWrittenFileContents(command: string): string {
   const around = outer.join("\n");
   if (
     HANDS_FILES_TO_A_SHELL.test(around) ||
-    RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1"))
+    RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1")) ||
+    !onlyHarmlessCommands(beside.join("\n").replace(HARMLESS_SUBSTITUTION, "1"))
   ) {
     return command;
   }

@@ -25,6 +25,14 @@ describe("text a command only writes to a file", () => {
       "two files and a counted loop",
       `${write("a.py", "print(1)")}\n${write("b.glsl", SHADER, "for i in $(seq 1 3); do echo $i; done")}`,
     ],
+    [
+      "scripts with their output in a log",
+      write(
+        "a.py",
+        "dd = 1",
+        "# draw it\npython3 -u a.py --w 640 > out.log 2>&1 &\nwait; tail -3 out.log",
+      ),
+    ],
     ["prose", write("notes.md", "Ask your admin before you use sudo rm here.")],
   ])("does not read %s as commands", (_name, command) => {
     expect(runsSensitiveShellCommand(command)).toBe(false);
@@ -43,6 +51,16 @@ describe("text a command only writes to a file", () => {
     ["a file made runnable", write("a.txt", "sudo reboot", "chmod +x *")],
     ["a file run as text", write("a.txt", "sudo reboot", "$(cat a.txt)")],
     ["lines run one by one", write("a.txt", "sudo reboot", "while read l; do $l; done < a.txt")],
+    ["a shell that reads it as input", write("a.txt", "sudo reboot", "sh<a.txt")],
+    ["a shell name with an escape", write("a.txt", "sudo reboot", "b\\ash a.txt")],
+    ["a shell name with a pattern", write("a.txt", "sudo reboot", "/bin/ba?h a.txt")],
+    ["a shell name with braces", write("a.txt", "sudo reboot", "{ba,}sh a.txt")],
+    ["another shell", write("a.txt", "sudo reboot", "ksh93 a.txt")],
+    ["a program that is not known", write("a.txt", "sudo reboot", "expect a.txt")],
+    ["a changed search path", write("a.txt", "sudo reboot", "PATH=. python3 a.py")],
+    ["a copy to a script", write("a.txt", "sudo reboot", "cat a.txt > a.sh")],
+    ["code in an argument", write("a.txt", "sudo reboot", "python3 -c \"run('a.txt')\"")],
+    ["a shell after the heredoc", "cat > a.txt <<'EOF' ; ksh93 a.txt\nsudo reboot\nEOF"],
     ["a shell script", write("a.sh", "sudo reboot")],
     ["a build file", write("Makefile", "all:\n\tsudo reboot")],
     ["a package file", write("package.json", '{"scripts":{"x":"sudo reboot"}}')],

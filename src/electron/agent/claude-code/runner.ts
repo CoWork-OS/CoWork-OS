@@ -5,6 +5,7 @@
  * requests over a loopback connection. docs/claude-code-runtime.md explains every flag.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -250,17 +251,22 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
-/** The end of a command's output, which can be very long. */
-async function readTail(file: string): Promise<string> {
-  const handle = await fs.open(file, "r").catch(() => null);
-  if (!handle) return "";
+/**
+ * The end of a command's output, which can be very long. Read at once, because the program can
+ * exit right after it says that the command ended.
+ */
+function readTail(file: string): string {
+  let handle: number | undefined;
   try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, MAX_EVENT_TEXT);
-    const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
-    return buffer.toString("utf8");
+    handle = fsSync.openSync(file, "r");
+    const { size } = fsSync.fstatSync(handle);
+    const buffer = Buffer.alloc(Math.min(size, MAX_EVENT_TEXT));
+    const read = fsSync.readSync(handle, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString("utf8", 0, read);
+  } catch {
+    return "";
   } finally {
-    await handle.close();
+    if (handle !== undefined) fsSync.closeSync(handle);
   }
 }
 
@@ -309,8 +315,8 @@ export class ClaudeCodeRunner {
   private active: {
     child?: ChildProcessWithoutNullStreams;
     abort: AbortController;
-    /** The command with this id, while it runs. */
-    commandOf?: (id: string) => string | undefined;
+    /** Ends the command with this id, if it runs. */
+    stopCommand?: (id: string, force?: boolean) => Promise<boolean>;
   } | null = null;
 
   constructor(private readonly input: ClaudeCodeRunnerInput) {}
@@ -340,9 +346,7 @@ export class ClaudeCodeRunner {
 
   /** Ends one command of the running turn. Claude Code sees that it was stopped and goes on. */
   async stopCommand(id: string, force = false): Promise<boolean> {
-    const pid = this.active?.child?.pid;
-    const command = this.active?.commandOf?.(id);
-    return pid !== undefined && command !== undefined && stopCommand(pid, command, force);
+    return (await this.active?.stopCommand?.(id, force)) ?? false;
   }
 
   /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
@@ -569,7 +573,7 @@ export class ClaudeCodeRunner {
       }
       return outcome;
     } finally {
-      active.commandOf = undefined;
+      active.stopCommand = undefined;
       stopTurn();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
@@ -618,7 +622,12 @@ export class ClaudeCodeRunner {
     >();
     const changedPaths = new Set<string>();
     const commands = new CommandOutputs((payload) => emitEvent("command_output", payload));
-    options.active.commandOf = (id) => commands.commandOf(id);
+    const stopOne = async (id: string, force = false) => {
+      const command = commands.commandOf(id);
+      if (!child.pid || command === undefined) return false;
+      return stopCommand(child.pid, command, force, undefined, commands.othersThan(id));
+    };
+    options.active.stopCommand = stopOne;
     // Commands that go on while Claude Code does something else, by the id of their call.
     const background = new Set<string>();
     const groups = new BackgroundGroups();
@@ -747,7 +756,7 @@ export class ClaudeCodeRunner {
       }
       if (message.subtype !== "task_notification" || !background.delete(id)) return;
       const file = text(message.output_file);
-      const output = options.commandOutputs.has(file) ? await readTail(file) : "";
+      const output = options.commandOutputs.has(file) ? readTail(file) : "";
       const success = message.status === "completed";
       const summary = text(message.summary);
       const code = /exit code \d+/i.exec(summary)?.[0];
@@ -840,9 +849,8 @@ export class ClaudeCodeRunner {
         const left = lastActive + backgroundIdleMs - Date.now();
         if (left > 0) return watch(left);
         // The answer may already be there, so only what it waits for is ended.
-        const { pid } = child;
         for (const id of background) {
-          void stopCommand(pid, commands.commandOf(id) ?? "").then((stopped) => {
+          void stopOne(id).then((stopped) => {
             if (!stopped) fail(claudeCodeErrors.timeout());
           });
         }

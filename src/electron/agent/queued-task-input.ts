@@ -1,5 +1,10 @@
 import type { Task, TaskEvent } from "../../shared/types";
-import type { EditQueuedTaskInput, QueuedTaskInput } from "../../shared/queued-task-input";
+import {
+  QUEUED_MESSAGE_DELETED,
+  type DeleteQueuedTaskInput,
+  type EditQueuedTaskInput,
+  type QueuedTaskInput,
+} from "../../shared/queued-task-input";
 import type { SessionRuntime } from "./runtime/SessionRuntime";
 
 function editableReceipts(events: TaskEvent[]): TaskEvent[] {
@@ -44,23 +49,65 @@ export function listQueuedTaskInputs(
     }));
 }
 
-/** No await between checking admission and updating the receipt/queue: the turn may drain it. */
+/** Queue mutations must stay synchronous through the receipt write and runtime change. */
+function waitingFollowUp(
+  input: EditQueuedTaskInput | DeleteQueuedTaskInput,
+  events: TaskEvent[],
+  runtime: SessionRuntime | undefined,
+) {
+  const event = editableReceipts(events).find(
+    (e) => e.taskId === input.taskId && e.payload.messageId === input.id,
+  );
+  if (!event || runtime?.isFollowUpMessageConsumed(input.id))
+    throw new Error("This message has already started or was removed.");
+  const p = event.payload;
+  const revision = p.queuedEditRevision ?? 0;
+  if (p.message !== input.expectedMessage || revision !== input.expectedRevision)
+    throw new Error(
+      "This queued message changed in another window. Check the updated message and try again.",
+    );
+  const pending = runtime?.state.queues.pendingFollowUps.find((f) => f.messageId === input.id);
+  // A live queue without this item may already have handed it to the executor.
+  if (runtime && !pending) throw new Error("This message is no longer waiting in the queue.");
+  return { event, pending, revision };
+}
+
+export function deleteQueuedFollowUp(
+  input: DeleteQueuedTaskInput,
+  events: TaskEvent[],
+  runtime: SessionRuntime | undefined,
+  persist: (event: TaskEvent) => void,
+): TaskEvent {
+  const { event, pending } = waitingFollowUp(input, events, runtime);
+  if (pending && (pending.deliveryMode !== "follow_up" || pending.messageSource === "agent"))
+    throw new Error("This message is no longer waiting in the queue.");
+  // Keep the id for duplicate requests and stale snapshots, without retaining the
+  // message, quote or attachments. A deleted message must never count as accepted.
+  persist({
+    ...event,
+    payload: {
+      legacyType: "user_message",
+      messageId: input.id,
+      deliveryMode: "follow_up",
+      deliveryStatus: "failed",
+      status: "failed",
+      failureCode: QUEUED_MESSAGE_DELETED,
+      failedAt: Date.now(),
+    },
+  });
+  runtime?.removeFollowUpAtTurnBoundary(input.id);
+  runtime?.saveSnapshot();
+  return event;
+}
+
 export function editQueuedFollowUp(
   input: EditQueuedTaskInput,
   events: TaskEvent[],
   runtime: SessionRuntime | undefined,
   persist: (event: TaskEvent) => void,
 ): QueuedTaskInput {
-  const event = editableReceipts(events).find((e) => e.payload.messageId === input.id);
-  if (!event || runtime?.isFollowUpMessageConsumed(input.id))
-    throw new Error("This message has already started. Send a new message to steer the task.");
+  const { event, pending, revision } = waitingFollowUp(input, events, runtime);
   const p = event.payload;
-  const revision = p.queuedEditRevision ?? 0;
-  if (p.message !== input.expectedMessage || revision !== input.expectedRevision)
-    throw new Error("This queued message changed in another window. Reload it before saving.");
-  const pending = runtime?.state.queues.pendingFollowUps.find((f) => f.messageId === input.id);
-  // A live queue without this item may already have handed it to the executor.
-  if (runtime && !pending) throw new Error("This message is no longer waiting in the queue.");
   const message = input.message.trim();
   if (!message) throw new Error("Message cannot be empty.");
   if (message.length > 60_000)

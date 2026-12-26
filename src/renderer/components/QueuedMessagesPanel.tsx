@@ -15,10 +15,13 @@ export function QueuedMessagesPanel({
   const [items, setItems] = useState<QueuedTaskInput[]>([]);
   const [edit, setEdit] = useState<{ item: QueuedTaskInput; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    id: string;
+    action: "send" | "delete";
+  } | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [sendError, setSendError] = useState<{ id: string; text: string } | null>(null);
+  const [actionError, setActionError] = useState<{ id: string; text: string } | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -118,25 +121,42 @@ export function QueuedMessagesPanel({
       if (mounted.current) setSaving(false);
     }
   };
-  const sendNow = async (id: string) => {
-    if (sendingId) return;
-    setSendingId(id);
-    setSendError(null);
+  const runAction = async (item: QueuedTaskInput, action: "send" | "delete") => {
+    if (pendingAction || edit || item.sending || item.kind !== "follow_up") return;
+    const { id } = item;
+    setPendingAction({ id, action });
+    setActionError(null);
     try {
-      await window.electronAPI.sendQueuedInputNow?.({ taskId, id });
+      if (action === "delete") {
+        await window.electronAPI.deleteQueuedTaskInput({
+          taskId,
+          id,
+          kind: item.kind,
+          expectedMessage: item.message,
+          expectedRevision: item.revision,
+        });
+        if (!mounted.current) return;
+        setItems((current) => current.filter((entry) => entry.id !== id));
+        onChanged?.();
+      } else {
+        await window.electronAPI.sendQueuedInputNow?.({ taskId, id });
+      }
     } catch (cause) {
       if (mounted.current) {
-        const text =
-          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to send this message now.";
-        setSendError({ id, text });
+        const fallback =
+          action === "delete"
+            ? "Unable to delete this queued message."
+            : "Unable to send this message now.";
+        setActionError({ id, text: cause instanceof Error ? ipcErrorMessage(cause) : fallback });
       }
     } finally {
       if (mounted.current) {
         await refresh();
-        setSendingId(null);
+        if (mounted.current) setPendingAction(null);
       }
     }
   };
+  const actionsDisabled = Boolean(edit || pendingAction);
   if (!items.length && !edit && !readError && !saveError) return null;
   // The editor takes the place of the message it edits, unless that one changed meanwhile.
   const rows = editConflict ? items : items.filter((item) => item !== queuedVersion);
@@ -157,12 +177,25 @@ export function QueuedMessagesPanel({
               <span className="queued-messages-text" title={item.message}>
                 {item.message}
               </span>
+              {!item.sending && item.kind === "follow_up" && (
+                <button
+                  type="button"
+                  className="queued-messages-btn"
+                  title="Delete this queued message"
+                  disabled={actionsDisabled}
+                  onClick={() => void runAction(item, "delete")}
+                >
+                  {pendingAction?.id === item.id && pendingAction.action === "delete"
+                    ? "Deleting…"
+                    : "Delete"}
+                </button>
+              )}
               {!item.sending && (
                 <button
                   type="button"
                   className="queued-messages-btn"
                   title="Your change reaches the agent before this message starts."
-                  disabled={saving || Boolean(edit) || sendingId === item.id}
+                  disabled={actionsDisabled}
                   onClick={() => {
                     setEdit({ item, text: item.message });
                     setSaveError(null);
@@ -176,8 +209,8 @@ export function QueuedMessagesPanel({
                   type="button"
                   className="queued-messages-btn primary"
                   title="Give this to the agent now instead of after its work"
-                  disabled={saving || Boolean(edit) || Boolean(sendingId)}
-                  onClick={() => void sendNow(item.id)}
+                  disabled={actionsDisabled}
+                  onClick={() => void runAction(item, "send")}
                 >
                   Send now
                 </button>
@@ -232,8 +265,8 @@ export function QueuedMessagesPanel({
         </div>
       )}
       {/* Only while that message waits: once it started, there is nothing left to tell. */}
-      {sendError && items.some((item) => item.id === sendError.id) && (
-        <div role="alert">{sendError.text}</div>
+      {actionError && items.some((item) => item.id === actionError.id) && (
+        <div role="alert">{actionError.text}</div>
       )}
       {saveError && (
         <div role="alert">

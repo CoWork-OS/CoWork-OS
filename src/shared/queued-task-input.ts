@@ -23,6 +23,13 @@ export interface SendQueuedNowInput {
   id: string;
 }
 
+export const QUEUED_MESSAGE_DELETED = "QUEUED_MESSAGE_DELETED";
+
+export function isDeletedQueuedFollowUp(payload: unknown): boolean {
+  const { deliveryMode, failureCode } = (payload ?? {}) as Record<string, unknown>;
+  return deliveryMode === "follow_up" && failureCode === QUEUED_MESSAGE_DELETED;
+}
+
 export interface EditQueuedTaskInput {
   taskId: string;
   id: string;
@@ -31,3 +38,7 @@ export interface EditQueuedTaskInput {
   expectedRevision: number;
   message: string;
 }
+
+export type DeleteQueuedTaskInput = Omit<EditQueuedTaskInput, "message" | "kind"> & {
+  kind: "follow_up";
+};

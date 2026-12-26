@@ -63,12 +63,18 @@ import {
 } from "./background-process-notifications";
 import { formatSpawnedAgentLabel } from "../../shared/subagent-presentation";
 import type { BackgroundProcessSummary } from "./tools/background-processes";
-import { editQueuedFollowUp, listQueuedTaskInputs } from "./queued-task-input";
+import {
+  deleteQueuedFollowUp,
+  editQueuedFollowUp,
+  listQueuedTaskInputs,
+} from "./queued-task-input";
 import { findUndeliveredFollowUpIds, withoutPendingFollowUps } from "./fork-history";
-import type {
-  EditQueuedTaskInput,
-  QueuedTaskInput,
-  SendQueuedNowInput,
+import {
+  isDeletedQueuedFollowUp,
+  type DeleteQueuedTaskInput,
+  type EditQueuedTaskInput,
+  type QueuedTaskInput,
+  type SendQueuedNowInput,
 } from "../../shared/queued-task-input";
 import {
   botWorkspaceId,
@@ -16785,7 +16791,21 @@ export class AgentDaemon extends EventEmitter {
           [...RESUME_STATE_EVENT_TYPES],
           MAX_RESUME_TAIL_EVENTS,
         );
+    // A deletion updates the original receipt in place, often before the replay
+    // cursor. Include it if an older snapshot or checkpoint still has a queue.
+    const hasPending = (saved: unknown) => {
+      const pending = (saved as { queues?: { pendingFollowUps?: unknown } } | null)?.queues
+        ?.pendingFollowUps;
+      return Array.isArray(pending) && pending.length > 0;
+    };
+    const deletions =
+      hasPending(snapshot?.payload) || hasPending(checkpoint)
+        ? readDurableTaskEvents(this, taskId, "user_message").filter((event) =>
+            isDeletedQueuedFollowUp(event.payload),
+          )
+        : [];
     const events = [
+      ...deletions,
       ...(snapshot ? [snapshot] : []),
       ...(returned ? [returned] : []),
       ...planDefinitionEvents,
@@ -23858,6 +23878,34 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  private queuedFollowUpContext(task: Task, id: string) {
+    if (["cancelled", "failed"].includes(task.status))
+      throw new Error("This task is no longer accepting queue changes.");
+    const executor = this.getExecutorForTask(task.id);
+    if (executor?.queuedMessageState?.(id) === "sending")
+      throw new Error("This message was already sent to Claude Code.");
+    const events = readDurableTaskEvents(this, task.id, "user_message");
+    const persist = (event: TaskEvent) => {
+      this.eventRepo.updatePayloadById(event.id, event.payload);
+      try {
+        this.emitTaskEvent(event);
+      } catch {
+        /* The receipt remains authoritative. */
+      }
+    };
+    return { events, runtime: executor?.runtime, persist };
+  }
+
+  async deleteQueuedTaskInput(input: DeleteQueuedTaskInput): Promise<void> {
+    const task = this.taskRepo.findById(input.taskId);
+    if (!task) throw new Error("Task not found.");
+    const { events, runtime, persist } = this.queuedFollowUpContext(task, input.id);
+    const original = deleteQueuedFollowUp(input, events, runtime, persist);
+    claudeCodeTurnPermits.revokeMessage(task.id, input.id);
+    this.releaseQueuedAttachmentRefs(task.id, input.id, original.payload);
+    await this.timelineRowsCommitted(task.id);
+  }
+
   async editQueuedTaskInput(input: EditQueuedTaskInput): Promise<QueuedTaskInput> {
     const task = this.taskRepo.findById(input.taskId);
     if (!task) throw new Error("Task not found.");
@@ -23878,23 +23926,8 @@ export class AgentDaemon extends EventEmitter {
       };
       this.logEvent(task.id, "log", { message: "Queued prompt edited", queuedInputUpdated: true });
     } else {
-      if (["cancelled", "failed"].includes(task.status))
-        throw new Error("This task is no longer accepting queue edits.");
-      if (this.getExecutorForTask(task.id)?.queuedMessageState?.(input.id) === "sending")
-        throw new Error("This message was already sent to Claude Code.");
-      result = editQueuedFollowUp(
-        input,
-        readDurableTaskEvents(this, task.id, "user_message"),
-        this.getExecutorForTask(task.id)?.runtime,
-        (event) => {
-          this.eventRepo.updatePayloadById(event.id, event.payload);
-          try {
-            this.emitTaskEvent(event);
-          } catch {
-            /* The receipt remains authoritative. */
-          }
-        },
-      );
+      const { events, runtime, persist } = this.queuedFollowUpContext(task, input.id);
+      result = editQueuedFollowUp(input, events, runtime, persist);
     }
     await this.timelineRowsCommitted(task.id);
     return result;

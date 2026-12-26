@@ -208,24 +208,58 @@ try {
   );
   const [initial] = await api("getQueuedTaskInputs", queued.id);
   assert.equal(initial.kind, "initial");
+  await assert.rejects(api("deleteQueuedTaskInput", {
+    taskId: queued.id,
+    id: initial.id,
+    kind: initial.kind,
+    expectedMessage: initial.message,
+    expectedRevision: initial.revision,
+  }), /queued message deletion/);
   await edit(queued.id, initial, "EDITED_INITIAL_TEXT");
   assert.equal((await api("getTask", queued.id)).prompt, "EDITED_INITIAL_TEXT");
+  const toDelete = await api("sendMessage", first.id, "DELETE_THIS_FOLLOW_UP", undefined, undefined, {
+    messageId: "queued-delete-followup",
+    deliveryMode: "follow_up",
+    returnOnAccepted: true,
+  });
+  assert.equal(toDelete.queued, true);
   const followUp = await api("sendMessage", first.id, "ORIGINAL_FOLLOW_UP", undefined, undefined, {
     messageId: "queued-edit-followup",
     deliveryMode: "follow_up",
     returnOnAccepted: true,
   });
   assert.equal(followUp.queued, true);
-  const [pending] = await api("getQueuedTaskInputs", first.id);
+  const [discard, pending] = await api("getQueuedTaskInputs", first.id);
+  assert.equal(discard.message, "DELETE_THIS_FOLLOW_UP");
   assert.equal(pending.message, "ORIGINAL_FOLLOW_UP");
   await edit(first.id, pending, "EDITED_FOLLOW_UP");
   await assert.rejects(edit(first.id, pending, "STALE_WINDOW_EDIT"), /another window/);
+  await assert.rejects(api("deleteQueuedTaskInput", {
+    taskId: first.id,
+    id: pending.id,
+    kind: pending.kind,
+    expectedMessage: pending.message,
+    expectedRevision: pending.revision,
+  }), /another window/);
   console.log("Real IPC: initial prompt edit, follow-up edit and stale-window refusal passed.");
   await page.reload();
   await page.waitForFunction(() => !!window.electronAPI);
   await page.getByText("Active turn fixture", { exact: true }).first().click();
   const panel = page.getByRole("region", { name: "Queued messages" });
   await panel.getByText("EDITED_FOLLOW_UP", { exact: true }).waitFor();
+  const deleteRow = panel.locator(".queued-messages-row").filter({ hasText: discard.message });
+  await deleteRow.waitFor();
+  await panel.screenshot({ path: `${profile}/queued-before-delete.png` });
+  await deleteRow.getByRole("button", { name: "Delete", exact: true }).click();
+  await deleteRow.waitFor({ state: "detached" });
+  await page.locator(".user-message").getByText(discard.message).waitFor({ state: "detached" });
+  assert.deepEqual((await api("getQueuedTaskInputs", first.id)).map((item) => item.id), [pending.id]);
+  await page.reload();
+  await page.waitForFunction(() => !!window.electronAPI);
+  await page.getByText("Active turn fixture", { exact: true }).first().click();
+  await panel.getByText("EDITED_FOLLOW_UP", { exact: true }).waitFor();
+  assert.equal(await page.getByText(discard.message, { exact: true }).count(), 0);
+  console.log("Desktop deletion removed only the selected message and survived reload.");
   await panel.getByRole("button", { name: "Edit", exact: true }).click();
   await panel.getByRole("textbox", { name: "Edit queued message" }).fill("UI_EDITED_FOLLOW_UP");
   await panel.getByRole("button", { name: "Save queued message" }).click();
@@ -242,6 +276,7 @@ try {
     () => requests.some((body) => JSON.stringify(body.messages).includes("EDITED_INITIAL_TEXT")),
     "provider receives edited initial prompt",
   );
+  assert.ok(!requests.some((body) => JSON.stringify(body.messages).includes(discard.message)));
   assert.ok(!requests.some((body) => JSON.stringify(body.messages).includes("ORIGINAL_FOLLOW_UP")));
   assert.ok(
     !requests.some((body) => JSON.stringify(body.messages).includes("ORIGINAL_INITIAL_TEXT")),
@@ -260,6 +295,7 @@ try {
           "queued follow-up",
           "stale revision",
           "stale interrupted-turn discard",
+          "Desktop delete, reload and provider exclusion",
           "Desktop inline edit",
           "edited provider payload",
         ],

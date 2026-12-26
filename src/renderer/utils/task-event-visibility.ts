@@ -1,3 +1,4 @@
+import { isDeletedQueuedFollowUp } from "../../shared/queued-task-input";
 import type { EventType, TaskEvent, TaskStatus } from "../../shared/types";
 import {
   BOT_CONVERSATION_INTERNAL_PROMPT_PATTERNS,
@@ -411,6 +412,7 @@ function isImplementationOnlyBrowserActionEvent(event: TaskEvent): boolean {
 
 // In non-verbose mode, hide most tool traffic but keep user-facing schedule confirmations visible.
 export function isImportantTaskEvent(event: TaskEvent): boolean {
+  if (isDeletedQueuedFollowUp(event.payload)) return false;
   if (isImplementationOnlyBrowserActionEvent(event)) return false;
   const effectiveType = getEffectiveTaskEventType(event);
   if (effectiveType === "approval_requested" && isApprovalRequestResolvedAtEmission(event)) {
@@ -996,6 +998,7 @@ export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
   const taskIdsAfterBlockingFailure = new Set<string>();
   const completedTaskIds = new Set<string>();
   for (const event of events) {
+    if (isDeletedQueuedFollowUp(event.payload)) continue;
     const effectiveType = getEffectiveTaskEventType(event);
     if (effectiveType === "task_started" || effectiveType === "user_message") {
       completedTaskIds.delete(event.taskId);

@@ -3786,7 +3786,9 @@ describe("SessionRuntime", () => {
   describe("tools offered earlier stay offered", () => {
     const graphTool = { name: "kg_create_entity", description: "Create a knowledge graph entity" };
     const registry = (deferredGraph = false) => {
-      const kg = deferredGraph ? { ...graphTool, runtime: { deferLoad: true } } : graphTool;
+      const kg = deferredGraph
+        ? { ...graphTool, runtime: { deferLoad: true, capabilityTags: [] } }
+        : graphTool;
       return {
         getTools: vi.fn(() => [{ name: "read_file" }, kg, { name: "web_search" }]),
         getDeferredTools: vi.fn(() => (deferredGraph ? [kg] : [])),
@@ -3822,6 +3824,21 @@ describe("SessionRuntime", () => {
 
       harness.runtime.state.transcript.lastUserMessage = "Thanks";
       expect(JSON.stringify(harness.runtime.getAvailableTools())).toBe(JSON.stringify(offered));
+    });
+
+    it("offers a deferred tool that a result told the model to call", () => {
+      const harness = createHarness();
+      harness.setToolRegistry(registry(true));
+      graphOnlyWhenAsked(harness);
+      harness.runtime.state.transcript.lastUserMessage = "Hello";
+      expect(names(harness)).toEqual(["read_file", "web_search"]);
+
+      harness.runtime.offerTool("kg_create_entity");
+      expect(names(harness)).toEqual(["read_file", "kg_create_entity", "web_search"]);
+
+      // Offering is not permission: a tool the task may not use stays out.
+      harness.deps.getTaskToolRestrictions = () => new Set(["kg_create_entity"]);
+      expect(names(harness)).toEqual(["read_file", "web_search"]);
     });
 
     it("keeps a deferred tool that a search surfaced once", () => {

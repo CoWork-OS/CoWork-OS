@@ -589,6 +589,8 @@ describe("a sub-agent that needs a picture while no card is open", () => {
     );
     for (const count of [1, 2, 3]) {
       const card = await nextCard(count);
+      // The next card opens on the answer, while the allowed frame may still be read from disk.
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(count - 1));
       expect(await isPending(results)).toBe(true);
       expect(cards).toHaveLength(count);
       expect(provider).toHaveBeenCalledTimes(count - 1);

@@ -76,7 +76,6 @@ const observations = new Set([
   "get_env",
   "web_search",
   "x_search",
-  "scraping_status",
   "get_video_generation_job",
   "gpu_machines",
   "gpu_preview",

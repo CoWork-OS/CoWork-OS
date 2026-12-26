@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The desktop app opens sooner when it was installed with npm or built from source. Its startup code now loads from one file instead of about 1,800, which matters most where antivirus software checks every file.
 - Hiding the left sidebar now leaves a useful icon strip instead of only the page icons. It starts a new session and shows a colored icon for each project and for each pinned, waiting, running, unread and recent session, with a dot when one needs you, is running or has a new result. The AI provider a session already uses picks an icon that fits its title. Click a session to open it, or a project to list its sessions. Project folders have the same colors in the full sidebar, and the app remembers whether the sidebar was hidden. See [Getting Started](docs/getting-started.md#sidebar-left).
 - Videos in the chat are shown as the picture itself, with rounded corners and a play button. The controls appear over its lower edge when the pointer is on it, in place of a boxed card with a file header.
 - The panel beside a task is shorter and calmer. The task's files come first, five at a time, then its sub-agents on one line. The folder, connectors, skills, tools used and files read are one **Context** section with a line each; open a line for its details. "In flight" is now **Other tasks**, a single line that leaves out the task you have open. Lists no longer scroll inside the panel.
@@ -34,10 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The `scrape_page`, `scrape_multiple`, `scrape_extract`, `scrape_session` and `scraping_status` agent tools and their Scrapling bridge. Nothing in the app could turn them on and every call failed. The Web Scraper, Price Tracker, Site Mapper, Lead Scraper, Content Monitor and Link Research skills now use `web_fetch` and the browser tools.
 - Claude subscription tokens (`sk-ant-oat...`) can no longer be used as a model credential, because Anthropic's terms don't allow it in third-party apps. The **Claude Subscription** tab is gone, and a saved token is deleted from CoWork's encrypted settings when they are next read; API keys and other settings stay. Deleting it does not revoke it at Anthropic, so revoke it in your account there and add an API key from the Claude Console. See [Claude subscription tokens](docs/providers.md#claude-subscription-tokens).
 
 ### Fixed
 
+- The agent can check on a group of sub-agents with `get_orchestration_status`. CoWork pointed it to that tool when some of them were still waiting to start, but every call failed; it is now offered to the agent at that moment and works. Mentioning Gmail in a task, and the example in **Settings > Integrations > Connectors > Gmail**, now name the Gmail tool that exists, `gmail_action`, instead of several that don't.
 - Compiling a document with LuaLaTeX on macOS takes about two seconds instead of about twenty from the second compile on. CoWork indexed all installed fonts again for every compile; it now does so once, and again when TeX or the system fonts change. Each compile works on its own copy, so a document cannot change what a later one uses.
 - A sentence that opens with an ordinal, such as the Turkish "49. kare üretildi." ("The 49th frame was made."), is shown as a sentence in agent messages. It used to look like item 49 of a numbered list. Real numbered lists are unchanged.
 - A repair after a failed final check is no longer shown as done while the re-check still finds the fault, and the task no longer stops after one repair. CoWork repairs again, starting from what the last repair learned, while the model judges that another try is worthwhile and the task has turns and plan changes left (at most five plan changes per run). When the fault stays, the task still finishes as partly done and says what is wrong.

@@ -2114,6 +2114,55 @@ describe("ToolRegistry child task control tools", () => {
       expect(result.message).toContain("get_orchestration_status");
     });
 
+    it("reports a run through get_orchestration_status, as the timeout message advises", async () => {
+      const snapshot = {
+        run: {
+          id: "run-1",
+          rootTaskId: "parent-task",
+          workspaceId: "workspace-1",
+          status: "running",
+          createdAt: 1,
+        },
+        nodes: [
+          node(1, { status: "completed", output: "Vendor 1 is ready" }),
+          node(2, { status: "ready", publicHandle: undefined }),
+        ],
+        edges: [{ fromNodeId: "node-1", toNodeId: "node-2" }],
+      };
+      const daemon = {
+        getTaskById: vi.fn().mockResolvedValue(parentTask),
+        getOrchestrationGraphSnapshot: vi.fn().mockResolvedValue(snapshot),
+        findLatestOrchestrationGraphByRootTask: vi.fn().mockResolvedValue(snapshot),
+        logEvent: vi.fn(),
+      } as Any;
+      const registry = new ToolRegistry(workspace, daemon, "parent-task");
+
+      const byId = await registry.executeTool("get_orchestration_status", { run_id: "run-1" });
+      expect(byId).toMatchObject({
+        success: true,
+        run: {
+          run_id: "run-1",
+          status: "running",
+          summary: { total: 2, completed: 1, running: 1 },
+          tasks: [
+            { id: "node-1", status: "completed", output: "Vendor 1 is ready" },
+            { id: "node-2", status: "ready", depends_on: ["node-1"] },
+          ],
+        },
+      });
+      expect(daemon.getOrchestrationGraphSnapshot).toHaveBeenCalledWith("run-1");
+
+      const latest = await registry.executeTool("get_orchestration_status", {});
+      expect(latest.run.run_id).toBe("run-1");
+      expect(daemon.findLatestOrchestrationGraphByRootTask).toHaveBeenCalledWith("parent-task");
+
+      // Another task's run stays out of reach.
+      const otherTask = new ToolRegistry(workspace, daemon, "other-task");
+      await expect(
+        otherTask.executeTool("get_orchestration_status", { run_id: "run-1" }),
+      ).resolves.toMatchObject({ success: false });
+    });
+
     it("leaves the slots a running run holds for its queued tasks", async () => {
       const activeChild = {
         ...parentTask,

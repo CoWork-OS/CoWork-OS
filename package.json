@@ -113,7 +113,7 @@
     "qa:web:ui-smoke": "npm run build:web && npm run build:daemon && cross-env COWORK_WEB_UI_SMOKE=1 node scripts/qa/smoke-browser-preview.mjs",
     "qa:always-on-inbox": "npm run build:web && npm run build:daemon && node scripts/qa/smoke-always-on-inbox.mjs",
     "qa:web:desktop-smoke": "node scripts/qa/smoke-packaged-desktop-browser.mjs",
-    "build:electron": "node scripts/clean-build-output.mjs electron && tsc -p tsconfig.electron.json && node scripts/build-native-session-probe.mjs electron",
+    "build:electron": "node scripts/clean-build-output.mjs electron && tsc -p tsconfig.electron.json && node scripts/build-native-session-probe.mjs electron && node scripts/build-startup-pack.mjs",
     "build:daemon": "node scripts/clean-build-output.mjs daemon && tsc -p tsconfig.daemon.json && node scripts/build-native-session-probe.mjs daemon",
     "build:cli": "node scripts/clean-build-output.mjs cli && tsc -p tsconfig.cli.json && node scripts/build-native-session-probe.mjs cli",
     "build:connectors": "concurrently -n salesforce,jira,hubspot,zendesk,servicenow,linear,asana,okta,resend,discord,google-workspace,figma,vercel,monday,finance-data,maps,home-assistant,rhino,blender,comfyui \"tsc -p connectors/salesforce-mcp/tsconfig.json\" \"tsc -p connectors/jira-mcp/tsconfig.json\" \"tsc -p connectors/hubspot-mcp/tsconfig.json\" \"tsc -p connectors/zendesk-mcp/tsconfig.json\" \"tsc -p connectors/servicenow-mcp/tsconfig.json\" \"tsc -p connectors/linear-mcp/tsconfig.json\" \"tsc -p connectors/asana-mcp/tsconfig.json\" \"tsc -p connectors/okta-mcp/tsconfig.json\" \"tsc -p connectors/resend-mcp/tsconfig.json\" \"tsc -p connectors/discord-mcp/tsconfig.json\" \"tsc -p connectors/google-workspace-mcp/tsconfig.json\" \"tsc -p connectors/figma-mcp/tsconfig.json\" \"tsc -p connectors/vercel-mcp/tsconfig.json\" \"tsc -p connectors/monday-mcp/tsconfig.json\" \"tsc -p connectors/finance-data-mcp/tsconfig.json\" \"tsc -p connectors/maps-mcp/tsconfig.json\" \"tsc -p connectors/home-assistant-mcp/tsconfig.json\" \"tsc -p connectors/rhino-mcp/tsconfig.json\" \"tsc -p connectors/blender-mcp/tsconfig.json\" \"tsc -p connectors/comfyui-mcp/tsconfig.json\"",
@@ -369,6 +369,7 @@
     },
     "files": [
       "dist/**/*",
+      "!dist/electron/startup-pack.bin",
       "package.json"
     ],
     "extraResources": [

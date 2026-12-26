@@ -78,7 +78,8 @@ describeWithSqlite("StrategicPlannerService", () => {
     taskRepo = new TaskRepository(db);
     agentRoleRepo = new AgentRoleRepository(db);
     planner = new StrategicPlannerService({ db });
-  });
+    // The first call also loads the database modules, which can take over 30 s on a busy Mac.
+  }, 120_000);
 
   afterEach(() => {
     planner?.stop();

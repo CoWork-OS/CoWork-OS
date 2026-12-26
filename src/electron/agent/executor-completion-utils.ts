@@ -88,7 +88,7 @@ const VERIFICATION_TOOL_EVIDENCE = new Set([
 // Content-gathering tools whose names do not follow the read_/list_/get_/
 // search_ conventions the runtime metadata infers read-only results from.
 const CONTENT_GATHERING_TOOL_REGEX =
-  /^(?:scrape_|qa_|youtube_)|^(?:parse_document|read_pdf_visual|analyze_image|execute_code)$/;
+  /^(?:qa_|youtube_)|^(?:parse_document|read_pdf_visual|analyze_image|execute_code)$/;
 // Lanes whose tools act on the agent's own state rather than observe the task.
 const NON_EVIDENCE_TOOL_LANES = new Set(["memory", "orchestration", "admin", "artifact"]);
 const SELF_STATE_TOOL_REGEX = /^task_list_/;

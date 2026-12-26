@@ -297,7 +297,6 @@ describe("TaskExecutor completion contract integration", () => {
     it.each([
       ["web_fetch"],
       ["browser_navigate", "browser_get_content"],
-      ["scrape_page"],
       ["parse_document"],
       ["read_pdf_visual"],
       ["mcp_notion_get_page"],

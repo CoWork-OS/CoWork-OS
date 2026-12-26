@@ -42,16 +42,11 @@ describe("buildIntegrationMentionOptionsFromState", () => {
       "Inbox",
     ]);
     expect(options.some((option) => option.label === "Google Workspace")).toBe(false);
-    expect(options.find((option) => option.label === "Gmail")?.tools).toEqual(
-      expect.arrayContaining([
-        "gmail_search_emails",
-        "gmail_batch_read_email",
-        "gmail_read_email_thread",
-        "gmail_create_draft",
-        "gmail_send_email",
-        "gmail_action",
-      ]),
-    );
+    // Only gmail_action and mailbox_action are offered to the model; naming others sends it to
+    // tools that don't exist.
+    const gmail = options.find((option) => option.label === "Gmail");
+    expect(gmail?.tools).toEqual(["gmail_action", "mailbox_action"]);
+    expect(gmail?.promptHint.match(/\bgmail_\w+/g)).toEqual(["gmail_action"]);
   });
 
   it("shows only Gmail and Inbox for Gmail-only Google connections", () => {

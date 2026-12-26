@@ -457,9 +457,9 @@ The app connects to these services based on your configuration:
 
 ### Internal Addresses Are Blocked for Agent Fetches
 
-Agent-driven network tools (`web_fetch`, `http_request`, scraping, browser
-automation) cannot reach internal targets, checked before any allow rule so an
-allowlist entry cannot open them:
+Agent-driven network tools (`web_fetch`, `http_request`, browser automation)
+cannot reach internal targets, checked before any allow rule so an allowlist
+entry cannot open them:
 
 | Target                                                                  | Reachable |
 | ----------------------------------------------------------------------- | --------- |

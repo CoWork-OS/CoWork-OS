@@ -48,4 +48,17 @@ describe("LLM provider icons", () => {
     expect(button(true)).toContain(icon("claude-code").match(/src="([^"]+)"/)![1]);
     expect(button(true)).toContain("currently Claude Code");
   });
+
+  it("shows Claude Code by its logo alone, without its name or the other model's", () => {
+    const text = renderToStaticMarkup(
+      createElement(ModelDropdown, {
+        models: [],
+        selectedModel: "opus",
+        selectedProvider: "anthropic",
+        onModelChange: () => {},
+        claudeCode: { chosen: true, problem: null, onChoose: () => {} },
+      }),
+    ).replace(/<[^>]*>/g, "");
+    expect(text).toBe("");
+  });
 });

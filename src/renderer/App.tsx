@@ -230,6 +230,7 @@ import {
 } from "./utils/task-create-reconciliation";
 import { isLlmRequestCancelledEvent } from "./utils/task-event-visibility";
 import { markSessionAutoResolvingApproval } from "./utils/approval-event-state";
+import { useSessionToolUsage, type SessionToolUsage } from "./hooks/useSessionToolUsage";
 import { appendRendererTaskEvents, capTaskEvents } from "./utils/task-event-append";
 import {
   accumulateTaskUsage,
@@ -839,6 +840,7 @@ const EMPTY_RIGHT_PANEL_INPUT = {
   workspace: null,
   events: [],
   sharedTaskEventUi: null,
+  sessionToolUsage: null,
   hasActiveChildren: false,
   childTasks: [],
   childEvents: [],
@@ -1074,6 +1076,7 @@ type SelectedTaskWorkspaceViewProps = {
     workspace: Workspace | null;
     events: TaskEvent[];
     sharedTaskEventUi: SharedTaskEventUiState | null;
+    sessionToolUsage: SessionToolUsage | null;
     hasActiveChildren: boolean;
     childTasks: Task[];
     childEvents: TaskEvent[];
@@ -2380,6 +2383,7 @@ const SelectedTaskWorkspaceView = memo(
                       workspace={rightPanelInput.workspace}
                       events={rightPanelInput.events}
                       sharedTaskEventUi={rightPanelInput.sharedTaskEventUi}
+                      sessionToolUsage={rightPanelInput.sessionToolUsage}
                       hasActiveChildren={rightPanelInput.hasActiveChildren}
                       childTasks={rightPanelInput.childTasks}
                       childEvents={rightPanelInput.childEvents}
@@ -7589,6 +7593,15 @@ export function App() {
     rightPanelReplayTask,
     sharedTaskEventUi,
   ]);
+  const sessionToolUsage = useSessionToolUsage(
+    selectedTask?.id,
+    projectedTaskEvents,
+    selectedTaskTimelineHistory.hasMoreHistory ? selectedTaskTimelineHistory.cursor : null,
+    {
+      enabled: !remoteTaskView && !replayControls.isReplayMode,
+      windowIsFull: events.length >= MAX_TIMELINE_HISTORY_EVENTS,
+    },
+  );
   const rightPanelChildTasks = remoteTaskView ? [] : childTasks;
   const rightPanelHasActiveChildren = useMemo(
     () =>
@@ -7610,6 +7623,7 @@ export function App() {
       workspace: currentWorkspace,
       events: rightPanelEvents,
       sharedTaskEventUi: rightPanelSharedTaskEventUi,
+      sessionToolUsage,
       hasActiveChildren: replayControls.isReplayMode ? false : rightPanelHasActiveChildren,
       childTasks: replayControls.isReplayMode ? [] : rightPanelChildTasks,
       childEvents: replayControls.isReplayMode ? [] : childEvents,
@@ -7627,6 +7641,7 @@ export function App() {
       rightPanelChildTasks,
       rightPanelReplayTask,
       rightPanelSharedTaskEventUi,
+      sessionToolUsage,
       childEvents,
       childUsageByTaskId,
     ],

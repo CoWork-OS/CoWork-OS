@@ -2068,7 +2068,7 @@ export class TaskExecutor {
     }
   }
 
-  private ensureSessionKickoffBeforeTechnicalActivity(firstToolName = ""): void {
+  private ensureSessionKickoffBeforeTechnicalActivity(): void {
     if (this.sessionKickoffSummarySettled || this.emittingSessionKickoffSummary) return;
 
     const currentStep =
@@ -2078,10 +2078,10 @@ export class TaskExecutor {
     const message = buildTaskKickoffSummary({
       currentStepDescription: currentStep?.description,
       planSteps: this.plan?.steps,
-      firstToolName,
     });
 
     this.sessionKickoffSummarySettled = true;
+    if (!message) return;
     this.emittingSessionKickoffSummary = true;
     try {
       this.emitEvent("assistant_message", {
@@ -4203,9 +4203,7 @@ export class TaskExecutor {
         : {};
 
     if (type === "tool_call") {
-      this.ensureSessionKickoffBeforeTechnicalActivity(
-        typeof payloadObj.tool === "string" ? payloadObj.tool : "",
-      );
+      this.ensureSessionKickoffBeforeTechnicalActivity();
     } else if (
       type === "assistant_message" &&
       payloadObj.internal !== true &&

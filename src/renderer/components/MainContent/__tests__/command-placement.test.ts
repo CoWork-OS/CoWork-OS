@@ -28,6 +28,11 @@ describe("groupCommandsByInsertIndex", () => {
     });
   });
 
+  it("does not hang a command on the player of a new video, which moves below the answer", () => {
+    const player = { ...event("video", 25), payload: { generatedBy: "media_preview" } };
+    expect(place([events[0], player as TaskEvent], [session("x", 28)])).toEqual({ 0: ["x"] });
+  });
+
   it("finds the last fitting event also when the events are not in order of time", () => {
     const mixed = [event("a", 10), event("b", 40), event("c", 20), event("d", 35)];
     expect(place(mixed, [session("x", 25), session("y", 36), session("z", 12)])).toEqual({

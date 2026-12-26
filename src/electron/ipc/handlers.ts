@@ -556,6 +556,7 @@ import { describeAndStoreTaste } from "../settings/taste-describe";
 import { followUpAccessOptions } from "./follow-up-access";
 import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { registerTaskToolUsageHandlers } from "./task-tool-usage-handlers";
 import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
@@ -6295,6 +6296,8 @@ export async function setupIpcHandlers(
       return result;
     },
   );
+
+  registerTaskToolUsageHandlers(principalCapabilities, taskEventRepo);
 
   /** True when `eventId` is one of the task's own replies (a message or completion summary). */
   const replyEventRepo = new TaskEventReplayRepository(db);

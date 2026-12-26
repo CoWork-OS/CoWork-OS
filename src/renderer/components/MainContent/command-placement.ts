@@ -17,8 +17,9 @@ export function groupCommandsByInsertIndex(
   // before some moment. Kept in that order, their timestamps fall, so they can be searched.
   const places: Array<{ index: number; timestamp: number }> = [];
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    const { id, timestamp } = events[index];
-    if (skippedEventIds.has(id)) continue;
+    const { id, timestamp, payload } = events[index];
+    // The player of a new video moves below the answer; the commands after it stay where they ran.
+    if (skippedEventIds.has(id) || payload?.generatedBy === "media_preview") continue;
     const later = places[places.length - 1];
     if (!later || timestamp < later.timestamp) places.push({ index, timestamp });
   }

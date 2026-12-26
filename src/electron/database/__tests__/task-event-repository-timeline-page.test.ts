@@ -283,6 +283,45 @@ describe("TaskEventRepository.findTimelinePage sqlite integration", () => {
     );
   }
 
+  it("counts the tools and read files before a page, and only those", () => {
+    if (skipIfSqliteUnavailable()) return;
+    const add = (seq: number, legacyType: string, payload: unknown, taskId = "task-1") => {
+      const id = `call-${taskId}-${seq}`;
+      insertSqliteEvent({ id, seq });
+      db.prepare(
+        "UPDATE task_events SET type = 'timeline_step_updated', legacy_type = ?, payload = ?, task_id = ? WHERE id = ?",
+      ).run(legacyType, JSON.stringify(payload), taskId, id);
+    };
+    const read = (path: string, toolUseId: string) => ({
+      tool: "read_file",
+      toolUseId,
+      input: { path },
+    });
+    add(1, "tool_call", read("a.md", "1"));
+    add(2, "tool_result", { tool: "read_file", toolUseId: "1" });
+    add(3, "tool_call", { tool: "run_command", toolUseId: "2", input: { command: "ls" } });
+    // The shell's own note about the same command is not a second call.
+    add(4, "tool_call", { tool: "run_command", command: "ls", cwd: "/tmp" });
+    add(5, "tool_call", read("b.md", "3"));
+    add(6, "tool_call", read("c.md", "4"));
+    add(7, "tool_call", read("other.md", "5"), "task-2");
+    insertSqliteEvent({ id: "broken", seq: 1 });
+    db.prepare(
+      "UPDATE task_events SET legacy_type = 'tool_call', payload = '{' WHERE id = 'broken'",
+    ).run();
+    const before = { order: 6, timestamp: 1000, id: "call-task-1-6" };
+    const expected = {
+      tools: [
+        { name: "read_file", count: 2, lastUsed: 1000 },
+        { name: "run_command", count: 1, lastUsed: 1000 },
+      ],
+      readFiles: ["b.md", "a.md"],
+    };
+    expect(repo!.findToolUsageBefore("task-1", before)).toEqual(expected);
+    // The row knows its place, also when the session was numbered after the page was read.
+    expect(repo!.findToolUsageBefore("task-1", { ...before, order: 1000 })).toEqual(expected);
+  });
+
   it("reads only through the first over-budget row and resumes from the last returned event", () => {
     if (skipIfSqliteUnavailable()) return;
     for (let seq = 1; seq <= 20; seq++) insertSqliteEvent({ id: `event-${seq}`, seq });

@@ -6055,6 +6055,11 @@ button.collab-timeline-thought-agent:hover {
   margin: 12px 0;
 }
 
+/* A message that is only a player gets its space from the rows around it. */
+.assistant-video-embed:only-child {
+  margin: 0;
+}
+
 .assistant-html-embed {
   margin: 12px 0;
 }

@@ -16667,6 +16667,16 @@ export class AgentDaemon extends EventEmitter {
       previousTerminalAt = Math.max(previousTerminalAt ?? 0, ts);
     }
 
+    // The event that opened the run is its start. A follow-up message is stored just before that,
+    // still under the previous run, and one sent meanwhile does not begin the run again.
+    let runStartedAt: number | undefined;
+    for (const event of events) {
+      if (this.resolveLegacyEventType(event) !== "task_resumed") continue;
+      if (event.payload?.newRunStarted !== true || !(event.timestamp <= end)) continue;
+      if (previousTerminalAt !== undefined && event.timestamp < previousTerminalAt) continue;
+      runStartedAt = Math.max(runStartedAt ?? 0, event.timestamp);
+    }
+
     let latestUserMessageAt: number | undefined;
     for (const event of events) {
       const ts =
@@ -16683,7 +16693,7 @@ export class AgentDaemon extends EventEmitter {
       typeof fallbackStartedAt === "number" && Number.isFinite(fallbackStartedAt)
         ? Math.floor(fallbackStartedAt)
         : end;
-    const startedAt = latestUserMessageAt ?? fallbackStart;
+    const startedAt = runStartedAt ?? latestUserMessageAt ?? fallbackStart;
     let durationMs = Math.max(0, end - startedAt);
 
     if (durationMs < 1000) {

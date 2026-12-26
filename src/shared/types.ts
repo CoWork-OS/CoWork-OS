@@ -8416,6 +8416,7 @@ export const IPC_CHANNELS = {
   COMPOSER_DRAFT_ATTACHMENT_RELEASE: "composerDraftAttachment:release",
   TASK_TIMELINE_PAGE: "task:timelinePage",
   TASK_EVENT_DETAIL: "task:eventDetail",
+  TASK_EARLIER_TOOL_USAGE: "task:earlierToolUsage",
   SESSION_PROGRESS_GET: "session:progressGet",
   WORK_SESSION_ROLLOUT_GET: "workSession:rolloutGet",
   WORK_SESSION_ROLLOUT_UPDATE: "workSession:rolloutUpdate",

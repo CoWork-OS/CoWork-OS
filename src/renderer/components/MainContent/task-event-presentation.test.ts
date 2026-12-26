@@ -48,6 +48,13 @@ describe("transcript presentation", () => {
     expect(findLastPublicAssistantMessage([reply, internal, empty])).toBe(reply);
     expect(findLastAssistantResponse([reply, internal, clipped, empty])).toBe(reply);
     expect(findLastAssistantResponse([reply, ownAnswer, empty])).toBe(ownAnswer);
+    // The player that the app adds for a new video is not the reply that the buttons act on.
+    const player = completionEvent({
+      legacyType: "assistant_message",
+      internal: true,
+      generatedBy: "media_preview",
+    });
+    expect(findLastAssistantResponse([reply, player])).toBe(reply);
   });
 });
 

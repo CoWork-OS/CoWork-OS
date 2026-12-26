@@ -202,15 +202,27 @@ describe("applyTurnDisclosures", () => {
       internal: true,
       generatedBy: "media_preview",
     });
-    const shown = (answer: string) =>
+    const shown = (answer: string, expanded: boolean) =>
       keysOf(
         applyTurnDisclosures(
-          [videoRow, eventRow("answer-video", 130, "assistant_message", { message: answer })],
-          { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => false },
+          [
+            eventRow("step-video", 110, "tool_call", { tool: "run_command" }),
+            videoRow,
+            eventRow("answer-video", 130, "assistant_message", { message: answer }),
+            eventRow("after-video", 131, "file_created", { path: "video/dew-drop.mp4" }),
+          ],
+          { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => expanded },
         ).rows,
-      ).includes("event:video-row");
-    expect(shown("The film is ready: video/dew-drop.mp4.")).toBe(true);
-    expect(shown('Here it is.\n\n::video{path="video/dew-drop.mp4"}')).toBe(false);
+      ).filter((key) => key.startsWith("event:"));
+    // Right below the answer, wherever its message is stored.
+    const below = ["event:answer-video", "event:video-row", "event:after-video"];
+    expect(shown("The film is ready: video/dew-drop.mp4.", false)).toEqual(below);
+    expect(shown("The film is ready: video/dew-drop.mp4.", true)).toEqual([
+      "event:step-video",
+      ...below,
+    ]);
+    const embedded = 'Here it is.\n\n::video{path="video/dew-drop.mp4"}';
+    expect(shown(embedded, false)).not.toContain("event:video-row");
   });
 
   it("keeps the person's answers to questions in view when the turn folds", () => {

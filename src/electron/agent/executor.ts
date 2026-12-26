@@ -817,6 +817,7 @@ import {
   parseOutcomeReview,
   type OutcomeReviewCommand,
 } from "./outcome-review";
+import { RunToolOutcomes } from "./run-tool-outcomes";
 import {
   GENERATED_HANDOFF_STEP_DESCRIPTION,
   FINISH_HOOK_STEP_DESCRIPTION,
@@ -840,6 +841,7 @@ import {
   extractVerificationFindings,
   findUnlinkedSourcedTableCells,
   isBlockingVerificationVerdict,
+  findConfirmedRepairIndex,
   isVerificationRecheckStepDescription,
   isVerificationRepairStepDescription,
   parseRepairProgressReply,
@@ -1526,6 +1528,8 @@ export class TaskExecutor {
   private overruledCompletionGuard?: string;
   /** The latest commands of the run with their results, for the outcome review. */
   private commandOutcomes: Array<OutcomeReviewCommand & { runId: string }> = [];
+  /** What the tools and sub-agents returned, for the checks that decide how the run ended. */
+  private runToolOutcomes?: RunToolOutcomes;
   /** The agent's closing text of each step, for the outcome review. */
   private stepClosingReports: Map<string, string> = new Map();
   private failedFinishHookStepIds: string[] = [];
@@ -4030,6 +4034,7 @@ export class TaskExecutor {
               this.recordFileOperation(toolName, input, result);
 
               const toolSucceeded = !(result && result.success === false);
+              this.recordRunToolOutcome(toolName, input, result, toolSucceeded);
               if (toolSucceeded) {
                 this.toolFailureTracker.recordSuccess(toolName, input);
                 hadAnyToolSuccess = true;
@@ -14785,7 +14790,12 @@ ${transcript}
    * Record command execution metadata (used for test-run enforcement). The
    * latest test run decides the outcome: a failing re-run clears an earlier pass.
    */
-  private recordCommandExecution(toolName: string, input: Any, result: Any): boolean | undefined {
+  private recordCommandExecution(
+    toolName: string,
+    input: Any,
+    result: Any,
+    stepId?: string,
+  ): boolean | undefined {
     if (toolName !== "run_command") return;
     const command = typeof input?.command === "string" ? input.command : "";
     if (!command) return;
@@ -14800,6 +14810,7 @@ ${transcript}
       ...(this.commandOutcomes || []).slice(-29),
       {
         runId: this.task?.runId ?? this.task?.id,
+        stepId,
         command: command.slice(0, 400),
         passed,
         output: [result?.stdout, result?.stderr, result?.error]
@@ -14896,7 +14907,8 @@ ${transcript}
     succeeded: boolean,
     stepId: string,
   ): void {
-    const commandPassed = this.recordCommandExecution(tool, input, result);
+    this.recordRunToolOutcome(tool, input, result, succeeded, stepId);
+    const commandPassed = this.recordCommandExecution(tool, input, result, stepId);
     this.recordQAExecution(tool, result);
     if (canonicalizeToolNameUtil(tool) === "run_command") {
       if (commandPassed !== undefined)
@@ -14910,6 +14922,18 @@ ${transcript}
         String(input?.path || input?.file_path || input?.destPath || input?.newPath || ""),
       );
     }
+  }
+
+  private recordRunToolOutcome(
+    tool: string,
+    input: Any,
+    result: Any,
+    succeeded: boolean,
+    stepId = this.currentStepId ?? "",
+  ): void {
+    this.runToolOutcomes ??= new RunToolOutcomes();
+    const runId = this.task?.runId ?? this.task?.id;
+    this.runToolOutcomes.record({ runId, stepId, tool, input, result, succeeded });
   }
 
   private recordQAExecution(toolName: string, result: Any): void {
@@ -27178,6 +27202,13 @@ You are continuing a previous conversation. The context from the previous conver
     if (!handle) return false;
     this.unfinishedSubAgents?.delete(handle);
     this.addCrossStepEvidence([subAgentEventEvidence(handle, message)]);
+    this.runToolOutcomes ??= new RunToolOutcomes();
+    this.runToolOutcomes.recordSubAgentMessage(
+      this.task.runId ?? this.task.id,
+      this.currentStepId ?? "",
+      handle,
+      message,
+    );
     return true;
   }
 
@@ -31577,6 +31608,8 @@ You are continuing a previous conversation. The context from the previous conver
                     answer,
                     problems,
                     steps: (this.plan?.steps || []).map((step) => ({
+                      id: step.id,
+                      isCheck: this.isVerificationStep(step),
                       description: step.description,
                       status: step.status,
                       error: step.error,
@@ -31584,6 +31617,7 @@ You are continuing a previous conversation. The context from the previous conver
                     })),
                     files: this.describeRunFiles(),
                     commands: (this.commandOutcomes || []).filter((entry) => entry.runId === runId),
+                    toolResults: this.runToolOutcomes?.forReview(runId),
                     toolFailures: this.collectRunToolFailures(),
                   }),
                 },
@@ -31621,25 +31655,80 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /**
-   * Clears failed steps when the work they were for was delivered. Not for a failure that is
-   * itself a finding about the work (a checker's FAIL_BLOCKING) or a limit the user or a policy
-   * set: those stand whatever the rest of the run did.
+   * A failure that is itself a finding about the work (a checker's FAIL_BLOCKING) or a limit the
+   * user or a policy set. It stands whatever the rest of the run did.
+   */
+  private isStandingFailure(step: PlanStep): boolean {
+    const error = String(step.error || "");
+    return (
+      this.getVerificationState().blockingVerificationFailedStepIds.has(step.id) ||
+      (this.isVerificationStep(step) && isBlockingVerificationVerdict(error)) ||
+      error.startsWith("Plan contract conflict:") ||
+      /\buser denied\b|\bnot approved\b/i.test(error) ||
+      this.hasBoundaryOrSecurityFailureReason(error) ||
+      this.resolveStepExecutionContract(step).contractReason === "mutation_tools_restricted_by_role"
+    );
+  }
+
+  /**
+   * A step that failed early is made good when the repair after the final check did what the step
+   * had to do, and the re-check passed. Only records count: the repair wrote every file the step
+   * names, they are still on disk, and every tool the step requires succeeded in the repair.
+   * When the records don't show all of that, the outcome review weighs the evidence.
+   */
+  private reconcileFailureRedoneByRepair(step: PlanStep): StepContractReconciliationEntry | null {
+    const steps = this.plan?.steps || [];
+    const repairIndex = findConfirmedRepairIndex(steps);
+    if (repairIndex <= steps.findIndex((candidate) => candidate.id === step.id)) return null;
+    // A warning or an open item from a check is not a pass.
+    if (this.completionVerificationMetadata) return null;
+    if (this.isVerificationStep(step) || this.isStandingFailure(step)) return null;
+
+    const repair = steps[repairIndex];
+    const stepContract = this.resolveStepExecutionContract(step);
+    const written = this.hasEquivalentArtifactEvidenceForStepTargets({
+      stepContract,
+      failedStepIndex: repairIndex,
+      stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
+    });
+    if (!written.satisfied) return null;
+    const writes = written.matchedTargets.map(
+      (target) => this.findArtifactMutationLedgerEntryForTargetPath(target)?.entry,
+    );
+    const onDisk = writes.every((write) => {
+      const file = write?.evidence.reported_path;
+      return Boolean(file) && fs.existsSync(path.resolve(this.workspace.path, file!));
+    });
+    if (!onDisk) return null;
+
+    const runId = this.task.runId ?? this.task.id;
+    // Files that came back from the machine show the work, whether or not it ran in the background.
+    const ranOnMachine =
+      writes.every((write) => write?.evidence.canonical_tool === "gpu_download") &&
+      this.runToolOutcomes?.succeededIn(runId, repair.id, "gpu_run_command");
+    const redone = Array.from(stepContract.requiredTools).every(
+      (tool) =>
+        // The files themselves show that they were written, whichever tool did it.
+        tool === "write_file" ||
+        tool === "edit_file" ||
+        (ranOnMachine && (tool === "gpu_job_start" || tool === "gpu_job_wait")) ||
+        this.isWaivableLookupTool(tool, new Set()) ||
+        this.runToolOutcomes?.succeededIn(runId, repair.id, tool),
+    );
+    if (!redone) return null;
+    return {
+      originalFailure: String(step.error || ""),
+      reconciledBy: "redone_by_confirmed_repair",
+      ts: Date.now(),
+      details: { repairStepId: repair.id, matchedTargets: written.matchedTargets },
+    };
+  }
+
+  /**
+   * Clears failed steps when the work they were for was delivered, except for failures that stand.
    */
   private async overruleFailedStepChecks(failedSteps: PlanStep[]): Promise<boolean> {
-    const blockingChecks = this.getVerificationState().blockingVerificationFailedStepIds;
-    const stands = failedSteps.some((step) => {
-      const error = String(step.error || "");
-      return (
-        blockingChecks.has(step.id) ||
-        (this.isVerificationStep(step) && isBlockingVerificationVerdict(error)) ||
-        error.startsWith("Plan contract conflict:") ||
-        /\buser denied\b|\bnot approved\b/i.test(error) ||
-        this.hasBoundaryOrSecurityFailureReason(error) ||
-        this.resolveStepExecutionContract(step).contractReason ===
-          "mutation_tools_restricted_by_role"
-      );
-    });
-    if (stands) return false;
+    if (failedSteps.some((step) => this.isStandingFailure(step))) return false;
     const problems = failedSteps.map(
       (step) => `Step "${step.description}": ${step.error || "no reason was recorded"}`,
     );
@@ -37197,7 +37286,9 @@ Return ONLY a JSON object:
             step: failedStep,
             stepContract,
             stepIndexById,
-          }) ?? this.reconcileVerificationCommandFailurePosthoc(failedStep);
+          }) ??
+          this.reconcileVerificationCommandFailurePosthoc(failedStep) ??
+          this.reconcileFailureRedoneByRepair(failedStep);
         if (!reconciliation) continue;
 
         this.stepContractReconciliationLedger[failedStep.id] = reconciliation;

@@ -168,6 +168,12 @@ export interface BotDesktopStatus {
   reason?: string;
 }
 
+/** Docker Desktop is an app to open; on a Linux server Docker is a service the user must reach. */
+const RUNTIME_MISSING_REASON =
+  process.platform === "linux"
+    ? "This bot's desktop needs Docker or Podman. Install one, make sure it is running, and allow the user CoWork runs as to use it."
+    : "Install and open Docker Desktop or Podman to give this bot its own desktop.";
+
 const CONTAINER_PREFIX = "cowork-desktop-";
 const IMAGE_NAME = "cowork-bot-desktop";
 /** The files the desktop image is built from; its tag follows their contents. */
@@ -544,7 +550,7 @@ export class BotDesktopManager {
     if (!runtime) {
       return {
         state: "unavailable",
-        reason: "Install and open Docker Desktop or Podman to give this bot its own desktop.",
+        reason: RUNTIME_MISSING_REASON,
       };
     }
     if (this.starting.has(botId)) return { state: "starting", runtime: runtime.name };
@@ -688,6 +694,11 @@ export class BotDesktopManager {
       }
     }
     this.records.clear();
+  }
+
+  /** Stops every running desktop and waits for it, for a host that can finish before it exits. */
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.records.keys()].map((key) => this.stop(key)));
   }
 
   /** Stops leftovers owned by this profile; another profile may still be using its desktops. */
@@ -1046,9 +1057,7 @@ export class BotDesktopManager {
   private async start(botId: string): Promise<void> {
     const runtime = await this.detectRuntime();
     if (!runtime) {
-      throw new Error(
-        "Install and open Docker Desktop or Podman to give this bot its own desktop.",
-      );
+      throw new Error(RUNTIME_MISSING_REASON);
     }
     const host = this.desktopHost(botId);
     const image = await this.ensureImage(host);

@@ -10,7 +10,6 @@ import {
 import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
 import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
-import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
@@ -609,12 +608,9 @@ import {
 } from "../chronicle/ChronicleSettingsManager";
 import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
-import {
-  BotTaskRecordings,
-  normalizeTaughtTaskName,
-  parseRecording,
-} from "../computer-use/bot-task-recordings";
+import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
+import { botDesktopDeps, configureTaughtTasks } from "../computer-use/host-desktops";
+import { normalizeTaughtTaskName, parseRecording } from "../computer-use/bot-task-recordings";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
@@ -1603,17 +1599,7 @@ export async function setupIpcHandlers(
   // Each bot's own desktop (Works on: Its own desktop), in containers on this computer.
   const desktopViewers = new Map<string, BrowserWindow>();
   const botDesktops = BotDesktopManager.configure({
-    dataDir: () => _app.getPath("userData"),
-    resourcesDir: findBotDesktopResources,
-    desktopHostFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopHost,
-    desktopGroupFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopGroup,
-    desktopNetworkFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopNetwork,
-    desktopHosts: () =>
-      agentDaemon
-        .getActiveAgentRoles()
-        .map((role) => role.desktopHost)
-        .filter((host): host is string => typeof host === "string" && host.length > 0),
-    hostUid: process.getuid?.(),
+    ...botDesktopDeps(agentDaemon, () => _app.getPath("userData")),
     // An open viewer window (after take-over) is use: the desktop is not stopped as idle.
     // Viewers are per bot, desktops per key (bots can share one).
     inUse: (desktopKey) =>
@@ -1843,18 +1829,7 @@ export async function setupIpcHandlers(
   // Teach a task: after taking over, the person records doing a task once on the bot's own
   // desktop, and the bot can replay it. Recordings live in CoWork's app data, never on the
   // desktop, encrypted with the OS keychain when it is available.
-  const taughtTasks = BotTaskRecordings.configure({
-    dataDir: () => _app.getPath("userData"),
-    cipher: () => {
-      const storage = getSafeStorage();
-      return storage?.isEncryptionAvailable()
-        ? {
-            encrypt: (plain) => storage.encryptString(plain.toString("utf8")),
-            decrypt: (sealed) => Buffer.from(storage.decryptString(sealed), "utf8"),
-          }
-        : null;
-    },
-  });
+  const taughtTasks = configureTaughtTasks(() => _app.getPath("userData"));
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING);
     const { botId } = await desktopBotForTask(taskId);

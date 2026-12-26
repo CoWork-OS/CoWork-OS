@@ -10,7 +10,7 @@ Every row here is **available** in the build. Whether it is **configured**, **co
 | --- | ---: |
 | Native app integrations | 14 |
 | Gateway channels | 17 |
-| MCP connectors (Settings > Connectors) | 113 |
+| MCP connectors (Settings > Connectors) | 114 |
 | Bundled skills | 157 |
 
 Requirement keys: `macos-only`, `local-service` (a local app or server must be running), `public-webhook` (a reachable HTTPS URL is needed in production), `oauth-consent`, `api-key`, `cli-binary`, `personal-account-session`.
@@ -91,6 +91,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `daloopa` | Daloopa | read | api-key | first-party-api |
 | `datadog` | Datadog |  | oauth-consent | first-party-api |
 | `deepwiki` | DeepWiki |  |  | first-party-api |
+| `depot` | Depot |  | oauth-consent | first-party-api |
 | `discord` | Discord | read, write | api-key | first-party-api |
 | `drafts` | Drafts | read, write | macos-only | third-party-package |
 | `dropbox` | Dropbox |  | oauth-consent | first-party-api |

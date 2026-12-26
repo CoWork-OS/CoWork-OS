@@ -32,6 +32,8 @@ import {
   picturePathMessage,
 } from "../sub-agent-picture-question";
 import { ToolRegistry } from "../tools/registry";
+import { VisionTools } from "../tools/vision-tools";
+import { LLMProviderFactory } from "../llm/provider-factory";
 import { normalizeToolOutcome, projectToolResult } from "../runtime/tool-outcome";
 import { resolveMemoryInjection } from "../../memory/MemoryInjectionPolicy";
 
@@ -3862,6 +3864,91 @@ relationship_memory:
       const sent = JSON.stringify(gpuExecutor.conversationHistory);
       expect(sent).toContain("CONTINUING AFTER A WAIT");
     });
+
+    describe("the contract the model reads", () => {
+      const createStep = (overrides: Any = {}): Any => ({
+        id: "source",
+        description: "Create render.py and scene.json in the shared root, saving preview.png there",
+        kind: "primary",
+        outputs: [],
+        requiredTools: ["gpu_run_command"],
+        status: "pending",
+        ...overrides,
+      });
+      const contractFor = (step: Any, agentConfig?: Any, prompt?: string): Any => {
+        const { executor: gpuExecutor } = createGpuExecutor([]);
+        if (agentConfig) gpuExecutor.task.agentConfig = agentConfig;
+        if (prompt) gpuExecutor.task.prompt = gpuExecutor.task.rawPrompt = prompt;
+        gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+        return gpuExecutor.resolveStepExecutionContract(step);
+      };
+
+      it.each([
+        ["declares no local outputs", []],
+        ["leaves the outputs out", undefined],
+      ])("lets a remote write act without a local file: plan %s", (_case, outputs) => {
+        expect(contractFor(createStep({ outputs }))).toMatchObject({
+          mode: "analysis_only",
+          contractReason: "remote_machine_action_required",
+          requiresMutation: false,
+          requiresArtifactEvidence: false,
+          targetPaths: [],
+          requiredExtensions: [],
+          artifactKind: "none",
+        });
+      });
+
+      it("tells the model to act on the machine, and finishes without a local file", async () => {
+        const { executor: gpuExecutor, calls } = createGpuExecutor([
+          toolUseResponse("gpu_run_command", { command: "tee render.py" }),
+          textResponse("render.py, scene.json and preview.png are in the shared root."),
+        ]);
+        const step = createStep();
+        gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+        await gpuExecutor.executeStep(step);
+        expect(step.status, String(step.error)).toBe("completed");
+        expect(calls).toEqual(["gpu_run_command"]);
+        const sent = JSON.stringify(gpuExecutor.conversationHistory);
+        expect(sent).toContain("Contract mode: remote_action");
+        expect(sent).toContain("It is not read-only");
+        expect(sent).not.toContain("analysis_or_readonly_step");
+        expect(sent).not.toContain("Contract mode: analysis_only");
+      });
+
+      it.each([
+        "Inspect render.py in the shared root",
+        "Verify render.py exists in the shared root",
+      ])("keeps a step that only looks read-only: %s", (description) => {
+        expect(contractFor(createStep({ description })).contractReason).toBe(
+          "analysis_or_readonly_step",
+        );
+      });
+
+      it("keeps a check, a read-only request and a restricted role as they were", () => {
+        expect(contractFor(createStep({ kind: "verification" })).contractReason).toBe(
+          "analysis_or_readonly_step",
+        );
+        expect(
+          contractFor(createStep(), undefined, "Review the renderer. Do not modify any files.")
+            .contractReason,
+        ).toBe("readonly_constraint_detected");
+        const restricted = { toolRestrictions: ["group:write"] };
+        expect(contractFor(createStep(), restricted).contractReason).toBe(
+          "readonly_constraint_detected",
+        );
+        expect(contractFor(createStep({ outputs: undefined }), restricted).contractReason).toBe(
+          "mutation_tools_restricted_by_role",
+        );
+      });
+
+      it("still requires the local file a step declares", () => {
+        expect(contractFor(renderStep())).toMatchObject({
+          mode: "mutation_required",
+          contractReason: "step_requires_artifact_mutation",
+          targetPaths: ["previews/frame-01.png"],
+        });
+      });
+    });
   });
 
   it("does not convert an in-flight cancellation into an incomplete-step failure", async () => {
@@ -6988,6 +7075,116 @@ relationship_memory:
     expect(contexts).toHaveLength(2);
     expect(contexts[0]).toContain("After OK, give the figures you measured");
     expect(contexts[1]).toContain("440 words; all 6 headings covered.");
+  });
+
+  it.each([
+    ["VERDICT: PASS\nBoth frames show the rain that was asked for.", "ok"],
+    ["VERDICT: PARTIAL\nFrame 2 is missing, so only frame 1 was judged.", "partial_success"],
+  ])(
+    "ends a verifier's run by its verdict when a check only warned: %s",
+    async (answer, status) => {
+      const runner = createExecutorWithStubs(
+        [textResponse("WARN_NON_BLOCKING\nThe sky is slightly dark."), textResponse(answer)],
+        {},
+      ) as Any;
+      runner.task.workerRole = "verifier";
+      const steps: Any[] = [
+        { id: "1", description: "Verify the rain in both frames", kind: "verification" },
+        { id: "2", description: GENERATED_HANDOFF_STEP_DESCRIPTION, kind: "primary" },
+      ].map((step) => ({ ...step, status: "pending" }));
+      runner.plan = { description: "Plan", steps };
+      for (const step of steps) await runner.executeStep(step);
+      expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+
+      runner.daemon.completeTask = vi.fn(async () => undefined);
+      runner.getFinalResponseGuardError = () => null;
+      runner.finalizeTask(answer);
+      const [, summary, metadata] = runner.daemon.completeTask.mock.calls[0];
+      expect(metadata.terminalStatus).toBe(status);
+      expect(summary.startsWith(answer)).toBe(true);
+      expect(summary).toContain("- Verification warning: The sky is slightly dark.");
+    },
+  );
+
+  // The runtime and the real tool both write to the event log the verdict is checked against.
+  it.each([
+    ["shown", "ok"],
+    ["shown on a retry", "ok"],
+    ["never shown", "partial_success"],
+    ["withheld by a consent card", "partial_success"],
+  ])("judges a warned pass by its real looks: second frame %s", async (frame, status) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-frames-")));
+    try {
+      for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(root, name), name);
+      const answer = "VERDICT: PASS\nBoth frames show the rain that was asked for.";
+      const look = (round: number) =>
+        multiToolUseResponse(
+          ["a.png", "b.png"].map((name) => ({
+            name: "analyze_image",
+            input: { path: name, prompt: `Look ${round}` },
+          })),
+        );
+      const runner = createExecutorWithStubs(
+        [
+          look(1),
+          look(2),
+          textResponse("WARN_NON_BLOCKING\nThe sky is slightly dark."),
+          textResponse(answer),
+        ],
+        {},
+      ) as Any;
+      runner.task.workerRole = "verifier";
+      runner.workspace.path = root;
+      runner.getAvailableTools = vi.fn(() => VisionTools.getToolDefinitions());
+      const events: Any[] = [];
+      runner.daemon.logEvent = vi.fn((taskId: string, type: string, payload: Any) =>
+        events.push({ taskId, type, payload }),
+      );
+      runner.daemon.getTaskEvents = (_id: string, { types }: { types: string[] }) =>
+        events.filter((event) => types.includes(event.type));
+      const vision = new VisionTools(runner.workspace, runner.daemon, "task-1") as Any;
+      vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+        providerType: "openai",
+        openai: { apiKey: "test-key" },
+      } as Any);
+      vi.spyOn(vision, "analyzeWithOpenAI").mockImplementation(async (request: Any) => {
+        const second = Buffer.from(request.base64, "base64").toString() === "b.png";
+        if (
+          second &&
+          (frame === "never shown" || (frame !== "shown" && request.prompt === "Look 1"))
+        )
+          throw new Error("The model did not take the picture");
+        return "Rain";
+      });
+      runner.toolRegistry.executeTool = vi.fn((_name: string, input: Any) =>
+        vision.analyzeImage(input),
+      );
+      if (frame === "withheld by a consent card") {
+        runner.task.parentTaskId = "parent";
+        runner.toolRegistry.isPictureToolHeld = () => true;
+        runner.toolRegistry.waitForPictureConsent = async (_name: string, input: Any) =>
+          input.path === "a.png";
+      }
+      const steps: Any[] = [
+        { id: "1", description: "Verify the rain in both frames", kind: "verification" },
+        { id: "2", description: GENERATED_HANDOFF_STEP_DESCRIPTION, kind: "primary" },
+      ].map((step) => ({ ...step, status: "pending" }));
+      runner.plan = { description: "Plan", steps };
+      for (const step of steps) await runner.executeStep(step);
+      expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+      // Both writers are in the log, so the check is not made on one of them alone.
+      const calls = events.filter((event) => event.type === "tool_call");
+      expect(calls.some((event) => event.payload.toolUseId)).toBe(true);
+      expect(calls.some((event) => !event.payload.toolUseId)).toBe(true);
+
+      runner.daemon.completeTask = vi.fn(async () => undefined);
+      runner.getFinalResponseGuardError = () => null;
+      runner.finalizeTask(answer);
+      expect(runner.daemon.completeTask.mock.calls[0][2].terminalStatus).toBe(status);
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it.each([

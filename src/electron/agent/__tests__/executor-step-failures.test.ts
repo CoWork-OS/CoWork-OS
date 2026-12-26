@@ -12225,11 +12225,13 @@ describe("a step that has to check on a sub-agent", () => {
   function build(responses: LLMResponse[], results: Record<string, Any>): Any {
     const executor: Any = createExecutorWithStubs(responses, results);
     executor.getAvailableTools = vi.fn().mockReturnValue(
-      ["write_file", "wait_for_agent", "get_agent_status", "spawn_agent"].map((name) => ({
-        name,
-        description: "",
-        input_schema: { type: "object", properties: {} },
-      })),
+      ["write_file", "wait_for_agent", "get_agent_status", "spawn_agent", "orchestrate_agents"].map(
+        (name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        }),
+      ),
     );
     return executor;
   }
@@ -12442,6 +12444,32 @@ describe("a step that has to check on a sub-agent", () => {
     const step = collectStep();
     await executor.executeStep(step);
     expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    ["leaves tasks waiting to start", 1, true],
+    ["ends with every task started", 0, false],
+  ])("offers get_orchestration_status when a batch %s", async (_case, queued, offered) => {
+    const batch = asSeenByStep({
+      success: false,
+      run_id: "run-1",
+      ...(queued ? { queued } : {}),
+      results: [
+        { task_id: "child-1", status: "running" },
+        ...(queued ? [{ title: "Frame 2", status: "queued" }] : []),
+      ],
+      message: "Orchestration incomplete. 0/2 succeeded.",
+    });
+    const executor = build(
+      [toolUseResponse("orchestrate_agents", { tasks: [] }), textResponse("They are at work.")],
+      { orchestrate_agents: batch },
+    );
+    const offerTool = vi.fn();
+    const runtime = executor.getSessionRuntime();
+    runtime.offerTool = offerTool;
+    await executor.executeStep({ ...collectStep(), requiredTools: [] });
+    expect(executor.toolRegistry.executeTool).toHaveBeenCalled();
+    expect(offerTool.mock.calls).toEqual(offered ? [["get_orchestration_status"]] : []);
   });
 
   it("does not count the answer against the tool and tells later steps of the failure", async () => {

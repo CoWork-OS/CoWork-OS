@@ -387,6 +387,36 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
     expect(shared.filteredEvents.some((event) => event.id === "request")).toBe(false);
   });
 
+  it("shows an earlier turn the same while a follow-up runs as after it ended", () => {
+    const rawEvents = [
+      makeEvent("prompt", 1, "user_message", { message: "Write the file" }),
+      makeEvent("failure", 2, "timeline_error", {
+        tool: "create_document",
+        error: "Unsupported format",
+        legacyType: "tool_error",
+      }),
+      makeEvent("answer", 3, "assistant_message", { message: "Written another way." }),
+      makeEvent("completed", 4, "task_completed", {}),
+      makeEvent("follow-up", 5, "user_message", { message: "Look again" }),
+    ];
+    const shown = (
+      events: ReturnType<typeof makeEvent>[],
+      status: string,
+      projectionMode: "live" | "inspect",
+    ) =>
+      deriveSharedTaskEventUiState({
+        rawEvents: events,
+        task: { id: "task-1", status } as Any,
+        workspace: null,
+        verboseSteps: false,
+        projectionMode,
+      }).filteredEvents.map((event) => event.id);
+
+    expect(shown(rawEvents, "executing", "live")).toEqual(shown(rawEvents, "completed", "inspect"));
+    // The turn under way still shows its failure at once.
+    expect(shown(rawEvents.slice(0, 2), "executing", "live")).toContain("failure");
+  });
+
   it("surfaces connector-only work as the compact activity instead of approval narration", () => {
     const shared = deriveSharedTaskEventUiState({
       rawEvents: [

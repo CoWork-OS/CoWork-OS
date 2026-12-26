@@ -1098,6 +1098,7 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "profiles",
         "security",
         "permissions",
+        "recurring approvals",
         "guardrails",
         "admin policies",
         "tray",

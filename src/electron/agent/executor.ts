@@ -65,6 +65,12 @@ import {
   subAgentLeftNothing,
 } from "./sub-agent-reports";
 import {
+  describeSubAgentWaitLimit,
+  STEP_SUB_AGENT_WAIT_LIMIT_MS,
+  type StepSubAgentWaitEnd,
+  subAgentsNeededByStep,
+} from "./step-sub-agent-wait";
+import {
   attachCrossStepPictures,
   isPictureRefusal,
   keepCrossStepPictures,
@@ -94,6 +100,12 @@ import {
   toToolEnvelopeStatus,
 } from "./runtime/tool-outcome";
 import { NotCheckedLedger } from "./not-checked-ledger";
+import {
+  isWarnedPass,
+  listCheckWarnings,
+  PICTURE_LOOK_EVENT_TYPES,
+  PICTURE_LOOK_REFUSED,
+} from "./verifier-warned-pass";
 import { effectiveTaskModelConfig } from "./task-model-config";
 import { buildBotTeamContextPrompt, hasBotTeamDelegationRequest } from "../agents/bot-team";
 import { ensureWorkspaceDirectory } from "../utils/workspace-directory";
@@ -811,6 +823,7 @@ import {
   parseOutcomeReview,
   type OutcomeReviewCommand,
 } from "./outcome-review";
+import { RunToolOutcomes } from "./run-tool-outcomes";
 import {
   GENERATED_HANDOFF_STEP_DESCRIPTION,
   FINISH_HOOK_STEP_DESCRIPTION,
@@ -834,6 +847,7 @@ import {
   extractVerificationFindings,
   findUnlinkedSourcedTableCells,
   isBlockingVerificationVerdict,
+  findConfirmedRepairIndex,
   isVerificationRecheckStepDescription,
   isVerificationRepairStepDescription,
   parseRepairProgressReply,
@@ -872,6 +886,12 @@ import {
   type StepContractEnforcementLevel,
   type StepContractMode,
 } from "./step-contract";
+import {
+  isRemoteMachineActionStep,
+  REMOTE_ACTION_CONTRACT_NOTE,
+  REMOTE_ACTION_CONTRACT_REASON,
+  REMOTE_ACTION_MODE_LABEL,
+} from "./remote-step-contract";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -1514,6 +1534,8 @@ export class TaskExecutor {
   private overruledCompletionGuard?: string;
   /** The latest commands of the run with their results, for the outcome review. */
   private commandOutcomes: Array<OutcomeReviewCommand & { runId: string }> = [];
+  /** What the tools and sub-agents returned, for the checks that decide how the run ended. */
+  private runToolOutcomes?: RunToolOutcomes;
   /** The agent's closing text of each step, for the outcome review. */
   private stepClosingReports: Map<string, string> = new Map();
   private failedFinishHookStepIds: string[] = [];
@@ -4018,6 +4040,7 @@ export class TaskExecutor {
               this.recordFileOperation(toolName, input, result);
 
               const toolSucceeded = !(result && result.success === false);
+              this.recordRunToolOutcome(toolName, input, result, toolSucceeded);
               if (toolSucceeded) {
                 this.toolFailureTracker.recordSuccess(toolName, input);
                 hadAnyToolSuccess = true;
@@ -11329,6 +11352,13 @@ ${transcript}
       },
     );
     if (allowed) return;
+    // The call ends here, before anything else records it.
+    this.emitEvent("tool_blocked", {
+      tool: call.name,
+      reason: PICTURE_LOOK_REFUSED,
+      message: NO_PICTURE_CONSENT_MESSAGE,
+      input: call.input,
+    });
     return this.pictureRefusalResult(call.id);
   }
 
@@ -14766,7 +14796,12 @@ ${transcript}
    * Record command execution metadata (used for test-run enforcement). The
    * latest test run decides the outcome: a failing re-run clears an earlier pass.
    */
-  private recordCommandExecution(toolName: string, input: Any, result: Any): boolean | undefined {
+  private recordCommandExecution(
+    toolName: string,
+    input: Any,
+    result: Any,
+    stepId?: string,
+  ): boolean | undefined {
     if (toolName !== "run_command") return;
     const command = typeof input?.command === "string" ? input.command : "";
     if (!command) return;
@@ -14781,6 +14816,7 @@ ${transcript}
       ...(this.commandOutcomes || []).slice(-29),
       {
         runId: this.task?.runId ?? this.task?.id,
+        stepId,
         command: command.slice(0, 400),
         passed,
         output: [result?.stdout, result?.stderr, result?.error]
@@ -14877,7 +14913,8 @@ ${transcript}
     succeeded: boolean,
     stepId: string,
   ): void {
-    const commandPassed = this.recordCommandExecution(tool, input, result);
+    this.recordRunToolOutcome(tool, input, result, succeeded, stepId);
+    const commandPassed = this.recordCommandExecution(tool, input, result, stepId);
     this.recordQAExecution(tool, result);
     if (canonicalizeToolNameUtil(tool) === "run_command") {
       if (commandPassed !== undefined)
@@ -14891,6 +14928,18 @@ ${transcript}
         String(input?.path || input?.file_path || input?.destPath || input?.newPath || ""),
       );
     }
+  }
+
+  private recordRunToolOutcome(
+    tool: string,
+    input: Any,
+    result: Any,
+    succeeded: boolean,
+    stepId = this.currentStepId ?? "",
+  ): void {
+    this.runToolOutcomes ??= new RunToolOutcomes();
+    const runId = this.task?.runId ?? this.task?.id;
+    this.runToolOutcomes.record({ runId, stepId, tool, input, result, succeeded });
   }
 
   private recordQAExecution(toolName: string, result: Any): void {
@@ -15719,6 +15768,14 @@ ${transcript}
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
     const requiredTools = this.getDeclaredRequiredTools(step);
+    const remoteMachineAction =
+      !this.isVerificationStep(step) &&
+      !this.areWorkspaceMutationToolsRestricted() &&
+      isRemoteMachineActionStep(step, requiredTools);
+    // The files it names are on the machine, so without declared outputs it has no local ones.
+    if (remoteMachineAction && step.outputs === undefined) {
+      return this.resolveStepExecutionContract({ ...step, outputs: [] });
+    }
     // A plan that lists the step's outputs has said whether it changes files. The wording is
     // only read for plans that did not (plain-text plans, or a model that skipped the field).
     const outputsDeclared = step.outputs !== undefined;
@@ -15923,7 +15980,10 @@ ${transcript}
       // Not a read-only step: its action is native UI input whose effect a later
       // readback proves. "analysis_or_readonly_step" made the model refuse to act.
       modeDetails.contractReason = "native_ui_action_required";
+    } else if (remoteMachineAction && modeDetails.contractReason === "analysis_or_readonly_step") {
+      modeDetails.contractReason = REMOTE_ACTION_CONTRACT_REASON;
     }
+    const filesStayRemote = modeDetails.contractReason === REMOTE_ACTION_CONTRACT_REASON;
     if (
       mutationToolsRestricted &&
       modeDetails.mode === "analysis_only" &&
@@ -15940,8 +16000,10 @@ ${transcript}
     for (const policyRequiredTool of policyRequiredTools) {
       requiredTools.add(canonicalizeToolNameUtil(policyRequiredTool));
     }
-    const targetPaths = this.extractStepPathCandidates(step);
-    const requiredExtensions = new Set<string>(extractArtifactExtensionsFromText(description));
+    const targetPaths = filesStayRemote ? [] : this.extractStepPathCandidates(step);
+    const requiredExtensions = new Set<string>(
+      filesStayRemote ? [] : extractArtifactExtensionsFromText(description),
+    );
     if (presentationArtifactIntent || taskPresentationArtifactIntent) {
       requiredExtensions.add(".pptx");
     }
@@ -18985,7 +19047,11 @@ ${transcript}
         ? ""
         : `Left for you to do: ${String(verification.verificationMessage || "").trim()}`;
     }
-    if (params.terminalStatus !== "partial_success") return "";
+    const warnedPass =
+      params.terminalStatus === "ok" &&
+      this.task.workerRole === "verifier" &&
+      verification?.verificationOutcome === "warn_non_blocking";
+    if (params.terminalStatus !== "partial_success" && !warnedPass) return "";
     const maxListedSteps = 4;
     const compact = (value: unknown, maxLength: number): string => {
       const text = String(value || "")
@@ -18993,6 +19059,15 @@ ${transcript}
         .trim();
       return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
     };
+    if (warnedPass) {
+      const warnings = listCheckWarnings(this.plan?.steps || []);
+      return [
+        "Completion notes:",
+        ...(warnings.length ? warnings : [verification.verificationMessage]).map(
+          (warning) => `- Verification warning: ${compact(warning, 240)}`,
+        ),
+      ].join("\n");
+    }
     const lines: string[] = [];
     // What the review of the answer found, in its words: the user is told what the delivered
     // work does not do, not only that the task finished with warnings.
@@ -19294,10 +19369,10 @@ ${transcript}
       baseTerminalStatus === "ok"
         ? undefined
         : this.resolveWaiverFailureClass(waivableFailedStepIds) || "contract_error";
-    const statusWithVerification = this.applyVerificationOutcomeToTerminalStatus(
-      baseTerminalStatus,
-      baseFailureClass,
-    );
+    const statusWithVerification =
+      baseTerminalStatus === "ok" && this.isVerifierPassWithWarnings(resultSummary)
+        ? { terminalStatus: baseTerminalStatus, failureClass: baseFailureClass }
+        : this.applyVerificationOutcomeToTerminalStatus(baseTerminalStatus, baseFailureClass);
     let terminalStatus: Task["terminalStatus"] = statusWithVerification.terminalStatus;
     let failureClass: Task["failureClass"] = statusWithVerification.failureClass;
     const unresolvedTestCommands = this.getUnresolvedTestCommandFailures();
@@ -27133,7 +27208,52 @@ You are continuing a previous conversation. The context from the previous conver
     if (!handle) return false;
     this.unfinishedSubAgents?.delete(handle);
     this.addCrossStepEvidence([subAgentEventEvidence(handle, message)]);
+    this.runToolOutcomes ??= new RunToolOutcomes();
+    this.runToolOutcomes.recordSubAgentMessage(
+      this.task.runId ?? this.task.id,
+      this.currentStepId ?? "",
+      handle,
+      message,
+    );
     return true;
+  }
+
+  /**
+   * Holds a plan step until a sub-agent it needs has a result, which then reaches the step like
+   * any message to a running turn. A message, a stop or step feedback ends the wait at once.
+   */
+  private async waitForSubAgentsInStep(
+    step: PlanStep,
+    handles: string[],
+    limitMs: number,
+    messages: LLMMessage[],
+  ): Promise<StepSubAgentWaitEnd> {
+    // The wait can be long: keep the turn, so that a restart does not lose what the step did.
+    this.updateConversationHistory(messages);
+    this.saveConversationSnapshot();
+    const stopHeartbeat = this.beginToolExecutionHeartbeat("wait_for_agent", limitMs, {});
+    try {
+      return await this.toolRegistry.waitForStepAgents(handles, {
+        signal: this.abortController.signal,
+        limitMs,
+        hasNews: () =>
+          this.cancelled ||
+          this.taskCompleted ||
+          this.wrapUpRequested ||
+          this.stepFeedbackSignal?.stepId === step.id ||
+          this.getSessionRuntime().hasDrainableFollowUp,
+        deliver: (notice) =>
+          this.pendingFollowUps.unshift({
+            message: notice.message,
+            messageId: notice.id,
+            messageSource: "agent",
+            notificationKind: "agent_output",
+            senderLabel: notice.senderLabel,
+          }),
+      });
+    } finally {
+      stopHeartbeat?.();
+    }
   }
 
   private recordToolResult(toolName: string, result: Any, input?: Any): void {
@@ -28419,6 +28539,32 @@ You are continuing a previous conversation. The context from the previous conver
     return Array.from(verificationState.nonBlockingVerificationFailedStepIds).filter((id) =>
       failedStepIds.has(id),
     );
+  }
+
+  /** A verifier's PASS stands when its steps noted only non-blocking issues. */
+  private isVerifierPassWithWarnings(resultSummary?: string): boolean {
+    if (
+      this.task.workerRole !== "verifier" ||
+      this.verificationOutcomeV2Enabled ||
+      this.completionVerificationMetadata?.verificationOutcome !== "warn_non_blocking"
+    ) {
+      return false;
+    }
+    try {
+      return isWarnedPass({
+        workerRole: this.task.workerRole,
+        answer: this.selectFinalTaskSummary(resultSummary),
+        steps: this.plan?.steps || [],
+        hasRefusedCheck: this.notCheckedLedger.hasBlocked(),
+        events: this.daemon
+          .getTaskEvents(this.task.id, { types: PICTURE_LOOK_EVENT_TYPES })
+          .filter((event) => belongsToTaskRun(this.task, event)),
+      });
+    } catch (error) {
+      // Without the record of what the verifier looked at, its pass is not confirmed.
+      logger.warn(`${this.logTag} Could not read the verifier's tool events:`, error);
+      return false;
+    }
   }
 
   private applyVerificationOutcomeToTerminalStatus(
@@ -31506,6 +31652,8 @@ You are continuing a previous conversation. The context from the previous conver
                     answer,
                     problems,
                     steps: (this.plan?.steps || []).map((step) => ({
+                      id: step.id,
+                      isCheck: this.isVerificationStep(step),
                       description: step.description,
                       status: step.status,
                       error: step.error,
@@ -31513,6 +31661,7 @@ You are continuing a previous conversation. The context from the previous conver
                     })),
                     files: this.describeRunFiles(),
                     commands: (this.commandOutcomes || []).filter((entry) => entry.runId === runId),
+                    toolResults: this.runToolOutcomes?.forReview(runId),
                     toolFailures: this.collectRunToolFailures(),
                   }),
                 },
@@ -31550,25 +31699,80 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /**
-   * Clears failed steps when the work they were for was delivered. Not for a failure that is
-   * itself a finding about the work (a checker's FAIL_BLOCKING) or a limit the user or a policy
-   * set: those stand whatever the rest of the run did.
+   * A failure that is itself a finding about the work (a checker's FAIL_BLOCKING) or a limit the
+   * user or a policy set. It stands whatever the rest of the run did.
+   */
+  private isStandingFailure(step: PlanStep): boolean {
+    const error = String(step.error || "");
+    return (
+      this.getVerificationState().blockingVerificationFailedStepIds.has(step.id) ||
+      (this.isVerificationStep(step) && isBlockingVerificationVerdict(error)) ||
+      error.startsWith("Plan contract conflict:") ||
+      /\buser denied\b|\bnot approved\b/i.test(error) ||
+      this.hasBoundaryOrSecurityFailureReason(error) ||
+      this.resolveStepExecutionContract(step).contractReason === "mutation_tools_restricted_by_role"
+    );
+  }
+
+  /**
+   * A step that failed early is made good when the repair after the final check did what the step
+   * had to do, and the re-check passed. Only records count: the repair wrote every file the step
+   * names, they are still on disk, and every tool the step requires succeeded in the repair.
+   * When the records don't show all of that, the outcome review weighs the evidence.
+   */
+  private reconcileFailureRedoneByRepair(step: PlanStep): StepContractReconciliationEntry | null {
+    const steps = this.plan?.steps || [];
+    const repairIndex = findConfirmedRepairIndex(steps);
+    if (repairIndex <= steps.findIndex((candidate) => candidate.id === step.id)) return null;
+    // A warning or an open item from a check is not a pass.
+    if (this.completionVerificationMetadata) return null;
+    if (this.isVerificationStep(step) || this.isStandingFailure(step)) return null;
+
+    const repair = steps[repairIndex];
+    const stepContract = this.resolveStepExecutionContract(step);
+    const written = this.hasEquivalentArtifactEvidenceForStepTargets({
+      stepContract,
+      failedStepIndex: repairIndex,
+      stepIndexById: new Map(steps.map((candidate, index) => [candidate.id, index])),
+    });
+    if (!written.satisfied) return null;
+    const writes = written.matchedTargets.map(
+      (target) => this.findArtifactMutationLedgerEntryForTargetPath(target)?.entry,
+    );
+    const onDisk = writes.every((write) => {
+      const file = write?.evidence.reported_path;
+      return Boolean(file) && fs.existsSync(path.resolve(this.workspace.path, file!));
+    });
+    if (!onDisk) return null;
+
+    const runId = this.task.runId ?? this.task.id;
+    // Files that came back from the machine show the work, whether or not it ran in the background.
+    const ranOnMachine =
+      writes.every((write) => write?.evidence.canonical_tool === "gpu_download") &&
+      this.runToolOutcomes?.succeededIn(runId, repair.id, "gpu_run_command");
+    const redone = Array.from(stepContract.requiredTools).every(
+      (tool) =>
+        // The files themselves show that they were written, whichever tool did it.
+        tool === "write_file" ||
+        tool === "edit_file" ||
+        (ranOnMachine && (tool === "gpu_job_start" || tool === "gpu_job_wait")) ||
+        this.isWaivableLookupTool(tool, new Set()) ||
+        this.runToolOutcomes?.succeededIn(runId, repair.id, tool),
+    );
+    if (!redone) return null;
+    return {
+      originalFailure: String(step.error || ""),
+      reconciledBy: "redone_by_confirmed_repair",
+      ts: Date.now(),
+      details: { repairStepId: repair.id, matchedTargets: written.matchedTargets },
+    };
+  }
+
+  /**
+   * Clears failed steps when the work they were for was delivered, except for failures that stand.
    */
   private async overruleFailedStepChecks(failedSteps: PlanStep[]): Promise<boolean> {
-    const blockingChecks = this.getVerificationState().blockingVerificationFailedStepIds;
-    const stands = failedSteps.some((step) => {
-      const error = String(step.error || "");
-      return (
-        blockingChecks.has(step.id) ||
-        (this.isVerificationStep(step) && isBlockingVerificationVerdict(error)) ||
-        error.startsWith("Plan contract conflict:") ||
-        /\buser denied\b|\bnot approved\b/i.test(error) ||
-        this.hasBoundaryOrSecurityFailureReason(error) ||
-        this.resolveStepExecutionContract(step).contractReason ===
-          "mutation_tools_restricted_by_role"
-      );
-    });
-    if (stands) return false;
+    if (failedSteps.some((step) => this.isStandingFailure(step))) return false;
     const problems = failedSteps.map(
       (step) => `Step "${step.description}": ${step.error || "no reason was recorded"}`,
     );
@@ -36686,7 +36890,9 @@ Return ONLY a JSON object:
           ? startTimerWithoutWaits(
               onElapsed,
               delayMs,
-              () => this.toolRegistry?.pictureConsentWaitMs?.() ?? 0,
+              () =>
+                (this.toolRegistry?.pictureConsentWaitMs?.() ?? 0) +
+                (this.toolRegistry?.stepAgentWaitMs?.() ?? 0),
             )
           : undefined;
       const stopStepSoftTimer = startStepTimer(() => {
@@ -37126,7 +37332,9 @@ Return ONLY a JSON object:
             step: failedStep,
             stepContract,
             stepIndexById,
-          }) ?? this.reconcileVerificationCommandFailurePosthoc(failedStep);
+          }) ??
+          this.reconcileVerificationCommandFailurePosthoc(failedStep) ??
+          this.reconcileFailureRedoneByRepair(failedStep);
         if (!reconciliation) continue;
 
         this.stepContractReconciliationLedger[failedStep.id] = reconciliation;
@@ -37376,9 +37584,11 @@ Return ONLY a JSON object:
   private async executeStep(step: PlanStep): Promise<void> {
     this.currentStepId = step.id;
     this.ensureVerificationOutcomeSets();
+    this.toolRegistry?.setStepWaitsForAgents?.(true);
     try {
       await this.executeStepUnified(step);
     } finally {
+      this.toolRegistry?.setStepWaitsForAgents?.(false);
       this.currentStepId = null;
     }
   }
@@ -37914,7 +38124,11 @@ Return ONLY a JSON object:
         stepContext +=
           `\n\nSTEP EXECUTION CONTRACT:\n` +
           `- Required tools for this step: ${requiredTools || "(none)"}\n` +
-          `- Contract mode: ${stepContract.mode}\n` +
+          `- Contract mode: ${
+            stepContract.contractReason === REMOTE_ACTION_CONTRACT_REASON
+              ? REMOTE_ACTION_MODE_LABEL
+              : stepContract.mode
+          }\n` +
           `- Contract reason: ${stepContract.contractReason}\n` +
           `- Requires mutation evidence: ${stepContract.requiresMutation ? "yes" : "no"}\n` +
           `- Target paths: ${
@@ -37929,7 +38143,9 @@ Return ONLY a JSON object:
           (stepContract.contractReason === "native_ui_action_required"
             ? `\n- This step performs its requested native_app actions (set_value, press, keypress, ...). ` +
               `No file write is expected here; the app saves, and a later readback proves the saved result.`
-            : "");
+            : stepContract.contractReason === REMOTE_ACTION_CONTRACT_REASON
+              ? REMOTE_ACTION_CONTRACT_NOTE
+              : "");
       }
 
       if (workBeforeWait) stepContext += describeStepWorkBeforeWait(workBeforeWait);
@@ -38333,6 +38549,13 @@ Return ONLY a JSON object:
       let stepTurnLimitWarningInjected = false;
       // Iteration that asked for a summary after the soft deadline (0 = none).
       let stepSoftDeadlineWrapUpIteration = 0;
+      // Sub-agents (step-sub-agent-wait.ts): the ones this step asked about and started, the ones
+      // the turn that just ended has to wait for, and how long the step may still wait.
+      const askedSubAgents = new Set<string>();
+      const startedSubAgents = new Set<string>();
+      let awaitedSubAgents: string[] = [];
+      let subAgentWaitLeftMs = STEP_SUB_AGENT_WAIT_LIMIT_MS;
+      let subAgentWaitedMs = 0;
 
       logger.info(
         `${this.logTag} ▶ Step "${step.description}" started | stepId=${step.id} | maxIter=${maxIterations} | ` +
@@ -38598,6 +38821,37 @@ Return ONLY a JSON object:
             pendingMsg = this.drainPendingFollowUp();
           }
         },
+        // The step is not judged, and no later step starts, before a sub-agent it needs is done.
+        afterIteration: async (state: TurnKernelIterationState) => {
+          const handles = awaitedSubAgents;
+          awaitedSubAgents = [];
+          if (!handles.length || state.continueLoop || stepFailed || awaitingUserInput) return;
+          const startedAt = Date.now();
+          const wait = await this.waitForSubAgentsInStep(
+            step,
+            handles,
+            subAgentWaitLeftMs,
+            messages,
+          );
+          subAgentWaitedMs += Date.now() - startedAt;
+          subAgentWaitLeftMs -= wait.countedMs;
+          this.emitEvent("log", {
+            metric: "step_sub_agent_wait",
+            stepId: step.id,
+            subAgents: handles,
+            waitedMs: Date.now() - startedAt,
+            ended: wait.reason,
+          });
+          if (wait.reason === "limit") {
+            // These are not waited for again; another sub-agent gets its own time.
+            subAgentWaitLeftMs = STEP_SUB_AGENT_WAIT_LIMIT_MS;
+            messages.push({
+              role: "user",
+              content: [{ type: "text", text: describeSubAgentWaitLimit() }],
+            });
+          }
+          state.continueLoop = wait.reason !== "gone";
+        },
         beforeIteration: async (state: TurnKernelIterationState) => {
           iterationCount = state.iterationCount;
           iterStartTime = Date.now();
@@ -38611,7 +38865,7 @@ Return ONLY a JSON object:
             !localModelStepFinalizationForced &&
             this.shouldForceLocalModelStepFinalization({
               iterationCount,
-              stepStartedAt: stepStartTime,
+              stepStartedAt: stepStartTime + subAgentWaitedMs,
               stepToolCallCount,
               messages,
               stepDescription: step.description,
@@ -39082,12 +39336,44 @@ Return ONLY a JSON object:
                 foundBrowserNavigationEvidence &&
                 foundBrowserInspectionEvidence,
             });
-          // The turn ends because the task waits for an event (a GPU job, say): what the step still
-          // owes comes after that, so it is not pushed to do it now.
+          const waitsForEvent = this.daemon.isWaitingForEvent?.(this.task.id) === true;
+          if (
+            response.stopReason === "end_turn" &&
+            !responseHasToolUse &&
+            !waitsForEvent &&
+            this.unfinishedSubAgents?.size > 0 &&
+            iterationCount < maxIterations &&
+            !this.stepSoftDeadlineReached &&
+            !localModelStepFinalizationForced
+          ) {
+            const priorMutationCounts =
+              !mutationSatisfiedForAssistantText && priorMutationReuseAfterAssistantText.satisfied;
+            const needed = subAgentsNeededByStep({
+              unfinished: this.unfinishedSubAgents,
+              asked: askedSubAgents,
+              started: startedSubAgents,
+              requiredTools: stepContract.requiredTools,
+              missingTools: this.getMissingRequiredTools(
+                stepContract,
+                requiredToolsSucceeded,
+                priorMutationCounts,
+                mutationSatisfiedForAssistantText,
+                requiredToolsAttempted,
+              ),
+              owesMutation:
+                stepContract.requiresMutation &&
+                !mutationSatisfiedForAssistantText &&
+                !priorMutationCounts,
+              remindersUsedUp: textOnlyMutationNudgeCount >= 3,
+            });
+            awaitedSubAgents = (await this.toolRegistry?.findPushedAgents?.(needed)) ?? [];
+          }
+          // The turn ends because the task waits for an event (a GPU job, say) or for a sub-agent:
+          // what the step still owes comes after that, so it is not pushed to do it now.
           const endsTurnToWait =
             response.stopReason === "end_turn" &&
             !responseHasToolUse &&
-            this.daemon.isWaitingForEvent?.(this.task.id) === true;
+            (waitsForEvent || awaitedSubAgents.length > 0);
           if (
             response.stopReason === "end_turn" &&
             stepContract.requiresMutation &&
@@ -40679,6 +40965,14 @@ Return ONLY a JSON object:
                         if (settlesSubAgentCheck(canonicalContentName, content.input, result)) {
                           settleSubAgentChecks(canonicalContentName);
                         }
+                        const reportedSubAgent = String(
+                          result?.task_id ?? content.input?.task_id ?? "",
+                        );
+                        if (canonicalContentName === "wait_for_agent") {
+                          askedSubAgents.add(reportedSubAgent);
+                        } else if (canonicalContentName === "spawn_agent") {
+                          startedSubAgents.add(reportedSubAgent);
+                        }
                         if (bringsSubAgentResult(canonicalContentName, content.input, result)) {
                           sawSubAgentResult = true;
                         }
@@ -41842,13 +42136,18 @@ Return ONLY a JSON object:
           if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
-            toolUseNamesThisIteration.some(
-              (toolName) => toolName === "run_command" || isGpuToolName(toolName),
-            ) &&
+            (awaitedSubAgents.length > 0 ||
+              toolUseNamesThisIteration.some(
+                (toolName) =>
+                  toolName === "run_command" ||
+                  isGpuToolName(toolName) ||
+                  SUB_AGENT_TOOLS.has(toolName),
+              )) &&
             !mutationSatisfiedForCheckpoint
           ) {
             // Installing, building or configuring is work toward the file, not a read loop. So is
-            // work on a GPU machine: its files come to the workspace at the end.
+            // work on a GPU machine: its files come to the workspace at the end. So is having a
+            // sub-agent do it.
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =

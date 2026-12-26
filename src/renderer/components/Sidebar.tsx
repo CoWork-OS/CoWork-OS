@@ -84,6 +84,7 @@ import {
   countSidebarSessionStates,
   filterSidebarSessionsByState,
   getSidebarSessionRowHeight,
+  showsActivityBesideTitle,
   sidebarSessionNeedsYou,
   withAttentionOverlay,
   type SidebarSessionFilter,
@@ -1847,11 +1848,12 @@ function SidebarComponent({
       Math.min(
         220,
         automatedTaskRows.reduce(
-          (height, row) => height + getSidebarSessionRowHeight(row.node.task, activityOf),
+          (height, row) =>
+            height + getSidebarSessionRowHeight(row.node.task, activityOf, false, groupByActivity),
           0,
         ),
       ),
-    [automatedTaskRows, activityOf],
+    [automatedTaskRows, activityOf, groupByActivity],
   );
 
   const workspaceGroups = useMemo(() => {
@@ -2698,6 +2700,7 @@ function SidebarComponent({
     const isSpeculative = isSpeculativeTask(task);
     const showCompletionAttention = isCompletionUnread(task);
     const activity = activityOf(task);
+    const activityBesideTitle = showsActivityBesideTitle(activity, groupByActivity);
     const resultSnippet =
       groupByActivity && !activity && !isSubAgent ? sidebarResultSnippet(task) : null;
     const rowStatus =
@@ -2830,7 +2833,7 @@ function SidebarComponent({
 
     return (
       <div
-        className={`task-item cli-task-item ${activity || resultSnippet ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
+        className={`task-item cli-task-item ${(activity && !activityBesideTitle) || resultSnippet ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
         data-task-id={node.synthetic ? undefined : task.id}
         onClick={(event) => {
           if (node.synthetic) return;
@@ -2966,6 +2969,11 @@ function SidebarComponent({
                   />
                 )}
               </TaskTitleSelect>
+              {activity && activityBesideTitle && (
+                <span className={`cli-task-activity beside-title ${activity.category ?? "queued"}`}>
+                  {activity.label}
+                </span>
+              )}
               {hasChildren &&
                 (() => {
                   const subagentLabel = `Multi-agent session with ${children.length} sub-agent${
@@ -3019,7 +3027,7 @@ function SidebarComponent({
               </span>
             </div>
           )}
-          {activity && renameTaskId !== task.id && (
+          {activity && !activityBesideTitle && renameTaskId !== task.id && (
             <div className={`cli-task-activity ${activity.category ?? "queued"}`}>
               {activity.label}
             </div>
@@ -3154,6 +3162,7 @@ function SidebarComponent({
       groupByActivity &&
         !row.node.task.parentTaskId &&
         sidebarResultSnippet(row.node.task) !== null,
+      groupByActivity,
     );
 
   const renderSidebarVirtualRow = (row: SidebarVirtualRow): React.ReactNode => {
@@ -4166,7 +4175,12 @@ function SidebarComponent({
                           items={automatedTaskRows}
                           getItemKey={(row) => row.node.task.id}
                           getItemHeight={(row) =>
-                            getSidebarSessionRowHeight(row.node.task, activityOf)
+                            getSidebarSessionRowHeight(
+                              row.node.task,
+                              activityOf,
+                              false,
+                              groupByActivity,
+                            )
                           }
                           renderItem={(row) =>
                             renderTaskRow(row.node, row.rootIndex, row.depth, row.isLast)

@@ -1216,7 +1216,17 @@ export function deriveSharedTaskEventUiState(
       ? filterLiveProjectionEvents(candidateEvents)
       : candidateEvents;
 
-  for (const event of projectedEvents) {
+  // Only the turn under way shows its failures as they happen. An earlier turn keeps the rows it
+  // had when it ended, or a follow-up would add rows to it and its end remove them again.
+  let currentTurnIndex = projectedEvents.length - 1;
+  while (
+    currentTurnIndex > 0 &&
+    getEffectiveTaskEventType(projectedEvents[currentTurnIndex]) !== "user_message"
+  ) {
+    currentTurnIndex -= 1;
+  }
+
+  for (const [index, event] of projectedEvents.entries()) {
     if (params.task?.status === "cancelled" && isLlmRequestCancelledEvent(event)) {
       debugOnlyEvents.push(event);
       continue;
@@ -1225,6 +1235,7 @@ export function deriveSharedTaskEventUiState(
     const effectiveType = getEffectiveTaskEventType(event);
     const forceLive =
       projectionMode === "live" &&
+      index >= currentTurnIndex &&
       LIVE_PROJECTION_FORCE_VISIBLE_TYPES.has(effectiveType) &&
       !(effectiveType === "assistant_message" && asObject(event.payload).internal === true);
     const visibility = forceLive

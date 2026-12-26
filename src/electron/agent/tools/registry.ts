@@ -31,7 +31,10 @@ import {
 } from "../../../shared/execution-environment";
 import { describeSpaceExecution } from "../../../shared/space-sandbox";
 import { trailingBackgroundCommand } from "./trailing-background-command";
-import { pushesSpawnedAgentResult } from "../background-process-notifications";
+import {
+  buildAgentCompletionNotice,
+  pushesSpawnedAgentResult,
+} from "../background-process-notifications";
 import { isReadOnlyHttpRequestInput } from "../security/http-permission-context";
 import { connectorPauseStore } from "../../mcp/connector-pause";
 import { mcpConfigurationCurrent } from "../../mcp/configuration-authority";
@@ -88,7 +91,17 @@ import {
 } from "../../../shared/human-input-policy";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
 import { WAIT_STOPPED, sleepUnlessAborted, stoppedWaitResult } from "../orchestration/stopped-wait";
-import { delegatedBatchResult, delegatedTaskResult } from "../runtime/delegated-outcome";
+import {
+  type StepSubAgentWaitEnd,
+  type StepSubAgentWaitHost,
+  type SubAgentLook,
+  waitForStepSubAgents,
+} from "../step-sub-agent-wait";
+import {
+  delegatedBatchResult,
+  delegatedNodeMessage,
+  delegatedTaskResult,
+} from "../runtime/delegated-outcome";
 import {
   approveExternalDelegation,
   externalDelegationBrief,
@@ -15175,15 +15188,12 @@ ${skillDescriptions}`;
         : {
             success: pushedNode.status === "completed",
             status: nodeTerminal ? pushedNode.status : "running",
-            message:
-              pushedNode.status === "completed"
-                ? "Delegated work completed successfully"
-                : `Delegated work ${pushedNode.status}`,
+            message: delegatedNodeMessage(pushedNode),
             resultSummary: pushedNode.summary || pushedNode.output,
             error: pushedNode.error,
           };
     if (result.status === "running" || result.status === "timeout") {
-      const note = this.agentResultArrivalNote();
+      const note = this.agentResultArrivalNote(task_id);
       return {
         success: true,
         status: "running",
@@ -15206,8 +15216,88 @@ ${skillDescriptions}`;
   /** A spawn_agent child's result arrives as an event, so wait_for_agent waits at most this long. */
   private static readonly PUSHED_AGENT_WAIT_CAP_SECONDS = 15;
 
+  /** A plan step runs, and it waits for the sub-agents it needs (step-sub-agent-wait.ts). */
+  private stepWaitsForAgents = false;
+  /** They ran past the time limit of a wait, so no step waits for them again. */
+  private readonly agentsGivenUp = new Set<string>();
+  private stepAgentWaitTotalMs = 0;
+  private stepAgentWaitSince: number | undefined;
+
+  setStepWaitsForAgents(waits: boolean): void {
+    this.stepWaitsForAgents = waits;
+  }
+
+  /** How long plan steps have waited for sub-agents, including a wait that is still going on. */
+  stepAgentWaitMs(): number {
+    const since = this.stepAgentWaitSince;
+    return this.stepAgentWaitTotalMs + (since === undefined ? 0 : Date.now() - since);
+  }
+
+  /** The ones among these sub-agents that a plan step can wait for: their result is an event. */
+  async findPushedAgents(needed: readonly string[]): Promise<string[]> {
+    const handles = needed.filter((handle) => !this.agentsGivenUp.has(handle));
+    const nodes = await Promise.all(handles.map((handle) => this.findPushedAgentNode(handle)));
+    return handles.filter((_handle, index) => nodes[index] !== undefined);
+  }
+
+  /** Holds a plan step until one of these sub-agents has a result or something else comes up. */
+  async waitForStepAgents(
+    handles: readonly string[],
+    host: Pick<StepSubAgentWaitHost, "signal" | "hasNews" | "deliver" | "limitMs">,
+  ): Promise<StepSubAgentWaitEnd> {
+    const cards = this.pictureConsentCards();
+    const over = cards?.waitForAgent(this.taskId);
+    this.stepAgentWaitSince = Date.now();
+    try {
+      const end = await waitForStepSubAgents(handles, {
+        ...host,
+        look: (handle) => this.lookAtPushedAgent(handle, host.signal),
+        isPaused: async () => (await this.daemon.getTaskById(this.taskId))?.status === "paused",
+        isAnswerPending: () =>
+          cards?.isWaiting(this.taskId) === true ||
+          handles.some((handle) => this.daemon.hasPendingUserDecisionForTask?.(handle) === true),
+      });
+      if (end.reason === "limit") for (const handle of handles) this.agentsGivenUp.add(handle);
+      return end;
+    } finally {
+      this.stepAgentWaitTotalMs = this.stepAgentWaitMs();
+      this.stepAgentWaitSince = undefined;
+      over?.();
+    }
+  }
+
+  private async lookAtPushedAgent(handle: string, signal: AbortSignal): Promise<SubAgentLook> {
+    const node = await this.findPushedAgentNode(handle);
+    if (!node) return undefined;
+    const result = await this.daemon.lookAtDelegatedNode(this.taskId, handle, signal);
+    if (result.status === "timeout" || result.error === WAIT_STOPPED) return "running";
+    if (result.status === "not_found") return undefined;
+    this.takeOnOutputOfNode(result.node ?? node);
+    return buildAgentCompletionNotice({
+      handle,
+      label: formatSpawnedAgentLabel({
+        title: node.title,
+        workerRole: node.workerRole,
+        fallback: "the agent",
+      }),
+      status: result.status,
+      resultSummary: result.resultSummary,
+      error: result.error,
+    });
+  }
+
   /** What the model should do while a child's result is on its way as an event. */
-  private agentResultArrivalNote(): string {
+  private agentResultArrivalNote(asked?: string): string {
+    if (this.stepWaitsForAgents && !(asked && this.agentsGivenUp.has(asked))) {
+      return (
+        "Its result will arrive automatically in this session as an event when it finishes, so do not poll. " +
+        "First do the work of this step that does not need the result. " +
+        (asked
+          ? "Then end your turn: the step does not finish yet, it waits for the agent and goes on when the result arrives. "
+          : "If the rest of the plan needs the result, then call wait_for_agent and end your turn: the step waits for the agent and goes on when the result arrives. ") +
+        "Do not start work that needs the result before that."
+      );
+    }
     // A child agent or automation run ends with its turn, and a later result would be lost.
     return this.daemon.canReceiveCompletionAfterTurn?.(this.taskId) === false
       ? "Its result will arrive automatically in this session as an event while you are still working, so continue with other work meanwhile. This task ends when your turn ends: if nothing else remains, call wait_for_agent with timeout_seconds (at most 15) instead of ending the turn."
@@ -17410,7 +17500,8 @@ ${skillDescriptions}`;
           "memory after completion. Returns immediately with the spawned task ID. When the agent finishes, " +
           "its result arrives in this session automatically as an event (agent output, not user input), " +
           "so polling with wait_for_agent is unnecessary: keep working or end your turn, and use " +
-          "get_agent_status for a progress check. Maximum nesting depth is 3 levels. Active child fanout is capped.",
+          "get_agent_status for a progress check. When the current plan step needs the result, call " +
+          "wait_for_agent once and end your turn: the step waits for it. Maximum nesting depth is 3 levels. Active child fanout is capped.",
         input_schema: {
           type: "object",
           properties: {
@@ -17563,7 +17654,8 @@ ${skillDescriptions}`;
           "an agent started with spawn_agent sends its result to this session automatically as an event, " +
           'so do not poll. If the agent is still running this returns at once with status "running"; ' +
           "pass a short timeout_seconds (at most 15) only when you have nothing else to do and want to " +
-          "wait briefly. Returns the final status, result summary and any error once it has finished.",
+          "wait briefly. In a plan step this call also marks that the step needs the result: when you end " +
+          "your turn, the step waits for the agent and goes on with its result. Returns the final status, result summary and any error once it has finished.",
         input_schema: {
           type: "object",
           properties: {

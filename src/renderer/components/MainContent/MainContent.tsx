@@ -275,7 +275,11 @@ import {
   shouldShowTaskEventInSummaryMode,
 } from "../../utils/task-event-visibility";
 import { hasTaskOutputs, resolveTaskOutputSummaryFromTask } from "../../utils/task-outputs";
-import { getFollowUpHold, isTaskActivelyWorking } from "../../utils/task-working-state";
+import {
+  getFollowUpHold,
+  isTaskActivelyWorking,
+  isTurnAwaitingAnswer,
+} from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
@@ -545,6 +549,10 @@ const PactAuthorizationCard = preloadableLazy(() =>
 const GenericLegalWorkflowPromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.GenericLegalWorkflowPromptCard),
 );
+/** Loads the cards that open above the composer, so the first one is drawn at once. */
+export function preloadPromptCards(): Promise<unknown> {
+  return Promise.all([StructuredInputPromptCard.preload(), PactAuthorizationCard.preload()]);
+}
 const LegalDemandIntakePromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.LegalDemandIntakePromptCard),
 );
@@ -2740,6 +2748,11 @@ function MainContentComponent({
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
   );
+  // A turn that waits for an answer goes on after it, so the feed keeps it open.
+  const isTurnOpen = useMemo(
+    () => isTaskWorking || isTurnAwaitingAnswer(task, events),
+    [isTaskWorking, task, events],
+  );
   const followUpHold = getFollowUpHold(task);
   // Commands that navigate or create a separate task do not submit a follow-up.
   const composerHold = useMemo(() => {
@@ -2965,7 +2978,7 @@ function MainContentComponent({
   const defaultTranscriptMode = onReturnToLatestMessages
     ? "inspect"
     : getDefaultTranscriptMode({
-        isTaskWorking,
+        isTaskWorking: isTurnOpen,
         isReplayMode,
         verboseSteps,
         isChatTask,
@@ -2994,10 +3007,10 @@ function MainContentComponent({
       resolveInitialTaskTurnTiming({
         task,
         events: rawEvents,
-        isTaskWorking,
+        isTaskWorking: isTurnOpen,
         hasMoreHistory: hasMoreTimelineHistory,
       }),
-    [task, rawEvents, isTaskWorking, hasMoreTimelineHistory],
+    [task, rawEvents, isTurnOpen, hasMoreTimelineHistory],
   );
   const liveWorkDuration = useTaskDuration(
     initialTurnTiming.startedAt,
@@ -3016,7 +3029,7 @@ function MainContentComponent({
       : "Activity";
 
   const continuationStatusChip = useMemo(() => {
-    if (!task || !isTaskWorking) return null;
+    if (!task || !isTurnOpen) return null;
     const continuationWindow =
       typeof task.continuationWindow === "number" && task.continuationWindow > 0
         ? task.continuationWindow
@@ -3081,7 +3094,7 @@ function MainContentComponent({
       loopRisk:
         typeof loopRiskRaw === "number" ? `Loop risk ${describeLoopRisk(loopRiskRaw)}` : undefined,
     };
-  }, [events, guardrailDefaultMaxAutoContinuations, isTaskWorking, task]);
+  }, [events, guardrailDefaultMaxAutoContinuations, isTurnOpen, task]);
 
   // One glyph per sub-agent, shared by the composer agent lines and transcript rows.
 
@@ -4227,7 +4240,7 @@ function MainContentComponent({
   // status affordance. Summary mode uses a quiet activity row, so keep the turn-level timer
   // visible above the conversation like the reference transcript.
   const liveActivityHeaderVisible = useMemo(() => {
-    if (!isTaskWorking || !verboseSteps) return false;
+    if (!isTurnOpen || !verboseSteps) return false;
     for (let i = timelineItems.length - 1; i >= 0; i -= 1) {
       const item = timelineItems[i];
       if (item.kind !== "action_block") continue;
@@ -4239,7 +4252,7 @@ function MainContentComponent({
     }
     return false;
   }, [
-    isTaskWorking,
+    isTurnOpen,
     parallelGroupsByAnchorEventId,
     shouldRenderTimelineEventInStepFeed,
     suppressedParallelEventIds,
@@ -9507,7 +9520,7 @@ function MainContentComponent({
         handleMessageFeedback={handleMessageFeedback}
         handleStepFeedback={handleStepFeedback}
         isChatTask={isChatTask}
-        isTaskWorking={isTaskWorking}
+        isTaskWorking={isTurnOpen}
         newActivityCount={newActivityCount}
         onNewActivityCountChange={setNewActivityCount}
         isReplayMode={isReplayMode}
@@ -10568,8 +10581,8 @@ function MainContentComponent({
 
             {/* Timeline controls - show right after original prompt */}
             {!isBotConversation &&
-              (hasNonConversationEvents || isTaskWorking || isTaskFinished) &&
-              (!turnHeadersShown || Boolean(isTaskWorking && continuationStatusChip)) && (
+              (hasNonConversationEvents || isTurnOpen || isTaskFinished) &&
+              (!turnHeadersShown || Boolean(isTurnOpen && continuationStatusChip)) && (
                 <div className={`timeline-controls ${turnHeadersShown ? "with-turn-headers" : ""}`}>
                   <div className="timeline-controls-status">
                     {turnHeadersShown ? null : canToggleCompletedTranscript ? (
@@ -10592,13 +10605,13 @@ function MainContentComponent({
                     ) : liveActivityHeaderVisible ? null : (
                       <span
                         className={`timeline-controls-label ${
-                          isTaskWorking || isTaskFinished ? "with-duration" : ""
+                          isTurnOpen || isTaskFinished ? "with-duration" : ""
                         }`}
                       >
                         {workDurationLabel}
                       </span>
                     )}
-                    {isTaskWorking && continuationStatusChip && (
+                    {isTurnOpen && continuationStatusChip && (
                       <span
                         className="header-continuation-chip"
                         title="Adaptive continuation status"
@@ -10633,6 +10646,8 @@ function MainContentComponent({
             (task.agentConfig?.executionEnvironment ||
               task.agentConfig?.executionEnvironmentBinding) ? (
               <TaskComputerPanel task={task} />
+            ) : task?.assignedAgentRoleId && !isBotConversation && isBrowserHost ? (
+              <TaskComputerPanel task={task} botDesktop />
             ) : null}
             <Suspense
               fallback={

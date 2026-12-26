@@ -655,41 +655,85 @@ function onlyChecksNames(simple: SimpleCommand): boolean {
   return NAME_CHECK_COMMANDS.has(name) && !(name === "printf" && /^["']?-/.test(words[1]?.text));
 }
 
+// The names that a consent or guardrail check looks for. Only these need to be read as data.
+const GUARDED_NAME = /\b(?:sudo|su|doas|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/gi;
+
+function guardedNames(words: ShellToken[]): string[] {
+  return words.flatMap((word) =>
+    [...unquote(word.text).matchAll(GUARDED_NAME)].map(([name]) => name.toLowerCase()),
+  );
+}
+
+// `$(command -v "$tool")` or `$(which sudo || true)`: prints where a command is, runs nothing.
+const LOOKUP_SUBSTITUTION =
+  /(?<!\\)\$\((?:command[ \t]+-[vV]|which|type(?:[ \t]+-[pPt])?)[ \t]+("?)(\$\w+|\$\{\w+\}|[\w./+-]+)\1(?:[ \t]+2>[ \t]*\/dev\/null)?(?:[ \t]*\|\|[ \t]*(?:true|echo[ \t]+[\w-]+))?[ \t]*\)/g;
+
+/** Whether a command at the end of a pipe only prints what it reads, and writes no file. */
+function onlyFiltersText({ words }: SimpleCommand): boolean {
+  const name = words[0]?.text ?? "";
+  const args = words.slice(1).map((word) => unquote(word.text));
+  // `sort -o file` and `uniq - file` write one.
+  if (name === "sort") return !args.some((arg) => /^-\w*o|^--o|^[$`]/.test(arg));
+  if (name === "uniq") return args.every((arg) => arg.startsWith("-") && arg !== "-");
+  return /^(?:cat|[ef]?grep|rg|head|tail|wc)$/.test(name);
+}
+
 /**
- * The words of `for tool in ls dd od; do command -v "$tool"; done`, where the list is only names
- * to look up. They count as data only when every use of the variable looks it up or prints it,
- * and nothing in the command could run that output: no substitution or subshell, no output file,
- * and no pipe into anything but a text filter.
+ * The words that only name a guarded command, to look it up, compare it or print it, as in
+ * `command -v sudo && echo "sudo found"` or `for tool in dd sudo; do command -v "$tool"; done`.
+ * They count as data only when every other use of the name, or of the loop variable that holds
+ * it, does the same, and nothing in the command could run that output: no substitution or
+ * subshell other than a lookup, no output file, and no pipe into anything but a text filter.
  */
-function checkedNameListSpans(command: string, tokens: ShellToken[]): Array<[number, number]> {
-  if (!/\bfor\s/.test(command) || command.includes("<<")) return [];
+function checkedNameSpans(command: string): Array<[number, number]> {
+  // `$_` holds the last word of the command before it, `BASH_REMATCH` what `[[ … ]]` matched.
+  if (/<<|\$(?:_\b|\{_\W)|BASH_REMATCH/.test(command)) return [];
+  // A lookup reads as the name it looks up, so `s=$(command -v sudo)` still counts as a use of
+  // that name. Same length, so offsets still fit.
+  const text = command.replace(LOOKUP_SUBSTITUTION, (match, _quote, name: string) =>
+    name.padEnd(match.length, ":"),
+  );
+  const tokens = tokenizeShell(text);
+  if (!tokens) return [];
   const commands = simpleCommands(tokens);
   const outputCannotRun = commands.every(
     (simple) =>
       simple.after !== "(" &&
       simple.after !== "`" &&
       redirectsWriteNothing(simple) &&
-      (!/^\|&?$/.test(simple.before ?? "") || DATA_ONLY_COMMANDS.has(simple.words[0]?.text ?? "")),
+      (!/^\|&?$/.test(simple.before ?? "") || onlyFiltersText(simple)),
   );
   if (!outputCannotRun) return [];
-  const spans: Array<[number, number]> = [];
-  for (const loop of commands) {
-    const [keyword, variable, separator, ...names] = withoutReservedWords(loop.words);
-    if (keyword?.text !== "for" || separator?.text !== "in") continue;
-    if (!/^[A-Za-z_]\w*$/.test(variable.text)) continue;
-    const mention = new RegExp(`\\b${variable.text}\\b`);
-    const onlyChecked = commands.every(
-      (simple) =>
-        simple === loop ||
-        !simple.words.some((word) => mention.test(word.text)) ||
-        onlyChecksNames(simple),
-    );
-    if (!onlyChecked) continue;
-    for (const name of names) {
-      if (/^[\w./+-]+$/.test(name.text)) spans.push([name.start, name.end]);
+
+  const candidates: ShellToken[] = [];
+  const usedNames = new Set<string>();
+  for (const simple of commands) {
+    const words = withoutReservedWords(simple.words);
+    if (onlyChecksNames(simple)) {
+      candidates.push(...words.slice(1));
+      continue;
     }
+    const [keyword, variable, separator, ...names] = words;
+    const isLoop =
+      keyword?.text === "for" && separator?.text === "in" && /^[A-Za-z_]\w*$/.test(variable.text);
+    const mention = isLoop ? new RegExp(`\\b${variable.text}\\b`) : null;
+    const onlyChecked =
+      mention !== null &&
+      commands.every(
+        (other) =>
+          other === simple ||
+          !other.words.some((word) => mention.test(word.text)) ||
+          onlyChecksNames(other),
+      );
+    if (onlyChecked) candidates.push(...names.filter((name) => /^[\w./+-]+$/.test(name.text)));
+    else for (const name of guardedNames(simple.words)) usedNames.add(name);
   }
-  return spans;
+  return candidates
+    .filter((word) => {
+      const names = guardedNames([word]);
+      return names.length > 0 && names.every((name) => !usedNames.has(name));
+    })
+    .map((word) => [word.start, word.end]);
 }
 
 /** Mask only arguments the shell parser recognizes as data. Keep ambiguous input intact. */
@@ -702,7 +746,7 @@ export function maskShellDataArguments(rawCommand: string): string {
   return tokens
     ? maskDataArguments(command, tokens, splitSegments(tokens, command.length), true, [
         ...readOnlyDdSpans(command),
-        ...checkedNameListSpans(command, tokens),
+        ...checkedNameSpans(command),
       ])
     : command;
 }

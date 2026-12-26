@@ -1,16 +1,10 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import {
-  ExecutionEnvironmentSelectionSchema,
-  environmentControlKey,
-} from "../../shared/execution-environment";
-import {
   loadSessionRetentionSettings,
   saveSessionRetentionSettings,
 } from "../sessions/session-retention-settings";
 import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
-import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
-import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
@@ -292,6 +286,11 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
 import { resolveSelectedAgentRoleIds } from "../agents/mentions";
+import {
+  newAgentRoleComputerFields,
+  normalizeAgentRoleComputerFields,
+  normalizeAgentRoleModelFields,
+} from "../agents/agent-role-request";
 
 import {
   SessionMembershipService,
@@ -340,7 +339,6 @@ import {
   isTempWorkspaceId,
   AgentConfig,
   LLMReasoningEffort,
-  LLMProviderType,
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallQuery,
@@ -443,7 +441,6 @@ import {
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
   TaskConnectorOffSchema,
-  AgentRoleModelFieldsSchema,
   TaskMessageSchema,
   EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
@@ -481,11 +478,6 @@ import {
   WorkspaceIdSchema,
   StringIdSchema,
   AgentRoleAccessProfileIdSchema,
-  AgentRoleWorksOnSchema,
-  AgentRoleDesktopHostSchema,
-  AgentRoleDesktopGroupSchema,
-  AgentRoleFileAccessSchema,
-  AgentRoleDesktopNetworkSchema,
   MCPConnectorOAuthSchema,
   ChatGPTImportSchema,
   TextMemoryImportSchema,
@@ -545,6 +537,7 @@ import {
 import { FileHubService } from "../file-hub/FileHubService";
 import { setupApprovalControlHandlers } from "./approval-control-handlers";
 import { setupManagedSessionHandlers } from "./managed-session-handlers";
+import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
@@ -563,6 +556,7 @@ import { describeAndStoreTaste } from "../settings/taste-describe";
 import { followUpAccessOptions } from "./follow-up-access";
 import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
 import {
@@ -610,12 +604,10 @@ import {
 } from "../chronicle/ChronicleSettingsManager";
 import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
-import {
-  BotTaskRecordings,
-  normalizeTaughtTaskName,
-  parseRecording,
-} from "../computer-use/bot-task-recordings";
+import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
+import { botDesktopDeps, configureTaughtTasks } from "../computer-use/host-desktops";
+import { computerScreens } from "../computer-use/computer-screens";
+import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
@@ -1161,26 +1153,6 @@ export function getNotificationService(): NotificationService | null {
 }
 
 // Helper to check rate limit and throw if exceeded
-/**
- * A bot's own model from the renderer: a known provider and a model key, or cleared (empty or
- * null becomes null, "follow the default model"). Fields that were not sent stay absent.
- */
-function normalizeAgentRoleModelFields(request: unknown): {
-  providerType?: LLMProviderType | null;
-  modelKey?: string | null;
-} {
-  const raw = (request && typeof request === "object" ? request : {}) as Record<string, unknown>;
-  const value = validateInput(
-    AgentRoleModelFieldsSchema,
-    { providerType: raw.providerType, modelKey: raw.modelKey },
-    "bot model",
-  );
-  return {
-    ...(value.providerType !== undefined ? { providerType: value.providerType || null } : {}),
-    ...(value.modelKey !== undefined ? { modelKey: value.modelKey || null } : {}),
-  };
-}
-
 function checkRateLimit(
   channel: string,
   _config: {
@@ -1604,29 +1576,23 @@ export async function setupIpcHandlers(
   // Each bot's own desktop (Works on: Its own desktop), in containers on this computer.
   const desktopViewers = new Map<string, BrowserWindow>();
   const botDesktops = BotDesktopManager.configure({
-    dataDir: () => _app.getPath("userData"),
-    resourcesDir: findBotDesktopResources,
-    desktopHostFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopHost,
-    desktopGroupFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopGroup,
-    desktopNetworkFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopNetwork,
-    desktopHosts: () =>
-      agentDaemon
-        .getActiveAgentRoles()
-        .map((role) => role.desktopHost)
-        .filter((host): host is string => typeof host === "string" && host.length > 0),
-    hostUid: process.getuid?.(),
+    ...botDesktopDeps(agentDaemon, () => _app.getPath("userData")),
     // An open viewer window (after take-over) is use: the desktop is not stopped as idle.
     // Viewers are per bot, desktops per key (bots can share one).
     inUse: (desktopKey) =>
+      computerScreens.isOpen(desktopKey) ||
       [...desktopViewers].some(
         ([botId, viewer]) => !viewer.isDestroyed() && botDesktops.desktopKey(botId) === desktopKey,
       ),
   });
   void botDesktops.stopLeftovers();
   _app.on("will-quit", () => botDesktops.stopAllOnQuit());
+  configureTaughtTasks(() => _app.getPath("userData"));
   const computerView = ComputerViewService.getInstance();
+  const computers = new HostComputers(agentDaemon);
   computerView.configure({
     revokeViewer: (taskId) => {
+      computerScreens.revokeControl(taskId);
       desktopViewers.get(taskId)?.destroy();
       const botId = agentDaemon.getTask(taskId)?.assignedAgentRoleId;
       if (botId) desktopViewers.get(botId)?.destroy();
@@ -1637,23 +1603,7 @@ export async function setupIpcHandlers(
     },
     logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type as Any, payload),
     captureBrowser: (taskId) => getBrowserWorkbenchService().capturePreview(taskId),
-    captureDesktop: async (taskId) => {
-      const task = agentDaemon.getTask(taskId);
-      if (task?.agentConfig?.executionEnvironmentBinding) {
-        const workspace = agentDaemon.getEffectiveWorkspaceForTask(taskId);
-        if (!workspace) return null;
-        const computer = new ExecutionEnvironmentController(workspace, agentDaemon, taskId);
-        try {
-          const png = await computer.capture();
-          return png ? { png, label: "Task computer" } : null;
-        } finally {
-          await computer.close();
-        }
-      }
-      const botId = task?.assignedAgentRoleId;
-      const png = botId ? await botDesktops.captureIfRunning(botId) : null;
-      return png ? { png, label: "Its own desktop" } : null;
-    },
+    captureDesktop: (taskId) => computers.capture(taskId),
     setBrowserPaused: (taskId, paused) =>
       getBrowserWorkbenchService().setPausedByUserForTask(taskId, paused),
   });
@@ -1676,17 +1626,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_WATCH, (event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_WATCH);
     const id = readComputerViewTaskId(taskId);
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) {
-      computerView.bindEnvironment(id, environmentControlKey(binding));
-      computerView.publishEnvironment(id, {
-        id: binding.id,
-        backend: binding.selection.backend,
-        lifetime: binding.selection.lifetime,
-        state: binding.state,
-        error: binding.error,
-      });
-    }
+    computers.syncEnvironment(id);
     const senderId = event.sender.id;
     let watched = computerViewWatches.get(senderId);
     if (!watched) {
@@ -1718,200 +1658,96 @@ export async function setupIpcHandlers(
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER);
-    const id = readComputerViewTaskId(taskId);
-    if (!(await agentDaemon.getTaskById(id))) throw new Error("Task not found");
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) computerView.bindEnvironment(id, environmentControlKey(binding));
-    const state = computerView.takeOver(id);
-    if (binding) await ExecutionEnvironmentController.quiesce(environmentControlKey(binding));
-    return state;
+    return computers.takeOver(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK, (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK);
-    const id = readComputerViewTaskId(taskId);
-    return computerView.handBack(id);
+    return computers.handBack(readComputerViewTaskId(taskId));
   });
-  const taskComputer = async (taskId: unknown): Promise<ExecutionEnvironmentController | null> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    if (!task) throw new Error("Task not found");
-    const role = task.assignedAgentRoleId
-      ? agentDaemon.getAgentRoleById(task.assignedAgentRoleId)
-      : undefined;
-    if (
-      !task.agentConfig?.executionEnvironment &&
-      !task.agentConfig?.executionEnvironmentBinding &&
-      !role?.executionEnvironment
-    )
-      return null;
-    const workspace = agentDaemon.getEffectiveWorkspaceForTask(task.id);
-    if (!workspace) throw new Error("Task workspace not found");
-    return new ExecutionEnvironmentController(workspace, agentDaemon, task.id);
-  };
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_ENVIRONMENT_ACTION,
-    async (_event, taskId: unknown, action: unknown) => {
-      const id = readComputerViewTaskId(taskId);
-      if (!["status", "reconcile", "finish"].includes(String(action)))
-        throw new Error("Unsupported computer action");
-      const computer = await taskComputer(id);
-      if (!computer) throw new Error("This task has no isolated computer");
-      try {
-        return await computer.execute("computer_environment", { action });
-      } finally {
-        await computer.close();
-      }
-    },
+    (_event, taskId: unknown, action: unknown) =>
+      computers.environmentAction(readComputerViewTaskId(taskId), action),
   );
   // The bot's own desktop in a window of its own: the full, interactive view for take-over.
-  const desktopBotForTask = async (taskId: unknown): Promise<{ botId: string; name: string }> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    const botId = task?.assignedAgentRoleId;
-    const role = botId ? agentDaemon.getAgentRoleById(botId) : undefined;
-    if (
-      task?.agentConfig?.executionEnvironment ||
-      task?.agentConfig?.executionEnvironmentBinding ||
-      role?.executionEnvironment
-    )
-      throw new Error(
-        "Use the task computer file tools; legacy desktop teaching is unavailable for this environment.",
-      );
-    if (!botId || role?.worksOn !== "own_desktop") {
-      throw new Error("This bot doesn't work on its own desktop.");
-    }
-    return { botId, name: role.displayName || "Bot" };
-  };
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP);
-    const computer = await taskComputer(taskId);
-    try {
-      const { botId, name } = computer
-        ? { botId: readComputerViewTaskId(taskId), name: "Task computer" }
-        : await desktopBotForTask(taskId);
-      // Establish the current generation's resource mapping before checking viewer authority.
-      if (computer) await computer.ensure();
-      const viewOnly = !computerView.ownsControl(readComputerViewTaskId(taskId));
-      const url = computer
-        ? await computer.viewer(viewOnly)
-        : await botDesktops.viewerUrl(botId, { viewOnly });
-      // A hand-back may have happened while the backend prepared its viewer URL.
-      if (!viewOnly && !computerView.ownsControl(readComputerViewTaskId(taskId))) {
-        throw new Error("Computer control changed while opening the desktop. Open it again.");
-      }
-      if (!url) return { opened: true };
-      const origin = new URL(url).origin;
-      if (await reuseDesktopViewer(desktopViewers.get(botId), url)) return { opened: true };
-      const viewer = new BrowserWindow({
-        width: 1300,
-        height: 860,
-        title: `${name}'s desktop`,
-        autoHideMenuBar: true,
-        webPreferences: {
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          partition: "cowork-bot-desktop-viewer",
-        },
-      });
-      // The viewer stays on the desktop's own loopback address.
-      viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      viewer.webContents.on("will-navigate", (navigation, target) => {
-        if (new URL(target).origin !== origin) navigation.preventDefault();
-      });
-      viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
-      viewer.on("closed", () => desktopViewers.delete(botId));
-      desktopViewers.set(botId, viewer);
-      await viewer.loadURL(url);
-      return { opened: true };
-    } finally {
-      await computer?.close();
-    }
+    const { viewerId, name, url } = await computers.openScreen(readComputerViewTaskId(taskId));
+    if (!url) return { opened: true };
+    const origin = new URL(url).origin;
+    if (await reuseDesktopViewer(desktopViewers.get(viewerId), url)) return { opened: true };
+    const viewer = new BrowserWindow({
+      width: 1300,
+      height: 860,
+      title: `${name}'s desktop`,
+      autoHideMenuBar: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: "cowork-bot-desktop-viewer",
+      },
+    });
+    // The viewer stays on the desktop's own loopback address.
+    viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    viewer.webContents.on("will-navigate", (navigation, target) => {
+      if (new URL(target).origin !== origin) navigation.preventDefault();
+    });
+    viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
+    viewer.on("closed", () => desktopViewers.delete(viewerId));
+    desktopViewers.set(viewerId, viewer);
+    await viewer.loadURL(url);
+    return { opened: true };
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES);
-    const { botId } = await desktopBotForTask(taskId);
-    return botDesktops.listFiles(botId, 20);
+    return computers.listFiles(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE,
     async (_event, taskId: unknown, filePath: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE);
-      const { botId } = await desktopBotForTask(taskId);
-      // Resolved inside the bot's own work folder only (no "..", no links out of it).
-      shell.showItemInFolder(botDesktops.localFilePath(botId, filePath));
+      shell.showItemInFolder(
+        await computers.localFilePath(readComputerViewTaskId(taskId), filePath),
+      );
       return { revealed: true };
     },
   );
-  // Teach a task: after taking over, the person records doing a task once on the bot's own
-  // desktop, and the bot can replay it. Recordings live in CoWork's app data, never on the
-  // desktop, encrypted with the OS keychain when it is available.
-  const taughtTasks = BotTaskRecordings.configure({
-    dataDir: () => _app.getPath("userData"),
-    cipher: () => {
-      const storage = getSafeStorage();
-      return storage?.isEncryptionAvailable()
-        ? {
-            encrypt: (plain) => storage.encryptString(plain.toString("utf8")),
-            decrypt: (sealed) => Buffer.from(storage.decryptString(sealed), "utf8"),
-          }
-        : null;
-    },
-  });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING);
-    const { botId } = await desktopBotForTask(taskId);
-    // You teach by doing the task yourself, so the bot must be handed off first.
-    if (!computerView.isHeldByPerson(readComputerViewTaskId(taskId))) {
-      throw new Error("Take over first, then record the task on the bot's desktop.");
-    }
-    await botDesktops.startRecording(botId);
+    await computers.startRecording(readComputerViewTaskId(taskId));
     return { recording: true };
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING,
     async (_event, taskId: unknown, name: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING);
-      const { botId } = await desktopBotForTask(taskId);
-      if (name === null) {
-        await botDesktops.finishRecording(botId, false);
-        return null;
-      }
-      // Checked before stopping, so a bad name doesn't lose the recording.
-      const taskName = normalizeTaughtTaskName(name);
-      const events = parseRecording(await botDesktops.finishRecording(botId, true));
-      return taughtTasks.save(botId, taskName, events);
+      return computers.finishRecording(readComputerViewTaskId(taskId), name);
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS);
-    const { botId } = await desktopBotForTask(taskId);
-    return taughtTasks.list(botId);
+    return computers.listTaughtTasks(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK,
     async (_event, taskId: unknown, taughtTaskId: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK);
-      const { botId } = await desktopBotForTask(taskId);
       return {
-        deleted: taughtTasks.delete(botId, validateInput(UUIDSchema, taughtTaskId, "taught task")),
+        deleted: await computers.deleteTaughtTask(
+          readComputerViewTaskId(taskId),
+          validateInput(UUIDSchema, taughtTaskId, "taught task"),
+        ),
       };
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP);
-    const computer = await taskComputer(taskId);
-    if (computer) {
-      try {
-        desktopViewers.get(readComputerViewTaskId(taskId))?.close();
-        await computer.finish();
-        return { stopped: true };
-      } finally {
-        await computer.close();
-      }
-    }
-    const { botId } = await desktopBotForTask(taskId);
-    desktopViewers.get(botId)?.close();
-    await botDesktops.stop(botId);
-    computerView.noteReleased(readComputerViewTaskId(taskId), "own_desktop");
+    const id = readComputerViewTaskId(taskId);
+    const botId = agentDaemon.getTask(id)?.assignedAgentRoleId;
+    desktopViewers.get(id)?.close();
+    if (botId) desktopViewers.get(botId)?.close();
+    await computers.stop(id);
     return { stopped: true };
   });
 
@@ -2074,6 +1910,13 @@ export async function setupIpcHandlers(
   const workContextService = new WorkContextService(db);
   const sessionMembershipService = new SessionMembershipService(db);
   // From here on the gate in front of every IPC handler knows which windows are guests.
+  setGuestEventAuthorizer((clientId, taskId) =>
+    sessionMembershipService.authorizeTaskAction(
+      taskId,
+      "view",
+      sessionMembershipService.principalForClient(clientId),
+    ),
+  );
   setGuestClientLookup((clientId) => sessionMembershipService.isGuestClient(clientId));
   const principalCapabilities = new PrincipalCapabilityMiddleware(db, sessionMembershipService);
   const handleTaskRead = <Args extends unknown[], Result>(
@@ -6996,13 +6839,9 @@ export async function setupIpcHandlers(
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
     return sessionMembershipService.updateMember(request, principalId);
   });
-  ipcMain.handle(IPC_CHANNELS.SESSION_INVITE_ACCEPT_IPC, async (event, request: Any) => {
-    const result = await sessionMembershipService.acceptInvite({
-      token: requireString(request?.token, "token"),
-      displayName: requireString(request?.displayName, "displayName"),
-    });
-    sessionMembershipService.registerClientPrincipal(event.sender.id, result.principal.principalId);
-    return result;
+  setupSessionInviteAcceptHandler({
+    memberships: sessionMembershipService,
+    workContexts: workContextService,
   });
 
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_CREATE, async (event, request: Any) => {
@@ -9994,34 +9833,11 @@ export async function setupIpcHandlers(
     if (request.companyId !== undefined && request.companyId !== null) {
       request.companyId = validateInput(UUIDSchema, request.companyId, "company ID");
     }
-    if (request.executionEnvironment)
-      request.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        request.executionEnvironment,
-      );
-    Object.assign(request, normalizeAgentRoleModelFields(request));
-    if (request.worksOn !== undefined) {
-      request.worksOn =
-        validateInput(AgentRoleWorksOnSchema, request.worksOn, "works on") ?? undefined;
-    }
-    if (request.desktopHost !== undefined) {
-      request.desktopHost =
-        validateInput(AgentRoleDesktopHostSchema, request.desktopHost, "desktop server") ??
-        undefined;
-    }
-    if (request.desktopGroup !== undefined) {
-      request.desktopGroup =
-        validateInput(AgentRoleDesktopGroupSchema, request.desktopGroup, "shared desktop") ??
-        undefined;
-    }
-    if (request.fileAccess !== undefined) {
-      request.fileAccess =
-        validateInput(AgentRoleFileAccessSchema, request.fileAccess, "files") ?? undefined;
-    }
-    if (request.desktopNetwork !== undefined) {
-      request.desktopNetwork =
-        validateInput(AgentRoleDesktopNetworkSchema, request.desktopNetwork, "desktop network") ??
-        undefined;
-    }
+    Object.assign(
+      request,
+      normalizeAgentRoleModelFields(request),
+      newAgentRoleComputerFields(request),
+    );
     return agentRoleRepo.create(request);
   });
 
@@ -10032,11 +9848,8 @@ export async function setupIpcHandlers(
       ...request,
       id: validated,
       ...normalizeAgentRoleModelFields(request),
+      ...normalizeAgentRoleComputerFields(request),
     };
-    if (normalizedRequest.executionEnvironment)
-      normalizedRequest.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        normalizedRequest.executionEnvironment,
-      );
     if (normalizedRequest.companyId !== undefined && normalizedRequest.companyId !== null) {
       normalizedRequest.companyId = validateInput(
         UUIDSchema,
@@ -10061,43 +9874,6 @@ export async function setupIpcHandlers(
         throw new Error("That access profile does not exist.");
       }
       normalizedRequest.accessProfileId = profileId;
-    }
-    // "Works on": which computer the bot's tasks may drive. Running sessions pick up a change
-    // on their next tool call, because the executor reads it from the role.
-    if (normalizedRequest.worksOn !== undefined) {
-      normalizedRequest.worksOn = validateInput(
-        AgentRoleWorksOnSchema,
-        normalizedRequest.worksOn,
-        "works on",
-      );
-    }
-    if (normalizedRequest.desktopHost !== undefined) {
-      normalizedRequest.desktopHost = validateInput(
-        AgentRoleDesktopHostSchema,
-        normalizedRequest.desktopHost,
-        "desktop server",
-      );
-    }
-    if (normalizedRequest.desktopGroup !== undefined) {
-      normalizedRequest.desktopGroup = validateInput(
-        AgentRoleDesktopGroupSchema,
-        normalizedRequest.desktopGroup,
-        "shared desktop",
-      );
-    }
-    if (normalizedRequest.fileAccess !== undefined) {
-      normalizedRequest.fileAccess = validateInput(
-        AgentRoleFileAccessSchema,
-        normalizedRequest.fileAccess,
-        "files",
-      );
-    }
-    if (normalizedRequest.desktopNetwork !== undefined) {
-      normalizedRequest.desktopNetwork = validateInput(
-        AgentRoleDesktopNetworkSchema,
-        normalizedRequest.desktopNetwork,
-        "desktop network",
-      );
     }
     const result = await agentRoleRepo.update(normalizedRequest);
     if (!result) {

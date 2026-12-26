@@ -30,6 +30,8 @@ import * as net from "net";
 import * as path from "path";
 import {
   BOT_DESKTOP_LIMITS,
+  taskComputerLimit,
+  type TaskComputerCapacity,
   isValidDesktopGroup,
   isValidDesktopHost,
   normalizeBotDesktopNetwork,
@@ -167,6 +169,12 @@ export interface BotDesktopStatus {
   /** Why it is unavailable, in words for the person. */
   reason?: string;
 }
+
+/** Docker Desktop is an app to open; on a Linux server Docker is a service the user must reach. */
+const RUNTIME_MISSING_REASON =
+  process.platform === "linux"
+    ? "This bot's desktop needs Docker or Podman. Install one, make sure it is running, and allow the user CoWork runs as to use it."
+    : "Install and open Docker Desktop or Podman to give this bot its own desktop.";
 
 const CONTAINER_PREFIX = "cowork-desktop-";
 const IMAGE_NAME = "cowork-bot-desktop";
@@ -329,6 +337,8 @@ export class BotDesktopManager {
   private runtimeMissingAt: number | null = null;
   private readonly records = new Map<string, DesktopRecord>();
   private readonly starting = new Map<string, Promise<void>>();
+  /** Each host's memory in bytes; "" is this computer. */
+  private readonly memoryByHost = new Map<string, number>();
   /** The image build per place (this computer is ""), so each server builds it once. */
   private readonly imagePromises = new Map<string, Promise<string>>();
   private readonly queues = new Map<string, Array<() => void>>();
@@ -544,7 +554,7 @@ export class BotDesktopManager {
     if (!runtime) {
       return {
         state: "unavailable",
-        reason: "Install and open Docker Desktop or Podman to give this bot its own desktop.",
+        reason: RUNTIME_MISSING_REASON,
       };
     }
     if (this.starting.has(botId)) return { state: "starting", runtime: runtime.name };
@@ -552,6 +562,47 @@ export class BotDesktopManager {
       state: (await this.isRunning(botId)) ? "running" : "stopped",
       runtime: runtime.name,
     };
+  }
+
+  /** Whether task computers can run on this machine, and how many at once. */
+  async taskComputerCapacity(): Promise<TaskComputerCapacity> {
+    const runtime = await this.detectRuntime();
+    return {
+      available: runtime !== null,
+      ...(runtime ? {} : { reason: RUNTIME_MISSING_REASON }),
+      limit: await this.environmentLimit(undefined),
+      running: this.allocatedEnvironments(undefined).size,
+    };
+  }
+
+  private allocatedEnvironments(host: string | undefined): Set<string> {
+    return new Set(
+      [...this.records.keys(), ...this.starting.keys()].filter(
+        (key) =>
+          /^(task|bot)-computer:/.test(key) &&
+          (this.records.get(key)?.host ?? this.desktopHost(key)) === host,
+      ),
+    );
+  }
+
+  /** The person's setting, or what the memory of the machine that runs the containers allows. */
+  private async environmentLimit(host: string | undefined): Promise<number> {
+    const configured = this.deps.maxEnvironmentDesktops ?? process.env.COWORK_MAX_TASK_COMPUTERS;
+    return taskComputerLimit(configured, configured ? undefined : await this.machineMemory(host));
+  }
+
+  private async machineMemory(host: string | undefined): Promise<number | undefined> {
+    const known = this.memoryByHost.get(host ?? "");
+    if (known) return known;
+    const runtime = await this.detectRuntime();
+    if (!runtime) return undefined;
+    const format = runtime.name === "podman" ? "{{.Host.MemTotal}}" : "{{.MemTotal}}";
+    const bytes = await this.container(host, ["info", "--format", format], { timeoutMs: 10_000 })
+      .then((result) => Number(result.stdout.toString().trim()))
+      .catch(() => 0);
+    if (!Number.isFinite(bytes) || bytes <= 0) return undefined;
+    this.memoryByHost.set(host ?? "", bytes);
+    return bytes;
   }
 
   containerName(botId: string): string {
@@ -688,6 +739,11 @@ export class BotDesktopManager {
       }
     }
     this.records.clear();
+  }
+
+  /** Stops every running desktop and waits for it, for a host that can finish before it exits. */
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.records.keys()].map((key) => this.stop(key)));
   }
 
   /** Stops leftovers owned by this profile; another profile may still be using its desktops. */
@@ -1011,17 +1067,13 @@ export class BotDesktopManager {
         return;
       }
     }
+    const dedicated = /^(task|bot)-computer:/.test(botId);
+    // Read before the check below, so nothing can start between counting and taking a slot.
+    const limit = dedicated ? await this.environmentLimit(this.desktopHost(botId)) : 0;
     let pending = this.starting.get(botId);
     if (!pending) {
-      if (/^(task|bot)-computer:/.test(botId)) {
-        const configured =
-          this.deps.maxEnvironmentDesktops ?? Number(process.env.COWORK_MAX_TASK_COMPUTERS || 2);
-        const limit = Number.isInteger(configured) ? Math.max(1, Math.min(8, configured)) : 2;
-        const allocated = new Set(
-          [...this.records.keys(), ...this.starting.keys()].filter((key) =>
-            /^(task|bot)-computer:/.test(key),
-          ),
-        );
+      if (dedicated) {
+        const allocated = this.allocatedEnvironments(this.desktopHost(botId));
         if (!allocated.has(botId) && allocated.size >= limit)
           throw Object.assign(
             new Error(
@@ -1046,9 +1098,7 @@ export class BotDesktopManager {
   private async start(botId: string): Promise<void> {
     const runtime = await this.detectRuntime();
     if (!runtime) {
-      throw new Error(
-        "Install and open Docker Desktop or Podman to give this bot its own desktop.",
-      );
+      throw new Error(RUNTIME_MISSING_REASON);
     }
     const host = this.desktopHost(botId);
     const image = await this.ensureImage(host);

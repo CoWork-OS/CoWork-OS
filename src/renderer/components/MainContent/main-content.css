@@ -13987,11 +13987,23 @@ button.live-plan-item-body:hover,
   font-size: 12px;
 }
 
-/* Sub-agents running under the current step: a quiet line on the step's text column. */
+/* Sub-agents running for the current step: at the end of its row, because a line of their own
+   made the plan taller and shorter each time one started or finished. */
+.live-plan-item.is-active {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.live-plan-item.is-active > .live-plan-item-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .live-plan-subagents {
-  display: block;
-  margin: -2px 0 2px 30px;
-  padding: 0;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 4px 0;
   border: 0;
   background: transparent;
   color: var(--color-text-muted);

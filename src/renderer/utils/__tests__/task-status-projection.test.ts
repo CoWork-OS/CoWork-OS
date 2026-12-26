@@ -26,6 +26,30 @@ function event(
   };
 }
 
+describe("deriveTaskStatusStrip for a finished task", () => {
+  const visible = (events: TaskEvent[]) =>
+    deriveTaskStatusStrip({
+      task: { id: "task-1", status: "completed", terminalStatus: "ok", updatedAt: 1_000 } as Any,
+      events,
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    }).visible;
+
+  it("stays while a follow-up is recorded but its run has not started", () => {
+    const finished = [
+      event("prompt", 1, "user_message"),
+      event("answer", 2, "assistant_message"),
+      event("completed", 3, "task_completed"),
+    ];
+    const asked = [...finished, event("follow-up", 4, "user_message")];
+    expect(visible(finished)).toBe(true);
+    expect(visible(asked)).toBe(true);
+    expect(visible([...asked, event("reply", 5, "assistant_message")])).toBe(false);
+  });
+});
+
 describe("deriveRevisionAwarePlanSteps", () => {
   it("uses original history positions for unnamed deltas even when other events are skipped", () => {
     const history = [

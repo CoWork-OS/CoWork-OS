@@ -1278,6 +1278,8 @@ export interface RecurringApprovalRuleSummary {
   policyVersion: string;
   effect: Extract<PermissionEffect, "allow" | "deny">;
   scopePreview: string;
+  /** The exact request as readable JSON with secrets redacted; only in lists of rules. */
+  requestPreview?: string;
   createdAt: number;
   expiresAt: number;
   revokedAt?: number;

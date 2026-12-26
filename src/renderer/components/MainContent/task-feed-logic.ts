@@ -274,18 +274,6 @@ export const LIVE_TRANSCRIPT_TRANSIENT_RAW_EVENT_TYPES = new Set([
   "llm_streaming",
 ]);
 
-export const LIVE_TRANSCRIPT_URGENT_EFFECTIVE_EVENT_TYPES = new Set([
-  "approval_requested",
-  "error",
-  "input_request_created",
-  "step_failed",
-  "task_cancelled",
-  "task_completed",
-  "verification_failed",
-  "verification_pending_user_action",
-]);
-export const LIVE_TRANSCRIPT_MAX_VISIBLE_ROWS = 12;
-
 export function getDefaultTranscriptMode(args: {
   isTaskWorking: boolean;
   isReplayMode: boolean;
@@ -447,11 +435,6 @@ export function isTransientLiveTranscriptRow(row: TaskFeedRow): boolean {
 
   const payloadMessage = typeof event.payload?.message === "string" ? event.payload.message : "";
   return !isUserFacingProgressMessage(payloadMessage);
-}
-
-export function isUrgentLiveTranscriptRow(row: TaskFeedRow): boolean {
-  const effectiveType = getTaskFeedRowEventType(row);
-  return effectiveType ? LIVE_TRANSCRIPT_URGENT_EFFECTIVE_EVENT_TYPES.has(effectiveType) : false;
 }
 
 export function getTaskFeedRowEvents(row: TaskFeedRow): Array<{
@@ -624,14 +607,6 @@ export function createDeliveryEventRow(
   };
 }
 
-export function isMeaningfulLiveTranscriptRow(row: TaskFeedRow): boolean {
-  if (row.kind === "history-control" || row.kind === "turn-header") return false;
-  if (row.kind === "leading-command-outputs") return false;
-  if (row.kind !== "timeline") return true;
-  if (row.item.kind !== "event") return true;
-  return !isTransientLiveTranscriptRow(row);
-}
-
 export function isUserFacingLiveStatusRow(row: TaskFeedRow): boolean {
   const event = getTaskFeedRowEvent(row);
   if (!event || isTransientLiveTranscriptRow(row)) return false;
@@ -752,69 +727,15 @@ export function selectVisibleTaskFeedRows(
       hiddenLiveFeedRowCount: 0,
     };
   }
-  if (feedRows.length <= 8) {
-    const visibleFeedRows = feedRows.filter((row) => row.kind !== "history-control");
-    return {
-      visibleFeedRows,
-      hiddenLiveFeedRowCount: getHiddenContentRowCount(visibleFeedRows),
-    };
-  }
-
-  const keepIndexes = new Set<number>();
-  const alwaysVisibleIndexes = new Set<number>();
-  for (const [index, row] of feedRows.entries()) {
-    if (
-      row.kind === "turn-header" ||
-      row.kind === "turn-outputs" ||
-      row.kind === "suggested-tasks" ||
-      isConversationMessageRow(row) ||
-      (row.kind === "timeline" &&
-        (row.item.kind === "action_block" || row.item.kind === "agent-lifecycle"))
-    ) {
-      alwaysVisibleIndexes.add(index);
-      keepIndexes.add(index);
-    }
-  }
-  const keepLastMatch = (predicate: (row: TaskFeedRow) => boolean) => {
-    for (let index = feedRows.length - 1; index >= 0; index -= 1) {
-      if (predicate(feedRows[index])) {
-        keepIndexes.add(index);
-        return;
-      }
-    }
-  };
-
-  let meaningfulRowsKept = 0;
-  for (let index = feedRows.length - 1; index >= 0 && meaningfulRowsKept < 4; index -= 1) {
-    const row = feedRows[index];
-    if (!isMeaningfulLiveTranscriptRow(row)) continue;
-    keepIndexes.add(index);
-    meaningfulRowsKept += 1;
-  }
-
-  keepLastMatch((row) => row.kind === "timeline" && row.item.kind === "action_block");
-  keepLastMatch((row) => getTaskFeedRowEventType(row) === "assistant_message");
-  keepLastMatch((row) => getTaskFeedRowEventType(row) === "user_message");
-  keepLastMatch((row) => row.kind === "timeline" && row.item.kind === "dispatched-agents");
-  keepLastMatch((row) => row.kind === "timeline" && row.item.kind === "cli-agent-frame");
-  keepLastMatch((row) => row.kind === "timeline" && row.item.kind === "canvas");
-  keepLastMatch((row) => isUserFacingLiveStatusRow(row));
-  keepLastMatch((row) => isUrgentLiveTranscriptRow(row));
-
-  const visibleIndexes = [...keepIndexes]
-    .sort((a, b) => a - b)
-    .filter((index) => feedRows[index]?.kind !== "history-control");
-  const cappedIndexes =
-    visibleIndexes.length > LIVE_TRANSCRIPT_MAX_VISIBLE_ROWS
-      ? [
-          ...visibleIndexes.filter((index) => alwaysVisibleIndexes.has(index)),
-          ...visibleIndexes
-            .filter((index) => !alwaysVisibleIndexes.has(index))
-            .slice(-Math.max(0, LIVE_TRANSCRIPT_MAX_VISIBLE_ROWS - alwaysVisibleIndexes.size)),
-        ].sort((a, b) => a - b)
-      : visibleIndexes;
-  const cappedKeepIndexes = new Set(cappedIndexes);
-  const visibleFeedRows = feedRows.filter((_, index) => cappedKeepIndexes.has(index));
+  // Whether a row shows depends on the row alone, not on how many others there are: rows that
+  // left once the transcript grew pulled everything below them up while the task ran.
+  const latestStatusIndex = feedRows.map(isUserFacingLiveStatusRow).lastIndexOf(true);
+  const visibleFeedRows = feedRows.filter((row, index) => {
+    if (row.kind === "history-control") return false;
+    if (isTransientLiveTranscriptRow(row)) return false;
+    // Of the status lines, only the newest one still says something about now.
+    return getTaskFeedRowEventType(row) !== "progress_update" || index === latestStatusIndex;
+  });
   return {
     visibleFeedRows,
     hiddenLiveFeedRowCount: getHiddenContentRowCount(visibleFeedRows),

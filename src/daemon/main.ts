@@ -23,6 +23,10 @@ import { matchesRunEvent, taskRunSummaryFields } from "../shared/run-outcome-pre
 import { formatCronChannelMessage } from "../electron/cron/task-result";
 import { PulseService } from "../electron/telemetry/pulse-service";
 import { AgentDaemon } from "../electron/agent/daemon";
+import { ComputerViewService } from "../electron/computer-use/computer-view-service";
+import { computerScreens } from "../electron/computer-use/computer-screens";
+import { HostComputers } from "../electron/computer-use/host-computers";
+import { encodePngFrame, startHostDesktops } from "../electron/computer-use/host-desktops";
 import { LLMProviderFactory } from "../electron/agent/llm";
 import { SearchProviderFactory } from "../electron/agent/search";
 import { GuardrailManager } from "../electron/guardrails/guardrail-manager";
@@ -477,6 +481,19 @@ async function main(): Promise<void> {
   );
   numbatService.attachTaskEventEmitter((taskId, type, payload) => {
     agentDaemon.logEvent(taskId, type, payload);
+  });
+  // Bots' own desktops, as the desktop app has them. Configured before queued tasks resume.
+  const hostDesktops = startHostDesktops({
+    roles: agentDaemon,
+    dataDir: getUserDataDir,
+    deps: { inUse: (desktopKey) => computerScreens.isOpen(desktopKey) },
+  });
+  const computers = new HostComputers(agentDaemon);
+  ComputerViewService.getInstance().configure({
+    encodeFrame: encodePngFrame,
+    captureDesktop: (taskId) => computers.capture(taskId),
+    revokeViewer: (taskId) => computerScreens.revokeControl(taskId),
+    logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type, payload),
   });
   await agentDaemon.initialize();
   const detachTaskLifecycleSync = attachControlPlaneTaskLifecycleSync({
@@ -1040,6 +1057,7 @@ async function main(): Promise<void> {
         { name: "watchdog", run: () => stopWatchdog?.() },
         // Fence and drain the agent before closing anything it may still use.
         { name: "agent daemon", run: () => agentDaemon.shutdown() },
+        { name: "bot desktops", run: () => hostDesktops.stop() },
         {
           name: "remote gateway",
           requiresQuiescence: true,

@@ -5,6 +5,7 @@ import {
   getTaskHydrationAttemptKey,
   hasTaskHydrationAttempted,
   loadTaskForHydration,
+  getSidebarReloadLimit,
   mergeSidebarInitialPageWithSelectedTask,
   mergeSidebarTaskSummariesWithExisting,
   pruneTaskHydrationAttemptKeys,
@@ -140,5 +141,22 @@ describe("sidebar task summaries", () => {
     pruneTaskHydrationAttemptKeys(keys, new Set(["a", "b", "c"]), 2);
 
     expect(Array.from(keys)).toEqual(["b:1:", "c:1:"]);
+  });
+});
+
+describe("getSidebarReloadLimit", () => {
+  it("asks for one page until more has been loaded", () => {
+    expect(getSidebarReloadLimit(0, 60, 80)).toBe(60);
+    expect(getSidebarReloadLimit(60, 60, 80)).toBe(60);
+  });
+
+  it("covers every loaded session, with room for ones added since", () => {
+    expect(getSidebarReloadLimit(140, 60, 80)).toBe(140);
+    expect(getSidebarReloadLimit(1278, 60, 80)).toBe(1340);
+  });
+
+  it("does not grow when the list is reloaded again", () => {
+    const limit = getSidebarReloadLimit(1278, 60, 80);
+    expect(getSidebarReloadLimit(limit, 60, 80)).toBe(limit);
   });
 });

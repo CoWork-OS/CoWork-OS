@@ -155,6 +155,42 @@ describe("BotDesktopManager", () => {
     expect(calls.filter(isDesktopRun)).toHaveLength(2);
   });
 
+  it("sets how many dedicated computers can run from the machine's memory", async () => {
+    const withMemory = (memory: string, name = "docker", maxEnvironmentDesktops?: number) =>
+      BotDesktopManager.configure({
+        dataDir: () => dataDir,
+        resourcesDir: () => resourcesDir,
+        run: async (command, args, options) => {
+          if (args[0] === "version") return { stdout: Buffer.from("29"), stderr: "" };
+          if (args[0] === "info") {
+            expect(args[2]).toBe(name === "podman" ? "{{.Host.MemTotal}}" : "{{.MemTotal}}");
+            return { stdout: Buffer.from(`${memory}\n`), stderr: "" };
+          }
+          return runner(command, args, options);
+        },
+        runtimeCandidates: [name],
+        hostUid: 1000,
+        ...(maxEnvironmentDesktops ? { maxEnvironmentDesktops } : {}),
+      });
+    const gb = (value: number) => String(value * 1024 ** 3);
+    expect(await withMemory(gb(3.8)).taskComputerCapacity()).toEqual({
+      available: true,
+      limit: 1,
+      running: 0,
+    });
+    expect((await withMemory(gb(15.6), "podman").taskComputerCapacity()).limit).toBe(4);
+    expect((await withMemory(gb(15.6), "docker", 6).taskComputerCapacity()).limit).toBe(6);
+    expect((await withMemory("unknown").taskComputerCapacity()).limit).toBe(2);
+
+    const manager = withMemory(gb(3.8));
+    const start = (id: string) =>
+      manager.withDesktop(manager.bindEnvironment(id, undefined, "task"), async () => undefined);
+    // Two that start together still share the one place.
+    const results = await Promise.allSettled([start("a"), start("b")]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await manager.taskComputerCapacity()).running).toBe(1);
+  });
+
   it("uses the first runtime whose daemon answers", async () => {
     expect(await BotDesktopManager.getInstance().detectRuntime()).toEqual({
       name: "docker",
@@ -424,10 +460,10 @@ describe("BotDesktopManager", () => {
     });
     const status = await BotDesktopManager.getInstance().getStatus("bot-1");
     expect(status.state).toBe("unavailable");
-    expect(status.reason).toMatch(/Docker Desktop or Podman/);
+    expect(status.reason).toMatch(/Docker( Desktop)? or Podman/);
     await expect(
       BotDesktopManager.getInstance().withDesktop("bot-1", async () => undefined),
-    ).rejects.toThrow(/Docker Desktop or Podman/);
+    ).rejects.toThrow(/Docker( Desktop)? or Podman/);
   });
 
   describe("on your own server", () => {

@@ -4143,10 +4143,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
             };
 
             const getRenderedFeedRow = (row: TaskFeedRow) => {
+              // Every kind of row can hold previews or links that open in the session's folder.
+              const rowSignature = `${workspace?.path ?? ""}\n${getRowRenderSignature(row)}`;
               const signature =
                 row.key === searchRowKey
-                  ? `${getRowRenderSignature(row)}:search:${searchJump?.requestId}`
-                  : getRowRenderSignature(row);
+                  ? `${rowSignature}:search:${searchJump?.requestId}`
+                  : rowSignature;
               const cached = feedRowRenderCacheRef.current.get(row.key);
               if (cached && cached.signature === signature) {
                 return cached.node;

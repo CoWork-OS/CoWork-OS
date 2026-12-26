@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePreviewFileReader } from "../../utils/preview-files";
 import { createVideoObjectUrl } from "../../utils/videoPlayback";
 import { recallPicture, rememberPicture, rememberPictureSize } from "../../utils/shown-pictures";
 import type { GeneratedImageCard } from "./artifact-logic";
@@ -37,6 +38,7 @@ function useOutputThumbnail(
   workspacePath: string,
   kind: "image" | "video",
 ): [ThumbnailState, () => void] {
+  const readFile = usePreviewFileReader();
   const [state, setState] = useState<ThumbnailState>(() =>
     recallThumbnail(filePath, workspacePath),
   );
@@ -53,7 +55,7 @@ function useOutputThumbnail(
 
     const run = async () => {
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         const data = response.success ? response.data : undefined;
         if (kind === "image") {
@@ -88,7 +90,7 @@ function useOutputThumbnail(
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [filePath, workspacePath, kind]);
+  }, [filePath, workspacePath, kind, readFile]);
 
   return [state, () => setState({ status: "failed" })];
 }

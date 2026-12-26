@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { usePreviewFileReader } from "../utils/preview-files";
 import { recallPicture, rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
 import { ImageLightbox } from "./ImageLightbox";
 
@@ -51,6 +52,7 @@ export function MarkdownImagePreview({
   quiet = false,
   taskId,
 }: MarkdownImagePreviewProps) {
+  const readFile = usePreviewFileReader();
   const trimmedSrc = src.trim();
   const localPath = useMemo(
     () => (isLocalImageSrc(trimmedSrc) ? normalizeFileSrc(trimmedSrc) : null),
@@ -93,8 +95,7 @@ export function MarkdownImagePreview({
       if (!before) setError(message);
     };
 
-    window.electronAPI
-      .readFileForViewer(localPath, workspacePath)
+    readFile(localPath, workspacePath)
       .then((response) => {
         if (cancelled) return;
         if (!response.success || !response.data?.content || response.data.fileType !== "image") {
@@ -116,7 +117,7 @@ export function MarkdownImagePreview({
     return () => {
       cancelled = true;
     };
-  }, [localPath, trimmedSrc, workspacePath]);
+  }, [localPath, readFile, trimmedSrc, workspacePath]);
 
   const label = title || alt || fileName || localPath || "Image";
 

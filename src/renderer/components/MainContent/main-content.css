@@ -2697,8 +2697,7 @@
 }
 
 .chat-message.user-message .chat-bubble,
-.chat-message.assistant-message .chat-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-message.assistant-message .chat-bubble {
   font-family: var(
     --font-google-sans,
     "Google Sans Flex",
@@ -2964,103 +2963,49 @@
   text-decoration: none;
 }
 
-.quoted-follow-up-shell {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  width: min(100%, 960px);
+/* A reply to part of an answer carries that part above its own text, inside the bubble. Colors
+   come from the bubble's text color, so the quote also reads on the dark bot bubble. */
+.user-quote {
+  display: block;
+  width: 100%;
+  margin: 1px 0 9px;
+  padding: 0 0 0 10px;
+  border: none;
+  border-left: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
 }
 
-.quoted-follow-up-context {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: min(100%, 880px);
-  padding: 10px 14px;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--color-bg-secondary) 94%, black 6%);
-  border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
-  color: var(--color-text-secondary);
+button.user-quote {
+  cursor: pointer;
+}
+
+button.user-quote:hover {
+  border-left-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+button.user-quote:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.user-quote-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 13px;
   line-height: 1.45;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  opacity: 0.72;
 }
 
-.quoted-follow-up-context-icon {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-  font-size: 18px;
-  line-height: 1;
-}
-
-.quoted-follow-up-context-text {
-  min-width: 0;
-  max-height: 112px;
-  overflow: auto;
-}
-
-.quoted-follow-up-context-text.markdown-content > :first-child {
-  margin-top: 0;
-}
-
-.quoted-follow-up-context-text.markdown-content > :last-child {
-  margin-bottom: 0;
-}
-
-.quoted-follow-up-context-text.markdown-content :where(p, ul, ol, blockquote, pre) {
-  margin-top: 2px;
-  margin-bottom: 2px;
-}
-
-.quoted-follow-up-context-text.markdown-content table {
-  margin: 4px 0;
-  font-size: 11.5px;
-}
-
-.quoted-follow-up-context-text.markdown-content th,
-.quoted-follow-up-context-text.markdown-content td {
-  padding: 3px 6px;
-}
-
-.quoted-follow-up-reply {
-  align-self: flex-end;
-  max-width: min(72%, 420px);
-  padding: 12px 18px;
-  border-radius: 999px;
-  background: var(--color-accent);
-  color: white;
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--color-accent) 22%, transparent);
-}
-
-.quoted-follow-up-reply > :first-child {
-  margin-top: 0;
-}
-
-.quoted-follow-up-reply > :last-child {
-  margin-bottom: 0;
-}
-
-.quoted-follow-up-reply :where(p, ul, ol, blockquote, pre, code, strong, em, a) {
-  color: inherit;
-}
-
-.quoted-follow-up-reply :where(p) {
-  margin: 0;
-  font-size: 1em;
-  line-height: 1.5;
-}
-
-.quoted-follow-up-attachments {
-  align-self: flex-end;
-  max-width: min(72%, 420px);
-  margin-top: -2px;
-}
-
-.theme-light .quoted-follow-up-context {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(15, 23, 42, 0.1);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+.user-quote.open .user-quote-text {
+  display: block;
+  white-space: pre-wrap;
 }
 
 /* Message-level thumbs feedback: a chosen thumb fills in. */
@@ -12670,8 +12615,7 @@ button.collab-timeline-thought-agent:hover {
   background: color-mix(in srgb, var(--color-accent) 5%, #ffffff);
 }
 
-.chat-bubble.user-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-bubble.user-bubble {
   font-size: 15px;
   line-height: 1.6;
 }
@@ -15225,8 +15169,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 }
 
 /* Outranks the generic 13px `.chat-message.user-message .chat-bubble` rule. */
-.chat-message.user-message .chat-bubble.user-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-message.user-message .chat-bubble.user-bubble {
   font-family: var(--cw-transcript-font);
   font-size: var(--cw-transcript-body-size);
   line-height: 1.6;

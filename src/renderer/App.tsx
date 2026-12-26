@@ -207,7 +207,7 @@ import {
   latestArtifactWrite,
   normalizeWorkspacePathKey,
 } from "./utils/artifact-revisions";
-import { getEffectiveTaskEventType } from "./utils/task-event-compat";
+import { getEffectiveTaskEventType, getStoredTaskEventType } from "./utils/task-event-compat";
 import {
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
@@ -319,6 +319,7 @@ import {
   getFollowUpHold,
   hasArtifactFollowUpSettled,
   isTaskActivelyWorking,
+  selectLiveProjectionEvents,
 } from "./utils/task-working-state";
 import { deriveReplayTaskSnapshot } from "./utils/task-replay-state";
 import {
@@ -328,6 +329,7 @@ import {
   shouldRefreshCanonicalEventsForTerminalUpdate,
 } from "./utils/task-event-stream";
 import {
+  getSidebarReloadLimit,
   getTaskHydrationAttemptKey,
   hasTaskHydrationAttempted,
   loadTaskForHydration,
@@ -491,6 +493,10 @@ const IDLE_PREFETCHED_SCREENS = [
   LazyMarkdownRenderer.preload,
   LazyHighlightedCodeBlock.preload,
   RightPanel.preload,
+  // The placeholder of a question card is taller than the card, so without this the feed moved
+  // twice when the first one opened.
+  () =>
+    import("./components/MainContent/MainContent").then((module) => module.preloadPromptCards()),
   Settings.preload,
   InboxAgentPanel.preload,
   AgentsHubPanel.preload,
@@ -3077,6 +3083,8 @@ export function App() {
   const taskEventSchedulerRef = useRef(createTaskEventScheduler());
   const taskEventTargetRef = useRef<TaskEventTarget | null>(null);
   const taskEventGenerationRef = useRef(0);
+  /** Set while events are committed that must reach the screen with a new task status. */
+  const commitEventsWithStatusRef = useRef(false);
   const sideChatEventTargetRef = useRef<TaskEventTarget | null>(null);
   const sideChatEventGenerationRef = useRef(0);
   const sideChatRef = useRef<SideChatState | null>(null);
@@ -3387,7 +3395,7 @@ export function App() {
         hasMoreHistory: cachedTimeline?.hasMoreHistory ?? false,
       });
       if (!isCurrentSurface) return;
-      startTransition(() => {
+      const applyEvents = () => {
         setEvents((previous) => capTaskEvents(appendRendererTaskEvents(previous, incomingEvents)));
         if (taskEventTarget.source === "remote" && taskEventTarget.deviceId) {
           setRemoteTaskView((previous) =>
@@ -3401,7 +3409,11 @@ export function App() {
               : previous,
           );
         }
-      });
+      };
+      // The new status is an urgent update, and a transition would be drawn after it: for a
+      // frame the feed would show the new status with the old events, and jump.
+      if (commitEventsWithStatusRef.current) applyEvents();
+      else startTransition(applyEvents);
     };
 
     const unsubscribe = scheduler.subscribe(taskEventTarget, applySchedulerSnapshot);
@@ -4976,14 +4988,21 @@ export function App() {
           return;
         }
         if (RENDERER_DROPPED_EVENT_TYPES.has(event.type)) return;
-        taskEventSchedulerRef.current.enqueue({
-          target: activeTarget,
-          generation: taskEventGenerationRef.current,
-          event,
-        });
         const newStatus = isLlmRequestCancelledEvent(event)
           ? undefined
           : getTaskEventStatus(event.type, event.payload);
+        const shownStatus = remoteTaskViewRef.current?.task.status;
+        commitEventsWithStatusRef.current = Boolean(newStatus && newStatus !== shownStatus);
+        try {
+          taskEventSchedulerRef.current.enqueue({
+            target: activeTarget,
+            generation: taskEventGenerationRef.current,
+            event: { ...event, type: getStoredTaskEventType(rawEvent) },
+          });
+          if (commitEventsWithStatusRef.current) taskEventSchedulerRef.current.flush(activeTarget);
+        } finally {
+          commitEventsWithStatusRef.current = false;
+        }
         if (newStatus) {
           setRemoteTaskView((prev) =>
             prev && prev.task.id === remoteTaskId && prev.deviceId === remoteDeviceId
@@ -5210,13 +5229,18 @@ export function App() {
           t.error ? t : mergeTaskPreservingIdentity(t, { error: failureReason.trim() });
         setTasks((prev) => updateTaskPreservingIdentity(prev, event.taskId, withFailureReason));
       }
+      let selectedStatusChanged = false;
       if (newStatus && !skipBlockedStateForAutoApproval && !hasOtherPendingApproval) {
+        const previousStatus = tasksRef.current.find((t) => t.id === event.taskId)?.status;
         const updateTaskStatus = (task: Task): Task => projectTaskRunEvent(task, event, newStatus);
         tasksRef.current = updateTaskPreservingIdentity(
           tasksRef.current,
           event.taskId,
           updateTaskStatus,
         );
+        selectedStatusChanged =
+          event.taskId === selectedTaskIdRef.current &&
+          tasksRef.current.find((t) => t.id === event.taskId)?.status !== previousStatus;
         const applyTaskStatusUpdate = () => {
           setTasks((prev) => updateTaskPreservingIdentity(prev, event.taskId, updateTaskStatus));
           setBotConversationTasks((prev) =>
@@ -5587,14 +5611,20 @@ export function App() {
           taskEventTargetRef.current.taskId === event.taskId
         ) {
           noteRendererTaskEventsAppendDispatched([event], rendererPerfLoggingEnabled);
-          if (
-            taskEventSchedulerRef.current.enqueue({
-              target: taskEventTargetRef.current,
+          const target = taskEventTargetRef.current;
+          commitEventsWithStatusRef.current = selectedStatusChanged;
+          try {
+            const accepted = taskEventSchedulerRef.current.enqueue({
+              target,
               generation: taskEventGenerationRef.current,
-              event,
-            })
-          ) {
-            return;
+              event: { ...event, type: getStoredTaskEventType(rawEvent) },
+            });
+            if (accepted) {
+              if (selectedStatusChanged) taskEventSchedulerRef.current.flush(target);
+              return;
+            }
+          } finally {
+            commitEventsWithStatusRef.current = false;
           }
         }
 
@@ -6443,6 +6473,7 @@ export function App() {
   // Bumped by every full reload so a slower project fetch cannot re-add a
   // session that reload just dropped (archived, deleted).
   const sidebarListGenerationRef = useRef(0);
+  const sidebarReloadRef = useRef<Promise<void>>(Promise.resolve());
   const fetchSidebarProjectTasks = useCallback(
     async (workspaceIds: readonly string[]): Promise<Task[]> => {
       // The browser host already lists only its selected folder.
@@ -6489,18 +6520,23 @@ export function App() {
     // Project pages load alongside the global page and replace together, so a
     // refresh drops archived project sessions without emptying the groups.
     const projectTasksPromise = fetchSidebarProjectTasks(sidebarProjectWorkspaceIdsRef.current);
+    let settleReload = () => {};
+    sidebarReloadRef.current = new Promise<void>((resolve) => {
+      settleReload = resolve;
+    });
     try {
-      taskOffsetRef.current = 0;
-      sidebarTaskCursorRef.current = null;
-      isLoadingMoreRef.current = false;
-      setIsLoadingMoreTasks(false);
+      const reloadLimit = getSidebarReloadLimit(
+        taskOffsetRef.current,
+        INITIAL_TASK_LOAD,
+        TASK_LOAD_MORE,
+      );
       const startedAt = performance.now();
       markRendererPerfEvent("sidebar_request_start", rendererPerfLoggingEnabled, {
-        limit: INITIAL_TASK_LOAD + TASK_PAGE_LOOKAHEAD,
+        limit: reloadLimit + TASK_PAGE_LOOKAHEAD,
         offset: 0,
       });
       const loadedTaskPage = await listSidebarTasks({
-        limit: INITIAL_TASK_LOAD + TASK_PAGE_LOOKAHEAD,
+        limit: reloadLimit + TASK_PAGE_LOOKAHEAD,
         offset: 0,
         prioritizeSidebar: true,
         excludeBotConversations: true,
@@ -6512,7 +6548,7 @@ export function App() {
         rowCount: loadedTaskPage.length,
         receiveMs: Number(receiveMs.toFixed(1)),
       });
-      const loadedTasks = loadedTaskPage.slice(0, INITIAL_TASK_LOAD);
+      const loadedTasks = loadedTaskPage.slice(0, reloadLimit);
       const projectTasks = await projectTasksPromise;
       if (sidebarListGenerationRef.current !== generation) return;
       const loadedTaskIds = new Set(loadedTasks.map((task) => task.id));
@@ -6539,7 +6575,7 @@ export function App() {
           selectedTaskIdRef.current,
         ),
       );
-      const more = loadedTaskPage.length > INITIAL_TASK_LOAD;
+      const more = loadedTaskPage.length > reloadLimit;
       setHasMoreTasks(more);
       hasMoreTasksRef.current = more;
       taskOffsetRef.current = loadedTasks.length;
@@ -6547,6 +6583,7 @@ export function App() {
     } catch (error) {
       console.error("Failed to load tasks:", error);
     } finally {
+      settleReload();
       // A superseded reload leaves the flag to the newer one.
       if (sidebarListGenerationRef.current === generation) setIsInitialTaskListLoading(false);
     }
@@ -6654,16 +6691,26 @@ export function App() {
     isLoadingMoreRef.current = true;
     setIsLoadingMoreTasks(true);
     try {
-      const offset = taskOffsetRef.current;
-      const cursor = sidebarTaskCursorRef.current;
-      const moreTaskPage = await listSidebarTasks({
-        limit: TASK_LOAD_MORE + TASK_PAGE_LOOKAHEAD,
-        offset: cursor ? undefined : offset,
-        cursor: cursor ?? undefined,
-        prioritizeSidebar: true,
-        excludeBotConversations: true,
-        excludeSources: MAIN_SIDEBAR_EXCLUDED_TASK_SOURCES,
-      });
+      let offset: number;
+      let moreTaskPage: Task[];
+      let generation: number;
+      // A reload decides where the list ends, so continue from there: wait for one under way,
+      // and ask again when one started while this page loaded.
+      do {
+        await sidebarReloadRef.current;
+        if (!hasMoreTasksRef.current) return;
+        generation = sidebarListGenerationRef.current;
+        offset = taskOffsetRef.current;
+        const cursor = sidebarTaskCursorRef.current;
+        moreTaskPage = await listSidebarTasks({
+          limit: TASK_LOAD_MORE + TASK_PAGE_LOOKAHEAD,
+          offset: cursor ? undefined : offset,
+          cursor: cursor ?? undefined,
+          prioritizeSidebar: true,
+          excludeBotConversations: true,
+          excludeSources: MAIN_SIDEBAR_EXCLUDED_TASK_SOURCES,
+        });
+      } while (sidebarListGenerationRef.current !== generation);
       const moreTasks = moreTaskPage.slice(0, TASK_LOAD_MORE);
       if (moreTasks.length > 0) {
         setTasks((prev) => appendSidebarTaskPage(prev, moreTasks));
@@ -7468,10 +7515,19 @@ export function App() {
     currentWorkspace?.id,
     selectedTaskId,
   ]);
-  const deferredEvents = useDeferredValue(events);
+  // Events may lag behind while a task streams, but never across a change of task or status: the
+  // old events under the new status drew the finished turn as running for a frame.
+  const liveEvents = useMemo(
+    () => ({ events, taskId: selectedTask?.id, status: selectedTask?.status }),
+    [events, selectedTask?.id, selectedTask?.status],
+  );
+  const deferredLiveEvents = useDeferredValue(liveEvents);
   const selectedTaskUsesLiveProjection =
     !replayControls.isReplayMode && isTaskPossiblyRunning(selectedTask?.status);
-  const projectionSource = selectedTaskUsesLiveProjection ? deferredEvents : events;
+  const projectionSource = selectLiveProjectionEvents(
+    liveEvents,
+    selectedTaskUsesLiveProjection ? deferredLiveEvents : liveEvents,
+  );
   const projectedTaskEvents = useMemo(
     () => scopeEventsToTask(projectionSource, selectedTask?.id),
     [projectionSource, selectedTask?.id],

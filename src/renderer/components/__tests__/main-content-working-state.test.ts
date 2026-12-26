@@ -1464,6 +1464,26 @@ describe("isTaskActivelyWorking", () => {
     expect(result.visibleFeedRows[0]?.key).toBe("budget-1");
   });
 
+  it("keeps a row it has shown when more rows arrive", () => {
+    const row = (key: string, type: EventType, payload: Record<string, unknown> = {}) => ({
+      kind: "timeline",
+      key,
+      estimatedHeight: 40,
+      timelineIndex: 0,
+      visiblePerfEventId: key,
+      revision: key,
+      item: { kind: "event", event: makeEvent(key, 100, type, payload) },
+    });
+    const failure = row("failure", "step_failed", { message: "Step failed" });
+    const later = Array.from({ length: 20 }, (_, index) =>
+      row(`file-${index}`, "file_created", { path: `n${index}.md` }),
+    );
+    for (const count of [0, 7, 8, 20]) {
+      const rows = [failure, ...later.slice(0, count)] as Any[];
+      expect(selectVisibleTaskFeedRows(rows, "live").visibleFeedRows).toHaveLength(count + 1);
+    }
+  });
+
   it("does not render a history control in the bounded live transcript", () => {
     const rows = [
       {

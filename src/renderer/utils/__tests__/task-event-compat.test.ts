@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent } from "../../../shared/types";
-import { getEffectiveTaskEventType, getTimelineErrorText } from "../task-event-compat";
+import {
+  getEffectiveTaskEventType,
+  getStoredTaskEventType,
+  getTimelineErrorText,
+} from "../task-event-compat";
 
 function makeEvent(
   type: TaskEvent["type"],
@@ -18,6 +22,19 @@ function makeEvent(
     ...overrides,
   };
 }
+
+describe("getStoredTaskEventType", () => {
+  it("keeps a group's own type, as the saved event has it", () => {
+    const group = makeEvent("timeline_group_finished", { legacyType: "step_failed" });
+    expect(getEffectiveTaskEventType(group)).toBe("step_failed");
+    expect(getStoredTaskEventType(group)).toBe("timeline_group_finished");
+  });
+
+  it("stores other events under their effective type", () => {
+    const message = makeEvent("timeline_step_updated", { legacyType: "assistant_message" });
+    expect(getStoredTaskEventType(message)).toBe("assistant_message");
+  });
+});
 
 describe("getEffectiveTaskEventType", () => {
   it("keeps timeline_error distinct from terminal error events", () => {

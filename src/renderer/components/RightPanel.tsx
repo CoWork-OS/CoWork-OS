@@ -1571,10 +1571,11 @@ function RightPanelComponent({
       progressEmptyHintText,
     ],
   );
-  const deferredProgressMaterialSignature = useDeferredValue(progressMaterialSignature);
+  // Not deferred again (the panel's input already is): a second lag showed the finished plan
+  // under the new status for a frame.
   const stableProgressPlanSteps = useStableSnapshotBySignature(
     planSteps,
-    deferredProgressMaterialSignature,
+    progressMaterialSignature,
   );
   // The session cards refetch progress, members, previews and credential requests
   // over IPC. Keyed to every event, a running task made several calls per event;

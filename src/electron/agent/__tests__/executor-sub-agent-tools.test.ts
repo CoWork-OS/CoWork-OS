@@ -3,7 +3,13 @@ import { AGENT_DISPATCH_STEP_DESCRIPTION } from "../../../shared/generated-plan-
 import { TaskExecutor } from "../executor";
 import { requestsSubAgents } from "../executor-sub-agent-tools";
 
-const SUB_AGENT_TOOLS = ["spawn_agent", "orchestrate_agents", "wait_for_agent", "get_agent_status"];
+const SUB_AGENT_TOOLS = [
+  "spawn_agent",
+  "orchestrate_agents",
+  "wait_for_agent",
+  "get_agent_status",
+  "get_orchestration_status",
+];
 const PERMITTED = ["read_file", "list_directory", "write_file", ...SUB_AGENT_TOOLS].map((name) => ({
   name,
 }));

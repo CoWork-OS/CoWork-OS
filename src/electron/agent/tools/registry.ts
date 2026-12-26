@@ -5281,6 +5281,9 @@ export class ToolRegistry {
       exclusiveSchedulerSpec,
     );
     register("get_agent_status", async ({ request }) => this.getAgentStatus(request.input));
+    register("get_orchestration_status", async ({ request }) =>
+      this.getOrchestrationStatus(request.input),
+    );
     register("list_agents", async ({ request }) => this.listAgents(request.input));
     register(
       "send_agent_message",
@@ -7508,6 +7511,9 @@ ${skillDescriptions}`;
     }
     if (name === "get_agent_status") {
       return await this.getAgentStatus(input);
+    }
+    if (name === "get_orchestration_status") {
+      return await this.getOrchestrationStatus(input);
     }
     if (name === "list_agents") {
       return await this.listAgents(input);

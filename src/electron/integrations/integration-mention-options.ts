@@ -149,17 +149,9 @@ const GOOGLE_WORKSPACE_SPLIT_OPTIONS: IntegrationMentionOption[] = [
     iconKey: "gmail",
     description: "Search, read, draft, and send Gmail messages.",
     aliases: ["email", "mail", "inbox", "google mail"],
-    tools: [
-      "gmail_search_emails",
-      "gmail_batch_read_email",
-      "gmail_read_email_thread",
-      "gmail_create_draft",
-      "gmail_send_email",
-      "gmail_action",
-      "mailbox_action",
-    ],
+    tools: ["gmail_action", "mailbox_action"],
     promptHint:
-      "Use gmail_search_emails first for Gmail search/listing, then gmail_batch_read_email or gmail_read_email_thread when full message or thread context is needed. For user-facing email sending requests, use mailbox_action create_compose_frame so the user can edit recipients, cc/bcc, subject, and body before pressing Send. Use gmail_create_draft for low-level Gmail draft workflows, and gmail_send_email only when the user explicitly asks for direct unattended sending.",
+      "Use gmail_action with action list_messages first for Gmail search/listing (it returns message and thread IDs), then get_message or get_thread to read the content. For user-facing email sending requests, use mailbox_action create_compose_frame so the user can edit recipients, cc/bcc, subject, and body before pressing Send. Use the create_draft action for low-level Gmail draft workflows, and send_message only when the user explicitly asks for direct unattended sending.",
     status: "configured",
   },
   {

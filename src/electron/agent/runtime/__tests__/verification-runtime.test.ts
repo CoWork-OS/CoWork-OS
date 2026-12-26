@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { diagnoseError } from "../../../../shared/error-diagnosis";
 import type { Task } from "../../../../shared/types";
 import { VerificationRuntime } from "../VerificationRuntime";
 
@@ -307,6 +308,22 @@ describe("VerificationRuntime", () => {
       expect(result.report).toMatch(/^Independent verification did not complete/);
     },
   );
+
+  it("is explained as an unfinished check, not as a slow model provider", async () => {
+    const diagnose = async (status: "timeout" | "cancelled" | "missing" | "failed") => {
+      const runtime = new VerificationRuntime({
+        runReadOnlyChildTaskAndWait: vi
+          .fn()
+          .mockResolvedValue({ childTaskId: "child", status, summary: "" }),
+      });
+      const { report } = await runtime.run({ parentTask: makeTask(), explicit: true });
+      return diagnoseError({ message: report, failureClass: "required_verification" }).category;
+    };
+    expect(await diagnose("timeout")).toBe("check_timeout");
+    expect(await diagnose("cancelled")).toBe("unverified");
+    expect(await diagnose("missing")).toBe("unverified");
+    expect(await diagnose("failed")).toBe("unverified");
+  });
 
   it.each(["timeout", "cancelled", "missing"] as const)(
     "blocks success for a required %s verifier without output",

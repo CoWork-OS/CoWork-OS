@@ -18,12 +18,19 @@ export type ErrorCategory =
   | "refusal"
   | "unfinished"
   | "unverified"
+  | "check_timeout"
+  | "task_timeout"
+  | "step_timeout"
+  | "approval_timeout"
+  | "machine_unreachable"
+  | "outcome_unknown"
   | "unknown";
 
 export type ErrorNextStep =
   | "open_providers"
   | "switch_model"
   | "retry"
+  | "check_again"
   | "status_page"
   | "open_permissions"
   | "diagnostics";
@@ -46,6 +53,8 @@ export interface ErrorFacts {
   providerReason?: unknown;
   providerStatus?: unknown;
   providerType?: unknown;
+  /** The task's own verification report, when it has one. It can be the message as well. */
+  verificationReport?: unknown;
 }
 
 /** Public status pages of providers that have one. */
@@ -142,6 +151,40 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     detail: "A required check didn't pass. Review the result before relying on it.",
     steps: ["retry", "diagnostics"],
   },
+  check_timeout: {
+    title: "The final check ran out of time",
+    detail:
+      "CoWork couldn't confirm the result, but the files may be fine. Look at them yourself, or have them checked again.",
+    steps: ["check_again", "diagnostics"],
+  },
+  task_timeout: {
+    title: "The task reached CoWork's time limit",
+    detail:
+      "Ask it to continue from where it stopped. You can raise the limit in Settings > Automations > Task Queue.",
+    steps: ["retry", "diagnostics"],
+  },
+  step_timeout: {
+    title: "A step took too long and was stopped",
+    detail:
+      "Some of its work may be done already. Try again, or ask for it in smaller parts if it keeps happening.",
+    steps: ["retry", "diagnostics"],
+  },
+  approval_timeout: {
+    title: "A request for your approval got no answer in time",
+    detail: "The action was not carried out. Try again, and answer the request when it appears.",
+    steps: ["retry", "diagnostics"],
+  },
+  machine_unreachable: {
+    title: "CoWork couldn't reach the GPU machine",
+    detail:
+      "Check that the machine is on, and that its address in Settings is still right. Then try again.",
+    steps: ["retry", "diagnostics"],
+  },
+  outcome_unknown: {
+    title: "An action was cut off before it reported back",
+    detail: "It may have gone through. Check whether it did before you try again.",
+    steps: ["diagnostics"],
+  },
   unknown: {
     title: "Something went wrong",
     detail: "Try again. If it keeps failing, the diagnostics report shows what happened.",
@@ -165,12 +208,72 @@ const REASON_CATEGORY: Record<string, ErrorCategory> = {
 const UNMET_CHECK_TEXT =
   /^task (?:failed: (?:mutation-required contract unmet|high-risk verification gate did not pass|\d+ step\(s\) failed)|incomplete: \d+ step\(s\) did not finish|missing [a-z ]+(?=:))/i;
 
+/** The independent verifier's report when it was stopped (`VerificationRuntime`). */
+const VERIFIER_TIMEOUT_TEXT = /^independent verification did not complete: the verifier timed out/i;
+
+/**
+ * Time and step limits that CoWork sets itself, and its own checks, by the words the code starts
+ * these errors with. Only a known start counts, because the model provider's time-outs also say
+ * "timed out", often after the name of the call ("LLM execution step timed out after 240s").
+ */
+const OWN_ERROR_TEXT: ReadonlyArray<readonly [RegExp, ErrorCategory]> = [
+  [VERIFIER_TIMEOUT_TEXT, "check_timeout"],
+  // A check command without an exit code, or one that threw, was cut off. With an exit code it
+  // finished, and "timed out" is then the command's own output.
+  [
+    /^failed to meet success criteria[^:]*: verification (?:failed \(exit code null\)|command error): [\s\S]*?timed out/i,
+    "check_timeout",
+  ],
+  [
+    /^(?:failed to meet success criteria\b|independent verification (?:did not|could not|was not|stopped))/i,
+    "unverified",
+  ],
+  [/^task timed out\b/i, "task_timeout"],
+  [/^approval (?:request|for the .+) timed out\b/i, "approval_timeout"],
+  [/^outcome unknown: /i, "outcome_unknown"],
+  [/^could not reach .+ \([^()]+\)\. check that it is running/i, "machine_unreachable"],
+  // Tools, commands and steps; "Tool x failed: ..." carries what the tool or connector said.
+  [/^(?:mcp )?tool \S+ (?:timed out|failed: [\s\S]*?(?:timed out|timeout))\b/i, "step_timeout"],
+  [/^(?:(?:persistent shell )?command|step|write_file) timed out\b/i, "step_timeout"],
+  [/^step soft-deadline reached\b/i, "step_timeout"],
+  [
+    /^(?:timeout waiting for|request timeout for (?:mcp )?method|remote agent request timed out)\b/i,
+    "step_timeout",
+  ],
+  [
+    /^(?:agentmail|box|dropbox|gmail|google (?:calendar|drive|workspace)|notion|onedrive|sharepoint) (?:api |upload )?request timed out/i,
+    "step_timeout",
+  ],
+  [
+    /^(?:the job reached its time limit|the command was ended because it ran out of time)\b/i,
+    "step_timeout",
+  ],
+  // The counts in these ("500/500 turns") are not HTTP statuses.
+  [
+    /^(?:(?:global|lifetime) turn limit exceeded|iteration limit exceeded|[\w -]+ budget exhausted):/i,
+    "budget_exhausted",
+  ],
+];
+
+function fromOwnText(message: string, verificationReport: unknown): ErrorCategory | undefined {
+  const text = message.trim();
+  const known = OWN_ERROR_TEXT.find(([pattern]) => pattern.test(text))?.[1];
+  if (known) return known;
+  // A failed check stores the verifier's report as the error. It describes the work, so words
+  // such as "network" or "timeout" in it are no cause.
+  return text && typeof verificationReport === "string" && verificationReport.trim() === text
+    ? "unverified"
+    : undefined;
+}
+
 /**
  * What a failure message can tell the person, beyond the diagnosis. A provider's or tool's own
  * words are kept. The agent's internal wording is reduced to the steps that it names, if any.
  */
 export function failureReasonForDisplay(message: string): string {
   const text = message.trim();
+  // The diagnosis says all of this in plainer words.
+  if (VERIFIER_TIMEOUT_TEXT.test(text)) return "";
   const internal = UNMET_CHECK_TEXT.exec(text);
   if (!internal) return text;
   const steps = /^\s+-\s+([\s\S]+)$/.exec(text.slice(internal[0].length))?.[1]?.trim();
@@ -218,8 +321,11 @@ export function diagnoseError(facts: ErrorFacts): ErrorDiagnosis {
   const reason = typeof facts.providerReason === "string" ? facts.providerReason : "";
   const status = typeof facts.providerStatus === "number" ? facts.providerStatus : undefined;
 
+  // First, because the main process reads "timed out" in any error as a provider reason.
+  const own = fromOwnText(message, facts.verificationReport);
   let category: ErrorCategory;
-  if (
+  if (own) category = own;
+  else if (
     status === 404 ||
     (reason === "invalid_request" &&
       /model/i.test(message) &&
@@ -254,3 +360,9 @@ export function diagnoseError(facts: ErrorFacts): ErrorDiagnosis {
 /** The message sent by "Try again" after a failure: fixed text. */
 export const RETRY_AFTER_ERROR_MESSAGE =
   "That stopped with an error. Please try again from where you left off.";
+
+/** The message sent by "Check again" after a final check that ran out of time: fixed text. */
+export const CHECK_AGAIN_MESSAGE =
+  "The final check of your work ran out of time. That was a time limit, not a fault in the work. " +
+  "Please check the finished files against my request and tell me what you find. " +
+  "Don't redo work that is already right.";

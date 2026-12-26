@@ -37,6 +37,11 @@ error message. `src/shared/error-diagnosis.ts` picks the wording. A provider's o
 visible on the card; the agent's internal wording, such as "mutation-required contract unmet",
 appears only under **Details**.
 
+A time limit that CoWork set itself is never blamed on the model provider. `OWN_ERROR_TEXT` in that
+file lists how these errors start, so an error with a new time limit needs an entry there. When the
+final check of a task ran out of time, the card offers **Check again**: one more turn that looks at
+the finished files. **Retry verification**, when it is available, takes its place.
+
 ## Activity icons
 
 `src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows and

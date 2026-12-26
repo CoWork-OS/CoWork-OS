@@ -13,6 +13,7 @@ import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import { HOME_CREDENTIAL_STORE_PATHS } from "../../security/credential-store-paths";
 import { isPathInside } from "../../utils/path-containment";
+import { guardOwnScratchDeletes } from "../runtime/scratch-deletes";
 
 /** The only tools the program is started with. Everything else is left out of the run. */
 export const CLAUDE_CODE_TOOLS = [
@@ -36,6 +37,8 @@ export interface PermissionQuestion {
   type: ApprovalType;
   description: string;
   details: Record<string, unknown>;
+  /** The command is answered with a check that it starts in the session's temporary folder. */
+  startsInOwnFolder?: boolean;
 }
 
 export interface PermissionDeps {
@@ -236,8 +239,11 @@ async function decideCommand(
   if (!deps.unattended && command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny("The command is too long for the user to review. Write a script file instead.");
   }
+  // The shell keeps the folder of an earlier `cd`, which CoWork can't see from here.
+  const guarded = deps.unattended ? guardOwnScratchDeletes(command, deps.workspace) : null;
   const approved = await deps.ask({
     type: "run_command",
+    ...(guarded ? { startsInOwnFolder: true } : {}),
     // It can run on while Claude Code works, but the runner ends it with the task.
     description:
       input.run_in_background === true
@@ -251,7 +257,8 @@ async function decideCommand(
       approvalPreview: { label: "Command", text: command, purpose: text(input.description) },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);
+  if (!approved) return deny(NOT_APPROVED);
+  return { behavior: "allow", updatedInput: guarded ? { ...input, command: guarded } : input };
 }
 
 async function decideWeb(

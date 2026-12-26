@@ -68,7 +68,7 @@ The access menu keeps its choices. With Claude Code selected they mean:
 | --- | --- | --- |
 | **Ask for approval** | Its asking mode (`manual`) | You, for every change, command and web request. This is stricter than CoWork's own agent, which may edit workspace files without asking |
 | **Approve for me** | Its own auto mode (`auto`) | Claude Code. It edits files in the workspace and sends other actions to Anthropic's safety check, which allows or blocks them. If auto mode isn't available to you, you are asked instead |
-| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask |
+| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask. Deleting the session's own files in its temporary folder does not |
 | A custom profile | By its approval setting and reviewer, as above | Profiles that are read-only, turn off commands or the network, or have folder or site rules are refused, because a program outside the sandbox can't be held to them |
 
 In every choice, the places and commands in the last rows of the next table stay refused. CoWork never uses Claude Code's own bypass mode, and turns it off, because it would skip that check too.

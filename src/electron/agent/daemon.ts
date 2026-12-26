@@ -9715,6 +9715,7 @@ export class AgentDaemon extends EventEmitter {
     let evaluation = PermissionEngine.evaluate({
       trustedLocalComputerUse,
       askInFullAccess: details?.askInFullAccess === true,
+      startsInOwnFolder: details?.startsInOwnFolder === true,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -10090,6 +10091,7 @@ export class AgentDaemon extends EventEmitter {
         tool: opts.toolName,
         // Only requestApproval sets this (see its option).
         askInFullAccess: undefined,
+        startsInOwnFolder: undefined,
       },
       opts.allowPersistence !== false,
     );
@@ -11671,6 +11673,8 @@ export class AgentDaemon extends EventEmitter {
        * and a task that can't show a card is still refused.
        */
       askInFullAccess?: boolean;
+      /** The caller runs the command only from inside the session's own temporary folder. */
+      startsInOwnFolder?: boolean;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -11698,6 +11702,8 @@ export class AgentDaemon extends EventEmitter {
     delete enrichedDetails.alwaysAllowApp;
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
+    delete enrichedDetails.startsInOwnFolder;
+    if (opts?.startsInOwnFolder === true) enrichedDetails.startsInOwnFolder = true;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
       this.taskRepo,

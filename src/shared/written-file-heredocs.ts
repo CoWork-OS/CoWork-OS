@@ -5,6 +5,11 @@
  * Security: this only ever removes text from that search, so anything unusual keeps the whole
  * command. The file must be source code or prose by its name, nothing in it may start another
  * program, and every other command in the text must be on a short list that can't run it.
+ *
+ * Two kinds of text have a wider list, because no shell reads them by accident: source code for a
+ * compiler (`cat > synth.cpp`, then `clang++ … && ./synth`), and a program that Python itself
+ * reads (`python3 - <<'EOF'`). Beside those, compilers may stand, and programs run by their path
+ * that are not given the written file.
  */
 
 export const WRITTEN_FILE_PLACEHOLDER = "WRITTEN_FILE_CONTENT";
@@ -23,9 +28,35 @@ const HEREDOC_OPERATOR = /<<(-?)[ \t]*(['"])([A-Za-z_]\w*)\2/;
 const TEXT_FILE =
   /\.(?:glsl|vert|frag|comp|hlsl|metal|wgsl|c|cc|cpp|cxx|h|hpp|cu|cuh|rs|go|swift|java|kt|cs|m|mm|css|scss|html|svg|xml|md|txt|csv|tsv|tex|srt|vtt|py|js|mjs|cjs|jsx|ts|tsx)$/i;
 
+/** Languages that are compiled first, so their text never reaches a shell as commands. */
+const COMPILED_FILE =
+  /\.(?:glsl|vert|frag|comp|hlsl|metal|wgsl|c|cc|cpp|cxx|h|hpp|cu|cuh|rs|go|swift|java|kt|cs|m|mm)$/i;
+/** `python3 - <<'EOF'` or `python3 <<'EOF'`, alone on its line. */
+const PYTHON_READS_IT = /(?:^|&&|;)[ \t]*python(?:3(?:\.\d+)?)?(?:[ \t]+-u)?(?:[ \t]+-)?[ \t]*$/;
+/** Calls that turn the computer off without starting a program, and code in assembler. */
+const ACTS_WITHOUT_A_PROGRAM = /\b(?:reboot|shutdown|syscall|asm|__asm\w*)\s*(?:volatile\s*)?\(/i;
+/** A program that writes a script could have it run later in the same command. */
+const WRITES_A_SCRIPT = /#!|chmod|\.(?:sh|bash|zsh|command|tool)\b/i;
+/** Ways to start a program that STARTS_PROGRAMS leaves out, such as `run = os.system`. */
+const COULD_START_PROGRAMS =
+  /\b(?:system|fork\w*|exec\w*|posix_\w+|startfile|dlsym|dlopen|launchPath|executableURL|NSTask|NSWorkspace|LSOpen\w*|ShellExecute\w*|WinExec|CreateProcess\w*)\b/i;
+/** A compiler. It reads the written file as source code. */
+const COMPILER =
+  /^(?:(?:clang|gcc|g\+\+|clang\+\+|cc|c\+\+|swiftc|rustc|nvcc|glslc|glslangValidator)(?=\s|$)|xcrun\s+(?:-sdk\s+\w+\s+)?(?:metal|metallib|clang|clang\+\+|swiftc)(?=\s|$)|(?:go|cargo)\s+(?:build|run)(?=\s|$))/;
+/** A program run by its path, without an ending that would make it a script. */
+const PROGRAM_PATH =
+  /^(?:\/Applications\/[\w.-]+\.app\/Contents\/MacOS\/[\w-]+|(?:\.\/|[\w-]+\/)(?:[\w-]+\/)*(?:[\w-]+|a\.out))$/;
+
+/** `F="75 98 150"`: a value in quotes, not a command name. */
+const QUOTED_SETTING =
+  /(^|[;&\n])[ \t]*(?!PATH|path)\w+=(?:"[^"$`\\]*"|'[^']*')(?=[ \t]*(?:$|[;&\n]))/g;
+
+/** `grep -E 'error|warning'`: the pattern is not two commands. */
+const GREP_PATTERN = /(?<=[\s|;&]e?grep(?:[ \t]+-\w+)*[ \t]+)(?:'[^'\n]*'|"[^"$`\\\n]*")(?=\s|$)/g;
+
 /** What a program needs to start another one. Files that use any of it are read in full. */
 const STARTS_PROGRAMS =
-  /subprocess|popen|spawn|child_process|execa|zx|pexpect|paramiko|fabric|\bpty\b|ctypes|cffi|importlib|__import__|__builtins__|getattr|globals|\bshell\b|osascript|applescript|\bCommand\b|\bProcess\b|ProcessBuilder|\bRuntime\b|\b(?:system|startfile|eval|exec\w*|posix\w*|fork\w*|compile|include_str|dlsym|dlopen)\s*[(!]|import\s*\(|require\s*\(\s*[^'"\s]|\bfrom\s+(?:os|posix)\s+import\b/i;
+  /subprocess|popen|spawn|child_process|execa|(?<![.\w])zx\b|pexpect|paramiko|fabric|\bpty\b|ctypes|cffi|importlib|__import__|__builtins__|getattr|globals|\bshell\b|osascript|applescript|\bCommand\b|\bProcess\b|ProcessBuilder|\bRuntime\b|\b(?:system|startfile|eval|exec\w*|posix\w*|fork\w*|compile|include_str|dlsym|dlopen)\s*[(!]|import\s*\(|require\s*\(\s*[^'"\s]|\bfrom\s+(?:os|posix)\s+import\b/i;
 
 /** Commands that could run, or make runnable, a file that was just written. */
 const HANDS_FILES_TO_A_SHELL =
@@ -44,8 +75,14 @@ const SCRIPT_ARGUMENTS = /^(?:-[uB]\s+)*["']?[\w./@+-]+\.(?:py|js|mjs|cjs)["']?(
 const HARMLESS_REDIRECT =
   /(?:\d|&)?>>?[ \t]*(?:&\d|\/dev\/null|[\w./@+-]+\.(?:log|txt|csv|tsv|json|md))(?=$|[\s;&|)])/g;
 
-/** Whether nothing in this text, the heredocs left out, could run a file. */
-function onlyHarmlessCommands(text: string): boolean {
+/**
+ * Whether nothing in this text, the heredocs left out, could run a file. `isAlsoFine` can add
+ * commands to the list.
+ */
+function onlyHarmlessCommands(
+  text: string,
+  isAlsoFine: (name: string, command: string) => boolean = () => false,
+): boolean {
   const plain = text.replace(HARMLESS_REDIRECT, " ");
   // Escapes and braces can spell a command name in another way.
   if (/[<>\\{}]/.test(plain) || STARTS_PROGRAMS.test(plain)) return false;
@@ -56,21 +93,28 @@ function onlyHarmlessCommands(text: string): boolean {
       .replace(/^(?:(?:do|then|else|if|while|until|time|nohup|!)(?:\s+|$))+/, "");
     if (!command || command.startsWith("#") || /^for\s+\w+\s+in\s/.test(command)) return true;
     const [name] = command.split(/\s/, 1);
-    if (HARMLESS_COMMAND.test(name)) return true;
+    if (HARMLESS_COMMAND.test(name) || isAlsoFine(name, command)) return true;
     return SCRIPT_RUNNER.test(name) && SCRIPT_ARGUMENTS.test(command.slice(name.length).trim());
   });
 }
 
 const unquote = (word: string): string => word.replace(/^(['"])(.*)\1$/, "$2");
 
-/** Whether every quote in this text is closed, so the next line starts outside of a string. */
-function quotesAreClosed(text: string): boolean {
+/** Whether what follows this text is read as commands, not as part of a string or a comment. */
+export function endsOutsideQuotesAndComments(text: string): boolean {
   let quote = "";
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
-    if (char === "\\" && quote !== "'") index += 1;
-    else if (quote) quote = char === quote ? "" : quote;
+    if (char === "\\" && quote !== "'") {
+      if (index + 1 === text.length) return false;
+      index += 1;
+    } else if (quote) quote = char === quote ? "" : quote;
     else if (char === "'" || char === '"' || char === "`") quote = char;
+    else if (char === "#" && (index === 0 || /[\s;&|()]/.test(text[index - 1]))) {
+      const end = text.indexOf("\n", index);
+      if (end < 0) return false;
+      index = end;
+    }
   }
   return !quote;
 }
@@ -81,7 +125,8 @@ export function maskWrittenFileContents(command: string): string {
   const lines = command.split("\n");
   const outer: string[] = [];
   const beside: string[] = [];
-  const bodies: Array<{ file: string; at: number; body: string }> = [];
+  // Without a file, Python reads the text itself.
+  const bodies: Array<{ file?: string; at: number; body: string }> = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!line.includes("<<")) {
@@ -90,7 +135,11 @@ export function maskWrittenFileContents(command: string): string {
       continue;
     }
     const operator = HEREDOC_OPERATOR.exec(line);
-    if (!operator || line.split("<<").length !== 2 || !quotesAreClosed(outer.join("\n"))) {
+    if (
+      !operator ||
+      line.split("<<").length !== 2 ||
+      !endsOutsideQuotesAndComments([...outer, line.slice(0, operator.index)].join("\n"))
+    ) {
       return command;
     }
     const before = BEFORE_OPERATOR.exec(line.slice(0, operator.index));
@@ -98,7 +147,9 @@ export function maskWrittenFileContents(command: string): string {
     const files = [before?.[1], before?.[2], after?.[1]].filter(
       (file): file is string => file !== undefined,
     );
-    if (!before || !after || files.length !== 1) return command;
+    const python = PYTHON_READS_IT.exec(line.slice(0, operator.index));
+    const lead = before ?? python;
+    if (!lead || !after || files.length !== (before ? 1 : 0)) return command;
     const isEnd = (text: string) => (operator[1] ? text.replace(/^\t+/, "") : text) === operator[3];
     const end = lines.findIndex((text, position) => position > index && isEnd(text));
     if (end < 0) return command;
@@ -106,10 +157,10 @@ export function maskWrittenFileContents(command: string): string {
     // The command of the heredoc itself is known by now; what is before and after it is not.
     const rest = line.slice(operator.index + operator[0].length);
     beside.push(
-      line.slice(0, before.index) + "\n" + rest.slice(after[0].replace(/(?:&&|;)$/, "").length),
+      line.slice(0, lead.index) + "\n" + rest.slice(after[0].replace(/(?:&&|;)$/, "").length),
     );
     bodies.push({
-      file: unquote(files[0]),
+      ...(before ? { file: unquote(files[0]) } : {}),
       at: outer.length,
       body: lines.slice(index + 1, end).join("\n"),
     });
@@ -119,17 +170,59 @@ export function maskWrittenFileContents(command: string): string {
   const around = outer.join("\n");
   if (
     HANDS_FILES_TO_A_SHELL.test(around) ||
-    RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1")) ||
-    !onlyHarmlessCommands(beside.join("\n").replace(HARMLESS_SUBSTITUTION, "1"))
+    RUNS_TEXT.test(around.replace(HARMLESS_SUBSTITUTION, "1"))
   ) {
     return command;
   }
+  const others = beside.join("\n").replace(HARMLESS_SUBSTITUTION, "1");
+  const onlyHarmless = onlyHarmlessCommands(others);
+  // A compiler, and a program run by its path that is told nothing about the written files.
+  const names = bodies.flatMap(({ file }) => (file ? [file.replace(/^.*\//, "")] : []));
+  const programs: string[] = [];
+  const onlyBuilds = onlyHarmlessCommands(
+    others.replace(QUOTED_SETTING, "$1").replace(GREP_PATTERN, "x"),
+    (name, command) => {
+      if (COMPILER.test(command)) return true;
+      if (!PROGRAM_PATH.test(name) || /[*?[]/.test(command)) return false;
+      if (names.some((file) => command.includes(file))) return false;
+      programs.push(name.replace(/^.*\//, ""));
+      return true;
+    },
+  );
   for (const { file, at, body } of bodies) {
+    if (STARTS_PROGRAMS.test(body)) {
+      outer[at] = body;
+      continue;
+    }
+    if (file === undefined) {
+      if (
+        !onlyBuilds ||
+        COULD_START_PROGRAMS.test(body) ||
+        ACTS_WITHOUT_A_PROGRAM.test(body) ||
+        WRITES_A_SCRIPT.test(body) ||
+        // It could have written the program that is run beside it.
+        programs.some((name) => new RegExp(String.raw`["'/]${name}["']`).test(body))
+      ) {
+        outer[at] = body;
+      }
+      continue;
+    }
+    if (
+      !onlyHarmless &&
+      !(
+        onlyBuilds &&
+        COMPILED_FILE.test(file) &&
+        !COULD_START_PROGRAMS.test(body) &&
+        !ACTS_WITHOUT_A_PROGRAM.test(body)
+      )
+    ) {
+      outer[at] = body;
+      continue;
+    }
     const isRunByPath = new RegExp(
       String.raw`(?:^|[;&|(\n])[ \t]*(?:\S+=\S*[ \t]+)*['"]?${file.replace(/[^\w/]/g, "\\$&").replace(/^(?:\\\.\/)?/, String.raw`(?:\./)?`)}['"]?(?=$|[\s;&|)])`,
     ).test(around);
-    if (!TEXT_FILE.test(file) || body.startsWith("#!") || STARTS_PROGRAMS.test(body) || isRunByPath)
-      outer[at] = body;
+    if (!TEXT_FILE.test(file) || body.startsWith("#!") || isRunByPath) outer[at] = body;
   }
   return outer.join("\n");
 }

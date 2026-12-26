@@ -496,6 +496,7 @@ import {
   createVerificationRuntime,
   type VerificationRuntimeResult,
 } from "./runtime/VerificationRuntime";
+import { CHILD_PROGRESS_EVENT_TYPES, createChildWaitClock } from "./runtime/verification-scope";
 import {
   INITIAL_TASK_ATTACHMENT_MESSAGE_ID,
   QueuedAttachmentStore,
@@ -18840,7 +18841,7 @@ export class AgentDaemon extends EventEmitter {
     parentTask: Task,
     parentSummary?: string,
     verificationEvidenceBundle?: TaskVerificationEvidenceBundle,
-    timeoutMs = 120_000,
+    timeoutMs?: number,
     gateContext: { explicit?: boolean; highRisk?: boolean; outputSummary?: TaskOutputSummary } = {},
   ): Promise<VerificationRuntimeResult | undefined> {
     if (parentTask.parentTaskId || (parentTask.agentType ?? "main") !== "main") {
@@ -18890,6 +18891,9 @@ export class AgentDaemon extends EventEmitter {
       requirementEvidenceManifest,
       timeoutMs,
       ...gateContext,
+      ...(gateContext.outputSummary
+        ? { workspacePath: this.getEffectiveWorkspaceForTask?.(parentTask.id)?.path }
+        : {}),
     });
     if (!result.gated) return result;
 
@@ -18990,6 +18994,8 @@ export class AgentDaemon extends EventEmitter {
     title: string;
     prompt: string;
     timeoutMs?: number;
+    /** Also stop once the child records no progress for this long; queue time is then not counted. */
+    idleTimeoutMs?: number;
     agentConfig?: AgentConfig;
     workerRole?: WorkerRoleKind;
   }): Promise<{
@@ -19038,9 +19044,18 @@ export class AgentDaemon extends EventEmitter {
       workerRole,
     });
 
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      const child = this.taskRepo.findById(childTask.id);
+    const waitingSince = Date.now();
+    const clock = createChildWaitClock({ timeoutMs, idleTimeoutMs: params.idleTimeoutMs });
+    // A question to the person holds the child up; it is not stuck.
+    const latestProgressAt = () =>
+      this.hasPendingUserDecisionForTask(childTask.id) ||
+      this.pictureConsentCards.isWaiting(childTask.id)
+        ? Date.now()
+        : this.eventRepo.findByTaskIdAndTypes(childTask.id, CHILD_PROGRESS_EVENT_TYPES, 1)[0]
+            ?.timestamp;
+    let child: Task | undefined;
+    while (!clock.expired(child, latestProgressAt)) {
+      child = this.taskRepo.findById(childTask.id);
       if (!child) {
         return {
           childTaskId: childTask.id,
@@ -19067,9 +19082,11 @@ export class AgentDaemon extends EventEmitter {
     }
     // A closing app stops its running tasks itself; the next start clears the ones in the queue.
     if (last && !this.shutdownRequested)
-      await stopHelperTask(childTask.id, () =>
-        this.cancelTask(childTask.id, { systemReason: helperTimeoutMessage(timeoutMs) }),
-      );
+      await stopHelperTask(childTask.id, () => {
+        // Without progress the wait ends before the full limit, so name the time it really had.
+        const waitedMs = params.idleTimeoutMs === undefined ? timeoutMs : Date.now() - waitingSince;
+        return this.cancelTask(childTask.id, { systemReason: helperTimeoutMessage(waitedMs) });
+      });
 
     return {
       childTaskId: childTask.id,
@@ -19177,11 +19194,17 @@ export class AgentDaemon extends EventEmitter {
                 event.payload?.outputSummary &&
                 (event.legacyType === "task_status" || event.legacyType === "task_completed"),
             );
-          return this.runPostCompletionVerification(task, task.resultSummary, undefined, 120_000, {
-            explicit: true,
-            highRisk: task.riskLevel === "high",
-            outputSummary: evidence?.payload?.outputSummary,
-          });
+          return this.runPostCompletionVerification(
+            task,
+            task.resultSummary,
+            undefined,
+            undefined,
+            {
+              explicit: true,
+              highRisk: task.riskLevel === "high",
+              outputSummary: evidence?.payload?.outputSummary,
+            },
+          );
         },
       },
       command,
@@ -20006,7 +20029,7 @@ export class AgentDaemon extends EventEmitter {
           expected,
           trimmedSummary,
           metadata?.verificationEvidenceBundle,
-          120_000,
+          undefined,
           {
             explicit: true,
             highRisk: risk.level === "high",

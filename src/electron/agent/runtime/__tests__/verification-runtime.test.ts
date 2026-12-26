@@ -467,4 +467,57 @@ describe("VerificationRuntime", () => {
       expect(result.report).toContain(terminalStatus);
     },
   );
+
+  describe("time limit", () => {
+    async function limitFor(request: Any) {
+      const runReadOnlyChildTaskAndWait = vi.fn().mockResolvedValue({
+        childTaskId: "child",
+        status: "completed",
+        summary: "VERDICT: PASS",
+      });
+      await new VerificationRuntime({ runReadOnlyChildTaskAndWait }).run({
+        parentTask: makeTask(),
+        explicit: true,
+        ...request,
+      });
+      return runReadOnlyChildTaskAndWait.mock.calls[0][0];
+    }
+    const outputs = (...created: string[]) => ({
+      created,
+      outputCount: created.length,
+      folders: ["."],
+    });
+
+    it("gives a check of pictures and a video more time than a check of one text file", async () => {
+      const small = await limitFor({ outputSummary: outputs("notes.md") });
+      const visual = await limitFor({
+        outputSummary: outputs("a.png", "b.PNG", "approved.png", "film.mp4", "movie.py"),
+      });
+      // The real check of such a set took just under 300 s.
+      expect(visual.timeoutMs).toBeGreaterThan(300_000);
+      expect(visual.timeoutMs).toBeGreaterThan(small.timeoutMs);
+      expect(visual.idleTimeoutMs).toBeGreaterThan(120_000);
+    });
+
+    it("counts files that only the requirements name", async () => {
+      const plain = await limitFor({});
+      const named = await limitFor({
+        requirementEvidenceManifest: {
+          requirements: [{ description: "Poster", targetPath: "poster.png", evidence: [] }],
+        },
+      });
+      expect(named.timeoutMs).toBeGreaterThan(plain.timeoutMs);
+    });
+
+    it("never waits longer than 15 minutes", async () => {
+      const many = Array.from({ length: 200 }, (_, i) => `frame-${i}.png`);
+      expect((await limitFor({ outputSummary: outputs(...many) })).timeoutMs).toBe(15 * 60_000);
+    });
+
+    it("keeps a limit the caller sets", async () => {
+      const call = await limitFor({ outputSummary: outputs("a.png"), timeoutMs: 45_000 });
+      expect(call.timeoutMs).toBe(45_000);
+      expect(call.idleTimeoutMs).toBeUndefined();
+    });
+  });
 });

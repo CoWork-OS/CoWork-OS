@@ -3,6 +3,7 @@ import type { TaskEvent } from "../../../../shared/types";
 import {
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
+  getFeedTailSpacing,
   getTaskFeedRowSpacing,
 } from "../task-feed-logic";
 
@@ -56,6 +57,17 @@ describe("getTaskFeedRowSpacing", () => {
     ];
     const spacing = getTaskFeedRowSpacing(rows, new Map());
     expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 0, 0]);
+  });
+});
+
+describe("getFeedTailSpacing", () => {
+  it("leaves the space that a row of the same kind would get there", () => {
+    const question = eventRow(event("user", "user_message", { message: "Next." }));
+    const empty = eventRow(event("empty", "assistant_message", { message: "" }));
+    expect(getFeedTailSpacing([], new Map(), "reply")).toBe(0);
+    expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "step")).toBe(0);
+    expect(getFeedTailSpacing([blockRow("block-1"), empty], new Map(), "reply")).toBe(8);
+    expect(getFeedTailSpacing([question], new Map(), "reply")).toBe(16);
   });
 });
 

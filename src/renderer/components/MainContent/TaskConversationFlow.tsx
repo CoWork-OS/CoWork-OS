@@ -146,6 +146,7 @@ import {
   applyTurnDisclosures,
   collectTurnWorkStats,
   getTaskFeedRowEvent,
+  getFeedTailSpacing,
   getTaskFeedRowSpacing,
   assignTimelineRef,
   captureTaskFeedReadingAnchor,
@@ -202,6 +203,7 @@ import {
   type DisclosureScope,
 } from "../../utils/disclosure-state";
 import { AgentReasoningPanel } from "./AgentReasoningPanel";
+import { LiveAnswer } from "./LiveAnswer";
 import { getAgentLifecycleRowRevision } from "./agent-lifecycle-row-revision";
 import {
   getAttachmentNamesWithoutImagePreviews,
@@ -427,6 +429,7 @@ const TaskConversationRenderedRows = memo(
     onBackToLiveView,
     reasoningPanel,
     reasoningPanelSignature,
+    reasoningPanelRole,
     mainBodyRef,
     timelineRef,
     getRenderedFeedRow,
@@ -456,6 +459,8 @@ const TaskConversationRenderedRows = memo(
     onBackToLiveView: () => void;
     reasoningPanel?: React.ReactNode;
     reasoningPanelSignature: string;
+    /** An answer is spaced like a reply; every other live line like a step. */
+    reasoningPanelRole: "reply" | "step";
     mainBodyRef: React.RefObject<HTMLDivElement | null>;
     timelineRef: React.RefObject<HTMLDivElement | null>;
     getRenderedFeedRow: (row: TaskFeedRow) => React.ReactNode;
@@ -1152,60 +1157,75 @@ const TaskConversationRenderedRows = memo(
             {newActivityCount === 1 ? "y" : "ies"}
           </button>
         )}
-        {showBootstrapProgress ? (
-          <StepFeed
-            title={
-              <span className="thinking-title" aria-label={bootstrapProgressTitle}>
-                {bootstrapProgressTitle}
-                <span className="thinking-ellipsis" aria-hidden="true">
-                  <span>.</span>
-                  <span>.</span>
-                  <span>.</span>
+        {/* One child of the flow, so its gap adds nothing to the space above the live line. */}
+        <div>
+          {showBootstrapProgress ? (
+            <StepFeed
+              title={
+                <span className="thinking-title" aria-label={bootstrapProgressTitle}>
+                  {bootstrapProgressTitle}
+                  <span className="thinking-ellipsis" aria-hidden="true">
+                    <span>.</span>
+                    <span>.</span>
+                    <span>.</span>
+                  </span>
                 </span>
-              </span>
-            }
-            timeLabel={bootstrapProgressTimeLabel}
-            indicator={{ icon: Loader2, tone: "active", spin: true, label: "In progress" }}
-            expandable={false}
-            expanded={false}
-          />
-        ) : !useVirtualizedFeed ? (
-          <div className="task-feed-rows">
-            {renderedFeedRows.map((row) => (
-              <MeasuredTaskFeedRow
-                key={row.key}
-                itemKey={row.key}
-                spacing={feedRowSpacing.get(row.key) ?? 0}
-                visiblePerfEventId={getTaskFeedRowVisiblePerfEventId(row)}
-                enabled={Boolean(rendererPerfLoggingEnabled)}
-              >
-                {renderedFeedNodeByKey.get(row.key) ?? null}
-              </MeasuredTaskFeedRow>
-            ))}
-          </div>
-        ) : (
-          <div
-            ref={virtualFeedListRef}
-            style={{ height: virtualFeedTotalHeight, position: "relative" }}
-          >
-            {virtualFeedRows.map((virtualRow) => (
-              <VirtualizedTaskFeedRow
-                key={virtualRow.item.key}
-                itemKey={virtualRow.item.key}
-                offsetTop={virtualRow.offsetTop}
-                estimatedHeight={virtualRow.height}
-                spacing={feedRowSpacing.get(virtualRow.item.key) ?? 0}
-                onHeightChange={handleFeedRowHeightChange}
-                visiblePerfEventId={getTaskFeedRowVisiblePerfEventId(virtualRow.item)}
-                visibilityEnabled={Boolean(rendererPerfLoggingEnabled)}
-              >
-                {renderedFeedNodeByKey.get(virtualRow.item.key) ?? null}
-              </VirtualizedTaskFeedRow>
-            ))}
-          </div>
-        )}
-        {/* After the rows, where the reader follows a long session. */}
-        {reasoningPanel}
+              }
+              timeLabel={bootstrapProgressTimeLabel}
+              indicator={{ icon: Loader2, tone: "active", spin: true, label: "In progress" }}
+              expandable={false}
+              expanded={false}
+            />
+          ) : !useVirtualizedFeed ? (
+            <div className="task-feed-rows">
+              {renderedFeedRows.map((row) => (
+                <MeasuredTaskFeedRow
+                  key={row.key}
+                  itemKey={row.key}
+                  spacing={feedRowSpacing.get(row.key) ?? 0}
+                  visiblePerfEventId={getTaskFeedRowVisiblePerfEventId(row)}
+                  enabled={Boolean(rendererPerfLoggingEnabled)}
+                >
+                  {renderedFeedNodeByKey.get(row.key) ?? null}
+                </MeasuredTaskFeedRow>
+              ))}
+            </div>
+          ) : (
+            <div
+              ref={virtualFeedListRef}
+              style={{ height: virtualFeedTotalHeight, position: "relative" }}
+            >
+              {virtualFeedRows.map((virtualRow) => (
+                <VirtualizedTaskFeedRow
+                  key={virtualRow.item.key}
+                  itemKey={virtualRow.item.key}
+                  offsetTop={virtualRow.offsetTop}
+                  estimatedHeight={virtualRow.height}
+                  spacing={feedRowSpacing.get(virtualRow.item.key) ?? 0}
+                  onHeightChange={handleFeedRowHeightChange}
+                  visiblePerfEventId={getTaskFeedRowVisiblePerfEventId(virtualRow.item)}
+                  visibilityEnabled={Boolean(rendererPerfLoggingEnabled)}
+                >
+                  {renderedFeedNodeByKey.get(virtualRow.item.key) ?? null}
+                </VirtualizedTaskFeedRow>
+              ))}
+            </div>
+          )}
+          {/* After the rows, where the reader follows a long session. */}
+          {reasoningPanel ? (
+            <div
+              style={{
+                paddingTop: getFeedTailSpacing(
+                  renderableFeedRows,
+                  receiptEventIds,
+                  reasoningPanelRole,
+                ),
+              }}
+            >
+              {reasoningPanel}
+            </div>
+          ) : null}
+        </div>
       </div>
     );
   },
@@ -2283,11 +2303,13 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     props.showLiveProgress &&
     !isConversationOnlySurface &&
     hasAgentReasoningPanelContent(reasoningPanelState);
+  const [reasoningOpen, setReasoningOpen] = useState(false);
   const reasoningPanelSignature = showReasoningPanel
     ? [
-        currentStep?.description || "",
+        reasoningOpen ? "1" : "0",
         reasoningPanelState.isStreaming ? "1" : "0",
         reasoningPanelState.isActivity ? "1" : "0",
+        reasoningPanelState.isReasoning ? "1" : "0",
         reasoningPanelState.activeStreamText,
       ].join("::")
     : "";
@@ -3289,20 +3311,13 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           : "";
                   return (
                     <Fragment key={event.id || `event-${item.eventIndex}`}>
-                      <div className="chat-message assistant-message">
-                        <div className="chat-bubble assistant-bubble">
-                          <div className="chat-bubble-content markdown-content">
-                            <AssistantMessageContent
-                              message={cleanAssistantMessageForDisplay(streamingText)}
-                              markdownComponents={markdownComponents}
-                              workspacePath={workspace?.path}
-                              onOpenViewer={openFileInPanel}
-                              taskId={event.taskId}
-                              streaming
-                            />
-                          </div>
-                        </div>
-                      </div>
+                      <LiveAnswer
+                        message={cleanAssistantMessageForDisplay(streamingText)}
+                        markdownComponents={markdownComponents}
+                        workspacePath={workspace?.path}
+                        onOpenViewer={openFileInPanel}
+                        taskId={event.taskId}
+                      />
                     </Fragment>
                   );
                 }
@@ -4209,10 +4224,28 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 onBackToLiveView={returnToDefaultTranscript}
                 reasoningPanel={
                   showReasoningPanel ? (
-                    <AgentReasoningPanel currentStep={currentStep} state={reasoningPanelState} />
+                    <AgentReasoningPanel
+                      state={reasoningPanelState}
+                      open={reasoningOpen}
+                      onToggle={() => setReasoningOpen((open) => !open)}
+                      renderAnswer={(text) => (
+                        <LiveAnswer
+                          message={cleanAssistantMessageForDisplay(text)}
+                          markdownComponents={markdownComponents}
+                          workspacePath={workspace?.path}
+                          onOpenViewer={openFileInPanel}
+                          taskId={task?.id}
+                        />
+                      )}
+                    />
                   ) : null
                 }
                 reasoningPanelSignature={reasoningPanelSignature}
+                reasoningPanelRole={
+                  reasoningPanelState.isReasoning || reasoningPanelState.isActivity
+                    ? "step"
+                    : "reply"
+                }
                 mainBodyRef={mainBodyRef}
                 timelineRef={timelineRef}
                 getRenderedFeedRow={getRenderedFeedRow}

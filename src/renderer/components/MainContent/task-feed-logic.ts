@@ -360,14 +360,16 @@ export function isUserFacingProgressMessage(message: string): boolean {
 }
 
 /**
- * The model's reasoning while it streams. Progress lines, step names and replies are
- * not repeated here: the status strip, the live plan and the transcript show them.
+ * The model's reasoning or answer while it streams. Progress lines, step names and finished
+ * replies are not repeated here: the status strip, the live plan and the transcript show them.
  */
 export interface AgentReasoningPanelState {
   activeStreamText: string;
   isStreaming: boolean;
   /** The text only says what is going on ("Thinking for 20 s"); it is not the model's own. */
   isActivity?: boolean;
+  /** The text is the model's reasoning. Otherwise it is the answer it is writing. */
+  isReasoning?: boolean;
 }
 
 export function cleanAgentReasoningText(text: string): string {
@@ -398,6 +400,7 @@ export function deriveAgentReasoningPanelState(args: {
   let activeStreamText = "";
   let isStreaming = false;
   let isActivity = false;
+  let isReasoning = false;
   for (let index = args.events.length - 1; index >= 0; index -= 1) {
     const event = args.events[index];
     if (event.taskId !== args.taskId) continue;
@@ -430,12 +433,18 @@ export function deriveAgentReasoningPanelState(args: {
         activeStreamText = cleaned;
         isStreaming = event.payload?.streaming === true;
         isActivity = event.payload?.activity === true;
+        isReasoning = event.payload?.reasoning === true;
       }
     }
     break;
   }
 
-  return { activeStreamText, isStreaming, ...(isActivity ? { isActivity } : {}) };
+  return {
+    activeStreamText,
+    isStreaming,
+    ...(isActivity ? { isActivity } : {}),
+    ...(isReasoning ? { isReasoning } : {}),
+  };
 }
 
 export function hasAgentReasoningPanelContent(state: AgentReasoningPanelState): boolean {
@@ -1438,6 +1447,19 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
     return FEED_REPLY_STEP_SPACING;
   }
   return FEED_SECTION_SPACING;
+}
+
+/** The space above what is drawn after the last row, as if it were a row of that kind itself. */
+export function getFeedTailSpacing(
+  rows: readonly TaskFeedRow[],
+  receiptEventIds: ReadonlyMap<string, unknown>,
+  tail: "reply" | "step",
+): number {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const role = getFeedRowRole(rows[index], receiptEventIds);
+    if (role !== "hidden") return getFeedRowGap(role, tail);
+  }
+  return 0;
 }
 
 /** The space above each feed row, by row key. */

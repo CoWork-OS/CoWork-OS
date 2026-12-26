@@ -68,6 +68,11 @@ terminal tabs (`read_terminal`, once per tab for the task; see
 per machine for the task; see [Cloud GPU machines](cloud-gpu.md#use-it-in-a-task)).
 Full access is not a promise that every native operation will be allowed.
 
+A shell command that deletes files asks for consent, with one exception: a session without a
+folder of its own may use `rm` on its own files in the temporary folder CoWork made for it. The
+paths must be plain and relative, without hidden parts, and must not lead through a link. In a
+folder you chose, `rm` always asks. Tests: `scratch-deletes.test.ts`.
+
 Connected MCP tools are available to the agent without mentioning MCP, a server
 name, or an exact tool name. Their approval policy is independent of blanket
 external-service consent. In **Settings → Integrations → MCP → Configure**,

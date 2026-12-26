@@ -769,6 +769,69 @@ function maskDataIn(command: string, keepLength: boolean): string {
     : command;
 }
 
+/** A plain relative path: no hidden part, no `..`, nothing the shell expands but `*`. */
+const DELETE_TARGET = /^(?:[\w@%+=,][\w@%+=,.-]*\/)*[\w@%+=,*][\w@%+=,.*-]*\/?$/;
+
+/**
+ * The commands of a text with what stands in quoted heredocs blanked out, at the same places.
+ * Null when it can't be told where a heredoc ends.
+ */
+function withoutHeredocBodies(command: string): string | null {
+  const lines = command.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!lines[index].includes("<<")) continue;
+    const operator = /<<(-?)[ \t]*(['"])([A-Za-z_]\w*)\2/.exec(lines[index]);
+    if (!operator || lines[index].split("<<").length !== 2) return null;
+    const end = lines.findIndex(
+      (line, at) =>
+        at > index && (operator[1] ? line.replace(/^\t+/, "") : line).trimEnd() === operator[3],
+    );
+    if (end < 0) return null;
+    for (let at = index + 1; at < end; at += 1) lines[at] = " ".repeat(lines[at].length);
+    index = end;
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Each `rm` in a command that only deletes files named by plain relative paths, with those paths.
+ * Empty when the command does anything that could make such a path lead out of the folder it
+ * starts in: an absolute `cd`, a link, or a changed meaning of `rm`.
+ */
+export function plainRelativeDeletes(
+  command: string,
+): Array<{ start: number; end: number; targets: string[] }> {
+  if (!/\brm\b/.test(command)) return [];
+  const text = withoutHeredocBodies(command);
+  const tokens = text === null ? null : tokenizeShell(text);
+  if (text === null || !tokens) return [];
+  if (mayRedefineCommands(tokens, splitSegments(tokens, text.length))) return [];
+  if (tokens.some((token) => /^(?:ln|pushd|popd|chroot|mount)$/.test(commandName(token))))
+    return [];
+  const commands = simpleCommands(tokens);
+  const staysInside = commands.every(({ words }) => {
+    const at = words.findIndex((word) => commandName(word) === "cd");
+    if (at < 0) return true;
+    const target = words[at + 1]?.text;
+    return target !== undefined && !target.includes("*") && DELETE_TARGET.test(target);
+  });
+  if (!staysInside) return [];
+  return commands.flatMap((simple) => {
+    const words = withoutReservedWords(simple.words);
+    if (words[0]?.text !== "rm" || simple.after === "(" || simple.after === "`") return [];
+    const targets: string[] = [];
+    for (const { text: word } of words.slice(1)) {
+      if (/^-[rRfvd]+$/.test(word)) continue;
+      const target = word.replace(/^(["'])(.*)\1$/, "$2");
+      // A pattern needs a folder in front of it, so it can't mean everything there is.
+      if (word.startsWith("-") || !DELETE_TARGET.test(target)) return [];
+      if (target.includes("*") && !/^[^*]+\/[^/]+$/.test(target)) return [];
+      targets.push(target);
+    }
+    return targets.length > 0 ? [{ start: words[0].start, end: words[0].end, targets }] : [];
+  });
+}
+
 /** Sensitive command names, matched where a command runs rather than anywhere in the text. */
 const SENSITIVE_COMMAND_NAMES = new Set([
   "sudo",

@@ -2814,6 +2814,11 @@ export interface AgentConfig {
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
   /**
+   * Set only by the daemon on a read-only helper (final check, entropy sweep) whose report it
+   * waits for in memory. A restart ends that wait, so the helper is cancelled, not run again.
+   */
+  awaitedHelper?: boolean;
+  /**
    * Set only by the daemon on a verifier it starts: the session that started it could itself
    * reach the network, so the verifier's picture tools may reach the model provider. It gives
    * no consent and no other network access. Never honored from follow-up overrides.

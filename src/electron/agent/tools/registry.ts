@@ -256,7 +256,6 @@ import { sanitizeStoredPreferredName } from "../../utils/preferred-name";
 import { getBrowserWorkbenchService } from "../../browser/browser-workbench-service";
 import { HooksSettingsManager } from "../../hooks/settings";
 import { KnowledgeGraphTools } from "./knowledge-graph-tools";
-import { ScrapingTools } from "./scraping-tools";
 import { DocumentTools } from "./document-tools";
 import { ComputerUseTools } from "./computer-use-tools";
 import { NativeAppTools, NATIVE_APP_TOOL } from "./native-app-tools";
@@ -819,7 +818,6 @@ export class ToolRegistry {
   private emailImapTools?: EmailImapTools;
   private gitTools: GitTools;
   private knowledgeGraphTools: KnowledgeGraphTools;
-  private scrapingTools: ScrapingTools;
   private memoryTools: MemoryTools;
   private swarmTools: SwarmTools;
   /** swarm_note is offered only to swarm members (set by the executor). */
@@ -956,7 +954,6 @@ export class ToolRegistry {
     this.voiceCallTools = new VoiceCallTools(workspace, daemon, taskId);
     this.gitTools = new GitTools(workspace, daemon, taskId);
     this.knowledgeGraphTools = new KnowledgeGraphTools(workspace, daemon, taskId);
-    this.scrapingTools = new ScrapingTools(workspace, daemon, taskId);
     this.memoryTools = new MemoryTools(workspace, daemon, taskId);
     this.swarmTools = new SwarmTools(workspace, daemon, taskId);
     this.documentTools = new DocumentTools(
@@ -1067,7 +1064,6 @@ export class ToolRegistry {
       appleReminders: AppleRemindersTools.isAvailable(),
       dropbox: DropboxTools.isEnabled(),
       sharePoint: SharePointTools.isEnabled(),
-      scraping: ScrapingTools.isEnabled(),
       voiceCall: VoiceCallTools.isEnabled(),
       imageGen: ImageTools.isAvailable(),
       videoGen: VideoTools.isAvailable(),
@@ -1496,7 +1492,6 @@ export class ToolRegistry {
     this.voiceCallTools.setWorkspace(workspace);
     this.gitTools.setWorkspace(workspace);
     this.knowledgeGraphTools.setWorkspace(workspace);
-    this.scrapingTools.setWorkspace(workspace);
     this.memoryTools.setWorkspace(workspace);
     this.swarmTools.setWorkspace(workspace);
     this.documentTools.setWorkspace(workspace);
@@ -2327,12 +2322,6 @@ export class ToolRegistry {
     // Swarm notes: only for agents that share a goal with other agents (phase 5 §2).
     if (this.swarmToolsAvailable) {
       allTools.push(...SwarmTools.getToolDefinitions());
-    }
-
-    // Scraping tools (Scrapling integration - JS rendering, structured extraction)
-    // Only add when scraping is enabled in settings
-    if (ScrapingTools.isEnabled()) {
-      allTools.push(...ScrapingTools.getToolDefinitions());
     }
 
     // Document generation tools (PDF, PPTX, XLSX)

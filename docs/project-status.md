@@ -544,7 +544,7 @@ unavailable read-only profile. See [Access Profiles](access-profiles.md) and [Pe
   - hardens CoWork OS against hidden-content prompt injection, semantic manipulation, poisoned memory, malicious delegation, and approval-fatigue attacks
   - turns current non-blocking prompt-injection detection into a durable runtime integrity model spanning ingestion, memory, permissions, delegation, and operator review
 - **Planned phases**:
-  - Phase 1: content integrity records and task-level risk classification for web, browser, scraping, email, and imported documents
+  - Phase 1: content integrity records and task-level risk classification for web, browser, email, and imported documents
   - Phase 2: trusted vs untrusted memory lanes and promotion gates for KG, playbooks, and skill proposals
   - Phase 3: provenance-aware approvals and permission decisions for sensitive actions
   - Phase 4: taint propagation and restrictions across agent teams, child tasks, and remote delegation

@@ -1258,7 +1258,7 @@ See [Live Canvas](live-canvas.md) for the full guide.
 
 ## Browser Automation
 
-Three-tier web interaction stack — from lightweight HTTP fetching to visible in-app Browser V2 automation to structured scraping — all as native agent tools with no external CLI dependencies.
+Tiered web interaction stack — from web search to lightweight HTTP fetching to visible in-app Browser V2 automation — all as native agent tools with no external CLI dependencies.
 
 ### In-App Browser Workbench
 
@@ -1299,10 +1299,9 @@ Searches go to DuckDuckGo automatically only when you select it as primary or wh
 Tier 0: web_search                   (multi-provider search — always available)
 Tier 1: web_fetch / http_request     (no browser — fastest)
 Tier 2: browser_* tools              (visible in-app Browser V2 workbench by default, Playwright/external-CDP fallback)
-Tier 3: scrape_* tools               (Scrapling — structured extraction)
 ```
 
-The agent auto-selects the appropriate tier: `web_search` for discovering information, `web_fetch` for reading known URLs, `browser_*` when interaction, JS rendering, or visible app testing is needed, and `scrape_*` for batch or selector-based structured extraction. None of the tiers bypass bot protection or CAPTCHAs.
+The agent auto-selects the appropriate tier: `web_search` for discovering information, `web_fetch` for reading known URLs, and `browser_*` when interaction, JS rendering, selector-based extraction, or visible app testing is needed. None of the tiers bypass bot protection or CAPTCHAs.
 
 ### Browser Tools (34 tools — visible Browser V2 workbench + native Playwright/external-CDP fallback)
 
@@ -1411,51 +1410,6 @@ For a signed-in session, sign in inside the Browser Workbench (cookies persist i
 | **Integration**          | Loose (CLI → Bash → agent)                                        | Tight (session manager, visible workbench, IPC, daemon logging, artifact registry, diagnostics drawer)   |
 
 **Key advantage:** CoWork OS's Browser V2 approach keeps normal website testing in the visible app surface while using a shared session manager for automation, diagnostics, guardrails, and fallback adapters. The tiered architecture also means the agent does not launch or control a browser when a simple HTTP fetch is enough.
-
----
-
-## Web Scraping (Scrapling)
-
-Advanced web scraping powered by [Scrapling](https://github.com/D4Vinci/Scrapling) — JavaScript rendering, adaptive element tracking, and structured data extraction. CoWork does not ship anti-bot, CAPTCHA, or Cloudflare-bypass tooling; if a site blocks automated access, the agent reports it.
-
-| Feature                   | Description                                                               |
-| ------------------------- | ------------------------------------------------------------------------- |
-| **Playwright Fetcher**    | Full browser rendering for JavaScript-heavy sites                         |
-| **Structured Extraction** | Auto-detect and extract tables, lists, headings, and metadata             |
-| **Batch Scraping**        | Scrape up to 20 URLs in a single operation                                |
-| **Persistent Sessions**   | Multi-step workflows with login → navigate → extract                      |
-| **Proxy Support**         | Route requests through HTTP/HTTPS/SOCKS5 proxies                          |
-| **Rate Limiting**         | Configurable requests-per-minute throttling                               |
-
-### Agent Tools
-
-| Tool              | Description                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| `scrape_page`     | Scrape a single URL with fetcher selection, CSS selectors, link/image/table extraction |
-| `scrape_multiple` | Batch scrape multiple URLs with shared config                                          |
-| `scrape_extract`  | Extract structured data (tables, lists, headings, meta, or custom selectors)           |
-| `scrape_session`  | Multi-step session with persistent browser state                                       |
-| `scraping_status` | Check Scrapling installation and version                                               |
-
-### Fetcher Modes
-
-| Mode           | Best For                                       | Speed  |
-| -------------- | ---------------------------------------------- | ------ |
-| **Default**    | Most sites — fast HTTP                         | Fast   |
-| **Playwright** | JavaScript-rendered SPAs, dynamic content      | Slow   |
-
-### Skills
-
-Five scraping-specific skills are included: **Web Scraper** (general-purpose), **Price Tracker** (e-commerce), **Site Mapper** (crawl + structure), **Lead Scraper** (contact extraction), **Content Monitor** (change detection + scheduling).
-
-### Setup
-
-```bash
-pip install scrapling
-scrapling install   # downloads the Playwright browser
-```
-
-Configure in **Settings** > **Web Scraping**. Disabled by default — enable to make scraping tools available to agents.
 
 ---
 

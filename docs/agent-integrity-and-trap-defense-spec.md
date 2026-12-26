@@ -6,7 +6,7 @@ This document turns the "AI Agent Traps" threat model into a concrete CoWork OS 
 
 CoWork OS is increasingly capable in the exact areas the report highlights as high risk:
 
-- external web ingestion via `web_fetch`, browser tools, and scraping
+- external web ingestion via `web_fetch` and browser tools
 - imported documents, email, and connector content
 - persistent memory and knowledge synthesis
 - auto-promotion of repeated patterns into playbooks and skill proposals
@@ -52,7 +52,6 @@ The report’s threat model is broader. It includes hidden content, semantic bia
 This spec applies to:
 
 - web fetch and browser content
-- scraping and persistent scrape sessions
 - email and connector-ingested text
 - imported documents and extracted OCR text
 - workspace memory, summaries, and knowledge graph inputs
@@ -70,7 +69,7 @@ This spec does not initially cover:
 
 | Trap class from report    | CoWork OS exposure                                                  | Primary failure mode                                    |
 | ------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------- |
-| Content injection         | `web_fetch`, `browser_get_content`, scraping, documents, OCR, email | Hidden or machine-only instructions enter context       |
+| Content injection         | `web_fetch`, `browser_get_content`, documents, OCR, email           | Hidden or machine-only instructions enter context       |
 | Semantic manipulation     | research, summarization, drafting, ranking, triage                  | Agent adopts attacker framing or false confidence       |
 | Cognitive state poisoning | memory capture, daily summaries, KG, playbooks, skills              | Poisoned facts persist and later drive actions          |
 | Behavioral control        | tool calls, shell, browser, computer use, spend                     | External content causes unauthorized side effects       |
@@ -117,10 +116,10 @@ Minimum fields:
 
 - `id`
 - `workspaceId`
-- `sourceType` (`web_fetch`, `browser`, `scrape`, `email`, `document`, `connector`, `ocr`)
+- `sourceType` (`web_fetch`, `browser`, `email`, `document`, `connector`, `ocr`)
 - `sourceLocator` (URL, file path, message id, connector object id)
 - `domain` or origin
-- `fetchMode` (`default`, `browser`, `scrape_default`, `scrape_playwright`, `local_file`, etc.)
+- `fetchMode` (`default`, `browser`, `local_file`, etc.)
 - `capturedAt`
 - `contentHash`
 - `integrityVerdict` (`trusted`, `caution`, `suspicious`, `blocked`)
@@ -197,7 +196,6 @@ Every external content ingestion path must produce an integrity verdict before i
 - extend [src/electron/agent/security/output-filter.ts](../src/electron/agent/security/output-filter.ts)
 - integrate at [src/electron/agent/tools/web-fetch-tools.ts](../src/electron/agent/tools/web-fetch-tools.ts)
 - integrate at [src/electron/agent/tools/browser-tools.ts](../src/electron/agent/tools/browser-tools.ts)
-- integrate at [src/electron/agent/tools/scraping-tools.ts](../src/electron/agent/tools/scraping-tools.ts)
 
 ## 8.2 Trusted vs Untrusted Memory Lanes
 
@@ -490,7 +488,6 @@ Memory records should gain:
 
 - web tools
 - browser content extraction
-- scraping tools
 - connector text fetches
 - document/OCR import
 
@@ -586,16 +583,15 @@ Ship the minimum durable integrity layer.
 ## 14. Open Questions
 
 1. Should integrity verdicts be fully local heuristics in Phase 1, or allow optional provider-assisted scoring?
-2. What is the right default posture for stealth scraping content: `caution` or `suspicious`?
-3. Should users be allowed to manually promote suspicious content into verified memory?
-4. How should domain allowlists interact with content-based suspicious signals?
-5. Should we store full machine-visible render snapshots for forensic replay, or only hashes and excerpts?
+2. Should users be allowed to manually promote suspicious content into verified memory?
+3. How should domain allowlists interact with content-based suspicious signals?
+4. Should we store full machine-visible render snapshots for forensic replay, or only hashes and excerpts?
 
 ## 15. Recommended First Slice
 
 If only one slice is funded next, build this:
 
-1. `ContentIntegrityService` for `web_fetch`, browser content, scraping, email, and imported docs.
+1. `ContentIntegrityService` for `web_fetch`, browser content, email, and imported docs.
 2. task-level integrity state persisted with verdicts and reasons.
 3. approval dialog upgrade with provenance and risk summary.
 4. memory trust lanes with promotion blocking from suspicious content.
@@ -608,7 +604,6 @@ This is the smallest slice that materially changes runtime safety instead of onl
 - [src/electron/agent/security/output-filter.ts](../src/electron/agent/security/output-filter.ts)
 - [src/electron/agent/tools/web-fetch-tools.ts](../src/electron/agent/tools/web-fetch-tools.ts)
 - [src/electron/agent/tools/browser-tools.ts](../src/electron/agent/tools/browser-tools.ts)
-- [src/electron/agent/tools/scraping-tools.ts](../src/electron/agent/tools/scraping-tools.ts)
 - [src/electron/memory/MemoryService.ts](../src/electron/memory/MemoryService.ts)
 - [src/electron/memory/MemorySynthesizer.ts](../src/electron/memory/MemorySynthesizer.ts)
 - [src/electron/memory/PlaybookSkillPromoter.ts](../src/electron/memory/PlaybookSkillPromoter.ts)

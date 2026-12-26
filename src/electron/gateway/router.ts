@@ -544,7 +544,6 @@ export class MessageRouter {
       /^execution_run_summary$/i.test(normalized) ||
       /^resuming execution after user input$/i.test(normalized) ||
       /^running\s+[a-z0-9_:-]+$/i.test(normalized) ||
-      /^running scraping session with \d+ steps$/i.test(normalized) ||
       /^grep search:/i.test(normalized) ||
       /^glob search:/i.test(normalized) ||
       /^tool error\b/i.test(normalized) ||
@@ -738,8 +737,7 @@ export class MessageRouter {
       normalized.startsWith("grep search:") ||
       normalized.startsWith("glob search:") ||
       normalized.startsWith("tool error:") ||
-      /^running\s+[a-z0-9_:-]+$/.test(normalized) ||
-      /^running scraping session with \d+ steps$/.test(normalized)
+      /^running\s+[a-z0-9_:-]+$/.test(normalized)
     ) {
       return true;
     }

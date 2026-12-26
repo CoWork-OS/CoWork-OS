@@ -1831,7 +1831,7 @@
     {
       "id": "web-scraper",
       "name": "Web Scraper",
-      "description": "Scrape web pages and extract structured data using Scrapling.",
+      "description": "Read web pages and extract structured data from them.",
       "version": "1.0.0",
       "author": "cowork-os",
       "tags": ["Data"],

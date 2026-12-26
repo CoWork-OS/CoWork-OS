@@ -44,15 +44,7 @@ export function shouldWaitForTurn(input: {
   return (input.mode === "queue") !== input.alternate;
 }
 
-/**
- * What the empty message box says while the agent works: what the other Enter does.
- * `alwaysQueues` is for a session whose runtime holds every message until the turn ends.
- */
-export function runningSendPlaceholder(input: {
-  mode: RunningSendMode;
-  isMac: boolean;
-  alwaysQueues: boolean;
-}): string {
-  const queues = input.alwaysQueues || input.mode === "steer";
-  return `${input.isMac ? "⌘↵" : "Ctrl+Enter"} to ${queues ? "queue" : "steer"}`;
+/** What the empty message box says while the agent works: what the other Enter does. */
+export function runningSendPlaceholder(input: { mode: RunningSendMode; isMac: boolean }): string {
+  return `${input.isMac ? "⌘↵" : "Ctrl+Enter"} to ${input.mode === "steer" ? "queue" : "steer"}`;
 }

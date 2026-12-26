@@ -421,6 +421,20 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       expect(runner.addMessage("Again", [], onRead)).toBe(false);
     });
 
+    it("is told when the turn starts to take messages", async () => {
+      steps({ init: {} }, say("Working"), { message: true }, { read: true }, done({}));
+      const onRead = vi.fn();
+      const taken: boolean[] = [];
+      const runner = create({
+        onReady: () => taken.push(runner.addMessage("How long?", [], onRead)),
+      });
+      const turn = runner.prompt("Go");
+      expect(runner.addMessage("Too early", [], vi.fn())).toBe(false);
+      await turn;
+      expect(taken).toEqual([true]);
+      expect(onRead.mock.calls).toEqual([[true]]);
+    });
+
     it("is taken when a cut-off command had a short turn of its own first", async () => {
       steps(
         { leftover: true },

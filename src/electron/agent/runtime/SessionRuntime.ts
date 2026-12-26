@@ -1791,11 +1791,18 @@ export class SessionRuntime {
   /** Whether the running turn can take the next queued message now. */
   get hasDrainableFollowUp(): boolean {
     // Only a change in user preference requires a new turn. Keep ordinary
-    // same-mode steering available, without letting later messages jump the queue.
-    const pending = this.state.queues.pendingFollowUps[0];
-    // The user asked this message to wait for the run to finish: the turn-boundary drain
-    // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
-    return Boolean(pending) && !pending.waitForTurn && !this.changesInteractionMode(pending);
+    // same-mode steering available.
+    const pending = this.nextSteeringFollowUp();
+    return pending !== undefined && !this.changesInteractionMode(pending);
+  }
+
+  /**
+   * The oldest message for the running turn. Those the user asked to wait for the run to finish
+   * are passed over: the turn-boundary drain starts each as a new turn, and until then a message
+   * sent to steer must still reach the running one.
+   */
+  private nextSteeringFollowUp(): TaskFollowUpInput | undefined {
+    return this.state.queues.pendingFollowUps.find((followUp) => !followUp.waitForTurn);
   }
 
   /** Whether this message was written for another mode, which only a new turn can start. */
@@ -1813,7 +1820,8 @@ export class SessionRuntime {
 
   drainPendingFollowUp(): TaskFollowUpInput | undefined {
     if (!this.hasDrainableFollowUp) return undefined;
-    const pending = this.state.queues.pendingFollowUps[0];
+    const pending = this.nextSteeringFollowUp();
+    if (!pending) return undefined;
     // Preserve the complete queue-only payload until the executor's acceptance
     // snapshot commits. The acceptance helper removes this exact message ID;
     // pre-acceptance failures can therefore retry images and quoted context.
@@ -1823,12 +1831,16 @@ export class SessionRuntime {
     // without ever shifting: the executor could not consume it, and the drain
     // loop returned the same object on every pass.
     if (
-      pending?.messageId?.trim() &&
+      pending.messageId?.trim() &&
       (pending.deliveryMode === "message" || pending.deliveryMode === "follow_up")
     ) {
       return pending;
     }
-    return this.state.queues.pendingFollowUps.shift();
+    this.state.queues.pendingFollowUps.splice(
+      this.state.queues.pendingFollowUps.indexOf(pending),
+      1,
+    );
+    return pending;
   }
 
   drainAllPendingFollowUps(): TaskFollowUpInput[] {

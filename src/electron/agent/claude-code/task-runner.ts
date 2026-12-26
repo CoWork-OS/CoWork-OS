@@ -39,6 +39,7 @@ export function createClaudeCodeTaskRunner(input: {
   getWorkspace: () => Workspace;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
   originalPrompt: () => string;
+  onReady?: () => void;
 }): ClaudeCodeRunner {
   const { daemon } = input;
   const taskId = input.getTask().id;
@@ -66,6 +67,7 @@ export function createClaudeCodeTaskRunner(input: {
   return new ClaudeCodeRunner({
     taskId,
     getWorkspace: input.getWorkspace,
+    onReady: input.onReady,
     getOptions: () => input.getTask().agentConfig?.externalRuntime,
     delegated: Boolean(input.getTask().parentTaskId),
     emitEvent: input.emitEvent,

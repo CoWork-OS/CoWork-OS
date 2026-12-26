@@ -1808,6 +1808,9 @@ export class TaskExecutor {
   private pendingFollowUps: TaskFollowUpInput[] = [];
   /** Waiting messages that were added to the running Claude Code turn and not read yet. */
   private readonly sendingNow = new Set<string>();
+  /** Messages for the running Claude Code turn that it could not take yet. */
+  private readonly steeringNext = new Set<string>();
+  private steeringChain: Promise<void> = Promise.resolve();
   private transientQueuedConfigActive = false;
   /** When true, sendMessageUnified skips emitting user_message (already emitted by daemon). */
   private _suppressNextUserMessageEvent = false;
@@ -4542,6 +4545,7 @@ export class TaskExecutor {
               getWorkspace: () => this.workspace,
               emitEvent: (type, payload) => this.emitEvent(type, payload),
               originalPrompt: () => this.getContractPrompt(),
+              onReady: () => this.sendSteeringMessages(),
             })
           : new AcpxRuntimeRunner({
               taskId: this.task.id,
@@ -49215,14 +49219,23 @@ Return ONLY a JSON object:
     return this.toolRegistry.killShellProcess(force);
   }
 
-  /** Whether a waiting message can be added to the running Claude Code turn, or already was. */
-  queuedMessageState(messageId: string): "can_send" | "sending" | "waiting" {
+  /**
+   * Where a waiting message stands: "can_send" and "sending" are about adding it to the running
+   * Claude Code turn, "steering" means CoWork's own agent reads it at its next step.
+   */
+  queuedMessageState(messageId: string): "can_send" | "sending" | "steering" | "waiting" {
     if (this.sendingNow.has(messageId)) return "sending";
+    if (this.steeringNext.has(messageId) && this.isRunning) return "sending";
     const runner = this.acpxRuntimeRunner;
     const runtime = this.getSessionRuntime();
     const pending = runtime.state.queues.pendingFollowUps.find(
       (followUp) => followUp.messageId === messageId,
     );
+    if (pending && this.isRunning && !this.task.agentConfig?.externalRuntime) {
+      return pending.waitForTurn || runtime.changesInteractionMode(pending)
+        ? "waiting"
+        : "steering";
+    }
     return pending &&
       this.isRunning &&
       runner &&
@@ -49232,6 +49245,34 @@ Return ONLY a JSON object:
       !runtime.changesInteractionMode(pending)
       ? "can_send"
       : "waiting";
+  }
+
+  /**
+   * Gives a message sent to steer to the running Claude Code turn, in the order they were sent.
+   * One that comes before the turn takes messages is added as soon as it does.
+   */
+  steerClaudeCodeTurn(messageId: string): void {
+    if (this.queuedMessageState(messageId) !== "can_send") return;
+    this.steeringNext.add(messageId);
+    this.sendSteeringMessages();
+  }
+
+  private sendSteeringMessages(): void {
+    this.steeringChain = this.steeringChain.then(async () => {
+      // One that is refused goes back into the set, so this round works from a copy.
+      const waiting = [...this.steeringNext];
+      for (const messageId of waiting) {
+        this.steeringNext.delete(messageId);
+        // It may have started a turn of its own, or been changed so that it has to.
+        if (this.queuedMessageState(messageId) !== "can_send") continue;
+        try {
+          await this.sendQueuedMessageNow(messageId);
+        } catch {
+          // Not taken yet, or no more: it goes in when a turn is ready, or starts the next one.
+          this.steeringNext.add(messageId);
+        }
+      }
+    });
   }
 
   /**

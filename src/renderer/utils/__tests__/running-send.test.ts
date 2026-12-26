@@ -77,15 +77,9 @@ describe("isRunningSendMode", () => {
 
 describe("runningSendPlaceholder", () => {
   it("names what the other Enter does, with the platform's key", () => {
-    const base = { mode: "steer", isMac: true, alwaysQueues: false } as const;
+    const base = { mode: "steer", isMac: true } as const;
     expect(runningSendPlaceholder(base)).toBe("⌘↵ to queue");
     expect(runningSendPlaceholder({ ...base, isMac: false })).toBe("Ctrl+Enter to queue");
     expect(runningSendPlaceholder({ ...base, mode: "queue" })).toBe("⌘↵ to steer");
-  });
-
-  it("says queue in a session that queues every message", () => {
-    expect(runningSendPlaceholder({ mode: "queue", isMac: true, alwaysQueues: true })).toBe(
-      "⌘↵ to queue",
-    );
   });
 });

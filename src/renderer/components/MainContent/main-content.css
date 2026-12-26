@@ -10237,7 +10237,9 @@ button.collab-timeline-thought-agent:hover {
 /* Footer disclaimer - outside input box at bottom of screen */
 .footer-disclaimer {
   text-align: center;
-  padding: 8px 16px 12px;
+  padding: 8px 16px 0;
+  /* Sits in the footer's own bottom padding, which stays for layouts that hide this line. */
+  margin-bottom: -6px;
   font-size: 10px;
   color: var(--color-text-muted);
   opacity: 0.7;

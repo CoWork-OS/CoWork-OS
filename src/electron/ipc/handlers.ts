@@ -174,10 +174,6 @@ import {
 } from "../mailbox/mailbox-thread-task";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { ManagedSessionService } from "../managed/ManagedSessionService";
-import {
-  ManagedSessionRequirementCorrectionRequestSchema,
-  SessionHandoffExportIpcRequestSchema,
-} from "../../shared/managed-session-schemas";
 import { AgentTemplateService } from "../managed/AgentTemplateService";
 import { AgentBuilderService, type AgentBuilderInventory } from "../managed/AgentBuilderService";
 import { ImageGenProfileService } from "../managed/ImageGenProfileService";
@@ -456,7 +452,6 @@ import {
   DocumentEditorOpenSessionSchema,
   DocumentEditRequestSchema,
   ApprovalResponseSchema,
-  InputRequestResponseSchema,
   LLMSettingsSchema,
   JevTestProviderRequestSchema,
   SearchSettingsSchema,
@@ -547,6 +542,8 @@ import {
   upsertGoogleWorkspaceAccount,
 } from "../../shared/google-workspace";
 import { FileHubService } from "../file-hub/FileHubService";
+import { setupApprovalControlHandlers } from "./approval-control-handlers";
+import { setupManagedSessionHandlers } from "./managed-session-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
@@ -6685,41 +6682,10 @@ export async function setupIpcHandlers(
     return result;
   });
 
-  ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_LIST, async (_, data) => {
-    const limit =
-      typeof data?.limit === "number" && Number.isFinite(data.limit)
-        ? Math.min(500, Math.max(1, Math.floor(data.limit)))
-        : 200;
-    const offset =
-      typeof data?.offset === "number" && Number.isFinite(data.offset)
-        ? Math.max(0, Math.floor(data.offset))
-        : 0;
-    const taskId = typeof data?.taskId === "string" ? data.taskId.trim() : "";
-    const status = typeof data?.status === "string" ? data.status.trim() : "";
-    const normalizedStatus =
-      status === "pending" || status === "submitted" || status === "dismissed" ? status : undefined;
-
-    return agentDaemon.listInputRequests({
-      limit,
-      offset,
-      ...(taskId ? { taskId } : {}),
-      ...(normalizedStatus ? { status: normalizedStatus } : {}),
-    });
-  });
-
-  ipcMain.handle(IPC_CHANNELS.INPUT_REQUEST_RESPOND, async (_, data) => {
-    const validated = validateInput(InputRequestResponseSchema, data, "input request response");
-    // Answered in this app's window: the origin is set here, never by the renderer.
-    return agentDaemon.respondToInputRequest({ ...validated, origin: "desktop" });
-  });
-
-  // Session auto-approve handlers
-  ipcMain.handle(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_SET, async (_, enabled: boolean) => {
-    agentDaemon.setSessionAutoApproveAll(!!enabled);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.APPROVAL_SESSION_AUTO_APPROVE_GET, async () => {
-    return agentDaemon.getSessionAutoApproveAll();
+  setupApprovalControlHandlers({
+    agentDaemon,
+    recurringApprovals: recurringApprovalService,
+    principals: principalCapabilities,
   });
 
   // Artifact handlers
@@ -6992,51 +6958,10 @@ export async function setupIpcHandlers(
     const validatedEnvironmentId = validateInput(StringIdSchema, environmentId, "environment ID");
     return (await managedSessionService.archiveEnvironment(validatedEnvironmentId)) || null;
   });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_LIST_IPC, async (_, params?: Any) => {
-    return managedSessionService.listSessions(params);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_GET_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return (await managedSessionService.getSession(validatedSessionId)) || null;
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_CREATE_IPC, async (_, request: Any) => {
-    return managedSessionService.createSession(request);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_SEND_USER_MESSAGE_IPC, async (_, request: Any) => {
-    if (!request?.sessionId) throw new Error("sessionId is required");
-    return managedSessionService.sendUserMessage(
-      request.sessionId,
-      request.content || [],
-      typeof request.expectedTurnId === "string" ? request.expectedTurnId : undefined,
-    );
-  });
-  ipcMain.handle(
-    IPC_CHANNELS.MANAGED_SESSION_CORRECT_REQUIREMENT_IPC,
-    async (_, request: unknown) => {
-      const validated = validateInput(
-        ManagedSessionRequirementCorrectionRequestSchema,
-        request,
-        "managed session requirement correction",
-      );
-      return managedSessionService.sendEvent(validated.sessionId, validated.event);
-    },
-  );
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_RESUME_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.resumeSession(validatedSessionId);
-  });
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_CANCEL_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.cancelSession(validatedSessionId);
-  });
-  ipcMain.handle(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC, async (_, request: unknown) => {
-    checkRateLimit(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC);
-    const validated = validateInput(
-      SessionHandoffExportIpcRequestSchema,
-      request,
-      "session handoff export",
-    );
-    return managedSessionService.exportHandoff(validated);
+  setupManagedSessionHandlers({
+    managedSessionService,
+    principals: principalCapabilities,
+    checkRateLimit,
   });
   ipcMain.handle(IPC_CHANNELS.SESSION_MEMBERS_GET_IPC, async (event, request: Any) => {
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
@@ -7063,16 +6988,6 @@ export async function setupIpcHandlers(
     });
     sessionMembershipService.registerClientPrincipal(event.sender.id, result.principal.principalId);
     return result;
-  });
-
-  ipcMain.handle(IPC_CHANNELS.RECURRING_APPROVAL_LIST, async (_, request?: Any) => {
-    return recurringApprovalService.list({
-      workspaceId: optionalString(request?.workspaceId),
-      includeRevoked: request?.includeRevoked === true,
-    });
-  });
-  ipcMain.handle(IPC_CHANNELS.RECURRING_APPROVAL_REVOKE, async (_, ruleId: string) => {
-    return recurringApprovalService.revoke(requireString(ruleId, "ruleId"));
   });
 
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_CREATE, async (event, request: Any) => {
@@ -7257,16 +7172,6 @@ export async function setupIpcHandlers(
       url: info.url,
     });
     return info;
-  });
-  ipcMain.handle(
-    IPC_CHANNELS.MANAGED_SESSION_EVENTS_LIST_IPC,
-    async (_, payload: { sessionId: string; limit?: number }) => {
-      return managedSessionService.listSessionEvents(payload.sessionId, payload.limit);
-    },
-  );
-  ipcMain.handle(IPC_CHANNELS.MANAGED_SESSION_WORKPAPER_GET_IPC, async (_, sessionId: string) => {
-    const validatedSessionId = validateInput(StringIdSchema, sessionId, "session ID");
-    return managedSessionService.getSessionWorkpaper(validatedSessionId);
   });
   ipcMain.handle(
     IPC_CHANNELS.AGENT_WORKSPACE_PERMISSION_SNAPSHOT_IPC,

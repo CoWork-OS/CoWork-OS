@@ -692,15 +692,17 @@ export function GoogleWorkspaceSettings() {
       <div className="settings-section">
         <h4>Quick Usage</h4>
         <pre className="settings-info-box">{`// Find the latest received Gmail message
-gmail_search_emails({
+gmail_action({
+  action: "list_messages",
   query: "in:inbox -in:trash",
   label_ids: ["INBOX"],
-  max_results: 1
+  page_size: 1
 });
 
 // Read a shortlisted message
-gmail_batch_read_email({
-  message_ids: ["<message id>"]
+gmail_action({
+  action: "get_message",
+  message_id: "<message id>"
 });
 
 // Full Workspace mode also enables:

@@ -27077,6 +27077,11 @@ You are continuing a previous conversation. The context from the previous conver
    * steps after this one, and so to the answer.
    */
   private recordSubAgentReports(toolName: string, input: Any, result: Any): void {
+    // The result of a batch with tasks still waiting names this tool, which is deferred. Such a
+    // batch is always unsuccessful, so recordToolResult never sees it.
+    if (toolName === "orchestrate_agents" && result?.queued > 0) {
+      this.getSessionRuntime().offerTool("get_orchestration_status");
+    }
     const reports = readSubAgentReports(toolName, input, result);
     if (!reports.length) return;
     if (!(this.unfinishedSubAgents instanceof Set)) this.unfinishedSubAgents = new Set();

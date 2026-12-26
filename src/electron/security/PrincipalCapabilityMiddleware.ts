@@ -62,6 +62,10 @@ export class PrincipalCapabilityMiddleware {
     return this.memberships.authorizeTaskAction(taskId, capability, principalId);
   }
 
+  isLocalOwner(principalId: string): boolean {
+    return principalId === this.memberships.getLocalPrincipal().principalId;
+  }
+
   /** Local reads retain their existing missing-task behavior and avoid extra storage work. */
   async authorizeTaskRead(taskId: string, principalId: string): Promise<void> {
     if (principalId === this.memberships.getLocalPrincipal().principalId) return;
@@ -87,6 +91,7 @@ export class PrincipalCapabilityMiddleware {
     return approval;
   }
 
+  /** For callers other than the local owner, who answers any request on this computer. */
   async authorizeInputRequest(
     requestId: string,
     capability: SessionHumanCapability,
@@ -109,6 +114,10 @@ export class PrincipalCapabilityMiddleware {
     return artifact;
   }
 
+  /**
+   * For callers other than the local owner. It refuses a session with no work context, and
+   * older sessions have none, so check `isLocalOwner` first.
+   */
   async authorizeManagedSession(
     sessionId: string,
     capability: SessionHumanCapability,
@@ -170,6 +179,24 @@ export class PrincipalCapabilityMiddleware {
     limit: number,
     offset: number,
   ): Promise<{ tasks: T[]; total?: number }> {
+    const { items, total } = await this.filterAndPaginate(
+      loadPage,
+      (task) => this.authorizeTask(task.id, capability, principalId),
+      principalId,
+      limit,
+      offset,
+    );
+    return total === undefined ? { tasks: items } : { tasks: items, total };
+  }
+
+  /** `filterAndPaginateTasks` for rows whose authorization is not keyed by a task ID. */
+  async filterAndPaginate<T extends { id: string }>(
+    loadPage: (limit: number, offset: number) => T[] | Promise<T[]>,
+    authorizeItem: (item: T) => Promise<unknown>,
+    principalId: string,
+    limit: number,
+    offset: number,
+  ): Promise<{ items: T[]; total?: number }> {
     const safeLimit = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 100));
     const safeOffset = Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0));
     const local = this.memberships.getLocalPrincipal().principalId;
@@ -178,7 +205,7 @@ export class PrincipalCapabilityMiddleware {
     // already governed by the desktop process and do not reveal another
     // principal's private tasks.
     if (principalId === local) {
-      return { tasks: await loadPage(safeLimit, safeOffset) };
+      return { items: await loadPage(safeLimit, safeOffset) };
     }
 
     const pageSize = Math.max(100, Math.min(500, safeLimit));
@@ -191,16 +218,16 @@ export class PrincipalCapabilityMiddleware {
       if (page.length === 0) break;
 
       let newRows = 0;
-      for (const task of page) {
-        if (seen.has(task.id)) continue;
-        seen.add(task.id);
+      for (const item of page) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
         newRows += 1;
         try {
-          await this.authorizeTask(task.id, capability, principalId);
-          visible.push(task);
+          await authorizeItem(item);
+          visible.push(item);
         } catch {
           // Filtering is intentional: list operations must not disclose
-          // task existence to a principal without the requested capability.
+          // an item's existence to a principal without the requested capability.
         }
       }
 
@@ -211,7 +238,7 @@ export class PrincipalCapabilityMiddleware {
     }
 
     return {
-      tasks: visible.slice(safeOffset, safeOffset + safeLimit),
+      items: visible.slice(safeOffset, safeOffset + safeLimit),
       total: visible.length,
     };
   }
@@ -231,10 +258,9 @@ export class PrincipalCapabilityMiddleware {
   }
 
   /** Global controls are local-owner-only until a context is supplied. */
-  authorizeGlobalManage(principalId: string): void {
-    const local = this.memberships.getLocalPrincipal();
-    if (principalId !== local.principalId) {
-      throw new Error("Only the local owner can manage global security controls.");
+  authorizeGlobalManage(principalId: string, action = "manage global security controls"): void {
+    if (!this.isLocalOwner(principalId)) {
+      throw new Error(`Only the local owner can ${action}.`);
     }
   }
 }

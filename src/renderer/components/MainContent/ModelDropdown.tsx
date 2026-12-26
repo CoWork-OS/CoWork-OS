@@ -514,8 +514,9 @@ export function ModelDropdown({
         onKeyDown={handleKeyDown}
       >
         <LLMProviderIcon provider={claudeCodeChosen ? "claude-code" : selectedProvider} size={14} />
-        <span className="model-label-text">
-          {claudeCodeChosen ? "Claude Code" : selectedModelLabel}
+        {/* The logo stands for Claude Code; the button's label and tooltip name it. */}
+        <span className="model-label-text" hidden={claudeCodeChosen}>
+          {claudeCodeChosen ? null : selectedModelLabel}
         </span>
         {claudeCodeChosen && describeClaudeCodeOptions(claudeCode.options) && (
           <span className="model-selector-effort">

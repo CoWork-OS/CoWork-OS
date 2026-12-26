@@ -1918,6 +1918,14 @@ export class SessionRuntime {
   }
 
   /**
+   * Offer a deferred tool from the next request on, because a result told the model to call it.
+   * Policy, restrictions, mode and step gates still decide whether the task may have it.
+   */
+  offerTool(name: string): void {
+    this.getExposedToolNames().add(name);
+  }
+
+  /**
    * Keep offering every tool the session has offered before. Providers cache the
    * request prefix, and the tool list sits at its start: when relevance filters
    * driven by the latest message drop a tool, the next request (often the first

@@ -3100,8 +3100,7 @@ html.visual-calm .input-request-submit {
   background: var(--calm-ink);
 }
 
-html.visual-calm .input-request-scope-value code,
-html.visual-calm .input-request-card-approval .input-request-preview {
+html.visual-calm .input-request-scope-value code {
   background: var(--calm-surface-muted);
 }
 

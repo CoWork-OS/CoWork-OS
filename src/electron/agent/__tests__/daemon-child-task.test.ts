@@ -946,7 +946,9 @@ describe("AgentDaemon.createChildTask", () => {
       try {
         const start = Date.now();
         const elapsed = () => Date.now() - start;
+        const cancelTask = vi.fn().mockResolvedValue(undefined);
         const daemonLike = {
+          cancelTask,
           createChildTask: vi.fn().mockResolvedValue({ id: "child" }),
           carryUntrustedSources: vi.fn(),
           hasPendingUserDecisionForTask: () => elapsed() < (options.asksUntil ?? 0),
@@ -981,12 +983,19 @@ describe("AgentDaemon.createChildTask", () => {
             return result.status;
           });
         await vi.advanceTimersByTimeAsync(3_600_000);
-        return { status: await run, seconds: Math.round(endedAt / 1000) };
+        const stopReason = cancelTask.mock.calls[0]?.[1]?.systemReason;
+        return {
+          status: await run,
+          seconds: Math.round(endedAt / 1000),
+          ...(stopReason ? { stopReason } : {}),
+        };
       } finally {
         vi.useRealTimers();
       }
     }
     const limits = { timeoutMs: 600_000, idleTimeoutMs: 150_000 };
+    const stoppedAfter = (seconds: number) =>
+      `Stopped because its time limit of ${seconds} seconds ran out`;
     const every = (step: number, until: number) =>
       Array.from({ length: Math.floor(until / step) }, (_, i) => (i + 1) * step);
 
@@ -1001,14 +1010,14 @@ describe("AgentDaemon.createChildTask", () => {
 
     it("ends a check that stops making progress", async () => {
       const result = await wait({ ...limits, states: [[0, "executing"]], progress: [40_000] });
-      expect(result).toEqual({ status: "timeout", seconds: 190 });
+      expect(result).toEqual({ status: "timeout", seconds: 190, stopReason: stoppedAfter(190) });
     });
 
     it("ends a check that never stops working at the upper limit", async () => {
       const progress = every(10_000, 3_600_000);
       const result = await wait({ ...limits, states: [[0, "executing"]], progress });
       // The child is seen running on the first look, and the wait looks once a second.
-      expect(result).toEqual({ status: "timeout", seconds: 601 });
+      expect(result).toEqual({ status: "timeout", seconds: 601, stopReason: stoppedAfter(601) });
     });
 
     it("does not count time in the queue against the check", async () => {
@@ -1023,7 +1032,7 @@ describe("AgentDaemon.createChildTask", () => {
 
     it("ends the wait for a check that never leaves the queue", async () => {
       const result = await wait({ ...limits, states: [[0, "queued"]] });
-      expect(result).toEqual({ status: "timeout", seconds: 600 });
+      expect(result).toEqual({ status: "timeout", seconds: 600, stopReason: stoppedAfter(600) });
     });
 
     it("does not take a question to the person for a stuck check", async () => {
@@ -1038,7 +1047,7 @@ describe("AgentDaemon.createChildTask", () => {
     it("applies a plain limit as given, progress or not", async () => {
       const progress = every(10_000, 3_600_000);
       const result = await wait({ timeoutMs: 120_000, states: [[0, "queued"]], progress });
-      expect(result).toEqual({ status: "timeout", seconds: 120 });
+      expect(result).toEqual({ status: "timeout", seconds: 120, stopReason: stoppedAfter(120) });
     });
   });
 });

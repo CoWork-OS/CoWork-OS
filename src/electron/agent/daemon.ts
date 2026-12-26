@@ -418,6 +418,13 @@ import {
   shouldUseAssistantApprovalInput,
 } from "./assistant-approval";
 import { TaskQueueManager } from "./queue-manager";
+import {
+  finishedHelperResult,
+  HELPER_LOST_ON_RESTART_MESSAGE,
+  helperTimeoutMessage,
+  isAbandonedHelper,
+  stopHelperTask,
+} from "./helper-task-stop";
 import type { TerminalKind } from "./runtime/TerminalState";
 import { BuiltinToolsSettingsManager } from "./tools/builtin-settings";
 import { loadPolicies } from "../admin/policies";
@@ -3377,6 +3384,13 @@ export class AgentDaemon extends EventEmitter {
           completedAt: Date.now(),
         });
       }
+    }
+
+    // The final check or sweep of a task reports to a wait that ended with the last run of
+    // the app. Queued, retrying or waiting ones would otherwise start again for nobody.
+    for (const task of [...activeAndIncompleteTasks, ...this.taskRepo.findByStatus("pending")]) {
+      if (available(task) && isAbandonedHelper(task))
+        this.cancelTaskRecord(task.id, HELPER_LOST_ON_RESTART_MESSAGE);
     }
 
     // Approval/input Promises live only in memory.  Rehydrate their durable
@@ -8361,6 +8375,8 @@ export class AgentDaemon extends EventEmitter {
       scopeWorkspaceId?: string;
       controlAuthority?: BotWorkCancellationAuthority;
       expectedInterruptedUpdatedAt?: number;
+      /** Set when the app itself stops the task: why, without a final period. */
+      systemReason?: string;
     } = {},
   ): Promise<void> {
     if (options.controlAuthority)
@@ -8385,7 +8401,8 @@ export class AgentDaemon extends EventEmitter {
     }
     const interruptRequestedAt = Date.now();
     const stopping = !isTerminalTaskStatus(deriveCanonicalTaskStatus(existing));
-    const request = { taskId, reason: "cancel", actor: "user", requestedAt: interruptRequestedAt };
+    const actor = options.systemReason ? "system" : "user";
+    const request = { taskId, reason: "cancel", actor, requestedAt: interruptRequestedAt };
     if (stopping && typeof this.taskRepo.transition === "function") {
       // Retain runtime ownership until cleanup is idle, but prevent a concurrent result, new
       // dispatch, verification or retry from winning after the user's stop was accepted.
@@ -8477,11 +8494,11 @@ export class AgentDaemon extends EventEmitter {
         this.cancelTaskRecord(taskId, "Task removed from queue", {
           controlAuthority: options.controlAuthority,
         });
-      else this.cancelTaskRecord(taskId, "Task removed from queue");
+      else this.cancelTaskRecord(taskId, options.systemReason ?? "Task removed from queue");
       this.logEvent(taskId, "agent_interrupt_confirmed", {
         taskId,
         reason: "cancel",
-        actor: "user",
+        actor,
         requestedAt: interruptRequestedAt,
         confirmedAt: Date.now(),
         status: "cancelled",
@@ -8506,7 +8523,7 @@ export class AgentDaemon extends EventEmitter {
     // Task is running - cancel it
     const cached = this.activeTasks.get(taskId);
     if (cached) {
-      const cancelled = await cleanup("executor", () => cached.executor.cancel("user"));
+      const cancelled = await cleanup("executor", () => cached.executor.cancel(actor));
       const idle = options.waitForIdle
         ? await cleanup("executor idle", () => cached.executor.waitForIdle())
         : cancelled;
@@ -8517,9 +8534,9 @@ export class AgentDaemon extends EventEmitter {
       taskId,
       {
         message: cleanupFailures.length
-          ? "Stopped by user. Some cleanup is unconfirmed. Check outstanding activity."
-          : "Task was stopped by user",
-        actor: "user",
+          ? `${options.systemReason ?? "Stopped by user"}. Some cleanup is unconfirmed. Check outstanding activity.`
+          : (options.systemReason ?? "Task was stopped by user"),
+        actor,
         requestedAt: interruptRequestedAt,
       },
       graphCancellation,
@@ -8558,7 +8575,11 @@ export class AgentDaemon extends EventEmitter {
   /** Shared persistence and cleanup once a running task's execution has stopped. */
   private async settleRunningTaskCancellation(
     taskId: string,
-    input: { message: string; actor: "user" | "external_runtime"; requestedAt: number },
+    input: {
+      message: string;
+      actor: "user" | "system" | "external_runtime";
+      requestedAt: number;
+    },
     existingGraphCancellation?: Promise<unknown>,
     cascade = true,
     controlAuthority?: BotWorkCancellationAuthority,
@@ -18998,6 +19019,7 @@ export class AgentDaemon extends EventEmitter {
       // read-only contract must survive role/config overrides and retain the
       // caller's actual worker prompt (for example researcher for entropy).
       readOnlyExecution: true,
+      awaitedHelper: true,
     };
     // Keep the helper's contract explicit at the call boundary as well as in
     // createChildTask/worker-role-registry. Fresh shell/build commands are
@@ -19022,6 +19044,7 @@ export class AgentDaemon extends EventEmitter {
       workerRole,
     });
 
+    const waitingSince = Date.now();
     const clock = createChildWaitClock({ timeoutMs, idleTimeoutMs: params.idleTimeoutMs });
     // A question to the person holds the child up; it is not stuck.
     const latestProgressAt = () =>
@@ -19040,23 +19063,30 @@ export class AgentDaemon extends EventEmitter {
           summary: "",
         };
       }
-      if (
-        child.status === "completed" ||
-        child.status === "failed" ||
-        child.status === "cancelled"
-      ) {
+      const result = finishedHelperResult(child);
+      if (result) {
         // The helper's report goes back to the parent (verifier verdict, sweep summary): the
         // parent takes on what the helper read.
         this.carryUntrustedSources(childTask.id, params.parentTask.id);
-        return {
-          childTaskId: childTask.id,
-          status: child.status,
-          terminalStatus: child.terminalStatus,
-          summary: String(child.resultSummary || ""),
-        };
+        return result;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
+
+    // It may have finished since the last look, up to a second ago: its result still counts.
+    const last = this.taskRepo.findById(childTask.id);
+    const lateResult = last && finishedHelperResult(last);
+    if (lateResult) {
+      this.carryUntrustedSources(childTask.id, params.parentTask.id);
+      return lateResult;
+    }
+    // A closing app stops its running tasks itself; the next start clears the ones in the queue.
+    if (last && !this.shutdownRequested)
+      await stopHelperTask(childTask.id, () => {
+        // Without progress the wait ends before the full limit, so name the time it really had.
+        const waitedMs = params.idleTimeoutMs === undefined ? timeoutMs : Date.now() - waitingSince;
+        return this.cancelTask(childTask.id, { systemReason: helperTimeoutMessage(waitedMs) });
+      });
 
     return {
       childTaskId: childTask.id,

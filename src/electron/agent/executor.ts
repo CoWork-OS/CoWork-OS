@@ -671,6 +671,7 @@ import {
 } from "./step-event-wait";
 import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
 import { PictureConsentRefusedError } from "./sub-agent-picture-question";
+import { inspectedExistingFile } from "./read-only-check-evidence";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
@@ -14487,6 +14488,7 @@ ${transcript}
    * even if Playwright is never mentioned.
    */
   private detectVisualQARequirement(prompt: string): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const lower = prompt.toLowerCase();
 
     // Exclude non-app contexts (email templates, static docs, etc.)
@@ -15476,7 +15478,8 @@ ${transcript}
     }
 
     if (this.stepExplicitlyRequestsImageFileVerification(description)) {
-      return "image_file";
+      // "image_file" asks for a picture made during this task, which a read-only check cannot make.
+      return this.isReadOnlyWorker() ? "artifact_file" : "image_file";
     }
 
     if (this.stepIndicatesBrowserSessionVerification(description)) {
@@ -16870,6 +16873,7 @@ ${transcript}
   }
 
   private isTerminalImageGenerationTask(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(taskText)) return false;
@@ -16894,6 +16898,7 @@ ${transcript}
   }
 
   private isSimpleImageGenerationTask(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(taskText)) return false;
@@ -17222,7 +17227,16 @@ ${transcript}
     return promptRequestsArtifactOutputUtil(this.task.title, this.getContractPrompt());
   }
 
+  /**
+   * A verifier, researcher or other helper that cannot write files. Its prompt is role text, tool
+   * guidance and the quoted request of another task, so none of it asks this task for a file.
+   */
+  private isReadOnlyWorker(): boolean {
+    return this.task?.agentConfig?.readOnlyExecution === true;
+  }
+
   private inferRequiredArtifactExtensions(): string[] {
+    if (this.isReadOnlyWorker()) return [];
     return inferRequiredArtifactExtensionsUtil(this.task.title, this.getContractPrompt());
   }
 
@@ -17248,6 +17262,8 @@ ${transcript}
     stepContract: Pick<StepExecutionContract, "requiredExtensions">,
     step?: PlanStep,
   ): string[] {
+    // The types a check's own steps name are what it looks at. Its verdict reports a missing file.
+    if (this.isReadOnlyWorker()) return [];
     const stepScopedRequiredArtifactExtensions = (stepContract.requiredExtensions || []).map(
       (ext) => String(ext).toLowerCase(),
     );
@@ -17726,7 +17742,7 @@ ${transcript}
    */
   private scopeCompletionContractToWorkerRole(contract: CompletionContract): CompletionContract {
     const workerRole = resolveWorkerRoleKind(this.task?.workerRole);
-    const readOnly = this.task?.agentConfig?.readOnlyExecution === true;
+    const readOnly = this.isReadOnlyWorker();
     if (!readOnly && workerRole !== "synthesizer") return contract;
     return {
       ...contract,
@@ -17815,6 +17831,7 @@ ${transcript}
   }
 
   private taskRequestsPresentationArtifactOutput(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const task: Any = this.task || {};
     return promptRequestsPresentationArtifactOutputUtil(task.title, this.getContractPrompt());
   }
@@ -17824,7 +17841,7 @@ ${transcript}
     taskPresentationArtifactIntent = this.taskRequestsPresentationArtifactOutput(),
   ): boolean {
     const desc = String(description || "").toLowerCase();
-    if (!desc.trim()) return false;
+    if (!desc.trim() || this.isReadOnlyWorker()) return false;
     if (descriptionHasReadOnlyIntent(desc) && !descriptionHasWriteIntent(desc)) return false;
 
     const stepPresentationCreation = promptRequestsPresentationArtifactOutputUtil("", desc);
@@ -22479,7 +22496,7 @@ ${transcript}
 
   private buildCompletionGuidancePrompt(): string {
     const prompt = this.getContractPrompt();
-    const hasReadOnly = detectReadOnlyConstraintUtil(prompt);
+    const hasReadOnly = this.isReadOnlyWorker() || detectReadOnlyConstraintUtil(prompt);
     const explicitExts = hasReadOnly
       ? []
       : extractExplicitOutputExtensionsUtil(this.task.title || "", prompt);
@@ -25908,7 +25925,9 @@ You are continuing a previous conversation. The context from the previous conver
     this.emitEvent("log", { message: "Analyzing task requirements..." });
 
     const prompt = this.getContractPrompt().toLowerCase();
-    const isLatexPdfTask = isLatexPdfRequestUtil(prompt);
+    // Advice on writing documents is of no use to a task that cannot write.
+    const canWrite = !this.isReadOnlyWorker();
+    const isLatexPdfTask = canWrite && isLatexPdfRequestUtil(prompt);
 
     // Exclusion patterns: code/development tasks should NOT trigger document hints
     const isCodeTask =
@@ -25952,7 +25971,8 @@ You are continuing a previous conversation. The context from the previous conver
       prompt.includes("as a docx") ||
       prompt.includes("in docx") ||
       prompt.includes("in pdf");
-    const isDocumentCreation = !isCodeTask && (hasDocCreationIntent || hasExplicitDocPhrase);
+    const isDocumentCreation =
+      canWrite && !isCodeTask && (hasDocCreationIntent || hasExplicitDocPhrase);
 
     let additionalContext = "";
     let taskType = "general";
@@ -25986,12 +26006,14 @@ You are continuing a previous conversation. The context from the previous conver
         }
 
         // Add document modification best practices
-        additionalContext += `DOCUMENT MODIFICATION BEST PRACTICES:
+        if (canWrite) {
+          additionalContext += `DOCUMENT MODIFICATION BEST PRACTICES:
 1. ALWAYS read the source document first to understand its structure
 2. Use copy_file to create a new version (e.g., v2.4) before editing
 3. Use edit_document with 'sourcePath' pointing to the copied file
 4. edit_document REQUIRES: sourcePath (string) and newContent (array of {type, text} blocks)
 5. DO NOT create new documents from scratch when modifying existing ones`;
+        }
       } else if (isDocumentCreation) {
         taskType = "document_creation";
 
@@ -26004,7 +26026,11 @@ You are continuing a previous conversation. The context from the previous conver
       }
 
       // Plans otherwise split matching files into "create the DOCX" and "export the PDF".
-      if (!isLatexPdfTask && requestsMatchingDocumentFormats(this.getContractPrompt())) {
+      if (
+        canWrite &&
+        !isLatexPdfTask &&
+        requestsMatchingDocumentFormats(this.getContractPrompt())
+      ) {
         additionalContext += `${additionalContext ? "\n\n" : ""}${MATCHING_DOCUMENT_FORMATS_PLAN_HINT}`;
       }
 
@@ -41142,6 +41168,13 @@ Return ONLY a JSON object:
                             currentStepTargetVerificationObserved = true;
                           }
                           if (stepContract.verificationMode === "artifact_file") {
+                            if (
+                              this.isReadOnlyWorker() &&
+                              stepContract.targetPaths.length === 0 &&
+                              inspectedExistingFile(content.name, result)
+                            ) {
+                              foundArtifactVerificationEvidence = true;
+                            }
                             const artifactEvidence = this.hasArtifactVerificationToolEvidence(
                               content.name,
                               content.input,

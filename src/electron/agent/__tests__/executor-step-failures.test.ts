@@ -5122,6 +5122,143 @@ relationship_memory:
     expect((step as Any).error).toContain("worker role forbids");
   });
 
+  describe("a read-only final check", () => {
+    // A trimmed final-check prompt: role text, the quoted request, then guidance on tools.
+    const finalCheckPrompt = (request: string) =>
+      [
+        "WORKER ROLE: Verifier",
+        "Require command, test, or build output only for actions the Task prompt itself asked for.",
+        `Task prompt: ${request}`,
+        "## Instructions",
+        "8. Do not modify project files.",
+        "12. To inspect .xlsx, .xlsm, .docx, .pptx or .pdf files use parse_document.",
+      ].join("\n");
+    const sceneRequest = "Bir vadi sahnesi hazırla, iki kareyi karşılaştır ve iyisini seç.";
+    const deckRequest = "Create a PowerPoint presentation about our launch plan.";
+    let folder: string;
+
+    beforeEach(() => {
+      folder = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-final-check-"));
+    });
+    afterEach(() => {
+      fs.rmSync(folder, { recursive: true, force: true });
+    });
+
+    async function runCheck(opts: {
+      request: string;
+      description: string;
+      responses: LLMResponse[];
+      results: Record<string, Any>;
+      readOnly?: boolean;
+    }): Promise<Any> {
+      executor = createExecutorWithStubs(opts.responses, opts.results);
+      const runtime = executor as Any;
+      runtime.getAvailableTools = () =>
+        ["analyze_image", "glob", "parse_document", "read_file", "list_directory"].map((name) => ({
+          name,
+          description: "",
+          input_schema: { type: "object", properties: {} },
+        }));
+      runtime.workspace.path = folder;
+      runtime.task.prompt = finalCheckPrompt(opts.request);
+      if (opts.readOnly !== false) {
+        runtime.task.workerRole = "verifier";
+        runtime.task.agentConfig = {
+          readOnlyExecution: true,
+          executionMode: "verified",
+          permissionMode: "plan",
+          toolRestrictions: ["group:write"],
+        };
+      }
+      const step: Any = {
+        id: "check",
+        description: opts.description,
+        kind: "verification",
+        outputs: [],
+        status: "pending",
+      };
+      runtime.plan = { description: "Plan", steps: [step] };
+      await runtime.executeStep(step);
+      return step;
+    }
+
+    const comparePictures = {
+      description: "Verify: Compare green.png and purple.png visually, checking their palettes.",
+      results: { analyze_image: { success: true, analysis: "Green and purple." } },
+    };
+    const compareResponses = () => [
+      toolUseResponse("analyze_image", { path: "green.png", prompt: "Describe the palette." }),
+      textResponse("OK\nThe two pictures have different palettes."),
+    ];
+
+    it("passes a picture comparison without asking for a presentation", async () => {
+      fs.writeFileSync(path.join(folder, "green.png"), "g");
+      fs.writeFileSync(path.join(folder, "purple.png"), "p");
+      const step = await runCheck({
+        ...comparePictures,
+        request: sceneRequest,
+        responses: compareResponses(),
+      });
+      expect(step.status, String(step.error || "")).toBe("completed");
+    });
+
+    it("passes a check of one deliverable when the request also asked for another type", async () => {
+      fs.writeFileSync(path.join(folder, "green.png"), "g");
+      const step = await runCheck({
+        ...comparePictures,
+        request: `${deckRequest} Also make two pictures.`,
+        responses: compareResponses(),
+      });
+      expect(step.status, String(step.error || "")).toBe("completed");
+    });
+
+    it("accepts a file it read when the step names only the type", async () => {
+      const step = await runCheck({
+        request: sceneRequest,
+        description: "Verify the PDF document has three pages.",
+        responses: [
+          toolUseResponse("parse_document", { path: "out/launch.pdf" }),
+          textResponse("OK\nThree pages."),
+        ],
+        results: { parse_document: { success: true, detected_type: "pdf", page_count: 3 } },
+      });
+      expect(step.status, String(step.error || "")).toBe("completed");
+    });
+
+    it("fails when the presentation it checks is missing", async () => {
+      const description = "Verify the presentation file exists and has five slides.";
+      const lookForDeck = () => toolUseResponse("glob", { pattern: "**/*.pptx" });
+      const reported = await runCheck({
+        request: deckRequest,
+        description,
+        responses: [lookForDeck(), textResponse("FAIL_BLOCKING\nThere is no presentation file.")],
+        results: { glob: { success: true, matches: [] } },
+      });
+      expect(reported.status).toBe("failed");
+
+      const overlooked = await runCheck({
+        request: deckRequest,
+        description,
+        responses: [lookForDeck(), textResponse("OK")],
+        results: { glob: { success: true, matches: [] } },
+      });
+      expect(overlooked.status).toBe("failed");
+      expect(String(overlooked.error)).toContain("expected artifact file evidence");
+    });
+
+    it("still fails a normal task's own check when the requested presentation is missing", async () => {
+      fs.writeFileSync(path.join(folder, "green.png"), "g");
+      const step = await runCheck({
+        ...comparePictures,
+        request: deckRequest,
+        responses: compareResponses(),
+        readOnly: false,
+      });
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("missing required artifact types: .pptx");
+    });
+  });
+
   it("does not fail descriptive meta steps for mutation when they do not express read-only intent", async () => {
     executor = createExecutorWithStubs(
       [

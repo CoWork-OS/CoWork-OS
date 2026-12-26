@@ -356,3 +356,70 @@ describe("commands that name dd without writing", () => {
     expect(maskShellDataArguments(command)).toBe(command);
   });
 });
+
+describe("commands that only look sudo up", () => {
+  const barred = (command: string) =>
+    runsAutoApprovalBarredCommand(maskShellDataArguments(command));
+  const sensitive = (command: string) => runsSensitiveShellCommand(maskShellDataArguments(command));
+
+  it.each([
+    // Refused in a benchmark run: the loop prints where each tool is.
+    [
+      "set -u",
+      "for x in apt-get apt dpkg sudo busybox; do",
+      '  if command -v "$x" >/dev/null 2>&1; then',
+      '    printf \'%s: %s\\n\' "$x" "$(command -v "$x")"',
+      "  fi",
+      "done",
+      "id",
+      'if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then',
+      "  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl",
+      "else",
+      "  echo 'apt-get unavailable or current user is not root.'",
+      "  exit 2",
+      "fi",
+    ].join("\n"),
+    "for x in git sudo; do echo $x: $(command -v $x || echo missing); done",
+    'for x in sudo "$EXTRA"; do command -v "$x"; done',
+    "command -v sudo",
+    "which sudo || true",
+    'if command -v sudo >/dev/null 2>&1; then echo "sudo: yes"; else echo "sudo: no"; fi',
+    'echo "sudo is at $(command -v sudo 2>/dev/null)"',
+    "[ -x /usr/bin/sudo ] && echo found",
+  ])("clears %s", (command) => {
+    expect(barred(command)).toBe(false);
+    expect(sensitive(command)).toBe(false);
+  });
+
+  it.each([
+    "command -v sudo && sudo apt-get update",
+    "if command -v sudo >/dev/null; then sudo reboot; fi",
+    "command -v sudo >/dev/null && S=sudo; $S apt-get update",
+    'command -v sudo >/dev/null && S="su""do"; $S apt-get update',
+    "S=$(command -v sudo); $S apt-get update",
+    'S="$(command -v sudo)"; $S apt-get update',
+    "$(command -v sudo) apt-get update",
+    '"$(which sudo)" apt-get update',
+    "for x in sudo; do S=$(command -v $x); $S apt-get update; done",
+    'for x in sudo; do "$(command -v "$x")" apt-get update; done',
+    'for x in sudo; do echo "$(command -v "$x")"; done; S=sudo; $S reboot',
+    "for x in sudo; do echo $(command -v $x) | sh; done",
+    "for x in sudo; do echo $(command -v $x) > run.sh; done; sh run.sh",
+    "command -v sudo | xargs -I{} {} reboot",
+    "command -v sudo; $_ reboot",
+    "echo sudo; ${_} reboot",
+    "[[ sudo =~ .* ]]; ${BASH_REMATCH[0]} reboot",
+    "echo sudo reboot | sort -o run.sh; sh run.sh",
+    "echo sudo reboot | uniq - run.sh; sh run.sh",
+    "type sudo; ${S:-sudo} reboot",
+    "command sudo -v",
+    'echo "$(sudo id)"; command -v sudo',
+    "alias which=env; which sudo reboot",
+    "which() { env $@; }; which sudo reboot",
+    "for x in sudo; do echo $(command -v $x; sudo id); done",
+    "[ -x /usr/bin/sudo ] && /usr/bin/sudo id",
+  ])("still bars %s", (command) => {
+    expect(barred(command)).toBe(true);
+    expect(sensitive(command)).toBe(true);
+  });
+});

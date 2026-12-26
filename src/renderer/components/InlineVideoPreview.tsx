@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FileViewerResult } from "../../electron/preload";
+import { usePreviewFileReader } from "../utils/preview-files";
 import { createVideoObjectUrl, hasMediaUrlExpired } from "../utils/videoPlayback";
 import { InlineVideoPlayer } from "./InlineVideoPlayer";
 
@@ -24,6 +25,7 @@ export function InlineVideoPreview({
   className = "",
   onOpenViewer,
 }: InlineVideoPreviewProps) {
+  const readFile = usePreviewFileReader();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export function InlineVideoPreview({
       setResult(null);
 
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
           setError(response.error || "Failed to load video preview");
@@ -70,7 +72,7 @@ export function InlineVideoPreview({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, readFile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +84,7 @@ export function InlineVideoPreview({
       }
 
       try {
-        const response = await window.electronAPI.readFileForViewer(posterPath, workspacePath, {
+        const response = await readFile(posterPath, workspacePath, {
           includeImageContent: true,
         });
         if (cancelled) return;
@@ -101,7 +103,7 @@ export function InlineVideoPreview({
     return () => {
       cancelled = true;
     };
-  }, [posterPath, workspacePath]);
+  }, [posterPath, workspacePath, readFile]);
 
   useEffect(() => {
     const nextUrl = result?.playbackUrl;

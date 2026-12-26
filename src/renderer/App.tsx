@@ -5,6 +5,7 @@ import {
   withoutDeletedTemporarySession,
 } from "./hooks/useTemporarySessionCleanup";
 import { OPEN_TERMINAL_TAB_EVENT, type OpenTerminalTabRequest } from "./utils/code-block-runs";
+import { SessionFolderContext, getSessionFolderState } from "./utils/preview-files";
 import { OPEN_SESSION_EVENT, type OpenSessionRequest } from "./utils/session-links";
 import type { TerminalTabFocusRequest } from "./components/TerminalTabsDock";
 import { requestBotMemoryContext } from "./components/memory/memory-hub-focus";
@@ -2719,6 +2720,8 @@ function extractInputRequestId(event: TaskEvent): string | null {
 
 export function App() {
   const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
+  // The folder of the open session, when it could not be opened.
+  const [missingWorkspaceId, setMissingWorkspaceId] = useState<string | null>(null);
   // The folder whose project plan is open when it was picked from the sidebar's folder menu;
   // null shows the current workspace's.
   const [projectWorkspace, setProjectWorkspace] = useState<Workspace | null>(null);
@@ -4498,6 +4501,12 @@ export function App() {
     }
   }, [currentWorkspace?.id]);
 
+  const sessionFolderState = getSessionFolderState({
+    sessionWorkspaceId: remoteTaskView ? undefined : selectedTask?.workspaceId,
+    currentWorkspaceId: currentWorkspace?.id,
+    missingWorkspaceId,
+  });
+
   // Sync current workspace to the selected task's workspace
   useEffect(() => {
     if (!window.electronAPI?.selectWorkspace || !window.electronAPI?.getTempWorkspace) return;
@@ -4516,11 +4525,16 @@ export function App() {
         if (!resolved && isTempWorkspaceId(selectedTask.workspaceId)) {
           resolved = await window.electronAPI.getTempWorkspace();
         }
-        if (!cancelled && resolved) {
+        if (cancelled) return;
+        setMissingWorkspaceId(
+          resolved?.id === selectedTask.workspaceId ? null : selectedTask.workspaceId,
+        );
+        if (resolved) {
           setCurrentWorkspace((prev) => (prev?.id === resolved.id ? prev : resolved));
         }
       } catch (error) {
         console.error("Failed to load task workspace:", error);
+        if (!cancelled) setMissingWorkspaceId(selectedTask.workspaceId);
       }
     };
 
@@ -10360,138 +10374,144 @@ export function App() {
                   />
                 </main>
               ) : (
-                <SelectedTaskWorkspaceView
-                  workbenchNavigation={workbenchNavigation}
-                  task={selectedTask}
-                  homeSessions={homeSessions}
-                  selectedTaskId={selectedTaskId}
-                  workspace={currentWorkspace}
-                  onViewRoutine={(routineId) => {
-                    setFocusAutomationRoutine({ id: routineId });
-                    setCurrentView("automations");
-                  }}
-                  onReviewApproval={reviewApprovalInPlace}
-                  replayControls={replayControls}
-                  sharedTaskEventUi={sharedTaskEventUi}
-                  remoteTaskView={remoteTaskView}
-                  botConversations={botConversationTasks}
-                  isLoadingBotConversations={isLoadingBotConversations}
-                  draftValue={composerDraft.draft?.text ?? ""}
-                  draftRevision={composerDraft.draft?.revision ?? 0}
-                  onDraftValueChange={handleComposerDraftValueChange}
-                  onDraftAccepted={handleComposerDraftAccepted}
-                  draftSnapshot={composerDraft.draft}
-                  onReadDraftForSubmission={composerDraft.readForSubmission}
-                  onDraftPatch={handleComposerDraftPatch}
-                  onStageDraftAttachment={handleStageDraftAttachment}
-                  onResolveDraftAttachment={handleResolveDraftAttachment}
-                  onReleaseDraftAttachment={handleReleaseDraftAttachment}
-                  childTasks={childTasks}
-                  childEvents={childEvents}
-                  attentionLabel={selectedTaskId ? attentionWaiting.get(selectedTaskId) : undefined}
-                  activeInputRequest={activeInputRequest}
-                  pendingInputRequests={pendingInputRequests}
-                  selectedModel={threadModel.modelKey}
-                  selectedProvider={threadModel.providerType}
-                  selectedReasoningEffort={threadModel.reasoningEffort}
-                  availableModels={threadModel.models}
-                  availableProviders={availableProviders}
-                  uiDensity={uiDensity}
-                  homeResearchVaultEnabled={homeResearchVaultEnabled}
-                  homeNextActionsEnabled={homeNextActionsEnabled}
-                  todayFeedEnabled={todayFeedEnabled}
-                  costReceiptEnabled={costReceiptEnabled}
-                  subAgentStatsEnabled={subAgentStatsEnabled}
-                  autoOpenTurnOutput={autoOpenTurnOutput}
-                  runningSendMode={runningSendMode}
-                  windowCaptureRequest={windowCaptureRequest}
-                  onWindowCaptureConsumed={handleWindowCaptureConsumed}
-                  rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
-                  taskSwitchId={selectedTaskSwitchId}
-                  hasMoreTimelineHistory={
-                    !searchTranscript?.historical && selectedTaskTimelineHistory.hasMoreHistory
-                  }
-                  isLoadingTimelineHistory={
-                    !searchTranscript?.historical && selectedTaskTimelineHistory.isLoadingMore
-                  }
-                  timelineHistoryError={
-                    searchTranscript?.historical ? null : selectedTaskTimelineHistory.error
-                  }
-                  onLoadMoreTimelineHistory={handleLoadMoreTaskTimelineHistory}
-                  transcriptSearchJump={activeSearchLocation?.jump ?? null}
-                  transcriptSearchEvents={searchTranscript?.events}
-                  onReturnToLatestMessages={
-                    searchTranscript?.historical ? returnToLatestMessages : undefined
-                  }
-                  onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
-                  onLoadTaskEventDetail={handleLoadTaskEventDetail}
-                  onReleaseTaskEventDetail={handleReleaseTaskEventDetail}
-                  effectiveRightCollapsed={effectiveRightCollapsed}
-                  onCloseRightPanel={handleRightSidebarToggle}
-                  rightPanelMode={rightPanelMode}
-                  onRightPanelModeChange={handleRightPanelModeChange}
-                  onCollapseRightPanel={handleCollapseRightPanel}
-                  rightPanelAnchorRef={rightPanelToggleRef}
-                  terminalTabsOpen={terminalTabsOpen}
-                  terminalFocusRequest={terminalFocusRequest}
-                  browserWorkbenchRequest={browserWorkbenchRequest}
-                  consumeBrowserRequest={consumeBrowserRequest}
-                  sideChat={sideChat}
-                  sideChatDraftValue={sideChatDraft.draft?.text ?? ""}
-                  sideChatDraftRevision={sideChatDraft.draft?.revision ?? 0}
-                  sideChatDraftSnapshot={sideChatDraft.draft}
-                  onSideChatDraftValueChange={handleSideChatDraftValueChange}
-                  onSideChatDraftAccepted={handleSideChatDraftAccepted}
-                  rightPanelInput={visibleRightPanelInput}
-                  inFlight={inFlight}
-                  onSelectChildTask={handleSelectChildTaskFromMainContent}
-                  onSelectBotConversation={handleSelectBotConversation}
-                  onNewBotConversation={handleNewBotConversation}
-                  onSelectTask={handleSelectTaskFromShell}
-                  onSendMessage={handleSendMessage}
-                  onOpenSideChat={hasHostMethod("forkTaskSession") ? handleOpenSideChat : undefined}
-                  onSendInBackground={
-                    hasHostMethod("forkTaskSession") ? handleSendInBackground : undefined
-                  }
-                  onSendSideChatMessage={handleSendSideChatMessage}
-                  onCloseSideChat={handleCloseSideChat}
-                  onOpenSideChatFullThread={handleOpenSideChatFullThread}
-                  onStartOnboarding={handleShowOnboarding}
-                  onStartFreshSession={handleClearTaskView}
-                  onOpenPersonalAppBuilder={
-                    isBrowserHost || remoteTaskView ? undefined : openPersonalAppBuilder
-                  }
-                  onCreateTask={handleCreateTask}
-                  onAskInbox={handleAskInboxFromComposer}
-                  onChangeWorkspace={handleChangeWorkspace}
-                  onSelectWorkspace={handleSelectWorkspace}
-                  onOpenSettings={(tab) => {
-                    setSettingsTab((tab as typeof settingsTab | undefined) || "appearance");
-                    setCurrentView("settings");
-                  }}
-                  browserApproval={browserTabApproval}
-                  onBrowserApprovalRespond={respondToBrowserApproval}
-                  onBrowserApprovalDockedChange={setDockedBrowserApprovalId}
-                  onStopTask={handleCancelTask}
-                  onContinueWithoutCommandsForPausedTask={
-                    handleContinueWithoutCommandsForPausedTask
-                  }
-                  onWrapUpTask={handleWrapUpTask}
-                  onSubmitInputRequest={handleSubmitInputRequestFromMainContent}
-                  onDismissInputRequest={handleDismissInputRequestFromMainContent}
-                  onOpenBrowserView={handleOpenBrowserView}
-                  onRevealRightSidebar={handleRevealRightSidebar}
-                  onViewTaskOutputs={handleViewTaskOutputsFromMainContent}
-                  onViewSubAgents={handleViewSubAgents}
-                  subAgentsFocusRequest={subAgentsFocusRequest}
-                  onSubAgentsFocusConsumed={handleSubAgentsFocusConsumed}
-                  onTasksChanged={refreshTaskLists}
-                  onTaskUpdated={applyUpdatedTask}
-                  onCancelTaskById={handleCancelTaskById}
-                  onHighlightConsumed={handleRightPanelHighlightConsumed}
-                  onCloseTerminalTabs={handleCloseTerminalTabs}
-                  onModelChange={handleModelChange}
-                />
+                <SessionFolderContext.Provider value={sessionFolderState}>
+                  <SelectedTaskWorkspaceView
+                    workbenchNavigation={workbenchNavigation}
+                    task={selectedTask}
+                    homeSessions={homeSessions}
+                    selectedTaskId={selectedTaskId}
+                    workspace={currentWorkspace}
+                    onViewRoutine={(routineId) => {
+                      setFocusAutomationRoutine({ id: routineId });
+                      setCurrentView("automations");
+                    }}
+                    onReviewApproval={reviewApprovalInPlace}
+                    replayControls={replayControls}
+                    sharedTaskEventUi={sharedTaskEventUi}
+                    remoteTaskView={remoteTaskView}
+                    botConversations={botConversationTasks}
+                    isLoadingBotConversations={isLoadingBotConversations}
+                    draftValue={composerDraft.draft?.text ?? ""}
+                    draftRevision={composerDraft.draft?.revision ?? 0}
+                    onDraftValueChange={handleComposerDraftValueChange}
+                    onDraftAccepted={handleComposerDraftAccepted}
+                    draftSnapshot={composerDraft.draft}
+                    onReadDraftForSubmission={composerDraft.readForSubmission}
+                    onDraftPatch={handleComposerDraftPatch}
+                    onStageDraftAttachment={handleStageDraftAttachment}
+                    onResolveDraftAttachment={handleResolveDraftAttachment}
+                    onReleaseDraftAttachment={handleReleaseDraftAttachment}
+                    childTasks={childTasks}
+                    childEvents={childEvents}
+                    attentionLabel={
+                      selectedTaskId ? attentionWaiting.get(selectedTaskId) : undefined
+                    }
+                    activeInputRequest={activeInputRequest}
+                    pendingInputRequests={pendingInputRequests}
+                    selectedModel={threadModel.modelKey}
+                    selectedProvider={threadModel.providerType}
+                    selectedReasoningEffort={threadModel.reasoningEffort}
+                    availableModels={threadModel.models}
+                    availableProviders={availableProviders}
+                    uiDensity={uiDensity}
+                    homeResearchVaultEnabled={homeResearchVaultEnabled}
+                    homeNextActionsEnabled={homeNextActionsEnabled}
+                    todayFeedEnabled={todayFeedEnabled}
+                    costReceiptEnabled={costReceiptEnabled}
+                    subAgentStatsEnabled={subAgentStatsEnabled}
+                    autoOpenTurnOutput={autoOpenTurnOutput}
+                    runningSendMode={runningSendMode}
+                    windowCaptureRequest={windowCaptureRequest}
+                    onWindowCaptureConsumed={handleWindowCaptureConsumed}
+                    rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
+                    taskSwitchId={selectedTaskSwitchId}
+                    hasMoreTimelineHistory={
+                      !searchTranscript?.historical && selectedTaskTimelineHistory.hasMoreHistory
+                    }
+                    isLoadingTimelineHistory={
+                      !searchTranscript?.historical && selectedTaskTimelineHistory.isLoadingMore
+                    }
+                    timelineHistoryError={
+                      searchTranscript?.historical ? null : selectedTaskTimelineHistory.error
+                    }
+                    onLoadMoreTimelineHistory={handleLoadMoreTaskTimelineHistory}
+                    transcriptSearchJump={activeSearchLocation?.jump ?? null}
+                    transcriptSearchEvents={searchTranscript?.events}
+                    onReturnToLatestMessages={
+                      searchTranscript?.historical ? returnToLatestMessages : undefined
+                    }
+                    onTranscriptSearchJumpResult={onTranscriptSearchJumpResult}
+                    onLoadTaskEventDetail={handleLoadTaskEventDetail}
+                    onReleaseTaskEventDetail={handleReleaseTaskEventDetail}
+                    effectiveRightCollapsed={effectiveRightCollapsed}
+                    onCloseRightPanel={handleRightSidebarToggle}
+                    rightPanelMode={rightPanelMode}
+                    onRightPanelModeChange={handleRightPanelModeChange}
+                    onCollapseRightPanel={handleCollapseRightPanel}
+                    rightPanelAnchorRef={rightPanelToggleRef}
+                    terminalTabsOpen={terminalTabsOpen}
+                    terminalFocusRequest={terminalFocusRequest}
+                    browserWorkbenchRequest={browserWorkbenchRequest}
+                    consumeBrowserRequest={consumeBrowserRequest}
+                    sideChat={sideChat}
+                    sideChatDraftValue={sideChatDraft.draft?.text ?? ""}
+                    sideChatDraftRevision={sideChatDraft.draft?.revision ?? 0}
+                    sideChatDraftSnapshot={sideChatDraft.draft}
+                    onSideChatDraftValueChange={handleSideChatDraftValueChange}
+                    onSideChatDraftAccepted={handleSideChatDraftAccepted}
+                    rightPanelInput={visibleRightPanelInput}
+                    inFlight={inFlight}
+                    onSelectChildTask={handleSelectChildTaskFromMainContent}
+                    onSelectBotConversation={handleSelectBotConversation}
+                    onNewBotConversation={handleNewBotConversation}
+                    onSelectTask={handleSelectTaskFromShell}
+                    onSendMessage={handleSendMessage}
+                    onOpenSideChat={
+                      hasHostMethod("forkTaskSession") ? handleOpenSideChat : undefined
+                    }
+                    onSendInBackground={
+                      hasHostMethod("forkTaskSession") ? handleSendInBackground : undefined
+                    }
+                    onSendSideChatMessage={handleSendSideChatMessage}
+                    onCloseSideChat={handleCloseSideChat}
+                    onOpenSideChatFullThread={handleOpenSideChatFullThread}
+                    onStartOnboarding={handleShowOnboarding}
+                    onStartFreshSession={handleClearTaskView}
+                    onOpenPersonalAppBuilder={
+                      isBrowserHost || remoteTaskView ? undefined : openPersonalAppBuilder
+                    }
+                    onCreateTask={handleCreateTask}
+                    onAskInbox={handleAskInboxFromComposer}
+                    onChangeWorkspace={handleChangeWorkspace}
+                    onSelectWorkspace={handleSelectWorkspace}
+                    onOpenSettings={(tab) => {
+                      setSettingsTab((tab as typeof settingsTab | undefined) || "appearance");
+                      setCurrentView("settings");
+                    }}
+                    browserApproval={browserTabApproval}
+                    onBrowserApprovalRespond={respondToBrowserApproval}
+                    onBrowserApprovalDockedChange={setDockedBrowserApprovalId}
+                    onStopTask={handleCancelTask}
+                    onContinueWithoutCommandsForPausedTask={
+                      handleContinueWithoutCommandsForPausedTask
+                    }
+                    onWrapUpTask={handleWrapUpTask}
+                    onSubmitInputRequest={handleSubmitInputRequestFromMainContent}
+                    onDismissInputRequest={handleDismissInputRequestFromMainContent}
+                    onOpenBrowserView={handleOpenBrowserView}
+                    onRevealRightSidebar={handleRevealRightSidebar}
+                    onViewTaskOutputs={handleViewTaskOutputsFromMainContent}
+                    onViewSubAgents={handleViewSubAgents}
+                    subAgentsFocusRequest={subAgentsFocusRequest}
+                    onSubAgentsFocusConsumed={handleSubAgentsFocusConsumed}
+                    onTasksChanged={refreshTaskLists}
+                    onTaskUpdated={applyUpdatedTask}
+                    onCancelTaskById={handleCancelTaskById}
+                    onHighlightConsumed={handleRightPanelHighlightConsumed}
+                    onCloseTerminalTabs={handleCloseTerminalTabs}
+                    onModelChange={handleModelChange}
+                  />
+                </SessionFolderContext.Provider>
               )}
             </Suspense>
           </div>

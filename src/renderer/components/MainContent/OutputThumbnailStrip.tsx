@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
+import { usePictureRecall, usePreviewFileReader } from "../../utils/preview-files";
 import { createVideoObjectUrl } from "../../utils/videoPlayback";
-import { recallPicture, rememberPicture, rememberPictureSize } from "../../utils/shown-pictures";
+import {
+  rememberPicture,
+  rememberPictureSize,
+  type ShownPicture,
+} from "../../utils/shown-pictures";
 import type { GeneratedImageCard } from "./artifact-logic";
 import { getOutputTileLabel, getVisibleOutputStripItems } from "./output-strip-logic";
 import "./output-thumbnail-strip.css";
@@ -18,8 +23,7 @@ type ThumbnailState =
       recalled?: boolean;
     };
 
-function recallThumbnail(filePath: string, workspacePath: string): ThumbnailState {
-  const picture = recallPicture(filePath, workspacePath);
+function recallThumbnail(picture: ShownPicture | undefined): ThumbnailState {
   if (!picture?.file.content) return { status: "loading" };
   return {
     status: "ready",
@@ -37,14 +41,16 @@ function useOutputThumbnail(
   workspacePath: string,
   kind: "image" | "video",
 ): [ThumbnailState, () => void] {
+  const readFile = usePreviewFileReader();
+  const recall = usePictureRecall();
   const [state, setState] = useState<ThumbnailState>(() =>
-    recallThumbnail(filePath, workspacePath),
+    recallThumbnail(recall(filePath, workspacePath)),
   );
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | null = null;
-    const before = recallThumbnail(filePath, workspacePath);
+    const before = recallThumbnail(recall(filePath, workspacePath));
     setState(before);
     // A picture that was shown stays, even when its file can't be read any more.
     const fail = () => {
@@ -53,7 +59,7 @@ function useOutputThumbnail(
 
     const run = async () => {
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         const data = response.success ? response.data : undefined;
         if (kind === "image") {
@@ -88,7 +94,7 @@ function useOutputThumbnail(
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [filePath, workspacePath, kind]);
+  }, [filePath, workspacePath, kind, readFile, recall]);
 
   return [state, () => setState({ status: "failed" })];
 }

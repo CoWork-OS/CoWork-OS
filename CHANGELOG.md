@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Going to another session and back no longer turns the pictures and file previews of a session into "Preview unavailable". They were looked up in the other session's folder and never tried again.
 - The saved run time of a follow-up counts from the message that started it, not from an earlier or later one.
 - "Tools used" and "Files read" count a whole session after it is reopened, not only its latest part.
 - A finished turn shows its answer first and the player of its video right below, with even space around it.

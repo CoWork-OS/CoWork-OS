@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
-import { recallPicture, rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
+import { usePictureRecall, usePreviewFileReader } from "../utils/preview-files";
+import { rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
 import type { FileViewerResult } from "../../electron/preload";
 
 type InlineImagePreviewProps = {
@@ -23,7 +24,9 @@ export function InlineImagePreview({
   workspacePath,
   onOpenViewer,
 }: InlineImagePreviewProps) {
-  const [recalled] = useState(() => recallPicture(filePath, workspacePath));
+  const readFile = usePreviewFileReader();
+  const recall = usePictureRecall();
+  const [recalled] = useState(() => recall(filePath, workspacePath));
   const [loading, setLoading] = useState(!recalled);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(recalled?.file ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +45,7 @@ export function InlineImagePreview({
     let cancelled = false;
 
     const run = async () => {
-      const before = recallPicture(filePath, workspacePath);
+      const before = recall(filePath, workspacePath);
       setLoading(!before);
       setError(null);
       setResult(before?.file ?? null);
@@ -55,7 +58,7 @@ export function InlineImagePreview({
       };
 
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
           fail(response.error || "Failed to load image preview");
@@ -84,7 +87,7 @@ export function InlineImagePreview({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, readFile, recall]);
 
   const handleOpen = async () => {
     if (onOpenViewer) {

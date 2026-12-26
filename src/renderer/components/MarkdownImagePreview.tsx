@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { recallPicture, rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
+import { usePictureRecall, usePreviewFileReader } from "../utils/preview-files";
+import { rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
 import { ImageLightbox } from "./ImageLightbox";
 
 type MarkdownImagePreviewProps = {
@@ -51,13 +52,15 @@ export function MarkdownImagePreview({
   quiet = false,
   taskId,
 }: MarkdownImagePreviewProps) {
+  const readFile = usePreviewFileReader();
+  const recall = usePictureRecall();
   const trimmedSrc = src.trim();
   const localPath = useMemo(
     () => (isLocalImageSrc(trimmedSrc) ? normalizeFileSrc(trimmedSrc) : null),
     [trimmedSrc],
   );
   const [recalled] = useState(() =>
-    localPath && workspacePath ? recallPicture(localPath, workspacePath) : undefined,
+    localPath && workspacePath ? recall(localPath, workspacePath) : undefined,
   );
   const [resolvedPath, setResolvedPath] = useState(recalled?.file.path ?? "");
   const [displaySrc, setDisplaySrc] = useState(
@@ -82,7 +85,7 @@ export function MarkdownImagePreview({
     }
 
     let cancelled = false;
-    const before = recallPicture(localPath, workspacePath);
+    const before = recall(localPath, workspacePath);
     setLoading(!before);
     setError("");
     setDisplaySrc(before?.file.content ?? "");
@@ -93,8 +96,7 @@ export function MarkdownImagePreview({
       if (!before) setError(message);
     };
 
-    window.electronAPI
-      .readFileForViewer(localPath, workspacePath)
+    readFile(localPath, workspacePath)
       .then((response) => {
         if (cancelled) return;
         if (!response.success || !response.data?.content || response.data.fileType !== "image") {
@@ -116,7 +118,7 @@ export function MarkdownImagePreview({
     return () => {
       cancelled = true;
     };
-  }, [localPath, trimmedSrc, workspacePath]);
+  }, [localPath, readFile, recall, trimmedSrc, workspacePath]);
 
   const label = title || alt || fileName || localPath || "Image";
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { usePreviewFileReader } from "../utils/preview-files";
 import { markdownTableComponents } from "./MarkdownTable";
 import { TruncatedText } from "./TruncatedText";
 
@@ -84,6 +85,7 @@ export function InlineDocumentPreview({
   workspacePath,
   onOpenViewer,
 }: InlineDocumentPreviewProps) {
+  const readFile = usePreviewFileReader();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -105,7 +107,7 @@ export function InlineDocumentPreview({
       setPdfThumbnailDataUrl(null);
 
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
           setError(response.error || "Failed to load preview");
@@ -150,7 +152,7 @@ export function InlineDocumentPreview({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, readFile]);
 
   const preview = useMemo(() => {
     const normalized = String(content || "").trim();

@@ -544,6 +544,7 @@ import {
 import { FileHubService } from "../file-hub/FileHubService";
 import { setupApprovalControlHandlers } from "./approval-control-handlers";
 import { setupManagedSessionHandlers } from "./managed-session-handlers";
+import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
@@ -7005,13 +7006,9 @@ export async function setupIpcHandlers(
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
     return sessionMembershipService.updateMember(request, principalId);
   });
-  ipcMain.handle(IPC_CHANNELS.SESSION_INVITE_ACCEPT_IPC, async (event, request: Any) => {
-    const result = await sessionMembershipService.acceptInvite({
-      token: requireString(request?.token, "token"),
-      displayName: requireString(request?.displayName, "displayName"),
-    });
-    sessionMembershipService.registerClientPrincipal(event.sender.id, result.principal.principalId);
-    return result;
+  setupSessionInviteAcceptHandler({
+    memberships: sessionMembershipService,
+    workContexts: workContextService,
   });
 
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_CREATE, async (event, request: Any) => {

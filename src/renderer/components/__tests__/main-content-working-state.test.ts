@@ -32,7 +32,10 @@ import {
   TaskSessionLineageFooter,
 } from "../MainContent";
 import { AgentReasoningPanel } from "../MainContent/MainContent";
-import { hasAgentReasoningPanelContent } from "../MainContent/task-feed-logic";
+import {
+  hasAgentReasoningPanelContent,
+  type AgentReasoningPanelState,
+} from "../MainContent/task-feed-logic";
 import { shouldShowCancelledTaskBanner } from "../../utils/bot-conversations";
 import { isTaskActivelyWorking } from "../../utils/task-working-state";
 import {
@@ -1160,22 +1163,46 @@ describe("isTaskActivelyWorking", () => {
     expect(hasAgentReasoningPanelContent(state)).toBe(true);
   });
 
-  it("renders Markdown in the active reasoning stream", () => {
-    const markup = renderToStaticMarkup(
+  const drawLive = (state: AgentReasoningPanelState, open = false) =>
+    renderToStaticMarkup(
       React.createElement(AgentReasoningPanel, {
-        currentStep: null,
-        state: {
-          activeStreamText: "Use `rg` to inspect the source.",
-          isStreaming: true,
-        },
+        state,
+        open,
+        onToggle: () => {},
+        renderAnswer: (text: string) => React.createElement("article", null, text),
       }),
     );
 
-    expect(markup).toContain("<code>rg</code>");
-    expect(markup).not.toContain("`rg`");
+  it("keeps reasoning behind a Thinking line until it is opened", () => {
+    const state = deriveAgentReasoningPanelState({
+      events: [
+        makeEvent("stream-1", 100, "timeline_step_updated", {
+          legacyType: "llm_streaming",
+          text: "Use `rg` to inspect the source.",
+          streaming: true,
+          reasoning: true,
+        }),
+      ],
+      taskId: "task-1",
+      isTaskWorking: true,
+    });
+
+    const folded = drawLive(state);
+    expect(folded).toContain("Thinking");
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("inspect the source");
+    expect(drawLive(state, true)).toContain("<code>rg</code>");
   });
 
-  it("shows a line about what is going on without the reasoning card", () => {
+  it("draws an answer being written as an answer, not as reasoning", () => {
+    const markup = drawLive({
+      activeStreamText: "Do you want me to fix these?",
+      isStreaming: true,
+    });
+    expect(markup).toBe("<article>Do you want me to fix these?</article>");
+  });
+
+  it("shows a line about what is going on with nothing to open", () => {
     const state = deriveAgentReasoningPanelState({
       events: [
         makeEvent("stream-1", 100, "timeline_step_updated", {
@@ -1189,15 +1216,10 @@ describe("isTaskActivelyWorking", () => {
       taskId: "task-1",
       isTaskWorking: true,
     });
-    const markup = renderToStaticMarkup(
-      React.createElement(AgentReasoningPanel, {
-        currentStep: { description: "Thinking..." },
-        state,
-      }),
-    );
+    const markup = drawLive(state);
 
     expect(markup).toContain("Thinking for 20 s");
-    expect(markup).not.toContain("Reasoning");
+    expect(markup).not.toContain("<button");
   });
 
   // Progress lines, step names and replies already show in the status strip, the live

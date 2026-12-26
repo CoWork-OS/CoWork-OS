@@ -3260,122 +3260,65 @@
   font-feature-settings: "tnum";
 }
 
-.agent-live-activity {
-  margin: 12px 0;
+/* What the model is doing now, below the feed. Set like the step lines above it. */
+.agent-live-line {
+  padding: 6px 0;
   font-family: var(--cw-transcript-font, var(--font-ui));
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 20px;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.agent-reasoning-panel {
-  margin: 12px 0;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--color-accent) 22%, var(--color-border));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-bg-secondary) 92%, var(--color-accent) 8%),
-    color-mix(in srgb, var(--color-bg-secondary) 98%, transparent)
-  );
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
-}
-
-.agent-reasoning-panel-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.agent-reasoning-panel-title {
+.agent-reasoning-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--color-text-secondary);
-}
-
-.agent-reasoning-step {
-  min-width: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-bg-primary) 80%, transparent);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 48%;
-}
-
-.agent-reasoning-follow-btn {
-  margin-left: auto;
-  border: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-bg-primary) 88%, transparent);
-  color: var(--color-text-secondary);
-  border-radius: 999px;
-  padding: 4px 8px;
-  font-size: 11px;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 
-.agent-reasoning-follow-btn:hover {
-  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-  color: var(--color-text);
+.agent-reasoning-toggle > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 
-.agent-reasoning-stream {
-  max-height: 132px;
+.agent-reasoning-toggle:hover > svg {
+  color: var(--color-text-primary);
+}
+
+.agent-reasoning-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.agent-reasoning-text {
+  max-width: var(--cw-transcript-measure);
+  max-height: 240px;
+  margin-top: 6px;
   overflow-y: auto;
-  padding-right: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
 }
 
-.agent-reasoning-stream.is-streaming {
-  mask-image: linear-gradient(180deg, #000 0%, #000 88%, transparent 100%);
-}
-
-.agent-reasoning-stream-text {
-  white-space: normal;
-  word-break: break-word;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--color-text);
-}
-
-.agent-reasoning-stream-text.markdown-content > :first-child {
+.agent-reasoning-text.markdown-content > :first-child {
   margin-top: 0;
 }
 
-.agent-reasoning-stream-text.markdown-content > :last-child {
+.agent-reasoning-text.markdown-content > :last-child {
   margin-bottom: 0;
 }
 
-.agent-reasoning-stream-text.markdown-content
-  :where(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre) {
+.agent-reasoning-text.markdown-content :where(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre) {
   margin-top: 0;
   margin-bottom: 6px;
-}
-
-.agent-reasoning-stream-text.markdown-content :where(ul, ol) {
-  padding-left: 20px;
-}
-
-.agent-reasoning-stream-text.markdown-content li {
-  margin: 0;
-}
-
-.agent-reasoning-stream-text {
-  padding-bottom: 2px;
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .streaming-separator {

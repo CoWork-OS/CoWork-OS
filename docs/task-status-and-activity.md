@@ -86,9 +86,10 @@ list but is never the current one, because the task goes on after it. "Step N / 
 counts the same list. Step events of tool calls (`tool_lane:` step ids) and messages that arrive
 while a step runs, such as a sub-agent's report, don't change it.
 
-The reasoning card in the timeline appears only while the model's reasoning is streaming. It no
-longer falls back to a list of recent progress lines, because the status strip, the live plan, and
-the transcript already show them.
+While the model reasons, the timeline ends with a "Thinking" line. Its text shows when the line is
+opened, and the line leaves when the reasoning ends. An answer that is still being written looks like
+the finished message. Neither falls back to a list of recent progress lines, because the status
+strip, the live plan, and the transcript already show them.
 
 ## Trusted impact metrics
 

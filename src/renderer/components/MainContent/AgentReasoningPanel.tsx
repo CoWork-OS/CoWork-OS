@@ -1,84 +1,69 @@
-import { withoutAnswerSurfaceBlocks } from "../../../shared/answer-surfaces/blocks";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { MarkdownRenderer } from "../MarkdownRenderer";
 import { hasAgentReasoningPanelContent, type AgentReasoningPanelState } from "./task-feed-logic";
 
-export function AgentReasoningPanel(props: {
-  currentStep: { description: string } | null;
-  state: AgentReasoningPanelState;
-}) {
-  const { currentStep, state } = props;
+const FOLLOW_DISTANCE_PX = 24;
+
+/** The model's reasoning so far. Stays at the newest line until the reader scrolls up. */
+function ReasoningText({ text }: { text: string }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [followStream, setFollowStream] = useState(true);
-  const stepLabel = currentStep?.description?.trim() || "";
-  // The answer renders its interactive blocks itself; the preview shows only the prose.
-  const activeStreamText = withoutAnswerSurfaceBlocks(state.activeStreamText);
-  const streamSignature = activeStreamText;
+  const followRef = useRef(true);
 
-  const handleScroll = useCallback(() => {
+  useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (!element) return;
-    const nextFollow = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
-    setFollowStream((prev) => (prev === nextFollow ? prev : nextFollow));
-  }, []);
+    if (element && followRef.current) element.scrollTop = element.scrollHeight;
+  }, [text]);
 
-  useEffect(() => {
-    if (!scrollRef.current || !followStream) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [followStream, streamSignature]);
+  return (
+    <div
+      ref={scrollRef}
+      className="agent-reasoning-text markdown-content"
+      onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        followRef.current = scrollHeight - scrollTop - clientHeight < FOLLOW_DISTANCE_PX;
+      }}
+    >
+      <MarkdownRenderer withBreaks>{text}</MarkdownRenderer>
+    </div>
+  );
+}
 
-  useEffect(() => {
-    if (state.isStreaming) {
-      setFollowStream(true);
-    }
-  }, [currentStep?.description, state.isStreaming]);
-
+/**
+ * What the model is doing now, below the feed: a line about it, its reasoning behind a "Thinking"
+ * line, or the answer it is writing, which looks like the finished message.
+ */
+export function AgentReasoningPanel(props: {
+  state: AgentReasoningPanelState;
+  open: boolean;
+  onToggle: () => void;
+  renderAnswer: (text: string) => ReactNode;
+}) {
+  const { state, open, onToggle, renderAnswer } = props;
   if (!hasAgentReasoningPanelContent(state)) return null;
   if (state.isActivity) {
     return (
-      <div className="agent-live-activity">
-        <span className="work-sweep">{activeStreamText}</span>
+      <div className="agent-live-line">
+        <span className="work-sweep">{state.activeStreamText}</span>
       </div>
     );
   }
+  if (!state.isReasoning) return renderAnswer(state.activeStreamText);
 
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div className="agent-reasoning-panel">
-      <div className="agent-reasoning-panel-header">
-        <div className="agent-reasoning-panel-title">
-          <Sparkles size={13} strokeWidth={1.8} />
-          <span>Reasoning</span>
-        </div>
-        {stepLabel ? (
-          <span className="agent-reasoning-step" title={stepLabel}>
-            {stepLabel === "Thinking..." ? "Thinking" : stepLabel}
-          </span>
-        ) : null}
-        {!followStream && (
-          <button
-            type="button"
-            className="agent-reasoning-follow-btn"
-            onClick={() => {
-              if (scrollRef.current) {
-                scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-              }
-              setFollowStream(true);
-            }}
-          >
-            Jump to latest
-          </button>
-        )}
-      </div>
-      <div
-        ref={scrollRef}
-        className={`agent-reasoning-stream ${state.isStreaming ? "is-streaming" : ""}`}
-        onScroll={handleScroll}
+    <div className="agent-live-line">
+      <button
+        type="button"
+        className="agent-reasoning-toggle"
+        onClick={onToggle}
+        aria-expanded={open}
+        title={open ? "Hide the reasoning" : "Show the reasoning"}
       >
-        <div className="agent-reasoning-stream-text markdown-content">
-          <MarkdownRenderer withBreaks>{activeStreamText}</MarkdownRenderer>
-        </div>
-      </div>
+        <span className="work-sweep">Thinking</span>
+        <Chevron size={14} strokeWidth={2} aria-hidden="true" />
+      </button>
+      {open && <ReasoningText text={state.activeStreamText} />}
     </div>
   );
 }

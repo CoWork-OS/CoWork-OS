@@ -402,6 +402,17 @@ describe("spawn_agent results arrive as events", () => {
     );
   });
 
+  it("says that an agent without a result event still runs when the wait for it ends", async () => {
+    const s = scenario({ run: { metadata: { createdBy: "orchestrate_agents" } } });
+    const result = await s.registry.executeTool("wait_for_agent", {
+      task_id: "child-1",
+      timeout_seconds: 1,
+    });
+    expect(result).toMatchObject({ success: true, status: "running", task_id: "child-1" });
+    expect(result.error).toBeUndefined();
+    expect(result.message).toContain("call wait_for_agent again");
+  });
+
   it("returns a finished child's result at once", async () => {
     const s = scenario();
     s.node.status = "failed";

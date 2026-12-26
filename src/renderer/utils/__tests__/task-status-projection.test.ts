@@ -622,6 +622,47 @@ describe("status strip detail for stopped tasks", () => {
   });
 });
 
+describe("a wait for a sub-agent that still works", () => {
+  const group = (
+    id: string,
+    seq: number,
+    type: TaskEvent["type"],
+    payload: object,
+    status: string,
+  ) => ({ ...event(id, seq, type, { groupId: "tools:step:1", ...payload }), status }) as TaskEvent;
+  const step = { id: "tool_lane:step:use-1", description: "wait_for_agent" };
+  const result = { success: false, status: "running", pending: true, task_id: "child-1" };
+
+  it("is no failed activity", () => {
+    const events = [
+      event("result", 1, "tool_result", { tool: "wait_for_agent", result }),
+      group(
+        "lane",
+        2,
+        "timeline_step_finished",
+        { legacyType: "step_completed", message: "Sub-agent still running", step },
+        "completed",
+      ),
+    ];
+    const labels = events.map((_event, index) => {
+      const [activity] = deriveActivityGroups({
+        timelineItems: [
+          {
+            kind: "action_block",
+            blockId: "wait",
+            timestamp: 1_001,
+            events: events.slice(0, index + 1),
+          },
+        ],
+        planSteps: [],
+      });
+      expect(activity.status).not.toBe("failed");
+      return activity.latestActivityLabel;
+    });
+    expect(labels).toEqual(["Sub-agent still running", "Sub-agent still running"]);
+  });
+});
+
 describe("plainStepDescription", () => {
   it("strips emphasis underscores at word edges only", () => {
     expect(plainStepDescription("__Bold__ step_one")).toBe("Bold step_one");

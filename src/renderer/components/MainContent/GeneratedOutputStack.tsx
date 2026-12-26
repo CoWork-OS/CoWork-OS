@@ -15,7 +15,8 @@ type GeneratedOutputStackProps = {
 
 /**
  * The transcript row for outputs a stretch of a turn generated: one output keeps the large
- * inline preview, two or more draw as a strip of labelled thumbnails.
+ * inline preview, two or more draw as a strip of labelled thumbnails, and pictures the agent
+ * looked at as a row of pictures.
  */
 export function GeneratedOutputStack({
   items,
@@ -25,7 +26,7 @@ export function GeneratedOutputStack({
   onOpenViewer,
 }: GeneratedOutputStackProps) {
   if (items.length === 0) return null;
-  if (items.length === 1) {
+  if (items.length === 1 && !items[0].seen) {
     const [item] = items;
     return (
       <div className="conversation-artifact-stack">

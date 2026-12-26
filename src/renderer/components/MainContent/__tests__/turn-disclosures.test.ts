@@ -141,13 +141,13 @@ describe("applyTurnDisclosures", () => {
 
   // Live 2026-12-25: a film downloaded from a GPU machine, and the frames shown while it was
   // rendered, disappeared behind "Worked for ..." as soon as the agent answered.
-  it("keeps a folded turn's latest pictures in view", () => {
-    const pictures = (key: string) =>
+  it("keeps a folded turn's pictures in view, in one row", () => {
+    const pictures = (key: string, image: object = {}) =>
       ({
         kind: "image-stack",
         key,
         estimatedHeight: 300,
-        images: [{ path: `${key}.png`, eventIndex: 1 }],
+        images: [{ path: `${key}.png`, eventIndex: 1, ...image }],
         revision: key,
         visiblePerfEventId: null,
       }) as TaskFeedRow;
@@ -162,9 +162,38 @@ describe("applyTurnDisclosures", () => {
     );
     expect(keysOf(rows)).toEqual([
       `turn-header:${INITIAL_TURN_ID}`,
-      "frame-2",
+      `turn-pictures:${INITIAL_TURN_ID}`,
       "event:answer-render",
     ]);
+    const shown = (feed: TaskFeedRow[]) =>
+      applyTurnDisclosures(feed, {
+        isTaskWorking: false,
+        taskStartedAt: 100,
+        isTurnExpanded: () => false,
+      }).rows.flatMap((row) => (row.kind === "image-stack" ? row.images : []).map((i) => i.path));
+    expect(
+      shown([
+        pictures("a"),
+        pictures("b"),
+        eventRow("x", 130, "assistant_message", { message: "Done." }),
+      ]),
+    ).toEqual(["a.png", "b.png"]);
+    // The answer shows the last version of the still; the earlier one is a different picture.
+    const still = { seen: true, sourcePath: "still.png" };
+    const versions = [pictures("v1", still), pictures("v2", still)];
+    expect(
+      shown([
+        ...versions,
+        eventRow("x", 130, "assistant_message", { message: "Done.\n\n![Still](still.png)" }),
+      ]),
+    ).toEqual(["v1.png"]);
+    expect(
+      shown([
+        ...versions,
+        eventRow("x", 130, "assistant_message", { message: "Done." }),
+        pictures("result", { path: "still.png" }),
+      ]),
+    ).toEqual(["v1.png", "still.png"]);
   });
 
   it("keeps a folded turn's new video in view, unless the answer plays it", () => {

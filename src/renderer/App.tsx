@@ -7596,9 +7596,11 @@ export function App() {
   const sessionToolUsage = useSessionToolUsage(
     selectedTask?.id,
     projectedTaskEvents,
-    !remoteTaskView && !replayControls.isReplayMode && selectedTaskTimelineHistory.hasMoreHistory
-      ? selectedTaskTimelineHistory.cursor
-      : null,
+    selectedTaskTimelineHistory.hasMoreHistory ? selectedTaskTimelineHistory.cursor : null,
+    {
+      enabled: !remoteTaskView && !replayControls.isReplayMode,
+      windowIsFull: events.length >= MAX_TIMELINE_HISTORY_EVENTS,
+    },
   );
   const rightPanelChildTasks = remoteTaskView ? [] : childTasks;
   const rightPanelHasActiveChildren = useMemo(

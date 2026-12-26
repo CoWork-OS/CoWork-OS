@@ -137,7 +137,8 @@ function collectTextLineBottoms(root: HTMLElement): number[] {
 
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (!node.textContent?.trim()) continue;
+    // A folded quote still reports its hidden lines, which would lie over the message below it.
+    if (!node.textContent?.trim() || node.parentElement?.closest(".user-quote")) continue;
 
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -287,30 +288,84 @@ export const MessageForkButton = memo(function MessageForkButton({
   );
 });
 
+/** The quoted part of an answer inside the reply to it: two lines, the rest on click. */
+function UserQuote({
+  text,
+  textRef,
+  open,
+  onToggle,
+}: {
+  text: string;
+  textRef: React.Ref<HTMLSpanElement>;
+  open: boolean;
+  /** Missing when the whole quote already shows. */
+  onToggle?: () => void;
+}) {
+  const content = (
+    <span ref={textRef} className="user-quote-text">
+      {open ? text.trim() : text.replace(/\s+/g, " ").trim()}
+    </span>
+  );
+  const className = `user-quote${open ? " open" : ""}`;
+  if (!onToggle) {
+    return (
+      <div className={className} role="note" aria-label="Quoted text">
+        {content}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-expanded={open}
+      title={open ? "Show less of the quote" : "Show the whole quote"}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {content}
+    </button>
+  );
+}
+
 // Collapsible user message bubble - limits height and expands on click
 export function CollapsibleUserBubble({
   children,
   actions,
+  quote,
 }: {
   children: React.ReactNode;
+  /** The part of an earlier answer this message replies to, shown above its text. */
+  quote?: string;
   /** Buttons that show beside the bubble, so they take no height of their own. */
   actions?: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [needsCollapse, setNeedsCollapse] = useState(false);
   const [collapsedHeight, setCollapsedHeight] = useState(COLLAPSED_USER_BUBBLE_MAX_HEIGHT);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [quoteFolds, setQuoteFolds] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  const quoteRef = useRef<HTMLSpanElement>(null);
 
   const measure = useCallback(() => {
     const node = contentRef.current;
     if (!node) return;
+
+    // An open quote has no hidden lines to measure; it stays foldable.
+    const quoteNode = quoteRef.current;
+    if (quoteNode && !quoteOpen) {
+      setQuoteFolds(quoteNode.scrollHeight > quoteNode.clientHeight + 1);
+    }
 
     const shouldCollapse = node.scrollHeight > COLLAPSED_USER_BUBBLE_MAX_HEIGHT;
     setNeedsCollapse(shouldCollapse);
     setCollapsedHeight(
       shouldCollapse ? getSafeCollapsedUserBubbleHeight(node) : COLLAPSED_USER_BUBBLE_MAX_HEIGHT,
     );
-  }, []);
+  }, [quoteOpen]);
 
   useLayoutEffect(() => {
     measure();
@@ -326,9 +381,18 @@ export function CollapsibleUserBubble({
     const observer = new ResizeObserver(() => measure());
     observer.observe(node);
     return () => observer.disconnect();
-  }, [children, measure]);
+  }, [children, quote, measure]);
 
   const collapsed = needsCollapse && !expanded;
+  const toggleQuote = () => {
+    // Opening the quote opens the whole message, so the bubble's height limit never cuts it.
+    if (!quoteOpen) setExpanded(true);
+    setQuoteOpen(!quoteOpen);
+  };
+  const toggleExpanded = () => {
+    if (expanded) setQuoteOpen(false);
+    setExpanded(!expanded);
+  };
 
   return (
     <>
@@ -341,13 +405,21 @@ export function CollapsibleUserBubble({
             if (collapsed) setExpanded(true);
           }}
         >
+          {quote && (
+            <UserQuote
+              text={quote}
+              textRef={quoteRef}
+              open={quoteOpen}
+              onToggle={quoteFolds ? toggleQuote : undefined}
+            />
+          )}
           {children}
           {collapsed && <div className="user-bubble-fade" />}
         </div>
         {actions}
       </div>
       {needsCollapse && (
-        <button className="user-bubble-expand-btn" onClick={() => setExpanded(!expanded)}>
+        <button className="user-bubble-expand-btn" onClick={toggleExpanded}>
           {collapsed ? "Show more" : "Show less"}
         </button>
       )}

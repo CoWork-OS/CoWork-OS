@@ -10929,12 +10929,12 @@ function MainContentComponent({
         >
           {quotedAssistantMessage && (
             <div className="composer-quoted-assistant">
-              <div className="composer-quoted-assistant-copy">
-                <span className="composer-quoted-assistant-icon">↪</span>
-                <span className="composer-quoted-assistant-text">
-                  {summarizeQuotedAssistantMessage(quotedAssistantMessage.message, 420)}
-                </span>
-              </div>
+              <span
+                className="composer-quoted-assistant-text"
+                title={quotedAssistantMessage.message}
+              >
+                {summarizeQuotedAssistantMessage(quotedAssistantMessage.message, 420)}
+              </span>
               <button
                 type="button"
                 className="composer-quoted-assistant-clear"

@@ -605,6 +605,8 @@ export function findLastAssistantResponse(events: readonly TaskEvent[]): TaskEve
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
     const type = getEffectiveTaskEventType(event);
+    // The app's own message with a new video carries no reply, so it has no buttons to show.
+    if (event.payload?.generatedBy === "media_preview") continue;
     if (type === "assistant_message") return event;
     if (type !== "task_completed" || !getCompletionSummaryText(event)) continue;
     const prior = findLastPublicAssistantMessage(events, i);

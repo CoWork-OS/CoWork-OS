@@ -2697,8 +2697,7 @@
 }
 
 .chat-message.user-message .chat-bubble,
-.chat-message.assistant-message .chat-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-message.assistant-message .chat-bubble {
   font-family: var(
     --font-google-sans,
     "Google Sans Flex",
@@ -2964,88 +2963,49 @@
   text-decoration: none;
 }
 
-.quoted-follow-up-shell {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  width: min(100%, 960px);
+/* A reply to part of an answer carries that part above its own text, inside the bubble. Colors
+   come from the bubble's text color, so the quote also reads on the dark bot bubble. */
+.user-quote {
+  display: block;
+  width: 100%;
+  margin: 1px 0 9px;
+  padding: 0 0 0 10px;
+  border: none;
+  border-left: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
 }
 
-/* What the reply is about: a quiet note above the bubble, in the font of the conversation. */
-.quoted-follow-up-context {
-  display: flex;
-  align-self: flex-end;
-  align-items: flex-start;
-  gap: 8px;
-  max-width: min(72%, 620px);
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
+button.user-quote {
+  cursor: pointer;
+}
+
+button.user-quote:hover {
+  border-left-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+button.user-quote:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.user-quote-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-size: 13px;
   line-height: 1.45;
+  opacity: 0.72;
 }
 
-.quoted-follow-up-context-icon {
-  flex-shrink: 0;
-  font-size: 15px;
-  line-height: 1.25;
-}
-
-.quoted-follow-up-context-text {
-  min-width: 0;
-  max-height: 112px;
-  overflow: auto;
-}
-
-.quoted-follow-up-context-text.markdown-content > :first-child {
-  margin-top: 0;
-}
-
-.quoted-follow-up-context-text.markdown-content > :last-child {
-  margin-bottom: 0;
-}
-
-.quoted-follow-up-context-text.markdown-content :where(p, ul, ol, blockquote, pre) {
-  margin-top: 2px;
-  margin-bottom: 2px;
-}
-
-.quoted-follow-up-context-text.markdown-content table {
-  margin: 4px 0;
-  font-size: 11.5px;
-}
-
-.quoted-follow-up-context-text.markdown-content th,
-.quoted-follow-up-context-text.markdown-content td {
-  padding: 3px 6px;
-}
-
-.quoted-follow-up-reply {
-  align-self: flex-end;
-}
-
-.quoted-follow-up-reply > :first-child {
-  margin-top: 0;
-}
-
-.quoted-follow-up-reply > :last-child {
-  margin-bottom: 0;
-}
-
-.quoted-follow-up-reply :where(p, ul, ol, blockquote, pre, code, strong, em, a) {
-  color: inherit;
-}
-
-.quoted-follow-up-reply :where(p) {
-  margin: 0;
-  font-size: 1em;
-  line-height: 1.5;
-}
-
-.quoted-follow-up-attachments {
-  align-self: flex-end;
-  max-width: min(72%, 420px);
-  margin-top: -2px;
+.user-quote.open .user-quote-text {
+  display: block;
+  white-space: pre-wrap;
 }
 
 /* Message-level thumbs feedback: a chosen thumb fills in. */
@@ -12660,25 +12620,20 @@ button.collab-timeline-thought-agent:hover {
   background: color-mix(in srgb, var(--color-accent) 5%, #ffffff);
 }
 
-.chat-bubble.user-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-bubble.user-bubble {
   font-size: 15px;
   line-height: 1.6;
 }
 
-.chat-bubble.user-bubble,
-.quoted-follow-up-reply {
+.chat-bubble.user-bubble {
   max-width: min(72%, 620px);
   background: var(--cw-user-bubble-bg);
   border: none;
   border-radius: 18px;
   padding: 13px 19px;
+  max-height: 264px;
   /* The bubble clips its overflow, so a long URL, path or token was cut off unread. */
   overflow-wrap: anywhere;
-}
-
-.chat-bubble.user-bubble {
-  max-height: 264px;
 }
 
 .theme-light .chat-bubble.user-bubble {
@@ -15219,8 +15174,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 }
 
 /* Outranks the generic 13px `.chat-message.user-message .chat-bubble` rule. */
-.chat-message.user-message .chat-bubble.user-bubble,
-.chat-message.user-message .quoted-follow-up-reply {
+.chat-message.user-message .chat-bubble.user-bubble {
   font-family: var(--cw-transcript-font);
   font-size: var(--cw-transcript-body-size);
   line-height: 1.6;

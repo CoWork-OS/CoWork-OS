@@ -74,15 +74,17 @@ function PlayGlyph() {
 function OutputStripTile({
   item,
   workspacePath,
+  pictures,
   onOpen,
 }: {
   item: GeneratedImageCard;
   workspacePath: string;
+  pictures: boolean;
   onOpen: (path: string) => void;
 }) {
   const kind = item.kind === "video" ? "video" : "image";
   const [thumbnail, markFailed] = useOutputThumbnail(item.path, workspacePath, kind);
-  const label = getOutputTileLabel(item.path);
+  const label = getOutputTileLabel(item.sourcePath ?? item.path);
 
   return (
     <li className="output-strip-item">
@@ -91,7 +93,7 @@ function OutputStripTile({
         className="output-strip-tile"
         data-status={thumbnail.status}
         data-kind={kind}
-        title={item.path}
+        title={item.sourcePath ?? item.path}
         aria-label={`Open ${label}`}
         onClick={() => onOpen(item.path)}
       >
@@ -122,7 +124,7 @@ function OutputStripTile({
           )}
           {kind === "video" && <PlayGlyph />}
         </span>
-        <span className="output-strip-label">{label}</span>
+        {!pictures && <span className="output-strip-label">{label}</span>}
       </button>
     </li>
   );
@@ -138,7 +140,8 @@ type OutputThumbnailStripProps = {
 
 /**
  * A turn's generated images and videos as one wrapping row of small labelled tiles. Each tile
- * opens its file in the viewer; past the cap a "+N more" tile shows the rest.
+ * opens its file in the viewer; a folded strip starts with a "+N earlier" tile for the rest.
+ * Pictures the agent looked at draw larger, uncropped and without names.
  */
 export function OutputThumbnailStrip({
   items,
@@ -148,33 +151,39 @@ export function OutputThumbnailStrip({
   onOpen,
 }: OutputThumbnailStripProps) {
   const { visible, hiddenCount } = getVisibleOutputStripItems(items, expanded);
-  const outputNoun = items.length === 1 ? "output" : "outputs";
+  const pictures = items.some((item) => item.seen);
+  const noun = `${pictures ? "picture" : "generated output"}${items.length === 1 ? "" : "s"}`;
+  const hiddenNoun = `${pictures ? "picture" : "output"}${hiddenCount === 1 ? "" : "s"}`;
 
   return (
-    <ul className="output-strip" aria-label={`${items.length} generated ${outputNoun}`}>
-      {visible.map((item) => (
-        <OutputStripTile
-          key={item.path}
-          item={item}
-          workspacePath={workspacePath}
-          onOpen={onOpen}
-        />
-      ))}
+    <ul
+      className={`output-strip${pictures ? " output-strip-pictures" : ""}`}
+      aria-label={`${items.length} ${noun}`}
+    >
       {hiddenCount > 0 && (
         <li className="output-strip-item">
           <button
             type="button"
             className="output-strip-tile output-strip-more"
-            aria-label={`Show ${hiddenCount} more generated ${hiddenCount === 1 ? "output" : "outputs"}`}
+            aria-label={`Show ${hiddenCount} earlier ${hiddenNoun}`}
             onClick={onExpand}
           >
             <span className="output-strip-thumb">
               <span className="output-strip-more-count">+{hiddenCount}</span>
             </span>
-            <span className="output-strip-label">more</span>
+            {!pictures && <span className="output-strip-label">earlier</span>}
           </button>
         </li>
       )}
+      {visible.map((item) => (
+        <OutputStripTile
+          key={item.path}
+          item={item}
+          workspacePath={workspacePath}
+          pictures={pictures}
+          onOpen={onOpen}
+        />
+      ))}
     </ul>
   );
 }

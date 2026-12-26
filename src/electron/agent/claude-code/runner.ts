@@ -741,17 +741,23 @@ export class ClaudeCodeRunner {
           if (success) commands.start(id, text(call.input.command), cwd);
           commands.finish(id, output, success);
         }
-        const hasPicture =
-          Array.isArray(block.content) &&
-          block.content.some((part) => isRecord(part) && part.type === "image");
+        const image = Array.isArray(block.content)
+          ? block.content.find((part) => isRecord(part) && part.type === "image")
+          : undefined;
+        const imageSource = isRecord(image?.source) ? image.source : {};
         const picture =
-          hasPicture && call.tool === "read_file" && options.files.lookedAt(text(call.input.path));
+          image && call.tool === "read_file"
+            ? options.files.lookedAt(text(call.input.path), {
+                mediaType: text(imageSource.media_type),
+                data: text(imageSource.data),
+              })
+            : undefined;
         emitEvent("tool_result", {
           tool: call.tool,
           toolUseId: id,
           ...(call.tool === "run_command" || (call.path && success) ? {} : { ownRow: true }),
           success,
-          ...(picture ? { picturePath: picture } : {}),
+          ...picture,
           ...(success ? { result: { output } } : { error: output }),
         });
         // Only a change the person allowed, and that worked, counts.

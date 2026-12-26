@@ -11,7 +11,9 @@ import {
   hasTaskOutputs,
 } from "../../utils/task-outputs";
 import {
+  collectFoldedTurnPictures,
   collectMarkdownEmbeddedImageNames,
+  estimateGeneratedImageStackHeight,
   isReadableAssistantMessage,
   type GeneratedImageCard,
 } from "./artifact-logic";
@@ -73,6 +75,8 @@ export type TaskFeedRow =
       key: string;
       estimatedHeight: number;
       images: GeneratedImageCard[];
+      /** Only the newest show, with a tile that opens the rest: the work of a finished turn. */
+      folded?: boolean;
       revision: string;
       visiblePerfEventId: null;
     }
@@ -1052,6 +1056,8 @@ export function applyTurnDisclosures(
     runStops?: readonly RunStop[];
     /** Messages that stay in view when their turn folds: the person's answers to questions. */
     keptEventIds?: { has(eventId: string): boolean };
+    /** The person opened all pictures of a folded turn. */
+    isPictureRowExpanded?: (rowKey: string) => boolean;
   },
 ): { rows: TaskFeedRow[]; turns: TaskTurnSummary[] } {
   const segments: Array<{ id: string; userRow: TaskFeedRow | null; body: TaskFeedRow[] }> = [];
@@ -1159,20 +1165,42 @@ export function applyTurnDisclosures(
     } else {
       // Folded work still surfaces what needs attention: failures and requests for action.
       // The turn's live canvas is what it made, so its latest card stays in view too, and so do
-      // its latest pictures or video, unless the answer shows them itself.
+      // its latest video and all its pictures, in one row, unless the answer shows them itself.
       const latest = (made: (row: TaskFeedRow) => boolean) => [...work].reverse().find(made);
       const lastCanvasRow = latest((row) => row.kind === "timeline" && row.item.kind === "canvas");
       const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
       const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
-      const lastPicturesRow = latest(
-        (row) =>
-          row.kind === "image-stack" || getNewVideoNames(row).some((name) => !inAnswer.has(name)),
+      const lastVideoRow = latest((row) =>
+        getNewVideoNames(row).some((name) => !inAnswer.has(name)),
       );
+      const picturesOf = (part: TaskFeedRow[]) =>
+        part.flatMap((row) => (row.kind === "image-stack" ? row.images : []));
+      const pictures = collectFoldedTurnPictures(picturesOf(work), {
+        embeddedNames: inAnswer,
+        images: picturesOf(delivered),
+      });
+      const lastPicturesRow = latest((row) => row.kind === "image-stack");
       for (const row of work) {
+        if (row === lastPicturesRow && pictures.length > 0) {
+          const key = `turn-pictures:${segment.id}`;
+          const expanded = options.isPictureRowExpanded?.(key) === true;
+          rows.push({
+            kind: "image-stack",
+            key,
+            estimatedHeight: estimateGeneratedImageStackHeight(pictures, expanded),
+            images: pictures,
+            folded: true,
+            revision: `${expanded ? "expanded" : "folded"}:${pictures
+              .map((picture) => `${picture.path}:${picture.eventId ?? "none"}`)
+              .join("|")}`,
+            visiblePerfEventId: null,
+          });
+          continue;
+        }
         const keptEventId = getTaskFeedRowEvent(row)?.id;
         if (
           row === lastCanvasRow ||
-          row === lastPicturesRow ||
+          row === lastVideoRow ||
           (keptEventId && options.keptEventIds?.has(keptEventId))
         ) {
           rows.push(row);

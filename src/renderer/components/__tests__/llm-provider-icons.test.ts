@@ -1,0 +1,51 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { LLM_PROVIDER_TYPES } from "../../../shared/types";
+import { LLMProviderIcon } from "../llm-provider-icons";
+import { ModelDropdown } from "../MainContent/ModelDropdown";
+
+const icon = (provider: string) =>
+  renderToStaticMarkup(createElement(LLMProviderIcon, { provider }));
+const isNeutral = (markup: string) => markup.includes("lucide");
+
+describe("LLM provider icons", () => {
+  it("shows a logo for every provider that has one, and never a broken image", () => {
+    const neutral = LLM_PROVIDER_TYPES.filter((provider) => isNeutral(icon(provider)));
+    expect(neutral).toEqual([
+      "openai-compatible",
+      "moa",
+      "hopscotch",
+      "anthropic-compatible",
+      "rapid-mlx",
+    ]);
+    for (const provider of LLM_PROVIDER_TYPES) {
+      const markup = icon(provider);
+      expect(markup, provider).toMatch(/<svg|<img[^>]* src="[^"]+"/);
+      expect(markup, provider).toContain('aria-hidden="true"');
+    }
+  });
+
+  it("does not give an unknown provider another company's logo", () => {
+    expect(isNeutral(icon("my-endpoint"))).toBe(true);
+    expect(isNeutral(icon("constructor"))).toBe(true);
+  });
+
+  it("tells Claude Code and the Anthropic API apart in the model button", () => {
+    const button = (chosen: boolean) =>
+      renderToStaticMarkup(
+        createElement(ModelDropdown, {
+          models: [],
+          selectedModel: "opus",
+          selectedProvider: "anthropic",
+          variant: "label",
+          onModelChange: () => {},
+          claudeCode: { chosen, problem: null, onChoose: () => {} },
+        }),
+      );
+    expect(button(false)).toContain(icon("anthropic").match(/ d="([^"]+)"/)![1]);
+    expect(button(false)).toContain("currently anthropic, opus");
+    expect(button(true)).toContain(icon("claude-code").match(/src="([^"]+)"/)![1]);
+    expect(button(true)).toContain("currently Claude Code");
+  });
+});

@@ -7,7 +7,7 @@ import type {
   LLMReasoningEffort,
 } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
-import { getLLMProviderIcon } from "../llm-provider-icons";
+import { LLMProviderIcon } from "../llm-provider-icons";
 import { getModelDetail } from "../../utils/model-detail";
 import "./model-source-picker.css";
 
@@ -130,7 +130,7 @@ export function ModelSourcePicker({
                 title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
               >
                 <span className="msp-source-icon" aria-hidden="true">
-                  {getLLMProviderIcon(provider.type)}
+                  <LLMProviderIcon provider={provider.type} size={14} />
                 </span>
                 <span>{provider.name}</span>
                 {modelInUse && provider.type === selectedProvider && (

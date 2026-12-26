@@ -178,10 +178,6 @@
   text-overflow: ellipsis;
 }
 
-.claude-code-chip-limit::before {
-  content: "· ";
-}
-
 .claude-code-chip.warning {
   color: var(--color-text-primary);
 }

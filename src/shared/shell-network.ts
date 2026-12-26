@@ -15,7 +15,7 @@
  * targets it runs. A command that cannot be tokenized is matched as a whole.
  */
 
-import { maskWrittenFileContents } from "./written-file-heredocs";
+import { endsOutsideQuotesAndComments, maskWrittenFileContents } from "./written-file-heredocs";
 
 // A command name starts the text or follows whitespace, a shell operator, a
 // quote (`sh -c "curl …"`), a backtick or a backslash, and ends the same way.
@@ -767,6 +767,95 @@ function maskDataIn(command: string, keepLength: boolean): string {
         keepLength,
       )
     : command;
+}
+
+/**
+ * What may run beside such an `rm`. An unknown name could be a function of the person's shell that
+ * changes the folder, as `z` does.
+ */
+const KEEPS_THE_FOLDER =
+  /^(?:rm|cd|mkdir|rmdir|ls|cat|echo|printf|pwd|sleep|wait|test|\[|\[\[|\]\]|true|false|done|fi|seq|date|du|df|stat|file|wc|head|tail|grep|egrep|fgrep|sort|uniq|cut|tr|sed|awk|tee|touch|chmod|cp|cmp|diff|find|jobs|kill|pkill|pgrep|ps|nohup|caffeinate|python(?:3(?:\.\d+)?)?|node|ffmpeg|ffprobe|blender|magick|sips|clang|clang\+\+|gcc|g\+\+|cc|c\+\+|swiftc|rustc|cargo|go|xcrun|make|cmake)$/;
+
+/** A plain relative path: no hidden part, no `..`, nothing the shell expands but `*`. */
+const DELETE_TARGET = /^(?:[\w@%+=,][\w@%+=,.-]*\/)*[\w@%+=,*][\w@%+=,.*-]*\/?$/;
+
+/**
+ * The commands of a text with what stands in quoted heredocs blanked out, at the same places.
+ * Null when it can't be told where a heredoc ends.
+ */
+function withoutHeredocBodies(command: string): string | null {
+  const lines = command.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!lines[index].includes("<<")) continue;
+    const operator = /<<(-?)[ \t]*(['"])([A-Za-z_]\w*)\2/.exec(lines[index]);
+    if (!operator || /<<<|\(\(/.test(lines[index]) || lines[index].split("<<").length !== 2) {
+      return null;
+    }
+    const before = [...lines.slice(0, index), lines[index].slice(0, operator.index)].join("\n");
+    if (!endsOutsideQuotesAndComments(before)) return null;
+    const end = lines.findIndex(
+      (line, at) => at > index && (operator[1] ? line.replace(/^\t+/, "") : line) === operator[3],
+    );
+    if (end < 0) return null;
+    for (let at = index + 1; at <= end; at += 1) lines[at] = " ".repeat(lines[at].length);
+    index = end;
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Each `rm` in a command that only deletes files named by plain relative paths, with those paths,
+ * and the folders the command changes to. Null when it does anything that could make such a path
+ * lead out of the folder it starts in, such as an absolute `cd`, or that brings files in (`mv`).
+ */
+export function plainRelativeDeletes(command: string): {
+  deletes: Array<{ start: number; end: number; targets: string[] }>;
+  folders: string[];
+} | null {
+  if (!/\brm\b/.test(command) || /CDPATH/i.test(command)) return null;
+  const text = withoutHeredocBodies(command)
+    // `F=(75 98)` is a list of values, not commands in brackets.
+    ?.replace(/(?<=^|[\s;&])\w+=\([\w \t.,-]*\)/g, (list) => " ".repeat(list.length));
+  const tokens = text === undefined ? null : tokenizeShell(text);
+  if (text === undefined || !tokens) return null;
+  if (mayRedefineCommands(tokens, splitSegments(tokens, text.length))) return null;
+  const commands = simpleCommands(tokens);
+  const folders: string[] = [];
+  const staysInside = commands.every(({ words: all }) => {
+    if (all[0]?.text === "for") return true;
+    const words = withoutReservedWords(all);
+    const written = words.find((word) => !/^(?:time$|\w+=)/.test(word.text))?.text;
+    if (written === undefined) return true;
+    // `B=/path/to/blender; $B …`, when the command sets it once.
+    const variable = /^\$(\w+)$/.exec(written)?.[1];
+    const value =
+      variable && text.match(new RegExp(String.raw`(?<![$\w])${variable}\b`, "g"))?.length === 1
+        ? new RegExp(String.raw`(?:^|[\s;&])${variable}=([^\s;&]*)`).exec(text)?.[1]
+        : undefined;
+    const name = variable ? (value ?? "") : written;
+    // A program run by its path can't change the folder of the shell.
+    if (!KEEPS_THE_FOLDER.test(name) && !/^[\w.-]*\/[\w./-]*\w$/.test(name)) return false;
+    if (name !== "cd") return true;
+    const target = words[1]?.text ?? "";
+    folders.push(target);
+    return words.length === 2 && !target.includes("*") && DELETE_TARGET.test(target);
+  });
+  if (!staysInside) return null;
+  const deletes = commands.flatMap((simple) => {
+    const words = withoutReservedWords(simple.words);
+    if (words[0]?.text !== "rm" || simple.after === "(" || simple.after === "`") return [];
+    const targets: string[] = [];
+    for (const { text: word } of words.slice(1)) {
+      if (/^-[rRfvd]+$/.test(word)) continue;
+      const target = word.replace(/^(["'])(.*)\1$/, "$2");
+      // A pattern needs a folder in front of it, so it can't mean everything there is.
+      if (word.startsWith("-") || !DELETE_TARGET.test(target)) return [];
+      if (target.includes("*") && !/^[^*]+\/[^/]+$/.test(target)) return [];
+      targets.push(target);
+    }
+    return targets.length > 0 ? [{ start: words[0].start, end: words[0].end, targets }] : [];
+  });
+  return deletes.length > 0 ? { deletes, folders } : null;
 }
 
 /** Sensitive command names, matched where a command runs rather than anywhere in the text. */

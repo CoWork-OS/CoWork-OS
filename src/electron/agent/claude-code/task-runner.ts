@@ -80,6 +80,7 @@ export function createClaudeCodeTaskRunner(input: {
         requireExplicitApproval: access !== "full",
         noStandingApproval: true,
         askInFullAccess: true,
+        startsInOwnFolder: access === "full" && question.startsInOwnFolder === true,
         signal,
       }),
     askQuestions,

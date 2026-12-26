@@ -24364,7 +24364,7 @@ You are continuing a previous conversation. The context from the previous conver
         parentTask: this.task,
         parentSummary: this.buildResultSummary() || "(no result summary available)",
         outputSummary: this.buildTaskOutputSummary(),
-        timeoutMs: 120_000,
+        workspacePath: this.workspace.path,
         explicit: true,
       });
       if (this.cancelled) {
@@ -24403,7 +24403,7 @@ You are continuing a previous conversation. The context from the previous conver
         message: "Verification agent timed out",
         childTaskId: result.childTaskId,
       });
-      logger.info(`${this.logTag} Verification agent timed out after 120000ms`);
+      logger.info(`${this.logTag} Verification agent timed out`);
     } catch (error: Any) {
       logger.error(
         `${this.logTag} Verification agent error (non-blocking):`,

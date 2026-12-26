@@ -1,7 +1,7 @@
 import { withRunEvidence } from "./run-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolAttempt, ToolAttemptEffect } from "../../../shared/types";
-import { BACKGROUND_STARTED } from "../../database/tool-attempt-sql";
+import { AGENT_RECORD, BACKGROUND_STARTED } from "../../database/tool-attempt-sql";
 import { createLogger } from "../../utils/logger";
 import { normalizeToolOutcome, projectToolResult, type CanonicalToolOutcome } from "./tool-outcome";
 import { resolveToolEffect, suggestedReadBackTool, toolCallTarget } from "./tool-effect";
@@ -187,6 +187,17 @@ function expectedFileDigest(name: string, input: unknown): string | undefined {
   )
     return;
   return digest(write.content);
+}
+
+/** The call broke off, but CoWork's own records show that its sub-agent was started. */
+export class AgentStartedError extends Error {
+  constructor(toolName: string, reason: string) {
+    super(
+      `${toolName} did not finish (${reason}), but its sub-agent was started and may still be ` +
+        "running. Do not start it again. Find it with list_agents, then use wait_for_agent.",
+    );
+    this.name = "AgentStartedError";
+  }
 }
 
 /** An unrecorded mutation must stop before any tool handler can run. */
@@ -410,13 +421,15 @@ export class ToolAttemptTracker {
     if (!handle) return;
     const { attempt } = handle;
     this.active.delete(attempt.id);
-    const status = outcome.success
-      ? "completed"
-      : outcome.status === "unknown"
-        ? "unknown"
-        : outcome.status === "cancelled"
-          ? "cancelled"
-          : "failed";
+    // An agent that outlasted the wait was still started, so a retry must not start it again.
+    const status =
+      outcome.success || outcome.agentRunning
+        ? "completed"
+        : outcome.status === "unknown"
+          ? "unknown"
+          : outcome.status === "cancelled"
+            ? "cancelled"
+            : "failed";
     // Do not store provider exception text or raw payloads in the ledger.
     let reason = outcome.reason?.slice(0, 200) ?? "no final result";
     try {
@@ -435,6 +448,10 @@ export class ToolAttemptTracker {
             : outcome.status,
       );
       if (saved?.status === status && (status !== "unknown" || outcome.pending)) return;
+      if (status === "unknown" && saved?.resolution === AGENT_RECORD) {
+        if (saved.status === "completed") throw new AgentStartedError(attempt.toolName, reason);
+        return;
+      }
       if (saved?.status === "cancelled" && saved.reason === "not_dispatched") {
         if (outcome.success || outcome.pending)
           throw new IntentNotRecordedError(
@@ -453,7 +470,8 @@ export class ToolAttemptTracker {
         return;
       if (saved?.status !== status) reason = "the result could not be recorded";
     } catch (error) {
-      if (error instanceof IntentNotRecordedError) throw error;
+      if (error instanceof IntentNotRecordedError || error instanceof AgentStartedError)
+        throw error;
       logger.warn("Could not save tool outcome", attempt.toolName, error);
       reason = "the result could not be recorded";
     }

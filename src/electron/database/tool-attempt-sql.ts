@@ -46,6 +46,12 @@ export class UnresolvedEffectsError extends Error {
   }
 }
 
+/** Resolution of a sub-agent call that CoWork's own record of the started agents decided. */
+export const AGENT_RECORD = "agent_record";
+
+/** Tools whose only effect is a run that CoWork itself saves before any agent starts. */
+const STARTS_RECORDED_AGENTS = "('spawn_agent','orchestrate_agents')";
+
 /** Reason of a completed `run_command` whose process may still be running in the background. */
 export const BACKGROUND_STARTED = "background_started";
 
@@ -292,6 +298,64 @@ export class ToolAttemptStore {
       .immediate();
   }
 
+  /**
+   * Starting a sub-agent changes only CoWork's own database, so that decides an unclear call and
+   * nobody has to check it. `onlyStarted` is for a handler that may still be saving its run: a
+   * missing run proves nothing then. A remote agent that may or may not have received the work
+   * stays unknown.
+   */
+  private settleAgentStart(id: string, onlyStarted = false): void {
+    const call = this.db
+      .prepare(`SELECT id, task_id, tool_name, started_at, finished_at FROM tool_attempts
+        WHERE id=? AND status='unknown' AND tool_name IN ${STARTS_RECORDED_AGENTS}`)
+      .get(id) as
+      | {
+          id: string;
+          task_id: string;
+          tool_name: string;
+          started_at: number;
+          finished_at: number | null;
+        }
+      | undefined;
+    if (!call) return;
+    // Runs saved before the call was noted on them are matched by the time of the call.
+    const runs = this.db
+      .prepare(`SELECT EXISTS(SELECT 1 FROM orchestration_graph_nodes n WHERE n.run_id=r.id
+          AND n.dispatch_target='remote_acp' AND n.remote_task_id IS NULL
+          AND n.status NOT IN ('pending','ready','completed','failed')) AS unclear
+        FROM orchestration_graph_runs r
+        WHERE r.root_task_id=? AND json_extract(r.metadata,'$.createdBy')=?
+          AND CASE WHEN json_extract(r.metadata,'$.toolAttemptId') IS NULL
+            THEN r.created_at BETWEEN ? AND ?
+            ELSE json_extract(r.metadata,'$.toolAttemptId')=? END`)
+      .all(
+        call.task_id,
+        call.tool_name,
+        call.started_at,
+        call.finished_at ?? Date.now(),
+        call.id,
+      ) as { unclear: number }[];
+    if (runs.some((run) => run.unclear) || (onlyStarted && !runs.length)) return;
+    this.db
+      .prepare(`UPDATE tool_attempts SET status=?, reason=?, resolution='${AGENT_RECORD}'
+        WHERE id=? AND status='unknown'`)
+      .run(
+        runs.length ? "completed" : "cancelled",
+        runs.length ? "agent_started" : "not_dispatched",
+        call.id,
+      );
+  }
+
+  /** At startup, for calls that an earlier process or version left unclear. Returns their tasks. */
+  reconcileAgentStarts(): string[] {
+    const calls = this.db
+      .prepare(`SELECT id, task_id FROM tool_attempts
+        WHERE status='unknown' AND tool_name IN ${STARTS_RECORDED_AGENTS}`)
+      .all() as { id: string; task_id: string }[];
+    for (const call of calls) this.settleAgentStart(call.id);
+    return [...new Set(calls.map((call) => call.task_id))];
+  }
+
   /** Recover if the process died after operation persistence but before notification. */
   reconcileApplications(): void {
     const pending = this.db
@@ -426,6 +490,10 @@ export class ToolAttemptStore {
     ) {
       row = this.db.prepare("SELECT * FROM tool_attempts WHERE id=?").get(id) as Row;
     }
+    if (row?.status === "unknown") {
+      this.settleAgentStart(id, true);
+      row = this.db.prepare("SELECT * FROM tool_attempts WHERE id=?").get(id) as Row;
+    }
     return row ? mapRow(row) : undefined;
   }
 
@@ -457,6 +525,7 @@ export class ToolAttemptStore {
         reason=CASE WHEN awaiting_dispatch=1 THEN 'not_dispatched' ELSE ? END, finished_at=?
       WHERE task_id=? AND status='started' RETURNING *`)
       .all(reason.slice(0, MAX_TEXT), finishedAt, taskId) as Row[];
+    for (const row of rows) this.settleAgentStart(String(row.id));
     return rows.map(mapRow);
   }
 

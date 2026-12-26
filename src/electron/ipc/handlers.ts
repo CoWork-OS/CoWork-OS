@@ -1324,7 +1324,11 @@ rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.li
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
-rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.limited);
+// Reviewing changes takes one call per change and only reads or updates the local database. A
+// verification retry runs a model, so it has its own, lower limit.
+export const TASK_RETRY_VERIFICATION_LIMIT = `${IPC_CHANNELS.TASK_RECOVER_RUN}:retry_verification`;
+rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(TASK_RETRY_VERIFICATION_LIMIT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_WRAP_UP, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_FORK_SESSION, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_UPDATE_WORKSPACE, RATE_LIMIT_CONFIGS.limited);
@@ -5636,6 +5640,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TASK_RECOVER_RUN, async (event, data: unknown) => {
     checkRateLimit(IPC_CHANNELS.TASK_RECOVER_RUN);
     const input = validateInput(TaskRecoverySchema, data, "run recovery");
+    if (input.action === "retry_verification") checkRateLimit(TASK_RETRY_VERIFICATION_LIMIT);
     const authorization = await authorizeTaskForEvent(event, input.taskId, "manage");
     const actor = authorization.actor.principalId;
     const result = await agentDaemon.recoverTaskRun(input, actor);

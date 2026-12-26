@@ -10769,7 +10769,8 @@ function MainContentComponent({
           {claudeCodeNotice}
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
-              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
+              // Not by revision: each saved decision raises it, and the open list must stay.
+              key={`review:${task.id}:${task.runId}`}
               task={task}
               onChanged={onTasksChanged}
             />

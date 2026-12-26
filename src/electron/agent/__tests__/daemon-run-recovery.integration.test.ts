@@ -21,6 +21,8 @@ import { AgentDaemon } from "../daemon";
 import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm/provider-factory";
 import { LLMRefusalError } from "../llm/provider-error-classifier";
+import { OrchestrationGraphStore } from "../orchestration/OrchestrationGraphRepository";
+import { ToolAttemptTracker } from "../runtime/tool-attempts";
 import { withRunEvidence } from "../runtime/run-evidence";
 import { belongsToTaskRun } from "../../../shared/run-recovery";
 import type { VerificationRuntimeResult } from "../runtime/VerificationRuntime";
@@ -660,6 +662,122 @@ describe("daemon run decisions on a disposable SQLite profile", () => {
       events(task, "log").filter((event) => event.action === "tool_outcome_reviewed"),
     ).toHaveLength(1);
     expect(events(task, "task_completed")).toHaveLength(0);
+  });
+
+  describe("sub-agent starts, which CoWork records itself", () => {
+    function startAgentCall(task: Task, id: string = randomUUID()): string {
+      ledger.begin({
+        id,
+        operationId: randomUUID(),
+        taskId: task.id,
+        runId: task.runId,
+        toolName: "spawn_agent",
+        argsHash: "args-" + id,
+        idempotencyKey: "key-" + id,
+        effect: "write",
+        startedAt: Date.now(),
+      });
+      return id;
+    }
+    function recordAgent(
+      task: Task,
+      metadata: Record<string, unknown> = {},
+      node: Record<string, unknown> = {},
+    ) {
+      return new OrchestrationGraphStore(manager.getDatabase()).createRun({
+        run: {
+          id: randomUUID(),
+          rootTaskId: task.id,
+          workspaceId,
+          kind: "delegation",
+          status: "running",
+          maxParallel: 1,
+          metadata: { createdBy: "spawn_agent", ...metadata },
+        },
+        nodes: [
+          {
+            id: randomUUID(),
+            key: "spawn-1",
+            title: "Research",
+            prompt: "Research",
+            kind: "child_task",
+            status: "running",
+            dispatchTarget: "native_child_task",
+            ...node,
+          } as never,
+        ],
+      });
+    }
+    const row = (task: Task, id: string) =>
+      ledger.listForTask(task.id).find((attempt) => attempt.id === id);
+
+    it("asks nobody to check a started agent after a stop", async () => {
+      const task = create(false);
+      const id = startAgentCall(task);
+      recordAgent(task, { toolAttemptId: id });
+      await daemon.cancelTask(task.id);
+      expect(row(task, id)).toMatchObject({ status: "completed", resolution: "agent_record" });
+      expect(classifyRunOutcome(tasks.findById(task.id)!).nextAction).toBe("none");
+      // A replay of the plan would start the agent a second time.
+      expect(() => ledger.assertReplayable(task.id, task.runId ?? task.id)).toThrow();
+    });
+
+    it("knows that nothing started when no agent was recorded for the call", async () => {
+      const task = create(false);
+      const id = startAgentCall(task);
+      recordAgent(task, { toolAttemptId: "another-call" });
+      await daemon.cancelTask(task.id);
+      expect(row(task, id)).toMatchObject({ status: "cancelled", reason: "not_dispatched" });
+      expect(classifyRunOutcome(tasks.findById(task.id)!).nextAction).toBe("none");
+    });
+
+    it("still asks about a remote agent that may have received the work", async () => {
+      const task = create(false);
+      const id = startAgentCall(task);
+      recordAgent(task, { toolAttemptId: id }, { dispatchTarget: "remote_acp" });
+      await daemon.cancelTask(task.id);
+      expect(row(task, id)).toMatchObject({ status: "unknown" });
+      expect(classifyRunOutcome(tasks.findById(task.id)!).nextAction).toBe("reconcile");
+    });
+
+    it("clears the question on a task that an earlier version left with one", async () => {
+      const task = create(false);
+      const id = startAgentCall(task);
+      recordAgent(task);
+      manager
+        .getDatabase()
+        .prepare("UPDATE tool_attempts SET status='unknown', finished_at=? WHERE id=?")
+        .run(Date.now() + 1000, id);
+      manager
+        .getDatabase()
+        .prepare(
+          "UPDATE tasks SET status='cancelled', outcome_reason='tool_outcome_unknown' WHERE id=?",
+        )
+        .run(task.id);
+      await close();
+      open();
+      await (daemon as Any).protectInterruptedWork([]);
+      expect(row(task, id)).toMatchObject({ status: "completed" });
+      expect(tasks.findById(task.id)).toMatchObject({
+        status: "cancelled",
+        outcomeReason: "effects_reviewed",
+      });
+    });
+
+    it("tells the agent not to start a sub-agent again after a timeout, and allows another", async () => {
+      const task = create(false);
+      const tracker = new ToolAttemptTracker(
+        daemon.getToolAttemptRepository(),
+        task.id,
+        task.runId,
+      );
+      const call = await tracker.begin("spawn_agent", { prompt: "one" }, "write");
+      recordAgent(task, { toolAttemptId: call!.attempt.id });
+      const error = await tracker.failed(call, new Error("Tool spawn_agent timed out"), true);
+      expect(String(error)).toMatch(/was started.*Do not start it again/s);
+      expect(ledger.openForTask(task.id)).toEqual([]);
+      await expect(tracker.begin("spawn_agent", { prompt: "two" }, "write")).resolves.toBeTruthy();
+    });
   });
 
   function monitorReplay() {

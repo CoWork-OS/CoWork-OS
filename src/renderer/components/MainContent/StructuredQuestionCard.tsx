@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { InputRequest } from "../../../shared/types";
 import { InlineApprovalDraftReview } from "../ApprovalDraftReview";
+import { QuestionPreview } from "./QuestionPreview";
 import {
   EMPTY_STRUCTURED_INPUT_FLOW,
   answerQuestion,
@@ -69,44 +70,6 @@ export function QuestionOptionContent({
         )}
       </span>
     </>
-  );
-}
-
-/** Why a command needs a yes, with the part it is about: that can be far down a long script. */
-export function CommandRisks({ preview }: { preview: StructuredQuestion["preview"] }) {
-  const risks = preview?.risks ?? [];
-  if (risks.length === 0) return null;
-  const more = preview?.moreRisks ?? 0;
-  return (
-    <ul className="input-request-approval-risks" aria-label="Why this command needs your approval">
-      {risks.map((risk) => (
-        <li key={`${risk.reason}:${risk.text}`}>
-          <span>{risk.reason}</span>
-          <code title={risk.text}>{risk.text}</code>
-        </li>
-      ))}
-      {more > 0 && <li>{`And ${more} more in this command`}</li>}
-    </ul>
-  );
-}
-
-/** The exact content a question is about, shown verbatim. */
-export function QuestionPreview({ preview }: { preview: StructuredQuestion["preview"] }) {
-  if (!preview) return null;
-  return (
-    <figure className="input-request-preview">
-      <figcaption className="input-request-preview-label">{preview.label}</figcaption>
-      <pre className="input-request-preview-text" tabIndex={0}>
-        <code>{preview.text}</code>
-      </pre>
-      <CommandRisks preview={preview} />
-      {preview.omittedChars ? (
-        <p className="input-request-preview-note">
-          {preview.omittedChars.toLocaleString()} more characters are not shown. Deny if you need to
-          see all of it.
-        </p>
-      ) : null}
-    </figure>
   );
 }
 

@@ -5588,10 +5588,12 @@ export interface RequestUserInputPreview {
   omittedChars?: number;
   /** For a command: what in it needs the person's yes. */
   risks?: CommandRisk[];
-  /** Risks beyond the listed ones. */
+  /** Places beyond the listed ones. Each reason is listed at least once. */
   moreRisks?: number;
   /** For a command without such a risk: why the person is asked anyway. */
   why?: string;
+  /** What the command is for, in the words of the agent that asks. Not checked by CoWork. */
+  purpose?: string;
 }
 
 /** One reason a command needs consent, and the part of the command it is about. */

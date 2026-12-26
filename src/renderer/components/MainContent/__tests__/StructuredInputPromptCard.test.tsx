@@ -14,7 +14,7 @@ import {
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../../../shared/approval-draft-presentation";
 import type { InputRequest } from "../../../../shared/types";
-import { CommandRisks } from "../StructuredQuestionCard";
+import { CommandRisks, foldPreviewText } from "../QuestionPreview";
 
 function request(
   questionId = RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
@@ -261,7 +261,7 @@ describe("StructuredInputPromptCard compact approval", () => {
     expect(html).toContain(`<p class="input-request-approval-coverage">${coverage}</p>`);
   });
 
-  it("leads with the exact command and keeps Deny first", () => {
+  it("says who asks, shows the exact command and keeps Deny first", () => {
     const approval = request("approval_decision", ["Deny", "Allow once"]);
     approval.questions[0].question = shellQuestion;
     approval.questions[0].preview = { label: "Command", text: "wc -l notes.txt && echo done" };
@@ -274,28 +274,82 @@ describe("StructuredInputPromptCard compact approval", () => {
     );
     expect(html).toContain("input-request-card-approval");
     expect(html).toContain("<code>wc -l notes.txt &amp;&amp; echo done</code>");
-    expect(html).toContain("Shell command · may use the network");
+    expect(html).toContain("CoWork wants to run a command.");
+    expect(html).toContain("May use the network");
+    expect(html).not.toContain("Show all");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("Do you want CoWork to continue?");
     expect(html).not.toContain('role="radio"');
     expect(html.indexOf(">Deny<")).toBeLessThan(html.indexOf(">Allow once<"));
   });
 
+  const longText = "echo step\n".repeat(20);
+
+  it("gives only the reason for a short command, which is in plain view", () => {
+    const risks = [{ reason: "Deletes files for good", text: "rm -r old" }];
+    const markup = renderToStaticMarkup(
+      createElement(CommandRisks, { preview: { label: "Command", text: "rm -r old", risks } }),
+    );
+    expect(markup).toContain("Deletes files for good");
+    expect(markup).not.toContain("<code");
+  });
+
   it("names the risky part of a command, also when it is far down", () => {
     const risks = [{ reason: "Deletes files for good", text: "rm -r old" }];
     const markup = renderToStaticMarkup(
       createElement(CommandRisks, {
-        preview: { label: "Command", text: "ls", risks, moreRisks: 2 },
+        preview: { label: "Command", text: longText, risks, moreRisks: 2 },
       }),
     );
     expect(markup).toContain("Deletes files for good");
     expect(markup).toContain("rm -r old");
-    expect(markup).toContain("And 2 more in this command");
+    expect(markup).toContain("And 2 more places in this command");
     expect(
       renderToStaticMarkup(
         createElement(CommandRisks, { preview: { label: "Command", text: "ls" } }),
       ),
     ).toBe("");
+  });
+
+  it("names a reason once for all its places", () => {
+    const risks = ["dd if=a of=b", "dd if=c of=d"].map((text) => ({ reason: "Raw data", text }));
+    const markup = renderToStaticMarkup(
+      createElement(CommandRisks, { preview: { label: "Command", text: longText, risks } }),
+    );
+    expect(markup.split("Raw data")).toHaveLength(2);
+    expect(markup).toContain("dd if=c of=d");
+  });
+
+  it("folds a long command and says how long it is", () => {
+    const approval = request("approval_decision", ["Deny", "Allow once"]);
+    approval.questions[0].question =
+      "Claude Code wants to run a command outside CoWork's sandbox. Do you want CoWork to continue?";
+    approval.questions[0].preview = {
+      label: "Command",
+      text: Array.from({ length: 40 }, (_, index) => `echo line-${index + 1}`).join("\n"),
+      purpose: "Print the lines",
+    };
+    const html = renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: approval,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+    expect(html).toContain("Claude Code wants to run a command outside CoWork&#x27;s sandbox.");
+    expect(html).toContain("“Print the lines”");
+    expect(html).toContain("Show all 40 lines");
+    expect(html).toContain("line-6");
+    expect(html).not.toContain("line-7");
+    // Nothing more to tell, so the link is the reply itself.
+    expect(html).not.toContain(">Details<");
+    expect(html).toContain(">Reply instead<");
+  });
+
+  it("folds one very long line, and leaves a text that is barely longer alone", () => {
+    expect(foldPreviewText("x".repeat(601))).toHaveLength(600);
+    expect(foldPreviewText("a\n".repeat(7) + "a")).toBeNull();
+    expect(foldPreviewText("a\n".repeat(8) + "a")).toBe("a\na\na\na\na\na");
   });
 
   it("falls back to the approval sentence when there is no command", () => {

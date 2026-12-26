@@ -22,6 +22,7 @@ const nextMessage = async () => {
 };
 const stdin = await nextMessage();
 let added;
+let begun = false;
 fs.appendFileSync(
   process.env.FAKE_LOG,
   `${JSON.stringify({
@@ -68,7 +69,16 @@ const steps = JSON.parse(process.env.FAKE_STEPS);
 for (const step of resumed && process.env.FAKE_RESUME_STEPS
   ? JSON.parse(process.env.FAKE_RESUME_STEPS)
   : steps) {
-  if (step.init) print({ ...init, ...step.init });
+  // A command that a restart cut off gets a short turn of its own, before the message is read.
+  if (step.leftover) {
+    print(init);
+    print({ type: "result", subtype: "success", is_error: false, result: "" });
+  }
+  if (step.init) {
+    print({ ...init, ...step.init });
+    if (!begun) print({ type: "user", isReplay: true, uuid: stdin.uuid, message: stdin.message });
+    begun = true;
+  }
   if (step.raw) process.stdout.write(step.raw);
   if (step.print) print(step.print);
   // A message added during the turn: "read" says so, as the program does with every message.

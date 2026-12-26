@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedTaskInput } from "../../shared/queued-task-input";
 import { Clock } from "lucide-react";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import "./queued-messages.css";
 
 /** Render with key={taskId}: a reply from another session must never replace this draft. */
@@ -36,7 +37,9 @@ export function QueuedMessagesPanel({
       }
     } catch (cause) {
       if (mounted.current && request === generation.current) {
-        setReadError(cause instanceof Error ? cause.message : "Unable to read queued messages.");
+        setReadError(
+          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to read queued messages.",
+        );
       }
     }
   }, [taskId]);
@@ -107,7 +110,7 @@ export function QueuedMessagesPanel({
     } catch (cause) {
       if (mounted.current) {
         setSaveError(
-          cause instanceof Error ? cause.message : "Unable to save this queued message.",
+          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to save this queued message.",
         );
         await refresh();
       }
@@ -123,7 +126,8 @@ export function QueuedMessagesPanel({
       await window.electronAPI.sendQueuedInputNow?.({ taskId, id });
     } catch (cause) {
       if (mounted.current) {
-        const text = cause instanceof Error ? cause.message : "Unable to send this message now.";
+        const text =
+          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to send this message now.";
         setSendError({ id, text });
       }
     } finally {

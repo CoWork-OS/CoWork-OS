@@ -310,6 +310,9 @@ describe("approval content preview", () => {
       risks: [{ reason: "Deletes files for good", text: "rm -r old" }],
     });
     expect(preview("ls", "ask_for_approval")?.why).toBe("Ask for approval is on");
+    expect(preview('r"m" -r old', "ask_for_approval")?.why).toBe(
+      "Runs a command that always needs approval",
+    );
     expect(preview("ls", "full_access")).toEqual({ label: "Command", text: "ls" });
   });
 

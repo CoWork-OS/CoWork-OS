@@ -50,19 +50,24 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   if (typeof text !== "string" || !text.trim()) return undefined;
   const content = text.replace(/\r\n?/g, "\n");
   const omittedChars = Math.max(0, content.length - MAX_APPROVAL_PREVIEW_LENGTH);
-  const isCommand = label === "Command";
-  const { risks, more } = isCommand ? describeCommandRisks(content) : { risks: [], more: 0 };
+  const { asks, risks, more } =
+    label === "Command" ? describeCommandRisks(content) : { asks: false, risks: [], more: 0 };
   const profile = details?.accessProfile as { id?: unknown } | undefined;
-  const asksForEverything = profile?.id === "ask_for_approval";
+  const why =
+    label !== "Command" || risks.length > 0
+      ? ""
+      : asks
+        ? "Runs a command that always needs approval"
+        : profile?.id === "ask_for_approval"
+          ? "Ask for approval is on"
+          : "";
   return {
     label: normalizeText(label, 40) || "Content",
     text: omittedChars > 0 ? content.slice(0, MAX_APPROVAL_PREVIEW_LENGTH) : content,
     ...(omittedChars > 0 ? { omittedChars } : {}),
     ...(risks.length > 0 ? { risks } : {}),
     ...(more > 0 ? { moreRisks: more } : {}),
-    ...(isCommand && risks.length === 0 && asksForEverything
-      ? { why: "Ask for approval is on" }
-      : {}),
+    ...(why ? { why } : {}),
   };
 }
 

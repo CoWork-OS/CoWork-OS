@@ -5,7 +5,7 @@
  */
 import { irreversibleShellInvocations } from "../../../shared/irreversible-commands";
 import {
-  maskShellDataArguments,
+  maskShellDataInPlace,
   runsSensitiveShellCommand,
   SENSITIVE_SHELL_COMMAND_WORD,
 } from "../../../shared/shell-network";
@@ -34,9 +34,9 @@ const DANGEROUS_COMMAND_RULES: ReadonlyArray<{ pattern: RegExp; reason: string }
 // following argument, while Swift's String(format: ...) label has a colon and is not a
 // disk-format invocation. Two more uses of the word are not the program either: an option
 // (`--format json`, `--output-format json`), since no program's name starts right after a
-// hyphen, and a package script (`npm run format`).
+// hyphen, and a package script (`npm run format`) on the same line.
 const DISK_FORMAT_RULE = {
-  pattern: /(?<!-|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?)\bformat(?:\.com|\.exe)?(?=\s|$)/i,
+  pattern: /(?<!-|\b(?:npm|pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?)\bformat(?:\.com|\.exe)?(?=\s|$)/i,
   reason: ERASES_DISK,
 };
 
@@ -60,6 +60,10 @@ const SENSITIVE_WORD_REASONS: Record<string, string> = {
 export function matchesDangerousCommandRule(executable: string): boolean {
   return DANGEROUS_COMMAND_RULES.some(({ pattern }) => pattern.test(executable));
 }
+
+// The check reads a command by its name alone, so `\rm` and `/opt/homebrew/bin/rm` count too.
+const NAMED_OTHERWISE =
+  /(?:\\|(?:^|[\n;&|(`]|\b(?:sudo|env|xargs|exec|command))\s*[\w.~$-]*\/(?:[\w.~$-]+\/)*)(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)(?=[\s.;&|)]|$)/i;
 
 const MAX_RISKS = 4;
 const MAX_EXCERPT = 160;
@@ -90,9 +94,14 @@ function everywhere(pattern: RegExp): RegExp {
 
 /**
  * Why a command needs consent, and the part of it that does: the risky words can sit far down a
- * long script, below what the card shows at once. Empty when no rule applies.
+ * long script, below what the card shows at once. `asks` is true when a rule applies, also when
+ * the part could not be found: a name can be put together from quoted pieces.
  */
-export function describeCommandRisks(command: string): { risks: CommandRisk[]; more: number } {
+export function describeCommandRisks(command: string): {
+  asks: boolean;
+  risks: CommandRisk[];
+  more: number;
+} {
   const risks = new Map<string, CommandRisk>();
   const add = (reason: string, text: string) => {
     // Two rules can name the same command; the first reason stands.
@@ -101,15 +110,16 @@ export function describeCommandRisks(command: string): { risks: CommandRisk[]; m
   for (const text of irreversibleShellInvocations(command)) {
     add("Can't be undone", text.length > MAX_EXCERPT ? `${text.slice(0, MAX_EXCERPT)}…` : text);
   }
-  const masked = maskShellDataArguments(command);
-  // Masking keeps every character in its place; if it ever did not, quote the masked text.
-  const source = masked.length === command.length ? command : masked;
-  if (runsSensitiveShellCommand(masked)) {
-    for (const match of masked.matchAll(everywhere(SENSITIVE_SHELL_COMMAND_WORD))) {
-      const name = /\w+$/.exec(match[0])?.[0].toLowerCase() ?? "";
-      const reason = SENSITIVE_WORD_REASONS[name];
-      if (reason) {
-        add(reason, excerptAround(source, match.index + match[0].length - name.length));
+  const { text: source, masked } = maskShellDataInPlace(command);
+  const sensitive = runsSensitiveShellCommand(masked);
+  if (sensitive) {
+    for (const pattern of [SENSITIVE_SHELL_COMMAND_WORD, NAMED_OTHERWISE]) {
+      for (const match of masked.matchAll(everywhere(pattern))) {
+        const name = /\w+$/.exec(match[0])?.[0].toLowerCase() ?? "";
+        const reason = SENSITIVE_WORD_REASONS[name];
+        if (reason) {
+          add(reason, excerptAround(source, match.index + match[0].length - name.length));
+        }
       }
     }
   }
@@ -119,5 +129,9 @@ export function describeCommandRisks(command: string): { risks: CommandRisk[]; m
     }
   }
   const all = [...risks.values()];
-  return { risks: all.slice(0, MAX_RISKS), more: Math.max(0, all.length - MAX_RISKS) };
+  return {
+    asks: sensitive || all.length > 0,
+    risks: all.slice(0, MAX_RISKS),
+    more: Math.max(0, all.length - MAX_RISKS),
+  };
 }

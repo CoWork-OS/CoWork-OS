@@ -24,6 +24,8 @@ describe("isDiskFormatCommand", () => {
     "npm run build && format E:",
     "tool --format json; format E:",
     "/c/Windows/System32/format E:",
+    "yarn\nformat E:",
+    "npm run\nformat E:",
   ])("still finds the disk program: %s", (command) => {
     expect(isDiskFormatCommand(command)).toBe(true);
   });
@@ -37,9 +39,24 @@ describe("describeCommandRisks", () => {
       "ls pre; time cp -Rc pre/1234 pre/_t && ls -l pre/_t && rm -r pre/_t; cat out.txt 2>/dev/null",
     ].join("\n");
     expect(describeCommandRisks(command)).toEqual({
+      asks: true,
       risks: [{ reason: "Deletes files for good", text: "rm -r pre/_t" }],
       more: 0,
     });
+  });
+
+  it.each([
+    ["sudo grep x /etc/hosts", "sudo grep x /etc/hosts"],
+    ['git commit -m "a long message" && sudo git commit -m y', "sudo git commit -m y"],
+    ["\\rm -r old", "\\rm -r old"],
+    ["ls; /opt/homebrew/bin/rm x", "/opt/homebrew/bin/rm x"],
+  ])("quotes the command as it is written: %s", (command, text) => {
+    expect(texts(command)).toEqual([text]);
+  });
+
+  it("says that a rule applies when it can't point at the part", () => {
+    expect(describeCommandRisks(`r"m" -r old`)).toEqual({ asks: true, risks: [], more: 0 });
+    expect(describeCommandRisks("ls").asks).toBe(false);
   });
 
   it("gives each risk its own reason", () => {

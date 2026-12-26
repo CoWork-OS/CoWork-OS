@@ -1105,14 +1105,6 @@ export function applyTurnDisclosures(
       .map(getTaskFeedRowTimestamp)
       .filter((timestamp): timestamp is number => timestamp !== null);
     const openedAt = userTimestamp ?? options.taskStartedAt;
-    // The header counts up from here, so the time the task stood still moves the start forward.
-    const startedAt =
-      openedAt +
-      stoppedMsBetween(
-        options.runStops ?? [],
-        openedAt,
-        isRunning ? Infinity : (bodyTimestamps[bodyTimestamps.length - 1] ?? openedAt),
-      );
     // A turn stopped or failed after its last message ran until that end, not the message.
     const answerTimestamp =
       answerIndex >= 0 ? getTaskFeedRowTimestamp(segment.body[answerIndex]) : null;
@@ -1128,6 +1120,9 @@ export function applyTurnDisclosures(
           ? null
           : Math.max(answerTimestamp, runEndTimestamp ?? answerTimestamp)
         : (bodyTimestamps[bodyTimestamps.length - 1] ?? null);
+    // The header counts up from here, so the time the task stood still moves the start forward.
+    const startedAt =
+      openedAt + stoppedMsBetween(options.runStops ?? [], openedAt, endedAt ?? Infinity);
     const collapsible = !isRunning && answerIndex >= 0 && work.length > 0;
     const turn: TaskTurnSummary = {
       id: segment.id,

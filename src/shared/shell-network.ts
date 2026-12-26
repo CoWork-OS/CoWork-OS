@@ -511,6 +511,7 @@ function maskDataArguments(
   segments: ShellSegment[],
   includeLiteralOutput = false,
   extraSpans: ReadonlyArray<[number, number]> = [],
+  keepLength = false,
 ): string {
   if (mayRedefineCommands(tokens, segments)) return text;
   const spans: Array<[number, number]> = [...extraSpans];
@@ -543,7 +544,8 @@ function maskDataArguments(
     if (heredocBodies.some(([bodyStart, bodyEnd]) => start >= bodyStart && start < bodyEnd)) {
       continue;
     }
-    masked = `${masked.slice(0, start)}${DATA_ARGUMENT_PLACEHOLDER}${masked.slice(end)}`;
+    const placeholder = keepLength ? "x".repeat(end - start) : DATA_ARGUMENT_PLACEHOLDER;
+    masked = `${masked.slice(0, start)}${placeholder}${masked.slice(end)}`;
   }
   return masked;
 }
@@ -738,16 +740,32 @@ function checkedNameSpans(command: string): Array<[number, number]> {
 
 /** Mask only arguments the shell parser recognizes as data. Keep ambiguous input intact. */
 export function maskShellDataArguments(rawCommand: string): string {
-  const command = maskWrittenFileContents(rawCommand);
+  return maskDataIn(maskWrittenFileContents(rawCommand), false);
+}
+
+/**
+ * The same, for quoting a part of the command: what stands at a place in `masked` stands at the
+ * same place in `text`, which is the command without the contents of files it only writes.
+ */
+export function maskShellDataInPlace(rawCommand: string): { text: string; masked: string } {
+  const text = maskWrittenFileContents(rawCommand);
+  return { text, masked: maskDataIn(text, true) };
+}
+
+function maskDataIn(command: string, keepLength: boolean): string {
   // Single quotes and shell metacharacter escapes differ between cmd and PowerShell.
   if ((typeof process === "undefined" || process.platform === "win32") && /['`^%!]/.test(command))
     return command;
   const tokens = tokenizeShell(command);
   return tokens
-    ? maskDataArguments(command, tokens, splitSegments(tokens, command.length), true, [
-        ...readOnlyDdSpans(command),
-        ...checkedNameSpans(command),
-      ])
+    ? maskDataArguments(
+        command,
+        tokens,
+        splitSegments(tokens, command.length),
+        true,
+        [...readOnlyDdSpans(command), ...checkedNameSpans(command)],
+        keepLength,
+      )
     : command;
 }
 

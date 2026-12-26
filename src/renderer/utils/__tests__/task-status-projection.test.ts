@@ -539,6 +539,15 @@ describe("model provider retries", () => {
     );
     expect(live("Thinking for 1 min 20 s")).toBe("Thinking");
     expect(live("Here is what I found", false)).not.toBe("Here is what I found");
+    // The tool call of the same moment ended the line.
+    const ended = strip({ status: "executing" }, [
+      event("call", 1, "tool_call", { tool: "run_command" }),
+      event("live", 1, "llm_streaming", {
+        text: "Preparing the next action (2 s)",
+        activity: true,
+      }),
+    ]);
+    expect(ended.phaseLabel).not.toBe("Preparing the next action");
   });
 
   it("names a rate limit or overload instead of saying the provider isn't responding", () => {

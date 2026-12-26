@@ -678,6 +678,14 @@ function liveActivityLabel(events: TaskEvent[]): string | undefined {
     if (type === "log" || type === "llm_usage" || type === "command_output") continue;
     const payload = asObject(events[index].payload);
     if (type !== "llm_streaming" || payload.activity !== true) return undefined;
+    // Sorted by time, a tool call of the same millisecond can come first. It ended this line.
+    const previous = events[index - 1];
+    if (
+      previous?.timestamp === events[index].timestamp &&
+      getEffectiveTaskEventType(previous) === "tool_call"
+    ) {
+      return undefined;
+    }
     const text = typeof payload.text === "string" ? payload.text.trim() : "";
     return text.replace(/ (?:\([^()]*\)|for (?:\d+ min )?\d+ s)$/, "") || undefined;
   }

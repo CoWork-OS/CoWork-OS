@@ -479,7 +479,10 @@ describe("no waiting", () => {
     fs.writeFileSync(path.join(root, "home/b.png"), "png");
     const card = await openCard("parent", { params: { path: "b.png" } });
     await expect(child.turn()).resolves.toHaveProperty("refused");
-    expect(child.emitEvent).not.toHaveBeenCalled();
+    // Recorded as a refused look, with no word about waiting for an answer.
+    expect(child.emitEvent.mock.calls).toEqual([
+      ["tool_blocked", expect.objectContaining({ reason: "picture_look_refused" })],
+    ]);
     card.answer("Always allow");
     await card.approval;
     await expect(child.turn()).rejects.toThrow(/blocked by policy/);

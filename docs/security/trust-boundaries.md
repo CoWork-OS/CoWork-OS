@@ -226,7 +226,7 @@ Even after authentication, capabilities vary by context:
 
 ## Guest Window Boundary
 
-A desktop window that accepts a session invite acts as the invited person until that window is gone. Reloading it does not end guest access; quitting and reopening CoWork does.
+A desktop window that accepts a session invite acts as the invited person until that window is gone. Accepting reloads the window, so nothing the owner had open stays in it. Reloading it does not end guest access; quitting and reopening CoWork does.
 
 - The main process refuses every renderer call from a guest window unless its channel is in `src/electron/security/guest-ipc-allowlist.ts`. The check (`src/electron/security/guest-ipc-gate.ts`) sits in front of all `ipcMain` handlers and listeners, so a new channel is owner-only until someone lists it with a reason.
 - Listed channels check the caller's membership of the session themselves, or read and change nothing of the owner's. Some are listed only for certain requests, such as reading a file by the ID of a shared session's output.

@@ -3862,6 +3862,91 @@ relationship_memory:
       const sent = JSON.stringify(gpuExecutor.conversationHistory);
       expect(sent).toContain("CONTINUING AFTER A WAIT");
     });
+
+    describe("the contract the model reads", () => {
+      const createStep = (overrides: Any = {}): Any => ({
+        id: "source",
+        description: "Create render.py and scene.json in the shared root, saving preview.png there",
+        kind: "primary",
+        outputs: [],
+        requiredTools: ["gpu_run_command"],
+        status: "pending",
+        ...overrides,
+      });
+      const contractFor = (step: Any, agentConfig?: Any, prompt?: string): Any => {
+        const { executor: gpuExecutor } = createGpuExecutor([]);
+        if (agentConfig) gpuExecutor.task.agentConfig = agentConfig;
+        if (prompt) gpuExecutor.task.prompt = gpuExecutor.task.rawPrompt = prompt;
+        gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+        return gpuExecutor.resolveStepExecutionContract(step);
+      };
+
+      it.each([
+        ["declares no local outputs", []],
+        ["leaves the outputs out", undefined],
+      ])("lets a remote write act without a local file: plan %s", (_case, outputs) => {
+        expect(contractFor(createStep({ outputs }))).toMatchObject({
+          mode: "analysis_only",
+          contractReason: "remote_machine_action_required",
+          requiresMutation: false,
+          requiresArtifactEvidence: false,
+          targetPaths: [],
+          requiredExtensions: [],
+          artifactKind: "none",
+        });
+      });
+
+      it("tells the model to act on the machine, and finishes without a local file", async () => {
+        const { executor: gpuExecutor, calls } = createGpuExecutor([
+          toolUseResponse("gpu_run_command", { command: "tee render.py" }),
+          textResponse("render.py, scene.json and preview.png are in the shared root."),
+        ]);
+        const step = createStep();
+        gpuExecutor.plan = { description: "Plan", steps: [step, renderStep()] };
+        await gpuExecutor.executeStep(step);
+        expect(step.status, String(step.error)).toBe("completed");
+        expect(calls).toEqual(["gpu_run_command"]);
+        const sent = JSON.stringify(gpuExecutor.conversationHistory);
+        expect(sent).toContain("Contract mode: remote_action");
+        expect(sent).toContain("It is not read-only");
+        expect(sent).not.toContain("analysis_or_readonly_step");
+        expect(sent).not.toContain("Contract mode: analysis_only");
+      });
+
+      it.each([
+        "Inspect render.py in the shared root",
+        "Verify render.py exists in the shared root",
+      ])("keeps a step that only looks read-only: %s", (description) => {
+        expect(contractFor(createStep({ description })).contractReason).toBe(
+          "analysis_or_readonly_step",
+        );
+      });
+
+      it("keeps a check, a read-only request and a restricted role as they were", () => {
+        expect(contractFor(createStep({ kind: "verification" })).contractReason).toBe(
+          "analysis_or_readonly_step",
+        );
+        expect(
+          contractFor(createStep(), undefined, "Review the renderer. Do not modify any files.")
+            .contractReason,
+        ).toBe("readonly_constraint_detected");
+        const restricted = { toolRestrictions: ["group:write"] };
+        expect(contractFor(createStep(), restricted).contractReason).toBe(
+          "readonly_constraint_detected",
+        );
+        expect(contractFor(createStep({ outputs: undefined }), restricted).contractReason).toBe(
+          "mutation_tools_restricted_by_role",
+        );
+      });
+
+      it("still requires the local file a step declares", () => {
+        expect(contractFor(renderStep())).toMatchObject({
+          mode: "mutation_required",
+          contractReason: "step_requires_artifact_mutation",
+          targetPaths: ["previews/frame-01.png"],
+        });
+      });
+    });
   });
 
   it("does not convert an in-flight cancellation into an incomplete-step failure", async () => {

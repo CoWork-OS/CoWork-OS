@@ -168,11 +168,6 @@
   cursor: default;
 }
 
-.claude-code-chip svg,
-.claude-code-chip-name {
-  flex-shrink: 0;
-}
-
 .claude-code-chip-limit {
   overflow: hidden;
   text-overflow: ellipsis;

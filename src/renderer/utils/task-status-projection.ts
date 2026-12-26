@@ -703,6 +703,7 @@ export function deriveTaskStatusStrip(args: {
   let updatedAt = args.task?.updatedAt ?? 0;
   let lastUserAt = 0;
   let lastTerminalAt = 0;
+  let lastReplyAt = 0;
   let hasApprovalRequest = false;
   let input: TaskEvent | undefined;
   let verificationLabel: string | undefined;
@@ -711,6 +712,7 @@ export function deriveTaskStatusStrip(args: {
     if (!live && args.task?.status !== "completed") continue;
     const type = getEffectiveTaskEventType(event);
     if (type === "user_message") lastUserAt = Math.max(lastUserAt, event.timestamp);
+    else if (type === "assistant_message") lastReplyAt = Math.max(lastReplyAt, event.timestamp);
     else if (type === "task_completed" || type === "task_cancelled" || type === "error")
       lastTerminalAt = Math.max(lastTerminalAt, event.timestamp);
     if (!live) continue;
@@ -754,8 +756,12 @@ export function deriveTaskStatusStrip(args: {
   const activeStep = ordinalIndex >= 0 ? args.planSteps[ordinalIndex] : undefined;
   const totalPlanSteps = args.planSteps.length;
   const currentGroup = args.activityGroups[args.activityGroups.length - 1];
+  // A follow-up is recorded a moment before its run starts. Until there is a reply to it, the
+  // result stays, or the strip would leave and come back above the message box.
   const recentlyCompleted =
-    state !== "completed" || Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt;
+    state !== "completed" ||
+    Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt ||
+    lastReplyAt < lastUserAt;
   const visible =
     state === "working" ||
     state === "paused" ||

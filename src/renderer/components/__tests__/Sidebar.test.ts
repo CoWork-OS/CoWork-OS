@@ -400,7 +400,7 @@ describe("Sidebar top-level destinations", () => {
     );
 
     expect((markup.match(/cli-task-status active/g) ?? []).length).toBe(2);
-    expect((markup.match(/cli-task-activity running/g) ?? []).length).toBe(2);
+    expect((markup.match(/cli-task-activity beside-title running/g) ?? []).length).toBe(2);
     expect(markup).toContain("Active session");
     expect(markup.indexOf("cli-task-status active")).toBeLessThan(
       markup.indexOf('title="Active session"'),

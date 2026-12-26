@@ -35,13 +35,28 @@ export function withAttentionOverlay(
   };
 }
 
+/**
+ * Whether a session's state sits beside its title instead of on a second line. Work that starts
+ * or stops by itself does: a second line that came and went moved every session below it. When
+ * the list is grouped by activity, a finished session has a result line, so the line stays.
+ */
+export function showsActivityBesideTitle(
+  activity: SidebarSessionActivity | null,
+  groupByActivity: boolean,
+): boolean {
+  return activity !== null && activity.category !== "needs-you" && !groupByActivity;
+}
+
 export function getSidebarSessionRowHeight(
   task: Task,
   activityOf: SidebarSessionActivityResolver = getSidebarSessionActivity,
   /** The row shows another second line, such as a result line. */
   hasSecondLine = false,
+  groupByActivity = false,
 ): number {
-  return activityOf(task) || hasSecondLine ? 46 : 32;
+  const activity = activityOf(task);
+  const activityLine = activity !== null && !showsActivityBesideTitle(activity, groupByActivity);
+  return activityLine || hasSecondLine ? 46 : 32;
 }
 
 interface SessionTreeNode<T> {

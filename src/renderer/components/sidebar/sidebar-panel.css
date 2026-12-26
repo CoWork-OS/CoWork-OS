@@ -915,6 +915,23 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   white-space: nowrap;
 }
 
+.sidebar-panel .cli-task-activity.beside-title {
+  flex: 0 0 auto;
+}
+
+/* The row's menu button takes this place while the row is pointed at. */
+.sidebar-panel .cli-task-item:is(:hover, :focus-within) .cli-task-activity.beside-title {
+  visibility: hidden;
+}
+
+/* Without a pointer the menu button always shows, so the state makes room for it. */
+@media (hover: none) {
+  .browser-host .sidebar-panel .cli-task-activity.beside-title {
+    margin-right: 26px;
+    visibility: visible;
+  }
+}
+
 .sidebar-panel .cli-task-activity.needs-you {
   color: var(--color-warning);
 }

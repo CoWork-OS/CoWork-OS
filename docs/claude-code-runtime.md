@@ -57,7 +57,8 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 3. It starts the program without a shell and passes the message through standard input. `COWORK_*` variables and markers of a surrounding Claude Code session are left out. Your own `ANTHROPIC_*` variables stay, because they may be how you sign in. If an API key is in use, Settings says that the key is billed instead of your plan.
 4. If the program does not report the expected permission mode, tools and approval connection, CoWork stops it before it answers.
 5. Every action passes a check in CoWork before it happens, through a server on `127.0.0.1` with a random port and a random token for that turn. If that check can't be reached, the action does not happen.
-6. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, a command it had started separately can keep running.
+6. Stopping the session or closing the app ends the program and the commands it is running. If Claude Code itself crashes, CoWork ends the background commands it had seen start. A program that a command detached from it on purpose can keep running.
+7. After the turn, CoWork looks for files the turn made in the workspace. A picture or video that the answer names, or else the newest video or a few pictures, shows in the conversation. Changed files are counted and listed like those of other sessions.
 
 ### Permissions
 
@@ -81,7 +82,7 @@ You can change the choice during a session. It applies from your next message.
 | Read or search in the workspace | Allowed |
 | Read outside the workspace | One card for each request |
 | Write or edit a file | One card for each change, showing the path and the change. A change too long to show in full is refused, and Claude Code is told to split it |
-| Run a command | One card for each command, showing the command. Background commands and commands too long to show are refused |
+| Run a command | One card for each command, showing the command. Commands too long to show are refused. A command may run in the background while Claude Code goes on; the card says so, and it is ended with the task |
 | Open a page or search the web | One card for each request, after CoWork's domain settings |
 | A simple question for you | Shown as a CoWork question. Other questions are asked in the reply |
 | Protected system folders, `.git/`, `.cowork/policy/`, credential stores, commands on the blocked list | Refused without asking |

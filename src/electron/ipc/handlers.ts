@@ -436,6 +436,7 @@ import {
   WorkspaceCreateSchema,
   WorkspacePermissionsUpdateSchema,
   TaskCreateSchema,
+  TaskKillCommandSchema,
   TaskRenameSchema,
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
@@ -5811,12 +5812,10 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(
-    IPC_CHANNELS.TASK_KILL_COMMAND,
-    async (_, data: { taskId: string; force?: boolean }) => {
-      return agentDaemon.killCommandInTask(data.taskId, data.force);
-    },
-  );
+  ipcMain.handle(IPC_CHANNELS.TASK_KILL_COMMAND, async (_, data) => {
+    const { taskId, force, commandId } = validateInput(TaskKillCommandSchema, data, "stop command");
+    return agentDaemon.killCommandInTask(taskId, force, commandId);
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_RENAME, async (_, data) => {
     const validated = validateInput(TaskRenameSchema, data, "task rename");

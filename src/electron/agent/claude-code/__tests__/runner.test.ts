@@ -323,6 +323,90 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
+  it("shows a background command until it ends, and waits for it", async () => {
+    const output = path.join(base, "b1.output");
+    fs.writeFileSync(output, "rendered 48 frames");
+    const input = { command: "render", run_in_background: true };
+    const task = { task_id: "b1", tool_use_id: "a" };
+    const system = (subtype: string, more: object) => ({
+      print: { type: "system", subtype, ...task, ...more },
+    });
+    steps(
+      { init: {} },
+      {
+        print: {
+          type: "assistant",
+          message: { content: [{ type: "tool_use", id: "a", name: "Bash", input }] },
+        },
+      },
+      system("task_started", { is_backgrounded: true }),
+      {
+        print: {
+          type: "user",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "a",
+                content: `Command running in background with ID: b1. Output is being written to: ${output}. You will be notified when it completes.`,
+              },
+            ],
+          },
+        },
+      },
+      done({ result: "Waiting" }),
+      { print: { type: "keep_alive" } },
+      { wait: 400 },
+      system("task_notification", { status: "completed", output_file: output }),
+      { init: {} },
+      done(),
+    );
+    // A sign of life is no reason to end the turn early, and silence is allowed for longer.
+    const result = await create({ timeouts: { idleMs: 200, backgroundIdleMs: 5_000 } }).prompt(
+      "Go",
+    );
+    expect(result.assistantText).toBe("All done");
+    const shown = events.filter(({ type }) => type === "command_output");
+    expect(shown.map(({ payload }) => [payload.type, payload.output ?? payload.exitCode])).toEqual([
+      ["start", "$ render\n"],
+      ["stdout", "rendered 48 frames"],
+      ["end", 0],
+    ]);
+    const types = events.map(({ type }) => type);
+    expect(types.indexOf("tool_result")).toBeLessThan(types.lastIndexOf("command_output"));
+  });
+
+  it("reports the files it wrote and the video a command made", async () => {
+    const file = path.join(root, "notes.md");
+    fs.writeFileSync(path.join(root, "old.md"), "x");
+    steps(
+      { init: {} },
+      {
+        approve: { tool_use_id: "a", tool_name: "Write", input: { file_path: file, content: "x" } },
+      },
+      {
+        approve: {
+          tool_use_id: "b",
+          tool_name: "Write",
+          input: { file_path: path.join(root, "old.md"), content: "y" },
+        },
+      },
+      { wait: 50 },
+      done({ result: "Your film: film.mp4" }),
+    );
+    ask.mockImplementation(async () => {
+      fs.writeFileSync(path.join(root, "film.mp4"), "x");
+      return true;
+    });
+    const result = await create().prompt("Go");
+    expect(events.filter(({ type }) => type.startsWith("file_"))).toEqual([
+      { type: "file_created", payload: { path: "notes.md" } },
+      { type: "file_modified", payload: { path: "old.md" } },
+      { type: "file_created", payload: { path: "film.mp4", type: "video" } },
+    ]);
+    expect(result.changedPaths).toHaveLength(3);
+  });
+
   it("finishes normally when it goes on after a reported problem", async () => {
     steps(
       { init: {} },

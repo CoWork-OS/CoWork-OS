@@ -84,6 +84,12 @@ interface CommandOutputProps {
   /** The task's own folder. A command that ran there doesn't name it. */
   workspacePath?: string;
   taskId?: string;
+  /** Names one of several commands that an external runtime runs. */
+  commandId?: string;
+  /** False for a command that takes no typed input. */
+  acceptsInput?: boolean;
+  /** False for a command that can only end with the whole task. */
+  canStop?: boolean;
   onClose?: () => void;
   /** What a click opens: "terminal" (default) the classic window, "minimal" a compact shell card. */
   variant?: CommandOutputStyle;
@@ -99,6 +105,9 @@ export function CommandOutput({
   cwd,
   workspacePath,
   taskId,
+  commandId,
+  acceptsInput = true,
+  canStop = true,
   onClose,
   variant = "terminal",
   defaultOpen = false,
@@ -165,22 +174,22 @@ export function CommandOutput({
 
     try {
       setStopClicked(true);
-      await window.electronAPI.killCommand(taskId, false);
+      await window.electronAPI.killCommand(taskId, false, commandId);
     } catch (error) {
       console.error("Failed to kill command:", error);
     }
-  }, [taskId, isRunning]);
+  }, [taskId, commandId, isRunning]);
 
   // Force kill the running command (SIGKILL) - immediate termination
   const forceKillCommand = useCallback(async () => {
     if (!taskId || !isRunning) return;
 
     try {
-      await window.electronAPI.killCommand(taskId, true);
+      await window.electronAPI.killCommand(taskId, true, commandId);
     } catch (error) {
       console.error("Failed to force kill command:", error);
     }
-  }, [taskId, isRunning]);
+  }, [taskId, commandId, isRunning]);
 
   // Reset stopClicked when command finishes
   useEffect(() => {
@@ -284,7 +293,7 @@ export function CommandOutput({
                 </span>
               )}
               <div className="command-shell-actions">
-                {isRunning && taskId && !stopClicked && (
+                {isRunning && taskId && canStop && !stopClicked && (
                   <button
                     type="button"
                     className="command-shell-action"
@@ -294,7 +303,7 @@ export function CommandOutput({
                     Stop
                   </button>
                 )}
-                {isRunning && taskId && stopClicked && (
+                {isRunning && taskId && canStop && stopClicked && (
                   <button
                     type="button"
                     className="command-shell-action"
@@ -363,7 +372,7 @@ export function CommandOutput({
               </div>
             )}
 
-            {isRunning && taskId && (
+            {isRunning && taskId && acceptsInput && (
               <div className="command-shell-stdin">
                 <span className="command-shell-stdin-prompt" aria-hidden="true">
                   &gt;
@@ -410,7 +419,7 @@ export function CommandOutput({
               )}
             </div>
             <div className="command-output-actions">
-              {isRunning && taskId && !stopClicked && (
+              {isRunning && taskId && canStop && !stopClicked && (
                 <button
                   className="command-stop-btn"
                   onClick={killCommand}
@@ -429,7 +438,7 @@ export function CommandOutput({
                   Stop
                 </button>
               )}
-              {isRunning && taskId && stopClicked && (
+              {isRunning && taskId && canStop && stopClicked && (
                 <>
                   <span className="command-stopping">Stopping...</span>
                   <button
@@ -495,7 +504,7 @@ export function CommandOutput({
             </button>
           )}
           {/* Input field for interactive commands */}
-          {isRunning && taskId && (
+          {isRunning && taskId && acceptsInput && (
             <div className="command-stdin-container">
               <span className="command-stdin-prompt">&gt;</span>
               <input

@@ -5,6 +5,7 @@
  * requests over a loopback connection. docs/claude-code-runtime.md explains every flag.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -43,10 +44,18 @@ import {
   neutralizeMentions,
   type PermissionQuestion,
 } from "./permission";
-import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "./process";
+import {
+  BackgroundGroups,
+  redactForHistory,
+  redactForLog,
+  spawnClaude,
+  stopClaude,
+  stopCommand,
+} from "./process";
 import { ClaudeCodeProgress } from "./progress";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
+import { TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
 const log = createLogger("ClaudeCodeRunner");
@@ -54,6 +63,8 @@ const log = createLogger("ClaudeCodeRunner");
 const STARTUP_TIMEOUT_MS = 90_000;
 /** No output for this long, with no question open, means it hangs. */
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+/** A background command may be a long, silent job, or a server that nobody will stop. */
+const BACKGROUND_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const MAX_LINE_CHARS = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_STDERR_CHARS = 64 * 1024;
@@ -240,6 +251,25 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
+/**
+ * The end of a command's output, which can be very long. Read at once, because the program can
+ * exit right after it says that the command ended.
+ */
+function readTail(file: string): string {
+  let handle: number | undefined;
+  try {
+    handle = fsSync.openSync(file, "r");
+    const { size } = fsSync.fstatSync(handle);
+    const buffer = Buffer.alloc(Math.min(size, MAX_EVENT_TEXT));
+    const read = fsSync.readSync(handle, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString("utf8", 0, read);
+  } catch {
+    return "";
+  } finally {
+    if (handle !== undefined) fsSync.closeSync(handle);
+  }
+}
+
 export interface ClaudeCodeRunnerInput {
   taskId: string;
   /** Read again for every request, so a change of access counts at once. */
@@ -269,7 +299,7 @@ export interface ClaudeCodeRunnerInput {
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
-  timeouts?: { startupMs?: number; idleMs?: number };
+  timeouts?: { startupMs?: number; idleMs?: number; backgroundIdleMs?: number };
 }
 
 interface TurnOutcome {
@@ -282,7 +312,12 @@ export class ClaudeCodeRunner {
   /** "stopped": the person stopped the turn after it was let through and before it began. */
   private admitted: "no" | "yes" | "stopped" = "no";
   private sessionId?: string;
-  private active: { child?: ChildProcessWithoutNullStreams; abort: AbortController } | null = null;
+  private active: {
+    child?: ChildProcessWithoutNullStreams;
+    abort: AbortController;
+    /** Ends the command with this id, if it runs. */
+    stopCommand?: (id: string, force?: boolean) => Promise<boolean>;
+  } | null = null;
 
   constructor(private readonly input: ClaudeCodeRunnerInput) {}
 
@@ -307,6 +342,11 @@ export class ClaudeCodeRunner {
     }
     active.abort.abort();
     if (active.child) await stopClaude(active.child);
+  }
+
+  /** Ends one command of the running turn. Claude Code sees that it was stopped and goes on. */
+  async stopCommand(id: string, force = false): Promise<boolean> {
+    return (await this.active?.stopCommand?.(id, force)) ?? false;
   }
 
   /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
@@ -404,6 +444,7 @@ export class ClaudeCodeRunner {
       return next;
     };
     const allowedCalls = new Set<string>();
+    const commandOutputs = new Set<string>();
     let onAllowed = (_id: string) => {};
     const allow = (id: string) => {
       allowedCalls.add(id);
@@ -439,6 +480,7 @@ export class ClaudeCodeRunner {
           workspace: this.input.getWorkspace(),
           delegated: this.input.delegated,
           unattended: access === "full",
+          commandOutputs,
           signal,
           ask: (question) =>
             oneAtATime(async () => !signal.aborted && this.input.ask(question, signal, access)),
@@ -493,7 +535,11 @@ export class ClaudeCodeRunner {
         },
       );
       active.child = child;
-      const outcome = this.readStream(child, {
+      const files = new TurnFiles(workspace.path, this.input.emitEvent);
+      const reading = this.readStream(child, {
+        active,
+        files,
+        commandOutputs,
         resume,
         cancelled: active.abort.signal,
         onExit: stopTurn,
@@ -516,8 +562,18 @@ export class ClaudeCodeRunner {
         })),
       ];
       child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
-      return await outcome;
+      const outcome = await reading;
+      const { result } = outcome;
+      if (!outcome.missingSession && !active.abort.signal.aborted) {
+        const made = await files.finish(result.assistantText).catch((error: unknown) => {
+          log.warn("Could not look for the files this turn made:", error);
+          return [];
+        });
+        if (made.length > 0) result.changedPaths = [...(result.changedPaths ?? []), ...made];
+      }
+      return outcome;
     } finally {
+      active.stopCommand = undefined;
       stopTurn();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
@@ -528,6 +584,10 @@ export class ClaudeCodeRunner {
   private readStream(
     child: ChildProcessWithoutNullStreams,
     options: {
+      active: NonNullable<ClaudeCodeRunner["active"]>;
+      files: TurnFiles;
+      /** Filled with the files that hold the output of background commands. */
+      commandOutputs: Set<string>;
       resume?: string;
       cancelled: AbortSignal;
       onExit: () => void;
@@ -556,9 +616,21 @@ export class ClaudeCodeRunner {
       if (!failure && !options.cancelled.aborted) emitEvent("llm_streaming", payload);
     });
     let received = 0;
-    const calls = new Map<string, { tool: string; path?: string; input: Message }>();
+    const calls = new Map<
+      string,
+      { tool: string; path?: string; isNew?: boolean; input: Message }
+    >();
     const changedPaths = new Set<string>();
     const commands = new CommandOutputs((payload) => emitEvent("command_output", payload));
+    const stopOne = async (id: string, force = false) => {
+      const command = commands.commandOf(id);
+      if (!child.pid || command === undefined) return false;
+      return stopCommand(child.pid, command, force, undefined, commands.othersThan(id));
+    };
+    options.active.stopCommand = stopOne;
+    // Commands that go on while Claude Code does something else, by the id of their call.
+    const background = new Set<string>();
+    const groups = new BackgroundGroups();
     // The permission and the call itself arrive over two channels, in either order.
     const startCommand = (id: string) => {
       const call = calls.get(id);
@@ -611,8 +683,16 @@ export class ClaudeCodeRunner {
             : name === "NotebookEdit"
               ? text(input.notebook_path)
               : "";
-          calls.set(text(block.id), { ...shown, ...(file ? { path: file } : {}) });
-          emitEvent("tool_call", { ...shown, toolCallId: text(block.id) });
+          calls.set(text(block.id), {
+            ...shown,
+            ...(file ? { path: file, isNew: name === "Write" && !options.files.exists(file) } : {}),
+          });
+          emitEvent("tool_call", {
+            ...shown,
+            toolUseId: text(block.id),
+            // A command and a changed file have rows of their own.
+            ...(shown.tool === "run_command" || file ? {} : { ownRow: true }),
+          });
           startCommand(text(block.id));
         } else if (block.type === "thinking") {
           emitEvent("progress_update", {
@@ -634,23 +714,57 @@ export class ClaudeCodeRunner {
         calls.delete(text(block.tool_use_id));
         const output = redactForHistory(toolResultText(block.content), MAX_EVENT_TEXT);
         const success = block.is_error !== true;
-        if (call.tool === "run_command") {
-          const id = text(block.tool_use_id);
+        const id = text(block.tool_use_id);
+        if (background.has(id)) {
+          // The program's own words, not the command's: this result has no command output in it.
+          const file = /Output is being written to: (\S.*?\.output)\b/.exec(output)?.[1];
+          if (file) options.commandOutputs.add(file);
+          commands.start(id, text(call.input.command), cwd);
+        } else if (call.tool === "run_command") {
           // It ran, so it is shown, even if its permission was never seen here.
           if (success) commands.start(id, text(call.input.command), cwd);
           commands.finish(id, output, success);
         }
+        const hasPicture =
+          Array.isArray(block.content) &&
+          block.content.some((part) => isRecord(part) && part.type === "image");
+        const picture =
+          hasPicture && call.tool === "read_file" && options.files.lookedAt(text(call.input.path));
         emitEvent("tool_result", {
           tool: call.tool,
-          toolCallId: text(block.tool_use_id),
+          toolUseId: id,
+          ...(call.tool === "run_command" || (call.path && success) ? {} : { ownRow: true }),
           success,
+          ...(picture ? { picturePath: picture } : {}),
           ...(success ? { result: { output } } : { error: output }),
         });
         // Only a change the person allowed, and that worked, counts.
-        if (call.path && success && options.allowedCalls.has(text(block.tool_use_id))) {
+        if (call.path && success && options.allowedCalls.has(id)) {
           changedPaths.add(path.resolve(cwd, call.path));
+          options.files.changed(call.path, call.isNew === true);
         }
       }
+    };
+
+    const onBackgroundTask = async (message: Message) => {
+      const id = text(message.tool_use_id);
+      if (message.subtype === "task_started") {
+        if (message.is_backgrounded !== true || calls.get(id)?.tool !== "run_command") return;
+        background.add(id);
+        if (child.pid) await groups.remember(child.pid);
+        return;
+      }
+      if (message.subtype !== "task_notification" || !background.delete(id)) return;
+      const file = text(message.output_file);
+      const output = options.commandOutputs.has(file) ? readTail(file) : "";
+      const success = message.status === "completed";
+      const summary = text(message.summary);
+      const code = /exit code \d+/i.exec(summary)?.[0];
+      commands.finish(
+        id,
+        redactForHistory(success || !code ? output : `${output}\n${code}`, MAX_EVENT_TEXT),
+        success,
+      );
     };
 
     const onLine = (line: string) => {
@@ -664,7 +778,14 @@ export class ClaudeCodeRunner {
         return;
       }
       if (message.type === "system") {
-        if (message.subtype === "init") return onInit(message);
+        if (message.subtype === "init") {
+          // Again when a background command ended: the model goes on with the turn.
+          if (started) progress.waiting();
+          return onInit(message);
+        }
+        void onBackgroundTask(message).catch((error: unknown) =>
+          log.warn("Could not follow a background command:", error),
+        );
         const mode = message.permissionMode;
         if (mode !== undefined && !isExpectedMode(mode, options.auto)) {
           return fail(claudeCodeErrors.unsafeStart("the permission mode changed"));
@@ -673,6 +794,8 @@ export class ClaudeCodeRunner {
       }
       if (message.type === "result") {
         result = message;
+        if (background.size > 0) progress.waitingForCommands(background.size);
+        else progress.clear();
         return;
       }
       if (message.type === "stream_event") {
@@ -710,12 +833,28 @@ export class ClaudeCodeRunner {
       }, this.input.timeouts?.startupMs ?? STARTUP_TIMEOUT_MS);
       let idleTimer: NodeJS.Timeout | undefined;
       const idleMs = this.input.timeouts?.idleMs ?? IDLE_TIMEOUT_MS;
-      const touch = () => {
+      const backgroundIdleMs = this.input.timeouts?.backgroundIdleMs ?? BACKGROUND_IDLE_TIMEOUT_MS;
+      let lastActive = Date.now();
+      const watch = (wait: number) => {
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          if (options.hasOpenRequest()) touch();
-          else fail(claudeCodeErrors.timeout());
-        }, idleMs);
+        idleTimer = setTimeout(checkIdle, wait);
+      };
+      const touch = () => {
+        lastActive = Date.now();
+        watch(idleMs);
+      };
+      const checkIdle = () => {
+        if (options.hasOpenRequest()) return touch();
+        if (background.size === 0 || !child.pid) return fail(claudeCodeErrors.timeout());
+        const left = lastActive + backgroundIdleMs - Date.now();
+        if (left > 0) return watch(left);
+        // The answer may already be there, so only what it waits for is ended.
+        for (const id of background) {
+          void stopOne(id).then((stopped) => {
+            if (!stopped) fail(claudeCodeErrors.timeout());
+          });
+        }
+        touch();
       };
       options.onTouch(touch);
       touch();
@@ -723,7 +862,8 @@ export class ClaudeCodeRunner {
       const decoder = new StringDecoder("utf8");
       let buffer = "";
       child.stdout.on("data", (chunk: Buffer) => {
-        touch();
+        // A sign of life every half minute says nothing about progress.
+        if (!/^\{"type":"keep_alive"[^\n]*\}\n$/.test(chunk.toString("utf8", 0, 200))) touch();
         received += chunk.length;
         const pieces = decoder.write(chunk).split("\n");
         for (const [index, piece] of pieces.entries()) {
@@ -755,6 +895,7 @@ export class ClaudeCodeRunner {
         progress.clear();
         options.onAllowed(() => {});
         commands.stop();
+        void groups.end();
         clearTimeout(startupTimer);
         clearTimeout(idleTimer);
         options.onTouch(() => {});

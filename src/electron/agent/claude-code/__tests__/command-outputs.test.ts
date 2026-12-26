@@ -27,18 +27,20 @@ describe("the output of Claude Code's commands", () => {
   });
 
   it("does not mix commands that run side by side", () => {
-    const { commands, shown } = setup();
+    const { commands, shown, emit } = setup();
     commands.start("1", "slow", "/w");
     commands.start("2", "quick", "/w");
     commands.finish("2", "quick done", true);
-    expect(shown()).toEqual([["slow", "start", null]]);
     commands.finish("1", "", true);
-    expect(shown().slice(1)).toEqual([
-      ["slow", "end", 0],
+    expect(shown()).toEqual([
+      ["slow", "start", null],
       ["quick", "start", null],
       ["quick", "stdout", null],
       ["quick", "end", 0],
+      ["slow", "end", 0],
     ]);
+    expect(emit.mock.calls.map(([event]) => event.commandId)).toEqual(["1", "2", "2", "2", "1"]);
+    expect(emit.mock.calls[0][0].acceptsInput).toBe(false);
   });
 
   it("ends a running command with the turn, and says nothing about a refused one", () => {

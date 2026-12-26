@@ -92,6 +92,27 @@ describe("Claude Code permission requests", () => {
     expect(asked()).toMatchObject([{ type: "external_file_access" }]);
   });
 
+  it("lets it read the output of its own background command, and nothing in its place", async () => {
+    const output = path.join(base, "b1.output");
+    fs.writeFileSync(output, "done");
+    const commandOutputs = new Set([output]);
+    const read = (file: string) =>
+      decidePermission("Read", { file_path: file }, deps({ commandOutputs }));
+    expect((await read(output)).behavior).toBe("allow");
+    expect(ask).not.toHaveBeenCalled();
+    ask.mockResolvedValue(false);
+    expect((await read(path.join(base, "outside.txt"))).behavior).toBe("deny");
+    fs.rmSync(output);
+    fs.symlinkSync(path.join(base, "outside.txt"), output);
+    expect((await read(output)).behavior).toBe("deny");
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before a background command and says where it runs", async () => {
+    await decidePermission("Bash", { command: "npm start", run_in_background: true }, deps());
+    expect(asked()[0].description).toContain("in the background");
+  });
+
   it("asks when a link inside the workspace points outside", async () => {
     fs.symlinkSync(path.join(base, "outside.txt"), path.join(root, "link.txt"));
     await decidePermission("Read", { file_path: path.join(root, "link.txt") }, deps());
@@ -140,7 +161,6 @@ describe("Claude Code permission requests", () => {
     ["a write into an OS folder", "Write", () => ({ file_path: "/usr/bin/x", content: "" })],
     ["an SSH key", "Read", () => ({ file_path: path.join(os.homedir(), ".ssh/id_rsa") })],
     ["a blocked command", "Bash", () => ({ command: "BLOCKED now" })],
-    ["a background command", "Bash", () => ({ command: "sleep 1", run_in_background: true })],
     ["a command too long to review", "Bash", () => ({ command: "x".repeat(30_000) })],
     ["a blocked address", "WebFetch", () => ({ url: "https://blocked.example" })],
     ["an unknown tool", "Agent", () => ({ prompt: "x" })],
@@ -316,7 +336,7 @@ describe("Claude Code permission requests", () => {
       ["Write", { file_path: "/etc/hosts", content: "x" }],
       ["Read", { file_path: path.join(os.homedir(), ".ssh/id_ed25519") }],
       ["Bash", { command: "BLOCKED" }],
-      ["Bash", { command: "ls", run_in_background: true }],
+      ["Bash", { command: "BLOCKED", run_in_background: true }],
       ["Agent", {}],
     ] as const;
     for (const [tool, input] of refused) {

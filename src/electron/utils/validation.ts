@@ -610,6 +610,12 @@ export const TaskRenameSchema = z.object({
   title: z.string().min(1).max(MAX_TITLE_LENGTH),
 });
 
+export const TaskKillCommandSchema = z.object({
+  taskId: z.string().uuid(),
+  force: z.boolean().optional(),
+  commandId: z.string().min(1).max(200).optional(),
+});
+
 export const TaskWorkspaceUpdateSchema = z.object({
   taskId: z.string().uuid(),
   workspaceId: WorkspaceIdSchema,

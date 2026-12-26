@@ -170,6 +170,7 @@ import {
   renderEventTitle,
 } from "./timeline-event-rendering";
 import { CanvasPreview } from "../CanvasPreview";
+import { InlineImagePreview } from "../InlineImagePreview";
 import { StepFeed } from "../timeline/StepFeed";
 import { ParallelGroupFeed } from "../timeline/ParallelGroupFeed";
 import { ActionBlock } from "../timeline/ActionBlock";
@@ -1270,6 +1271,8 @@ interface TaskConversationFlowProps {
   isReplayMode: boolean;
   codeBlockRunTarget?: CodeBlockRunTarget | undefined;
   defaultTranscriptMode: TranscriptMode;
+  /** Show what the agent does right now below the last step. */
+  showLiveProgress: boolean;
   transcriptMode: TranscriptMode;
   lastAssistantMessage: TaskEvent | null;
   initialPromptEventId: string | null;
@@ -1857,7 +1860,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 const isLatestActionBlock = timelineIndex === lastActionBlockTimelineIndex;
                 const isActive =
                   isLatestActionBlock &&
-                  (isTaskWorking || isReplayMode) &&
+                  (isReplayMode ||
+                    (isTaskWorking && lastActionBlockTimelineIndex === timelineItems.length - 1)) &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events);
                 const expandSteps = verboseSteps || isReplayMode;
                 const expanded = resolveDisclosureExpanded({
@@ -2078,9 +2082,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     [events, isTaskWorking, task?.id],
   );
   const showReasoningPanel =
-    transcriptMode === "live" &&
+    props.showLiveProgress &&
     !isConversationOnlySurface &&
-    isTaskWorking &&
     hasAgentReasoningPanelContent(reasoningPanelState);
   const reasoningPanelSignature = showReasoningPanel
     ? [
@@ -2108,6 +2111,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     }
     return -1;
   }, [timelineItems]);
+  // Once a file, a message or an agent follows a group, the work has moved on from it.
+  const currentActionBlockTimelineIndex =
+    lastActionBlockTimelineIndex === timelineItems.length - 1 ? lastActionBlockTimelineIndex : -1;
   // Narration between agent steps ("I'll read the config next…") isn't a reply the
   // user acts on, so it gets no copy/feedback row; the row's reserved height only
   // pushed the next step away.
@@ -2215,6 +2221,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   row.revision,
                   getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
+                  timelineIndex === currentActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex && showReasoningPanel ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events)
@@ -2499,8 +2506,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 }
                 const isLatestActionBlock = timelineIndex === lastActionBlockTimelineIndex;
                 const isActive =
-                  isLatestActionBlock &&
-                  (isTaskWorking || isReplayMode) &&
+                  (isReplayMode
+                    ? isLatestActionBlock
+                    : timelineIndex === currentActionBlockTimelineIndex && isTaskWorking) &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events);
                 const actionBlockState = getActionBlockRenderState(
                   item.events as TaskEvent[],
@@ -2600,7 +2608,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     isPlanStepLifecycleEvent(lastVisibleBlockEvent),
                   );
                 const lastStepLabel = showsLatestActivity
-                  ? projectedActivityGroup?.latestActivityLabel ||
+                  ? // The compact row joins several groups; what happens now is in the newest.
+                    (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
+                      ?.latestActivityLabel ||
                     (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
                   : undefined;
                 const isFinishedActionBlockTask =
@@ -2615,13 +2625,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   <Fragment key={item.blockId}>
                     <ActionBlock
                       blockId={item.blockId}
-                      summary={projectedActivityGroup?.summary || summary}
+                      summary={
+                        projectedActivityGroup &&
+                        (isActive || projectedActivityGroup.status !== "running")
+                          ? projectedActivityGroup.summary
+                          : summary
+                      }
                       iconKind={iconKind}
                       stepCount={stepCount}
                       toolCallCount={toolCallCount}
                       durationMs={actionBlockDurationMs}
                       outputTokens={outputTokens}
-                      isActive={isActive}
+                      isActive={isActive && !showReasoningPanel}
                       expanded={expanded}
                       onToggle={onToggle}
                       showConnectorAbove={showConnectorAbove}
@@ -2879,6 +2894,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             )
                           );
                           const eventRecapLine = getAgentLifecycleRecapLine(renderEvent);
+                          // A picture the agent looked at shows small, below its row.
+                          const picturePath = renderEvent.payload?.picturePath;
+                          const lookedAtPicture =
+                            typeof picturePath === "string" ? picturePath : undefined;
                           const eventDetails = hasEventDetails(event)
                             ? renderEventDetails(event, voiceEnabled, markdownComponents, {
                                 workspacePath: workspace?.path,
@@ -2924,7 +2943,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 hideTime
                                 indicator={resolveTimelineIndicator(renderEvent, {
                                   isTaskCompleted: !isTaskWorking,
-                                  isPast: (!isActive || !isLastChild) && !isRunningStepEvent(event),
+                                  isPast:
+                                    (!isActive || showReasoningPanel || !isLastChild) &&
+                                    !isRunningStepEvent(event),
                                   isStepDone: finishedStepIds.has(
                                     getTimelineEventStepId(event) ?? "",
                                   ),
@@ -2990,6 +3011,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 }
                                 replay={isReplayMode}
                               />
+                              {lookedAtPicture && workspace?.path && (
+                                <div className="step-picture">
+                                  <InlineImagePreview
+                                    filePath={lookedAtPicture}
+                                    workspacePath={workspace.path}
+                                    onOpenViewer={openFileInPanel}
+                                  />
+                                </div>
+                              )}
                               {renderCommandOutputs(perEventCmdSessions)}
                             </Fragment>
                           );
@@ -4044,6 +4074,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       transcriptMode,
       feedTranscriptMode,
       defaultTranscriptMode,
+      currentActionBlockTimelineIndex,
       lastActionBlockTimelineIndex,
       showReasoningPanel,
       lastAssistantMessage,
@@ -4101,6 +4132,7 @@ function areTaskConversationFlowPropsEqual(
     prev.isReplayMode === next.isReplayMode &&
     prev.codeBlockRunTarget === next.codeBlockRunTarget &&
     prev.defaultTranscriptMode === next.defaultTranscriptMode &&
+    prev.showLiveProgress === next.showLiveProgress &&
     prev.transcriptMode === next.transcriptMode &&
     prev.lastAssistantMessage?.id === next.lastAssistantMessage?.id &&
     prev.initialPromptEventId === next.initialPromptEventId &&

@@ -45,6 +45,8 @@ export interface PermissionDeps {
   /** Nobody reads this request, so it need not fit on a card. */
   unattended?: boolean;
   signal: AbortSignal;
+  /** Where the program keeps the output of this turn's background commands. */
+  commandOutputs?: ReadonlySet<string>;
   /** One card for one action. Anything but a clear yes is false. */
   ask: (question: PermissionQuestion) => Promise<boolean>;
   /** Null when the person dismissed the question. */
@@ -137,6 +139,14 @@ async function decideRead(
     }
   }
   if (access.reason === "workspace_path") return { behavior: "allow", updatedInput: read.input };
+  // The output of a command the person already allowed. A link in its place leads elsewhere.
+  if (
+    tool === "Read" &&
+    deps.commandOutputs?.has(target) &&
+    path.basename(access.path) === path.basename(target)
+  ) {
+    return { behavior: "allow", updatedInput: read.input };
+  }
   if (deps.delegated) return deny(DELEGATED);
   const approved = await deps.ask({
     type: "external_file_access",
@@ -223,15 +233,16 @@ async function decideCommand(
     return deny("This command is on CoWork's blocked list and can't be approved.");
   }
   if (deps.delegated) return deny(DELEGATED);
-  if (input.run_in_background === true) {
-    return deny("Background commands are not available here. Run it in the foreground.");
-  }
   if (!deps.unattended && command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny("The command is too long for the user to review. Write a script file instead.");
   }
   const approved = await deps.ask({
     type: "run_command",
-    description: "Claude Code wants to run a command outside CoWork's sandbox.",
+    // It can run on while Claude Code works, but the runner ends it with the task.
+    description:
+      input.run_in_background === true
+        ? "Claude Code wants to run a command in the background, outside CoWork's sandbox."
+        : "Claude Code wants to run a command outside CoWork's sandbox.",
     details: {
       tool: "run_command",
       command,

@@ -22,7 +22,7 @@ describe("Claude Code's live progress", () => {
     vi.advanceTimersByTime(500);
     expect(last().text).toMatch(/^Writing a file/);
     delta({ partial_json: 'tal","content":"secret one\\nsecret two\\n' });
-    vi.advanceTimersByTime(65_000);
+    vi.advanceTimersByTime(65_200);
     expect(last().text).toBe("Writing film.metal, 2 lines so far (1 min 5 s)");
     expect(JSON.stringify(emit.mock.calls)).not.toContain("secret");
   });

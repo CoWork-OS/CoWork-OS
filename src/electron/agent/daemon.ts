@@ -9077,12 +9077,18 @@ export class AgentDaemon extends EventEmitter {
    * Kill the running command in a task (send SIGINT like Ctrl+C)
    * @param taskId - The task ID
    * @param force - If true, send SIGKILL immediately instead of graceful escalation
+   * @param commandId - One of the commands an external runtime runs, which can be several
    */
-  killCommandInTask(taskId: string, force?: boolean): boolean {
+  killCommandInTask(
+    taskId: string,
+    force?: boolean,
+    commandId?: string,
+  ): boolean | Promise<boolean> {
     const cached = this.activeTasks.get(taskId);
     if (!cached) {
       return false;
     }
+    if (commandId) return cached.executor.stopRuntimeCommand(commandId, force);
     return cached.executor.killShellProcess(force);
   }
 
@@ -11677,6 +11683,12 @@ export class AgentDaemon extends EventEmitter {
       enrichedDetails,
       allowAutoApprove,
     );
+    // An answer kept for later would never be used, so the card must not offer one.
+    if (opts?.askInFullAccess === true && opts.noStandingApproval === true) {
+      permission.promptDetails.suggestedActions = (
+        permission.promptDetails.suggestedActions ?? []
+      ).filter(({ action }) => action === "allow_once" || action === "deny_once");
+    }
     // Optional: tests drive requestApproval on a stand-in daemon.
     const openPictureCard = () =>
       (this as Partial<Pick<AgentDaemon, "pictureConsentCards">>).pictureConsentCards?.open(
@@ -13887,7 +13899,8 @@ export class AgentDaemon extends EventEmitter {
     }
 
     const previewKind = isPreviewableVideo ? "video" : "frame";
-    const dedupeKey = `${previewKind}:${normalizedPath}`;
+    // Once per run: a later message can make the same file again, and its answer shows that one.
+    const dedupeKey = `${previewKind}:${storedTask?.runId ?? taskId}:${normalizedPath}`;
     let emittedForTask = this.mediaPreviewMessagesByTask.get(taskId);
     if (!emittedForTask) {
       emittedForTask = new Set<string>();

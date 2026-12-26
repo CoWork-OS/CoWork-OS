@@ -15,6 +15,8 @@
  * targets it runs. A command that cannot be tokenized is matched as a whole.
  */
 
+import { maskWrittenFileContents } from "./written-file-heredocs";
+
 // A command name starts the text or follows whitespace, a shell operator, a
 // quote (`sh -c "curl …"`), a backtick or a backslash, and ends the same way.
 const NETWORK_COMMAND_PATTERNS: readonly RegExp[] = [
@@ -735,7 +737,8 @@ function checkedNameSpans(command: string): Array<[number, number]> {
 }
 
 /** Mask only arguments the shell parser recognizes as data. Keep ambiguous input intact. */
-export function maskShellDataArguments(command: string): string {
+export function maskShellDataArguments(rawCommand: string): string {
+  const command = maskWrittenFileContents(rawCommand);
   // Single quotes and shell metacharacter escapes differ between cmd and PowerShell.
   if ((typeof process === "undefined" || process.platform === "win32") && /['`^%!]/.test(command))
     return command;
@@ -835,7 +838,8 @@ export function runsAutoApprovalBarredCommand(command: string): boolean {
 
 /** Shared walk: does `command` run one of `names`, rather than only mentioning one? */
 function runsListedCommand(command: string, names: Set<string>, fallback: RegExp): boolean {
-  const text = String(command || "");
+  // A file the command only writes is text, whatever words it holds.
+  const text = maskWrittenFileContents(String(command || ""));
   if (!text) return false;
   const tokens = tokenizeShell(text);
   if (!tokens) return fallback.test(text);

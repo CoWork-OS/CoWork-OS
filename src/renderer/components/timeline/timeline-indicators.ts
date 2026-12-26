@@ -259,7 +259,8 @@ export function resolveTimelineIndicator(
   }
 
   if (
-    event.type === "timeline_step_updated" ||
+    // A tool's result is the end of that tool, whatever carries it.
+    (event.type === "timeline_step_updated" && effectiveType !== "tool_result") ||
     effectiveType === "progress_update" ||
     effectiveType === "executing"
   ) {

@@ -2924,8 +2924,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PROPOSAL_DISMISS, { proposalId }),
   sendStdin: (taskId: string, input: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_SEND_STDIN, { taskId, input }),
-  killCommand: (taskId: string, force?: boolean) =>
-    ipcRenderer.invoke(IPC_CHANNELS.TASK_KILL_COMMAND, { taskId, force }),
+  killCommand: (taskId: string, force?: boolean, commandId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_KILL_COMMAND, { taskId, force, commandId }),
   renameTask: (id: string, title: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_RENAME, { id, title }),
   updateTaskWorkspace: (taskId: string, workspaceId: string) =>
@@ -6740,7 +6740,7 @@ export interface ElectronAPI {
   doTaskProposalHere: (proposalId: string) => Promise<void>;
   dismissTaskProposal: (proposalId: string) => Promise<void>;
   sendStdin: (taskId: string, input: string) => Promise<boolean>;
-  killCommand: (taskId: string, force?: boolean) => Promise<boolean>;
+  killCommand: (taskId: string, force?: boolean, commandId?: string) => Promise<boolean>;
   renameTask: (id: string, title: string) => Promise<void>;
   updateTaskWorkspace: (taskId: string, workspaceId: string) => Promise<Any>;
   setTaskModel: (selection: {

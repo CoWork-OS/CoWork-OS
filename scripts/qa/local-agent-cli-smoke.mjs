@@ -344,14 +344,79 @@ try {
     const { cards: asked, seen, result } = await turn("Go", [
       ["Write", { file_path: file, content: "auto" }],
       ["Write", { file_path: git, content: "x" }],
-      ["Bash", { command: "ls", run_in_background: true, description: "list" }],
     ]);
     assert.deepEqual(asked, []);
     assert.equal(fs.readFileSync(file, "utf8"), "auto");
     assert.deepEqual(result.changedPaths, [file]);
     assert.equal(fs.existsSync(git), false);
     assert(seen.includes("CoWork does not allow access"), "CoWork's check did not run");
-    assert(seen.includes("Background commands are not available"));
+  });
+
+  const inBackground = (command) => [
+    "Bash",
+    { command, run_in_background: true, description: "background" },
+  ];
+  await check("a background command runs beside the work, and its end is shown", async () => {
+    access = "full";
+    await turn("Go", [
+      inBackground("echo BG-START; sleep 3; echo BG-END"),
+      ["Bash", { command: "echo FOREGROUND", description: "meanwhile" }],
+    ]);
+    const output = events.filter(({ type }) => type === "command_output").map((e) => e.payload);
+    const shown = JSON.stringify(output);
+    assert(shown.includes("FOREGROUND"));
+    const ends = output.filter(({ type }) => type === "end").map(({ commandId }) => commandId);
+    assert.equal(new Set(ends).size, 2);
+    assert(/BG-END[^$]*$/.test(shown), "the end of the background output is missing");
+  });
+
+  await check("one command can be stopped, and the turn goes on", async () => {
+    access = "full";
+    const runner = createRunner();
+    const file = path.join(root, "after-stop.txt");
+    const running = turn(
+      "Go",
+      [
+        ["Bash", { command: "sleep 47111", description: "wait" }],
+        ["Write", { file_path: file, content: "went on" }],
+      ],
+      runner,
+    );
+    let id;
+    for (let i = 0; i < 100 && !id; i += 1) {
+      await delay(200);
+      id = events.find(({ type }) => type === "command_output")?.payload.commandId;
+    }
+    await delay(1_000);
+    assert.equal(await runner.stopCommand("another-command"), false);
+    assert.equal(await runner.stopCommand(id), true);
+    await running;
+    assert.equal(fs.readFileSync(file, "utf8"), "went on");
+  });
+
+  await check("a stopped turn leaves no background command behind", async () => {
+    access = "full";
+    const pidFile = path.join(root, "background.pid");
+    const runner = createRunner();
+    const running = turn("Go", [inBackground(`echo $$ > "${pidFile}"; sleep 47112; echo x`)], runner)
+      .then(() => undefined)
+      .catch(() => undefined);
+    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i += 1) await delay(200);
+    await delay(1_000);
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    process.kill(pid, 0);
+    await runner.closeSession();
+    await running;
+    let alive = true;
+    for (let i = 0; i < 40 && alive; i += 1) {
+      await delay(200);
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false);
   });
 
   await check("a change to Ask for approval counts during a running turn", async () => {

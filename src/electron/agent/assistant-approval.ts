@@ -210,7 +210,12 @@ export function buildAssistantApprovalRequest(
       : ASSISTANT_APPROVAL_QUESTION_ID;
   const requiresExactWriteReview = questionId === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID;
   const safeDescription = normalizeText(description) || "The next operation needs your decision.";
-  const scopePreview = normalizeText(getPermissionPrompt(details)?.scopePreview);
+  // The scope of a command is its whole text. The card shows the command itself, so a long one
+  // is only named here.
+  const scopePreview = normalizeText(
+    getPermissionPrompt(details)?.scopePreview,
+    approvalType === "run_command" ? 120 : undefined,
+  );
   const taskConsent =
     (approvalType === "external_service" ||
       approvalType === "network_access" ||
@@ -227,7 +232,11 @@ export function buildAssistantApprovalRequest(
       ? consentLabel
       : "Allow for this task"
     : "Allow once";
-  const scopeText = scopePreview ? ` Scope: ${scopePreview}.` : "";
+  // Without "Always allow" the answer covers this one request, which the preview shows in full.
+  const scopeText =
+    scopePreview && !(detailsRecord?.approvalPreview && !canOfferAssistantAlwaysAllow(details))
+      ? ` Scope: ${scopePreview}.`
+      : "";
   // Exact content the decision is about (a PACT message is up to 4000 characters), written by
   // the main process; it gets its own bound so the description limit never truncates it.
   const reviewText = normalizeText(detailsRecord?.approvalReviewText, 4600);

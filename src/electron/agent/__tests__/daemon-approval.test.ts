@@ -1900,6 +1900,37 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
   });
 
+  it("offers no Always allow where a kept answer would never be used", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = (daemon as Any).evaluatePermissionRequest;
+    (daemon as Any).evaluatePermissionRequest = vi.fn(async (...args: Any[]) => {
+      const result = await evaluate.apply(daemon, args);
+      const suggestedActions = ["deny_once", "allow_once", "allow_workspace"].map((action) => ({
+        action,
+      }));
+      return { ...result, promptDetails: { ...result.promptDetails, suggestedActions } };
+    });
+    const actions = async (opts: object) => {
+      vi.mocked(daemon.requestAssistantApproval).mockClear();
+      await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test" },
+        { allowAutoApprove: false, requireExplicitApproval: true, askInFullAccess: true, ...opts },
+      );
+      const call = vi.mocked(daemon.requestAssistantApproval).mock.calls[0] as Any[];
+      const details = call.find((value) => value?.permissionPrompt);
+      return (details.permissionPrompt.suggestedActions ?? []).map((entry: Any) => entry.action);
+    };
+    const once = await actions({ noStandingApproval: true });
+    expect(once).toContain("allow_once");
+    expect(once.filter((action: string) => !action.endsWith("_once"))).toEqual([]);
+    expect((await actions({})).length).toBeGreaterThan(once.length);
+  });
+
   it("asks again for an external runtime's action even when an earlier yes was stored", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

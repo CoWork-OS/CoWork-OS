@@ -49167,6 +49167,12 @@ Return ONLY a JSON object:
     return this.toolRegistry.killShellProcess(force);
   }
 
+  /** Stop one command that Claude Code runs in this task. */
+  async stopRuntimeCommand(commandId: string, force?: boolean): Promise<boolean> {
+    const runner = this.acpxRuntimeRunner;
+    return runner && "stopCommand" in runner ? runner.stopCommand(commandId, force) : false;
+  }
+
   /**
    * Cancel execution
    */

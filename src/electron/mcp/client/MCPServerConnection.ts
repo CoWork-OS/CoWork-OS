@@ -38,6 +38,7 @@ import { legacyOnlyServers } from "./legacy-only-servers";
 import { SSETransport } from "./transports/SSETransport";
 import { WebSocketTransport } from "./transports/WebSocketTransport";
 import { StreamableHttpTransport } from "./transports/StreamableHttpTransport";
+import { paramHeaderBindings, type ParamHeaderBinding } from "./transports/param-headers";
 import { redactMcpCallResult, resolveMcpServerSecrets } from "./secret-references";
 import { createLogger } from "../../utils/logger";
 import { isLikelyIntegrationAuthError } from "../../notifications/integration-auth";
@@ -126,6 +127,7 @@ export class MCPServerConnection extends EventEmitter {
   private objectManifestRequest: Promise<ConnectorObjectManifest | null> | null = null;
   /** Bumped whenever the tool list changes, so an older manifest read is not kept. */
   private toolsGeneration = 0;
+  private eventParamBindings = new Map<string, ParamHeaderBinding[]>();
   private resources: MCPResource[] = [];
   private prompts: MCPPrompt[] = [];
   private reconnectAttempts = 0;
@@ -243,10 +245,34 @@ export class MCPServerConnection extends EventEmitter {
     return value;
   }
 
+  /**
+   * On Streamable HTTP, drop listed tools or event types whose `x-mcp-header`
+   * annotations are invalid (SEP-2243, SEP-3415), and give the transport the
+   * bindings of the rest so it can send their `Mcp-Param-{Name}` headers.
+   */
+  private withParamHeaders<T extends { name: string; inputSchema?: unknown }>(
+    kind: "tool" | "event",
+    items: T[],
+    bindings: Map<string, ParamHeaderBinding[]>,
+  ): T[] {
+    if (!(this.transport instanceof StreamableHttpTransport)) return items;
+    const kept = items.filter((item) => {
+      const found = paramHeaderBindings(item.inputSchema);
+      if (found === null) {
+        logger.warn(`Skipping ${kind} ${JSON.stringify(item.name)} from ${this.config.name}: invalid x-mcp-header annotation`);
+        return false;
+      }
+      bindings.set(item.name, found);
+      return true;
+    });
+    this.transport.setParamHeaderBindings(kind, bindings);
+    return kept;
+  }
+
   /** Replace the tool list; a cached object manifest belongs to the old one. */
   private setTools(tools: MCPTool[]): void {
     this.tools = Array.isArray(tools)
-      ? tools.map((tool) => ({ ...tool, serverToolName: tool.name }))
+      ? this.withParamHeaders("tool", tools, new Map()).map((tool) => ({ ...tool, serverToolName: tool.name }))
       : [];
     this.exposedTools = this.tools.filter((tool) => !isObjectManifestTool(tool));
     this.objectManifest = null;
@@ -268,7 +294,10 @@ export class MCPServerConnection extends EventEmitter {
       throw new Error(`MCP Events require a connected 2026-07-28 server: ${this.config.name}`);
     }
     if (!method.startsWith("events/")) throw new Error("Unsupported MCP Events method");
-    return this.transport.sendRequest(method, params);
+    const result = await this.transport.sendRequest(method, params);
+    if (method !== "events/list" || !Array.isArray(result?.events)) return result;
+    if (!params?.cursor) this.eventParamBindings = new Map();
+    return { ...result, events: this.withParamHeaders("event", result.events, this.eventParamBindings) };
   }
 
   /**

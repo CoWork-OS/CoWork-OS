@@ -5,6 +5,7 @@ import { describeComputerViewStatus } from "../../shared/computer-view";
 import { useComputerView } from "../hooks/useComputerView";
 import { formatFileSize, useBotDesktopFiles } from "../hooks/useBotDesktopFiles";
 import { formatTaughtTaskLength, useTaughtTasks } from "../hooks/useTaughtTasks";
+import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
 import { TAUGHT_TASK_NAME_MAX_LENGTH } from "../../shared/bot-computer";
 
 export interface BotComputerSectionProps {
@@ -56,7 +57,8 @@ export function BotComputerSection({
   };
   const handBackNow = async () => {
     await handBack();
-    if (ownDesktop) await openDesktop();
+    // In a browser the open view is a dialog that follows control by itself.
+    if (ownDesktop && !isBrowserHost()) await openDesktop();
   };
 
   return (
@@ -239,7 +241,7 @@ export function BotComputerSection({
                   {file.path}
                 </span>
                 <span className="bot-computer-file-size">{formatFileSize(file.size)}</span>
-                {!desktopHost ? (
+                {!desktopHost && hasHostMethod("revealBotDesktopFile") ? (
                   <button
                     type="button"
                     className="bot-details-link"

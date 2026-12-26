@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Two bots use their own desktops at the same time in the real Node daemon, with real
-// containers and a synthetic local model. No account or paid model call.
+// containers and a synthetic local model. Then a person watches one of them in the browser app,
+// takes it over, types, and hands it back. No account or paid model call.
 //
-//   npm run build:daemon && node scripts/qa/smoke-daemon-bot-desktop.cjs
+//   npm run build:daemon && npm run build:web && node scripts/qa/smoke-daemon-bot-desktop.cjs
 //
-// Needs Docker or Podman. The first run may build the desktop image, which takes minutes.
+// Needs Docker or Podman, and Playwright's Chromium or COWORK_WEB_UI_BROWSER_EXECUTABLE. The first run may build the desktop image, which takes minutes.
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
@@ -151,6 +152,90 @@ function runningDesktops() {
     .filter(Boolean);
 }
 
+/** What the page inside a bot's desktop last had in its field. */
+function typedOn(bot) {
+  const name = runningDesktops().find((candidate) => candidate === bot.container);
+  return execFileSync(runtime, ["exec", name, "tail", "-n", "1", "/home/bot/work/requests.log"])
+    .toString()
+    .match(/typed\?v=(\S*)/)?.[1];
+}
+
+/** A person watches the bot's desktop in the browser app, takes it over and hands it back. */
+async function useInBrowserApp(bot, origin, code) {
+  const { chromium } = require("playwright");
+  browser = await chromium.launch({
+    executablePath: process.env.COWORK_WEB_UI_BROWSER_EXECUTABLE || undefined,
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(15_000);
+  const sockets = [];
+  page.on("websocket", (socket) => sockets.push(new URL(socket.url())));
+  const consoleLines = [];
+  page.on("console", (message) => consoleLines.push(message.text().slice(0, 300)));
+  page.on("pageerror", (error) => consoleLines.push(String(error).slice(0, 300)));
+  const shot = async (name) => {
+    if (!process.env.COWORK_QA_SCREENSHOTS) return;
+    fs.mkdirSync(process.env.COWORK_QA_SCREENSHOTS, { recursive: true });
+    await page.screenshot({ path: path.join(process.env.COWORK_QA_SCREENSHOTS, `${name}.png`) });
+  };
+  try {
+    await page.goto(`${origin}/app/#pair=${code}`);
+    await page.getByRole("button", { name: "Skip onboarding" }).click();
+    const notice = page.getByRole("dialog", { name: "Before you start", exact: true });
+    await notice.getByRole("button", { name: "I understand the risks", exact: true }).click();
+    await page.getByText(`Desktop ${bot.name}`, { exact: true }).first().click();
+    const panel = page.getByRole("complementary", { name: "Task computer", exact: true });
+    await panel.getByRole("button", { name: "Open desktop" }).click();
+
+    const dialog = page.getByRole("dialog", { name: bot.name });
+    const canvas = dialog.locator("canvas");
+    await canvas.waitFor({ state: "visible" });
+    await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
+    await sleep(1500);
+    await shot("watching");
+    const type = async (text) => {
+      await canvas.click({ position: { x: 1100, y: 487 } });
+      await page.keyboard.type(text, { delay: 40 });
+      await sleep(1000);
+    };
+    await type("watching");
+    assert.equal(typedOn(bot), bot.marker, "Watching must not type.");
+
+    await dialog.getByRole("button", { name: "Take over" }).click();
+    await dialog.locator(".is-controlling").waitFor();
+    await sleep(1000);
+    await type("-person");
+    await shot("in-control");
+    assert.equal(typedOn(bot), `${bot.marker}-person`, "The person types after taking over.");
+
+    await dialog.getByRole("button", { name: "Hand back" }).click();
+    await dialog.locator(".is-controlling").waitFor({ state: "detached" });
+    await dialog.getByText("Opening the screen…").waitFor({ state: "detached" });
+    await type("-after");
+    assert.equal(typedOn(bot), `${bot.marker}-person`, "Handing back ends the person's control.");
+    assert.ok(
+      sockets.every((url) => url.origin === origin.replace("http", "ws")),
+      "The page talks to CoWork's own address only.",
+    );
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    await page.getByText("Chat", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Show panel" }).click();
+    const section = page.getByRole("region", { name: "Computer", exact: true });
+    await section.getByRole("button", { name: "Open desktop" }).waitFor();
+    await sleep(1000);
+    assert.equal(await page.getByText("Action unavailable in this browser").count(), 0);
+    await shot("conversation");
+  } catch (error) {
+    await shot("failed");
+    console.error(consoleLines.slice(-20).join("\n"));
+    throw error;
+  } finally {
+    await browser.close();
+  }
+}
+
+let browser;
 let child;
 let client;
 let log = "";
@@ -170,6 +255,7 @@ async function main() {
         COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
         COWORK_CONTROL_PLANE_PORT: String(port),
         COWORK_IMPORT_ENV_SETTINGS: "1",
+        COWORK_WEB_ENABLED: "1",
         COWORK_LLM_PROVIDER: "ollama",
         OLLAMA_BASE_URL: `http://127.0.0.1:${provider.address().port}`,
         OLLAMA_MODEL: "fixture-model",
@@ -223,15 +309,33 @@ async function main() {
     assert.ok(!bot.lastMessages.includes(`typed?v=${other.marker} `), `${bot.name} saw the other`);
   }
   assert.equal(most, 2, "Both desktops should run at once.");
+  console.log("Two bots used their own desktops at once in the daemon.");
+
+  const [bot] = BOTS;
+  bot.container = runningDesktops().find((name) =>
+    execFileSync(runtime, ["exec", name, "cat", "/home/bot/work/requests.log"])
+      .toString()
+      .includes(bot.marker),
+  );
+  // The bot's own conversation shows its computer in the bot's panel.
+  await request("task.create", {
+    title: "Chat",
+    prompt: "Hello.",
+    workspaceId,
+    assignedAgentRoleId: bot.id,
+    agentConfig: { botConversation: true },
+  });
+  const { code } = await request("web.pair", {});
+  await useInBrowserApp(bot, `http://127.0.0.1:${port}`, code);
+  console.log("A person watched, took over and handed back a desktop in the browser app.");
 }
 
 main()
-  .then(() => console.log("Two bots used their own desktops at once in the daemon."))
   .catch((error) => {
     process.exitCode = 1;
     console.error(error);
-    console.error(log.slice(-4000));
-    for (const bot of BOTS) console.error(bot.name, bot.step, bot.lastMessages?.slice(-1500));
+    console.error(log.slice(-(Number(process.env.COWORK_QA_LOG_CHARS) || 4000)));
+    for (const bot of BOTS) console.error(bot.name, bot.step, bot.lastMessages?.slice(-300));
   })
   .finally(async () => {
     client?.close();

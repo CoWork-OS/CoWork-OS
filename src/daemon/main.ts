@@ -24,6 +24,8 @@ import { formatCronChannelMessage } from "../electron/cron/task-result";
 import { PulseService } from "../electron/telemetry/pulse-service";
 import { AgentDaemon } from "../electron/agent/daemon";
 import { ComputerViewService } from "../electron/computer-use/computer-view-service";
+import { computerScreens } from "../electron/computer-use/computer-screens";
+import { HostComputers } from "../electron/computer-use/host-computers";
 import { encodePngFrame, startHostDesktops } from "../electron/computer-use/host-desktops";
 import { LLMProviderFactory } from "../electron/agent/llm";
 import { SearchProviderFactory } from "../electron/agent/search";
@@ -481,8 +483,18 @@ async function main(): Promise<void> {
     agentDaemon.logEvent(taskId, type, payload);
   });
   // Bots' own desktops, as the desktop app has them. Configured before queued tasks resume.
-  const hostDesktops = startHostDesktops({ roles: agentDaemon, dataDir: getUserDataDir });
-  ComputerViewService.getInstance().configure({ encodeFrame: encodePngFrame });
+  const hostDesktops = startHostDesktops({
+    roles: agentDaemon,
+    dataDir: getUserDataDir,
+    deps: { inUse: (desktopKey) => computerScreens.isOpen(desktopKey) },
+  });
+  const computers = new HostComputers(agentDaemon);
+  ComputerViewService.getInstance().configure({
+    encodeFrame: encodePngFrame,
+    captureDesktop: (taskId) => computers.capture(taskId),
+    revokeViewer: (taskId) => computerScreens.revokeControl(taskId),
+    logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type, payload),
+  });
   await agentDaemon.initialize();
   const detachTaskLifecycleSync = attachControlPlaneTaskLifecycleSync({
     agentDaemon,

@@ -301,16 +301,22 @@ export class ControlPlaneServer {
           return;
         }
 
-        if (pathname === `${WEB_API_PATH}/ws`) {
+        // The browser app's sockets: its API and computers' live screens.
+        if (pathname.startsWith(`${WEB_API_PATH}/`)) {
           const mount = this.webApplicationMount;
           if (!mount) {
             rejectUpgrade(socket, 404, "Browser application is disabled");
             return;
           }
-          void mount.handleUpgrade(request, socket, head).catch((error) => {
-            console.error("[ControlPlane] Browser WebSocket upgrade failed:", error);
-            socket.destroy();
-          });
+          void mount
+            .handleUpgrade(request, socket, head)
+            .then((handled) => {
+              if (!handled) rejectUpgrade(socket, 404, "Not Found");
+            })
+            .catch((error) => {
+              console.error("[ControlPlane] Browser WebSocket upgrade failed:", error);
+              socket.destroy();
+            });
           return;
         }
 

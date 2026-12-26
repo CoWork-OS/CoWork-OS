@@ -125,6 +125,14 @@ recovery state. Use **Reconcile computer**, inspect the outcome, then resume the
 task. Cancellation is not rollback of external effects. Recovery is driven by the
 task or an explicit reconciliation; it is not an always-running orphan collector.
 
+The browser app has the same panel for these computers and for a bot that uses its own
+desktop. **Open desktop** shows the live screen inside the page, through the browser app's
+signed-in connection: the desktop's own port stays on the host's loopback address and is
+never given to the page. The screen is view-only until **Take over**, and handing back cuts
+the typing connection before agent input resumes. A Cua computer can be previewed there, but
+its interactive viewer opens on the host only. The page shows the screen with
+[noVNC](https://github.com/novnc/noVNC), unmodified, under the MPL 2.0 license.
+
 ## Validation
 
 ```sh

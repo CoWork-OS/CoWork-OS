@@ -10715,6 +10715,8 @@ function MainContentComponent({
             (task.agentConfig?.executionEnvironment ||
               task.agentConfig?.executionEnvironmentBinding) ? (
               <TaskComputerPanel task={task} />
+            ) : task?.assignedAgentRoleId && !isBotConversation && isBrowserHost ? (
+              <TaskComputerPanel task={task} botDesktop />
             ) : null}
             <Suspense
               fallback={

@@ -3,8 +3,17 @@ import type { Task } from "../../shared/types";
 import { useComputerView } from "../hooks/useComputerView";
 import "./task-computer-panel.css";
 
-/** One computer identity for the task, including non-bot tasks. Recovery never replays work. */
-export function TaskComputerPanel({ task }: { task: Task }) {
+/**
+ * One computer identity for the task, including non-bot tasks. Recovery never replays work. With
+ * `botDesktop`, the task runs as a bot and the panel appears once it uses that bot's own desktop.
+ */
+export function TaskComputerPanel({
+  task,
+  botDesktop = false,
+}: {
+  task: Task;
+  botDesktop?: boolean;
+}) {
   const binding = task.agentConfig?.executionEnvironmentBinding;
   const selection = binding?.selection || task.agentConfig?.executionEnvironment;
   const { state, busy, error, takeOver, handBack, openDesktop } = useComputerView(task.id, true);
@@ -40,22 +49,27 @@ export function TaskComputerPanel({ task }: { task: Task }) {
     }
   };
   const held = state?.status === "held";
+  if (botDesktop && state?.surface !== "own_desktop") return null;
   return (
     <aside className="task-computer-panel" aria-label="Task computer">
       <div>
         <strong>
-          {(environment?.backend || selection?.backend) === "cua"
-            ? "Cua Space"
-            : "Dedicated Linux computer"}
+          {botDesktop
+            ? "The bot's own desktop"
+            : (environment?.backend || selection?.backend) === "cua"
+              ? "Cua Space"
+              : "Dedicated Linux computer"}
         </strong>
-        <span>
-          {" "}
-          ·{" "}
-          {(environment?.lifetime || selection?.lifetime) === "persistent"
-            ? "Kept for this bot"
-            : "Fresh for this task"}{" "}
-          · {environment?.state || "Not started"}
-        </span>
+        {!botDesktop ? (
+          <span>
+            {" "}
+            ·{" "}
+            {(environment?.lifetime || selection?.lifetime) === "persistent"
+              ? "Kept for this bot"
+              : "Fresh for this task"}{" "}
+            · {environment?.state || "Not started"}
+          </span>
+        ) : null}
       </div>
       {environment?.id ? <small>Computer {environment.id.slice(0, 8)}</small> : null}
       {environment?.error ? <p role="status">{environment.error}</p> : null}

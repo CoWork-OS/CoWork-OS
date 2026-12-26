@@ -1147,7 +1147,10 @@ export function renderEventDetails(
     childTasks?: Task[];
     onOpenAgent?: (taskId: string) => void;
     commandOutputSessions?: CommandOutputSession[];
-    renderCommandOutput?: (sessions: CommandOutputSession[]) => React.ReactNode;
+    renderCommandOutput?: (
+      sessions: CommandOutputSession[],
+      options?: { defaultOpen?: boolean },
+    ) => React.ReactNode;
   },
 ) {
   const workspacePath = options?.workspacePath;
@@ -1474,7 +1477,7 @@ export function renderEventDetails(
         if (cmdSessions.length > 0 && renderCmd) {
           return (
             <div className="event-details event-details-run-command event-details-scrollable">
-              {renderCmd(cmdSessions)}
+              {renderCmd(cmdSessions, { defaultOpen: true })}
             </div>
           );
         }

@@ -1294,7 +1294,10 @@ interface TaskConversationFlowProps {
   parallelGroupsByAnchorEventId: Map<string, ParallelGroupProjection>;
   rejectMenuOpenFor: string | null;
   rejectMenuRef: React.RefObject<HTMLDivElement | null>;
-  renderCommandOutputs: (sessions?: CommandOutputSession[]) => React.ReactNode;
+  renderCommandOutputs: (
+    sessions?: CommandOutputSession[],
+    options?: { defaultOpen?: boolean },
+  ) => React.ReactNode;
   setRejectMenuOpenFor: React.Dispatch<React.SetStateAction<string | null>>;
   setStepFeedbackOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setStepFeedbackText: React.Dispatch<React.SetStateAction<string>>;
@@ -1850,7 +1853,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   item.blockId,
                 );
                 if (actionBlockState.renderableCount === 0) {
-                  return actionBlockState.hasBlockCommandOutputs ? 180 : 0;
+                  return actionBlockState.hasBlockCommandOutputs
+                    ? actionBlockState.commandOutputsForBlock.length * 36
+                    : 0;
                 }
                 const isLatestActionBlock = timelineIndex === lastActionBlockTimelineIndex;
                 const isActive =

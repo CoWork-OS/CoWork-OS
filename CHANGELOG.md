@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A plan step that needs the result of a sub-agent it started now waits until the sub-agent is done, then goes on with that result. Before, the step was judged while the sub-agent was still at work, so it failed, and so did the later steps that built on it. Your messages, **Stop** and **Wrap up** still get through during the wait, and a step that only starts a sub-agent in the background does not wait.
 - A task whose early steps failed because their input did not exist yet is no longer reported as failed once the repair after the final check has done their work and the re-check passed. Before a failed step can fail a task, CoWork now also weighs what its tools and sub-agents returned, not only its commands and files. A missing file, a refused permission or a failed re-check still fails the task.
 - A sub-agent that checks work and passes it with a small remark no longer reaches the main task as a failure. Its pass now counts, with the remark in its report. A sub-agent that finished only part of its work still counts as partly done, but the main task now gets its report, with what was done and what is missing, instead of only a note that the work is blocked.
 - When the agent corrects a file it saved, it also stops if another file in the same correction changed in the meantime, such as the PDF of a Word and PDF pair. Before, such a PDF could be overwritten if its review had run out of time.

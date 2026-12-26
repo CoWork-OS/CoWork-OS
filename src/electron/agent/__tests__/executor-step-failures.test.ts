@@ -12713,3 +12713,267 @@ describe("a step that has to check on a sub-agent", () => {
     expect(metadata.failedMutationRequiredStepIds ?? []).toEqual([]);
   });
 });
+
+// Live 2026-12-26: a step started a sub-agent and needed its picture. It was judged, and the later
+// steps ran, minutes before the sub-agent was done.
+describe("a step that needs the result of a sub-agent it started", () => {
+  const spawn = () => toolUseResponse("spawn_agent", { prompt: "Build the scene" });
+  const wait = () => toolUseResponse("wait_for_agent", { task_id: "child-1", timeout_seconds: 15 });
+  const preview = () => toolUseResponse("gpu_preview", { path: "/scene/frame.png" });
+  const running = {
+    success: true,
+    status: "running",
+    task_id: "child-1",
+    message: "Running; its result will arrive automatically.",
+  };
+  const results = {
+    spawn_agent: { success: true, task_id: "child-1", message: "Sub-agent spawned" },
+    wait_for_agent: projectToolResult(running, normalizeToolOutcome(running)),
+    gpu_preview: { success: true, path: "/tmp/frame.png" },
+    write_file: { success: true, path: "/tmp/report.md" },
+  };
+  const sceneStep = (requiredTools = ["spawn_agent", "wait_for_agent", "gpu_preview"]): Any => ({
+    id: "2",
+    description: "Assign the first sub-agent to build the scene and show its single test frame.",
+    outputs: [],
+    requiredTools,
+    status: "pending",
+  });
+  const resultEvent = {
+    message: "Agent Scene (task child-1) finished with status completed.",
+    messageId: "agent-result-child-1",
+    messageSource: "agent",
+    notificationKind: "agent_output",
+  };
+
+  /** `during` stands for what happens while the step waits. */
+  function build(
+    responses: LLMResponse[],
+    during: (executor: Any) => "news" | "limit" | "gone",
+  ): { executor: Any; waits: string[][]; calls: string[] } {
+    const executor: Any = createExecutorWithStubs(responses, results);
+    executor.getAvailableTools = vi.fn().mockReturnValue(
+      Object.keys(results).map((name) => ({
+        name,
+        description: "",
+        input_schema: { type: "object", properties: {} },
+      })),
+    );
+    const waits: string[][] = [];
+    const calls: string[] = [];
+    const executeTool = executor.toolRegistry.executeTool;
+    executor.toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
+      calls.push(name);
+      return executeTool(name, input);
+    });
+    executor.toolRegistry.findPushedAgents = vi.fn(async (handles: string[]) => handles);
+    executor.toolRegistry.waitForStepAgents = vi.fn(async (handles: string[], host: Any) => {
+      expect(host.hasNews()).toBe(false);
+      waits.push(handles);
+      calls.push("WAIT");
+      const reason = during(executor);
+      if (reason === "news") expect(host.hasNews()).toBe(true);
+      // As the registry does: it gives up on a sub-agent that ran past the limit.
+      if (reason === "limit") executor.toolRegistry.findPushedAgents = vi.fn(async () => []);
+      return { reason, countedMs: 1000 };
+    });
+    return { executor, waits, calls };
+  }
+  const finish = (executor: Any) => {
+    executor.pendingFollowUps.push({ ...resultEvent });
+    return "news" as const;
+  };
+
+  it("waits for the sub-agent, gives the model its result and lets it do the rest", async () => {
+    const { executor, waits, calls } = build(
+      [
+        spawn(),
+        wait(),
+        textResponse("The sub-agent is at work."),
+        preview(),
+        textResponse("Done."),
+      ],
+      finish,
+    );
+    const step = sceneStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(waits).toEqual([["child-1"]]);
+    expect(calls).toEqual(["spawn_agent", "wait_for_agent", "WAIT", "gpu_preview"]);
+    expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(5);
+    expect(JSON.stringify(executor.conversationHistory)).toContain("RUNTIME NOTICE: Agent Scene");
+  });
+
+  it("does not start a later step before the sub-agent is done", async () => {
+    const { executor, calls } = build(
+      [
+        spawn(),
+        wait(),
+        textResponse("The sub-agent is at work."),
+        preview(),
+        textResponse("The frame is shown."),
+        toolUseResponse("write_file", { path: "/tmp/report.md", content: "Rendered." }),
+        textResponse("The report is written."),
+      ],
+      finish,
+    );
+    const steps = [
+      sceneStep(),
+      {
+        id: "3",
+        description: "Write the report to /tmp/report.md.",
+        requiredTools: ["write_file"],
+        status: "pending",
+      },
+    ];
+    executor.plan = { description: "Plan", steps };
+    await executor.executePlan();
+    expect(steps.map((step) => step.status)).toEqual(["completed", "completed"]);
+    expect(calls).toEqual(["spawn_agent", "wait_for_agent", "WAIT", "gpu_preview", "write_file"]);
+  });
+
+  it("waits without a call of wait_for_agent when a required tool is still open", async () => {
+    const { executor, waits } = build(
+      [spawn(), textResponse("The sub-agent is at work."), preview(), textResponse("Done.")],
+      finish,
+    );
+    const step = sceneStep(["spawn_agent", "gpu_preview"]);
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(waits).toHaveLength(1);
+  });
+
+  it("does not press a step to write its file while the sub-agent still works on it", async () => {
+    const { executor, waits, calls } = build(
+      [
+        spawn(),
+        wait(),
+        textResponse("The sub-agent is at work."),
+        toolUseResponse("write_file", { path: "/tmp/report.md", content: "Findings." }),
+        textResponse("The report is written."),
+      ],
+      finish,
+    );
+    const step = {
+      ...sceneStep(["spawn_agent", "write_file"]),
+      description: "Have a sub-agent research it and write the report to /tmp/report.md.",
+    };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(waits).toHaveLength(1);
+    expect(calls).toEqual(["spawn_agent", "wait_for_agent", "WAIT", "write_file"]);
+    expect(
+      executor.daemon.logEvent.mock.calls.filter((call: Any[]) =>
+        JSON.stringify(call).includes("step_contract_escalated"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("goes on with a step that only started a sub-agent", async () => {
+    const { executor, waits } = build([spawn(), textResponse("It is at work.")], finish);
+    const step = {
+      ...sceneStep(["spawn_agent"]),
+      description: "Start a sub-agent that builds the scene in the background.",
+    };
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(waits).toEqual([]);
+  });
+
+  it("does not wait for a sub-agent whose result will not come as an event", async () => {
+    const { executor, waits } = build([wait(), textResponse("Still at work.")], finish);
+    executor.toolRegistry.findPushedAgents = vi.fn(async () => []);
+    await executor.executeStep(sceneStep(["wait_for_agent"]));
+    expect(waits).toEqual([]);
+  });
+
+  it("answers a message that comes during the wait, then waits on", async () => {
+    let turn = 0;
+    const { executor, waits } = build(
+      [
+        spawn(),
+        wait(),
+        textResponse("The sub-agent is at work."),
+        textResponse("Noted: the frame will be blue."),
+        preview(),
+        textResponse("Done."),
+      ],
+      (current) => {
+        if (turn++ > 0) return finish(current);
+        current.pendingFollowUps.push({ message: "Make it blue", messageSource: "user" });
+        return "news";
+      },
+    );
+    const step = sceneStep();
+    await executor.executeStep(step);
+    expect(step.status, String(step.error || "")).toBe("completed");
+    expect(waits).toHaveLength(2);
+  });
+
+  it("ends the step without another model call when the person wraps up", async () => {
+    const { executor } = build(
+      [spawn(), wait(), textResponse("The sub-agent is at work.")],
+      (current) => {
+        current.wrapUpRequested = true;
+        return "news";
+      },
+    );
+    await executor.executeStep(sceneStep());
+    expect(executor.callLLMWithRetry).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not count the wait against the step's own time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const { executor } = build(
+        [
+          spawn(),
+          wait(),
+          textResponse("The sub-agent is at work."),
+          preview(),
+          textResponse("Ok."),
+        ],
+        finish,
+      );
+      const hold = executor.toolRegistry.waitForStepAgents;
+      let since: number | undefined;
+      let total = 0;
+      executor.toolRegistry.stepAgentWaitMs = () => total + (since ? Date.now() - since : 0);
+      executor.toolRegistry.waitForStepAgents = vi.fn(async (handles: string[], host: Any) => {
+        since = Date.now();
+        await new Promise((resolve) => setTimeout(resolve, 40 * 60_000));
+        total = Date.now() - since;
+        since = undefined;
+        expect(host.signal.aborted).toBe(false);
+        return hold(handles, host);
+      });
+      const step = sceneStep();
+      executor.plan = { description: "Plan", steps: [step] };
+      const run = executor.executePlan();
+      await vi.advanceTimersByTimeAsync(41 * 60_000);
+      await run;
+      expect(step.status, String(step.error || "")).toBe("completed");
+      expect(executor.softDeadlineTriggered).toBeFalsy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting at the limit and tells the model, once", async () => {
+    const { executor, waits } = build(
+      [
+        spawn(),
+        wait(),
+        textResponse("The sub-agent is at work."),
+        textResponse("The sub-agent is not done, so there is no frame."),
+      ],
+      () => "limit",
+    );
+    const step = sceneStep();
+    await executor.executeStep(step);
+    expect(waits).toHaveLength(1);
+    expect(JSON.stringify(executor.conversationHistory)).toContain("no longer waits for it");
+    expect(step.status).toBe("failed");
+    expect(String(step.error)).toContain("gpu_preview");
+  });
+});

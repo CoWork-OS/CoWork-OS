@@ -65,6 +65,12 @@ import {
   subAgentLeftNothing,
 } from "./sub-agent-reports";
 import {
+  describeSubAgentWaitLimit,
+  STEP_SUB_AGENT_WAIT_LIMIT_MS,
+  type StepSubAgentWaitEnd,
+  subAgentsNeededByStep,
+} from "./step-sub-agent-wait";
+import {
   attachCrossStepPictures,
   isPictureRefusal,
   keepCrossStepPictures,
@@ -27212,6 +27218,44 @@ You are continuing a previous conversation. The context from the previous conver
     return true;
   }
 
+  /**
+   * Holds a plan step until a sub-agent it needs has a result, which then reaches the step like
+   * any message to a running turn. A message, a stop or step feedback ends the wait at once.
+   */
+  private async waitForSubAgentsInStep(
+    step: PlanStep,
+    handles: string[],
+    limitMs: number,
+    messages: LLMMessage[],
+  ): Promise<StepSubAgentWaitEnd> {
+    // The wait can be long: keep the turn, so that a restart does not lose what the step did.
+    this.updateConversationHistory(messages);
+    this.saveConversationSnapshot();
+    const stopHeartbeat = this.beginToolExecutionHeartbeat("wait_for_agent", limitMs, {});
+    try {
+      return await this.toolRegistry.waitForStepAgents(handles, {
+        signal: this.abortController.signal,
+        limitMs,
+        hasNews: () =>
+          this.cancelled ||
+          this.taskCompleted ||
+          this.wrapUpRequested ||
+          this.stepFeedbackSignal?.stepId === step.id ||
+          this.getSessionRuntime().hasDrainableFollowUp,
+        deliver: (notice) =>
+          this.pendingFollowUps.unshift({
+            message: notice.message,
+            messageId: notice.id,
+            messageSource: "agent",
+            notificationKind: "agent_output",
+            senderLabel: notice.senderLabel,
+          }),
+      });
+    } finally {
+      stopHeartbeat?.();
+    }
+  }
+
   private recordToolResult(toolName: string, result: Any, input?: Any): void {
     this.notCheckedLedger.recordCoverage(toolName, input, deriveToolCoverage(toolName, result));
     if (readSubAgentReports(toolName, input, result).length) {
@@ -36846,7 +36890,9 @@ Return ONLY a JSON object:
           ? startTimerWithoutWaits(
               onElapsed,
               delayMs,
-              () => this.toolRegistry?.pictureConsentWaitMs?.() ?? 0,
+              () =>
+                (this.toolRegistry?.pictureConsentWaitMs?.() ?? 0) +
+                (this.toolRegistry?.stepAgentWaitMs?.() ?? 0),
             )
           : undefined;
       const stopStepSoftTimer = startStepTimer(() => {
@@ -37538,9 +37584,11 @@ Return ONLY a JSON object:
   private async executeStep(step: PlanStep): Promise<void> {
     this.currentStepId = step.id;
     this.ensureVerificationOutcomeSets();
+    this.toolRegistry?.setStepWaitsForAgents?.(true);
     try {
       await this.executeStepUnified(step);
     } finally {
+      this.toolRegistry?.setStepWaitsForAgents?.(false);
       this.currentStepId = null;
     }
   }
@@ -38501,6 +38549,13 @@ Return ONLY a JSON object:
       let stepTurnLimitWarningInjected = false;
       // Iteration that asked for a summary after the soft deadline (0 = none).
       let stepSoftDeadlineWrapUpIteration = 0;
+      // Sub-agents (step-sub-agent-wait.ts): the ones this step asked about and started, the ones
+      // the turn that just ended has to wait for, and how long the step may still wait.
+      const askedSubAgents = new Set<string>();
+      const startedSubAgents = new Set<string>();
+      let awaitedSubAgents: string[] = [];
+      let subAgentWaitLeftMs = STEP_SUB_AGENT_WAIT_LIMIT_MS;
+      let subAgentWaitedMs = 0;
 
       logger.info(
         `${this.logTag} ▶ Step "${step.description}" started | stepId=${step.id} | maxIter=${maxIterations} | ` +
@@ -38766,6 +38821,37 @@ Return ONLY a JSON object:
             pendingMsg = this.drainPendingFollowUp();
           }
         },
+        // The step is not judged, and no later step starts, before a sub-agent it needs is done.
+        afterIteration: async (state: TurnKernelIterationState) => {
+          const handles = awaitedSubAgents;
+          awaitedSubAgents = [];
+          if (!handles.length || state.continueLoop || stepFailed || awaitingUserInput) return;
+          const startedAt = Date.now();
+          const wait = await this.waitForSubAgentsInStep(
+            step,
+            handles,
+            subAgentWaitLeftMs,
+            messages,
+          );
+          subAgentWaitedMs += Date.now() - startedAt;
+          subAgentWaitLeftMs -= wait.countedMs;
+          this.emitEvent("log", {
+            metric: "step_sub_agent_wait",
+            stepId: step.id,
+            subAgents: handles,
+            waitedMs: Date.now() - startedAt,
+            ended: wait.reason,
+          });
+          if (wait.reason === "limit") {
+            // These are not waited for again; another sub-agent gets its own time.
+            subAgentWaitLeftMs = STEP_SUB_AGENT_WAIT_LIMIT_MS;
+            messages.push({
+              role: "user",
+              content: [{ type: "text", text: describeSubAgentWaitLimit() }],
+            });
+          }
+          state.continueLoop = wait.reason !== "gone";
+        },
         beforeIteration: async (state: TurnKernelIterationState) => {
           iterationCount = state.iterationCount;
           iterStartTime = Date.now();
@@ -38779,7 +38865,7 @@ Return ONLY a JSON object:
             !localModelStepFinalizationForced &&
             this.shouldForceLocalModelStepFinalization({
               iterationCount,
-              stepStartedAt: stepStartTime,
+              stepStartedAt: stepStartTime + subAgentWaitedMs,
               stepToolCallCount,
               messages,
               stepDescription: step.description,
@@ -39250,12 +39336,44 @@ Return ONLY a JSON object:
                 foundBrowserNavigationEvidence &&
                 foundBrowserInspectionEvidence,
             });
-          // The turn ends because the task waits for an event (a GPU job, say): what the step still
-          // owes comes after that, so it is not pushed to do it now.
+          const waitsForEvent = this.daemon.isWaitingForEvent?.(this.task.id) === true;
+          if (
+            response.stopReason === "end_turn" &&
+            !responseHasToolUse &&
+            !waitsForEvent &&
+            this.unfinishedSubAgents?.size > 0 &&
+            iterationCount < maxIterations &&
+            !this.stepSoftDeadlineReached &&
+            !localModelStepFinalizationForced
+          ) {
+            const priorMutationCounts =
+              !mutationSatisfiedForAssistantText && priorMutationReuseAfterAssistantText.satisfied;
+            const needed = subAgentsNeededByStep({
+              unfinished: this.unfinishedSubAgents,
+              asked: askedSubAgents,
+              started: startedSubAgents,
+              requiredTools: stepContract.requiredTools,
+              missingTools: this.getMissingRequiredTools(
+                stepContract,
+                requiredToolsSucceeded,
+                priorMutationCounts,
+                mutationSatisfiedForAssistantText,
+                requiredToolsAttempted,
+              ),
+              owesMutation:
+                stepContract.requiresMutation &&
+                !mutationSatisfiedForAssistantText &&
+                !priorMutationCounts,
+              remindersUsedUp: textOnlyMutationNudgeCount >= 3,
+            });
+            awaitedSubAgents = (await this.toolRegistry?.findPushedAgents?.(needed)) ?? [];
+          }
+          // The turn ends because the task waits for an event (a GPU job, say) or for a sub-agent:
+          // what the step still owes comes after that, so it is not pushed to do it now.
           const endsTurnToWait =
             response.stopReason === "end_turn" &&
             !responseHasToolUse &&
-            this.daemon.isWaitingForEvent?.(this.task.id) === true;
+            (waitsForEvent || awaitedSubAgents.length > 0);
           if (
             response.stopReason === "end_turn" &&
             stepContract.requiresMutation &&
@@ -40847,6 +40965,14 @@ Return ONLY a JSON object:
                         if (settlesSubAgentCheck(canonicalContentName, content.input, result)) {
                           settleSubAgentChecks(canonicalContentName);
                         }
+                        const reportedSubAgent = String(
+                          result?.task_id ?? content.input?.task_id ?? "",
+                        );
+                        if (canonicalContentName === "wait_for_agent") {
+                          askedSubAgents.add(reportedSubAgent);
+                        } else if (canonicalContentName === "spawn_agent") {
+                          startedSubAgents.add(reportedSubAgent);
+                        }
                         if (bringsSubAgentResult(canonicalContentName, content.input, result)) {
                           sawSubAgentResult = true;
                         }
@@ -42010,13 +42136,18 @@ Return ONLY a JSON object:
           if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
-            toolUseNamesThisIteration.some(
-              (toolName) => toolName === "run_command" || isGpuToolName(toolName),
-            ) &&
+            (awaitedSubAgents.length > 0 ||
+              toolUseNamesThisIteration.some(
+                (toolName) =>
+                  toolName === "run_command" ||
+                  isGpuToolName(toolName) ||
+                  SUB_AGENT_TOOLS.has(toolName),
+              )) &&
             !mutationSatisfiedForCheckpoint
           ) {
             // Installing, building or configuring is work toward the file, not a read loop. So is
-            // work on a GPU machine: its files come to the workspace at the end.
+            // work on a GPU machine: its files come to the workspace at the end. So is having a
+            // sub-agent do it.
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =

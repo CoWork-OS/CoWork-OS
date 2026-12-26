@@ -926,6 +926,79 @@ describe("a main task that waits for the sub-agent", () => {
     expect(JSON.stringify(ended)).toMatch(/"(timeout|running)"/);
   });
 
+  // The real daemon and graph engine: the open question must not stretch a look at the sub-agent.
+  it("lets a message and another sub-agent's result reach a waiting plan step", async () => {
+    let sibling = "running";
+    const nodes = () => [
+      { id: "node", runId: "run", taskId: "child", publicHandle: "child", status },
+      {
+        id: "node-2",
+        runId: "run",
+        taskId: "sibling",
+        publicHandle: "sibling",
+        status: sibling,
+        title: "Count frames",
+        summary: "There are 96 frames.",
+      },
+    ];
+    const run = {
+      id: "run",
+      kind: "delegation",
+      status: "completed",
+      maxParallel: 1,
+      metadata: { createdBy: "spawn_agent" },
+    };
+    daemon.orchestrationGraphEngine.repo = {
+      findNodeByHandle: async (_root: string, handle: string) =>
+        nodes().find((node) => node.publicHandle === handle),
+      findSnapshotByRunId: async () => ({ run, nodes: nodes() }),
+    };
+    daemon.getOrchestrationGraphSnapshot = async () => ({ run, nodes: nodes() });
+
+    const child = await startChild();
+    const look = child.turn();
+    const card = await nextCard(1);
+    vi.useFakeTimers();
+    let news = false;
+    const delivered: string[] = [];
+    const wait = (limitMs: number) => {
+      const state: { end?: Any } = {};
+      news = false;
+      void parent
+        .waitForStepAgents(["child", "sibling"], {
+          signal: new AbortController().signal,
+          limitMs,
+          hasNews: () => news,
+          deliver: (notice: Any) => {
+            delivered.push(notice.message);
+            news = true;
+          },
+        })
+        .then((end: Any) => (state.end = end));
+      return state;
+    };
+
+    // Six minutes with the card open, against a limit of one.
+    const first = wait(MINUTE);
+    await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    expect(first.end).toBeUndefined();
+    news = true;
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(first.end?.reason).toBe("news");
+    expect(first.end.countedMs).toBeLessThan(5_000);
+
+    const second = wait(MINUTE);
+    await vi.advanceTimersByTimeAsync(3_000);
+    sibling = "completed";
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(second.end?.reason).toBe("news");
+    expect(delivered).toEqual([expect.stringContaining("There are 96 frames.")]);
+
+    card.answer("Allow once");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await look;
+  });
+
   it("does not count it for spawn_agent with wait, which waits five minutes", async () => {
     const child = await startChild();
     void child.turn();

@@ -328,6 +328,7 @@ import {
   shouldRefreshCanonicalEventsForTerminalUpdate,
 } from "./utils/task-event-stream";
 import {
+  getSidebarReloadLimit,
   getTaskHydrationAttemptKey,
   hasTaskHydrationAttempted,
   loadTaskForHydration,
@@ -6443,6 +6444,7 @@ export function App() {
   // Bumped by every full reload so a slower project fetch cannot re-add a
   // session that reload just dropped (archived, deleted).
   const sidebarListGenerationRef = useRef(0);
+  const sidebarReloadRef = useRef<Promise<void>>(Promise.resolve());
   const fetchSidebarProjectTasks = useCallback(
     async (workspaceIds: readonly string[]): Promise<Task[]> => {
       // The browser host already lists only its selected folder.
@@ -6489,18 +6491,23 @@ export function App() {
     // Project pages load alongside the global page and replace together, so a
     // refresh drops archived project sessions without emptying the groups.
     const projectTasksPromise = fetchSidebarProjectTasks(sidebarProjectWorkspaceIdsRef.current);
+    let settleReload = () => {};
+    sidebarReloadRef.current = new Promise<void>((resolve) => {
+      settleReload = resolve;
+    });
     try {
-      taskOffsetRef.current = 0;
-      sidebarTaskCursorRef.current = null;
-      isLoadingMoreRef.current = false;
-      setIsLoadingMoreTasks(false);
+      const reloadLimit = getSidebarReloadLimit(
+        taskOffsetRef.current,
+        INITIAL_TASK_LOAD,
+        TASK_LOAD_MORE,
+      );
       const startedAt = performance.now();
       markRendererPerfEvent("sidebar_request_start", rendererPerfLoggingEnabled, {
-        limit: INITIAL_TASK_LOAD + TASK_PAGE_LOOKAHEAD,
+        limit: reloadLimit + TASK_PAGE_LOOKAHEAD,
         offset: 0,
       });
       const loadedTaskPage = await listSidebarTasks({
-        limit: INITIAL_TASK_LOAD + TASK_PAGE_LOOKAHEAD,
+        limit: reloadLimit + TASK_PAGE_LOOKAHEAD,
         offset: 0,
         prioritizeSidebar: true,
         excludeBotConversations: true,
@@ -6512,7 +6519,7 @@ export function App() {
         rowCount: loadedTaskPage.length,
         receiveMs: Number(receiveMs.toFixed(1)),
       });
-      const loadedTasks = loadedTaskPage.slice(0, INITIAL_TASK_LOAD);
+      const loadedTasks = loadedTaskPage.slice(0, reloadLimit);
       const projectTasks = await projectTasksPromise;
       if (sidebarListGenerationRef.current !== generation) return;
       const loadedTaskIds = new Set(loadedTasks.map((task) => task.id));
@@ -6539,7 +6546,7 @@ export function App() {
           selectedTaskIdRef.current,
         ),
       );
-      const more = loadedTaskPage.length > INITIAL_TASK_LOAD;
+      const more = loadedTaskPage.length > reloadLimit;
       setHasMoreTasks(more);
       hasMoreTasksRef.current = more;
       taskOffsetRef.current = loadedTasks.length;
@@ -6547,6 +6554,7 @@ export function App() {
     } catch (error) {
       console.error("Failed to load tasks:", error);
     } finally {
+      settleReload();
       // A superseded reload leaves the flag to the newer one.
       if (sidebarListGenerationRef.current === generation) setIsInitialTaskListLoading(false);
     }
@@ -6654,16 +6662,26 @@ export function App() {
     isLoadingMoreRef.current = true;
     setIsLoadingMoreTasks(true);
     try {
-      const offset = taskOffsetRef.current;
-      const cursor = sidebarTaskCursorRef.current;
-      const moreTaskPage = await listSidebarTasks({
-        limit: TASK_LOAD_MORE + TASK_PAGE_LOOKAHEAD,
-        offset: cursor ? undefined : offset,
-        cursor: cursor ?? undefined,
-        prioritizeSidebar: true,
-        excludeBotConversations: true,
-        excludeSources: MAIN_SIDEBAR_EXCLUDED_TASK_SOURCES,
-      });
+      let offset: number;
+      let moreTaskPage: Task[];
+      let generation: number;
+      // A reload decides where the list ends, so continue from there: wait for one under way,
+      // and ask again when one started while this page loaded.
+      do {
+        await sidebarReloadRef.current;
+        if (!hasMoreTasksRef.current) return;
+        generation = sidebarListGenerationRef.current;
+        offset = taskOffsetRef.current;
+        const cursor = sidebarTaskCursorRef.current;
+        moreTaskPage = await listSidebarTasks({
+          limit: TASK_LOAD_MORE + TASK_PAGE_LOOKAHEAD,
+          offset: cursor ? undefined : offset,
+          cursor: cursor ?? undefined,
+          prioritizeSidebar: true,
+          excludeBotConversations: true,
+          excludeSources: MAIN_SIDEBAR_EXCLUDED_TASK_SOURCES,
+        });
+      } while (sidebarListGenerationRef.current !== generation);
       const moreTasks = moreTaskPage.slice(0, TASK_LOAD_MORE);
       if (moreTasks.length > 0) {
         setTasks((prev) => appendSidebarTaskPage(prev, moreTasks));

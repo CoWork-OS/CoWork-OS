@@ -1,6 +1,6 @@
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
 import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
 import { projectTranscriptSearchRow, type TranscriptSearchJump } from "./transcript-search-jump";
@@ -253,54 +253,38 @@ function VirtualizedTaskFeedRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const visibleNotifiedEventIdRef = useRef<string | null>(null);
 
-  useLayoutEffect(() => {
+  const report = useCallback(() => {
     const element = rowRef.current;
     if (!element) return;
-
-    let frame = 0;
-    const report = () => {
-      const nextHeight = Math.ceil(element.getBoundingClientRect().height);
-      // A row that renders nothing is 0px tall and must report it, or it keeps its estimated
-      // height as a blank gap. A row inside a hidden (display: none) view has no layout boxes
-      // at all; skip it so a hidden feed does not collapse every row to 0.
-      if (nextHeight === 0 && element.getClientRects().length === 0) return;
-      onHeightChange(itemKey, nextHeight);
-      if (
-        nextHeight > 0 &&
-        visibilityEnabled &&
-        visiblePerfEventId &&
-        visibleNotifiedEventIdRef.current !== visiblePerfEventId
-      ) {
-        visibleNotifiedEventIdRef.current = visiblePerfEventId;
-        markTaskEventVisible({ id: visiblePerfEventId }, "measured-row", visibilityEnabled);
-      }
-    };
-    const measure = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(report);
-    };
-
-    // Measure a newly mounted row before it is painted. Rows scrolled into view from above
-    // otherwise show at their estimated height for a few frames and then jump into place.
-    report();
-
-    if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(() => measure());
-      observer.observe(element);
-      return () => {
-        if (frame) cancelAnimationFrame(frame);
-        observer.disconnect();
-      };
+    const nextHeight = Math.ceil(element.getBoundingClientRect().height);
+    // A row that renders nothing is 0px tall and must report it, or it keeps its estimated
+    // height as a blank gap. A row inside a hidden (display: none) view has no layout boxes
+    // at all; skip it so a hidden feed does not collapse every row to 0.
+    if (nextHeight === 0 && element.getClientRects().length === 0) return;
+    onHeightChange(itemKey, nextHeight);
+    if (
+      nextHeight > 0 &&
+      visibilityEnabled &&
+      visiblePerfEventId &&
+      visibleNotifiedEventIdRef.current !== visiblePerfEventId
+    ) {
+      visibleNotifiedEventIdRef.current = visiblePerfEventId;
+      markTaskEventVisible({ id: visiblePerfEventId }, "measured-row", visibilityEnabled);
     }
+  }, [itemKey, onHeightChange, visibilityEnabled, visiblePerfEventId]);
 
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-    };
-    // estimatedHeight is the height the list lays this row out with. When the list drops a
-    // stale measurement (the row's content changed) it falls back to the estimate, and the DOM
-    // may not resize, so ResizeObserver stays quiet; re-measuring on that change keeps the
-    // layout from holding an estimate that leaves a gap or an overlap.
-  }, [estimatedHeight, itemKey, onHeightChange, visibilityEnabled, visiblePerfEventId]);
+  // Measure on every commit, not only the first: a new row, a folded step group and a dropped
+  // stale measurement all change the height, and the feed applies it before that commit paints.
+  useLayoutEffect(report);
+
+  // Height changes with no commit of this row: a loaded picture, late Markdown, a narrower window.
+  useEffect(() => {
+    const element = rowRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [report]);
 
   return (
     <div
@@ -639,10 +623,23 @@ const TaskConversationRenderedRows = memo(
         }
         pendingFeedRowHeightsRef.current.set(itemKey, height);
         if (feedRowHeightFlushFrameRef.current !== null) return;
-        feedRowHeightFlushFrameRef.current = window.requestAnimationFrame(flushFeedRowHeights);
+        // In the frame itself, or the rows would paint once more at their old places.
+        feedRowHeightFlushFrameRef.current = window.requestAnimationFrame(() =>
+          flushSync(flushFeedRowHeights),
+        );
       },
       [flushFeedRowHeights],
     );
+
+    // Rows measure themselves as they commit. Apply that before paint: at its estimated height a
+    // new row pushes the feed up by the difference for a frame, and then it drops back.
+    useLayoutEffect(() => {
+      if (pendingFeedRowHeightsRef.current.size === 0) return;
+      if (feedRowHeightFlushFrameRef.current !== null) {
+        cancelAnimationFrame(feedRowHeightFlushFrameRef.current);
+      }
+      flushFeedRowHeights();
+    });
 
     useEffect(
       () => () => {

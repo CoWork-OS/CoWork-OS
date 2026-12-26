@@ -68,6 +68,9 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { AgentGlyph } from "./AgentGlyph";
+import { assignAgentGlyphs, type AgentGlyphSpec } from "../utils/agent-glyphs";
+import { getAgentGlyphState } from "../utils/agent-lifecycle-rows";
 import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
@@ -382,6 +385,7 @@ export function countHiddenFailedSessions(tasks: Task[], uiDensity: UiDensity): 
 export interface TaskTreeNode {
   task: Task;
   children: TaskTreeNode[];
+  glyph?: AgentGlyphSpec;
   synthetic?: boolean;
   displayTitle?: string;
 }
@@ -1607,13 +1611,17 @@ function SidebarComponent({
     };
 
     // Build tree nodes recursively
-    const buildNode = (task: Task): TaskTreeNode => {
+    const buildNode = (task: Task, glyph?: AgentGlyphSpec): TaskTreeNode => {
       const children = childrenMap.get(task.id) || [];
+      if (!children.length) return { task, glyph, children: [] };
+      // Match the transcript's spawn order even when sessions are pinned or filtered.
+      const glyphs = assignAgentGlyphs(children.filter((child) => child.agentType === "sub"));
       // Sort children: pinned sessions first, then newest first
       children.sort(compareTasksByPinAndRecency);
       return {
         task,
-        children: children.map(buildNode),
+        glyph,
+        children: children.map((child) => buildNode(child, glyphs.get(child.id))),
       };
     };
 
@@ -1673,7 +1681,9 @@ function SidebarComponent({
       });
     }
 
-    const remainingNodes = rootTasks.filter((task) => !consumed.has(task.id)).map(buildNode);
+    const remainingNodes = rootTasks
+      .filter((task) => !consumed.has(task.id))
+      .map((task) => buildNode(task));
     return [...groupedNodes, ...remainingNodes].sort(compareTaskTreeNodes);
   }, [tasks, uiDensity, showFailedSessions]);
 
@@ -2592,9 +2602,20 @@ function SidebarComponent({
     }
   };
 
-  const getSubagentIcon = (task: Task) => {
+  const getSubagentIcon = ({ task, glyph }: TaskTreeNode) => {
     if (!task.parentTaskId) return null;
     const role = task.assignedAgentRoleId ? agentRoles.get(task.assignedAgentRoleId) : undefined;
+    if (glyph) {
+      return (
+        <AgentGlyph
+          className="cli-subagent-icon"
+          glyph={glyph}
+          size={14}
+          state={getAgentGlyphState(task)}
+          title={role?.displayName}
+        />
+      );
+    }
     if (role?.icon) {
       const Icon = resolveTwinIcon(role.icon);
       return (
@@ -2882,8 +2903,7 @@ function SidebarComponent({
           </span>
         )}
 
-        {/* Lucide icon for sub-agents */}
-        {getSubagentIcon(task)}
+        {getSubagentIcon(node)}
 
         {/* Speculative reproduce-and-fix worker: background run, not a user session */}
         {isSpeculative && (

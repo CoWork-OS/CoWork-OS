@@ -1,0 +1,58 @@
+.agent-glyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  color-scheme: dark;
+}
+
+.theme-light .agent-glyph {
+  color-scheme: light;
+}
+
+/* Keep the same hue for an agent across themes, including when its status changes. */
+.agent-glyph[data-color="gold"] {
+  color: light-dark(#d99500, #ffce52);
+}
+
+.agent-glyph[data-color="coral"] {
+  color: light-dark(#ed605e, #ff8580);
+}
+
+.agent-glyph[data-color="blue"] {
+  color: light-dark(#487ce6, #81adff);
+}
+
+.agent-glyph[data-color="jade"] {
+  color: light-dark(#149c7c, #58d5b1);
+}
+
+.agent-glyph[data-color="violet"] {
+  color: light-dark(#9061dd, #be9afa);
+}
+
+.agent-glyph[data-color="orange"] {
+  color: light-dark(#e47935, #ffaa72);
+}
+
+.agent-glyph[data-color="pink"] {
+  color: light-dark(#d95291, #ff92bd);
+}
+
+.agent-glyph[data-color="cyan"] {
+  color: light-dark(#1599b5, #61d3e6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-glyph.is-working svg {
+    animation: agent-glyph-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes agent-glyph-pulse {
+  50% {
+    opacity: 0.72;
+    transform: scale(0.9);
+  }
+}

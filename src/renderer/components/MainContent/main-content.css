@@ -3823,17 +3823,6 @@
   flex-shrink: 0;
 }
 
-/* --- Sub-agent glyphs --------------------------------------------------
-   Each sub-agent is drawn as a bot mascot, shared by transcript rows, the
-   right panel's Subagents section and the agent sidebar. The face follows its state. */
-.agent-glyph {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
 /* --- Sub-agent lifecycle rows ------------------------------------------
    "Anansi, Ares and 2 more started working" / "… finished": one quiet line
    in the same voice as the "Read files, ran commands" activity rows. */

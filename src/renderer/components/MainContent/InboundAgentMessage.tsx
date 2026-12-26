@@ -13,6 +13,7 @@ import type { BotMascotId } from "../../../shared/bot-mascots";
 import { isLongMessage, parseRuntimeNoticeMessage } from "../../../shared/runtime-notice-message";
 import { stripAgentRoleSuffix } from "../../../shared/subagent-presentation";
 import { getAgentGlyphForSeed, type AgentGlyphSpec } from "../../utils/agent-glyphs";
+import { BotMascot } from "../bot-mascot/BotMascot";
 import { AgentGlyph } from "../AgentGlyph";
 import "./inbound-agent-message.css";
 
@@ -24,7 +25,7 @@ interface InboundAgentMessageProps {
   timeLabel: string;
   /** The sender's own mascot in a bot conversation. */
   mascot?: BotMascotId | null;
-  /** Mascots of this task's sub-agents, so a sender looks the same on every surface. */
+  /** Icons of this task's sub-agents, so a sender looks the same on every surface. */
   glyphs: ReadonlyMap<string, AgentGlyphSpec>;
   expanded: boolean;
   onToggle: () => void;
@@ -77,13 +78,15 @@ export function InboundAgentMessage({
       <span className="agent-inbound-message-avatar" aria-hidden="true">
         {isProcess ? (
           <SquareTerminal size={16} />
+        ) : mascot ? (
+          <BotMascot
+            mascot={mascot}
+            size={28}
+            expression={notice?.tone === "failed" ? "error" : "idle"}
+          />
         ) : (
           <AgentGlyph
-            glyph={
-              mascot
-                ? { mascot }
-                : (glyphs.get(senderTaskId) ?? getAgentGlyphForSeed(senderTaskId || senderLabel))
-            }
+            glyph={glyphs.get(senderTaskId) ?? getAgentGlyphForSeed(senderTaskId || senderLabel)}
             size={28}
             state={notice?.tone === "failed" ? "failed" : "idle"}
           />

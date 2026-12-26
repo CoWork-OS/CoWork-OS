@@ -1,21 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { BOT_MASCOT_IDS } from "../../../shared/bot-mascots";
-import {
-  AGENT_GLYPH_MASCOT_ORDER,
-  assignAgentGlyphs,
-  getAgentGlyphForIndex,
-  getAgentGlyphForSeed,
-} from "../agent-glyphs";
+import { assignAgentGlyphs, getAgentGlyphForIndex, getAgentGlyphForSeed } from "../agent-glyphs";
 
 describe("agent glyphs", () => {
-  it("orders every bot mascot exactly once", () => {
-    expect([...AGENT_GLYPH_MASCOT_ORDER].sort()).toEqual([...BOT_MASCOT_IDS].sort());
-  });
-
-  it("gives the first sixteen agents distinct mascots, then repeats", () => {
-    const first = Array.from({ length: 16 }, (_, index) => getAgentGlyphForIndex(index).mascot);
-    expect(new Set(first).size).toBe(16);
+  it("gives the first sixteen agents distinct silhouettes, then repeats", () => {
+    const first = Array.from({ length: 16 }, (_, index) => getAgentGlyphForIndex(index));
+    expect(new Set(first.map((glyph) => glyph.path)).size).toBe(16);
+    expect(new Set(first.slice(0, 5).map((glyph) => glyph.color)).size).toBe(5);
     expect(getAgentGlyphForIndex(16)).toEqual(getAgentGlyphForIndex(0));
   });
 

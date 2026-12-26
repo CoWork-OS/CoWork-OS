@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getAgentGlyphForIndex } from "../../utils/agent-glyphs";
 import {
   Sidebar,
   compareSidebarWorkspaceGroups,
@@ -699,7 +700,13 @@ describe("Sidebar top-level destinations", () => {
           workspace: { id: "ws-project", name: "Project", path: "/workspace/project" } as Any,
           tasks: [
             task("today-root"),
-            task("today-child", { parentTaskId: "today-root" }),
+            task("today-child", { parentTaskId: "today-root", agentType: "sub" }),
+            task("earlier-child", {
+              parentTaskId: "today-root",
+              agentType: "sub",
+              createdAt: Date.now() - 1000,
+              updatedAt: Date.now() - 1000,
+            }),
             task("yesterday-root", {
               createdAt: Date.now() - 86_400_000,
               updatedAt: Date.now() - 86_400_000,
@@ -723,6 +730,12 @@ describe("Sidebar top-level destinations", () => {
       for (const id of ["yesterday-root", "pinned-root", "project-root"]) {
         expect(markup).toContain(`data-task-id="${id}"`);
       }
+    });
+
+    it("keeps spawn-order icons when the sidebar lists the newest subagent first", () => {
+      const markup = renderWithCollapsedGroups([]);
+      const icons = Array.from(markup.matchAll(/data-glyph="([^"]+)"/g), (match) => match[1]);
+      expect(icons).toEqual([getAgentGlyphForIndex(1).name, getAgentGlyphForIndex(0).name]);
     });
 
     it("keeps date groups expanded when the stored preference is invalid", () => {

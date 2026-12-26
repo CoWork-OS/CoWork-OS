@@ -1,8 +1,8 @@
 /**
  * AgentRosterRow
  *
- * One compact transcript line for a burst of sub-agents: a cluster of bot
- * mascots followed by "Anansi, Ares and 2 more started working" (or
+ * One compact transcript line for a burst of sub-agents: a cluster of
+ * icons followed by "Anansi, Ares and 2 more started working" (or
  * "… finished" / "… failed" / "… stopped"). Expandable rows reveal whatever
  * the caller passes as children — usually one line per agent.
  */
@@ -20,7 +20,6 @@ export interface AgentRosterEntry {
   id: string;
   name: string;
   glyph: AgentGlyphSpec;
-  /** Drives the mascot's face: working, done (happy) or failed. */
   state?: AgentGlyphState;
 }
 

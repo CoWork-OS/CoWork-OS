@@ -883,7 +883,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   margin: 0;
 }
 
-/* A sub-agent leads with its role icon in the status slot, so its title stays
+/* A sub-agent leads with its icon in the status slot, so its title stays
    one column right of the icon like every other row. The status slot comes
    back when it has something to show (a waiting or unread dot). */
 .sidebar.sidebar-panel
@@ -892,6 +892,7 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   display: none;
 }
 
+.sidebar.sidebar-panel .task-item-subagent > .cli-subagent-icon,
 .sidebar.sidebar-panel .task-item-subagent > span:has(> .cli-subagent-icon) {
   display: inline-flex;
   flex: 0 0 var(--sb-icon);

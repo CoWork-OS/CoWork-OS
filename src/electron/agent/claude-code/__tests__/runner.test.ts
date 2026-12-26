@@ -43,7 +43,7 @@ describe("the arguments Claude Code is started with", () => {
         "--permission-prompt-tool",
         "mcp__cowork__approve",
         "--append-system-prompt",
-        "The person reads this conversation in the CoWork OS desktop app, not in a terminal. Files you make in the working folder are listed under your answer and open from there with a click; a video or picture that your answer names by its file name is shown right there. So name the result and don't give commands to copy, open or play it, unless they ask for one. If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
+        "The person reads this conversation in the CoWork OS desktop app, not in a terminal. Files you make in the working folder are listed under your answer and open from there with a click; a video that your answer names by its file name, or a picture you just made, is shown right there. So name the result and don't give commands to copy, open or play it, unless they ask for one. If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
         "--disable-slash-commands",
         "--no-chrome",
         "--tools",

@@ -531,6 +531,9 @@ describe("model provider retries", () => {
         event("live", 1, "llm_streaming", { text, activity, streaming: true }),
         event("output", 2, "command_output", { type: "output", output: "." }),
       ]).phaseLabel;
+    expect(
+      live("Waiting for a command to finish: Run tests (all) (1 min 7 s, last output 2 s ago)"),
+    ).toBe("Waiting for a command to finish: Run tests (all)");
     expect(live("Waiting for a command to finish (1 min 7 s)")).toBe(
       "Waiting for a command to finish",
     );

@@ -67,6 +67,25 @@ describe("Claude Code's live progress", () => {
     expect(last().text).not.toContain("a1B2a1B2");
   });
 
+  it("names the command it waits for and says when that last wrote something", () => {
+    let written: number | undefined;
+    const tests = { name: "Run the wider\n tests", lastOutputAt: () => written };
+    progress.waitingForCommands([tests]);
+    vi.advanceTimersByTime(2_100);
+    expect(last().text).toBe("Waiting for a command to finish: Run the wider tests (2 s)");
+    written = Date.now();
+    vi.advanceTimersByTime(65_000);
+    expect(last().text).toMatch(
+      /^Waiting for a command to finish: Run the wider tests \(1 min 7 s, last output 1 min \d s ago\)$/,
+    );
+    const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
+    const long = { name: `render ${key} ${"frame ".repeat(30)}`, lastOutputAt: () => undefined };
+    progress.waitingForCommands([long, tests]);
+    vi.advanceTimersByTime(2_100);
+    expect(last().text).toMatch(/^Waiting for 2 commands to finish: render .*… and 1 more \(/);
+    expect(last().text).not.toContain("a1B2a1B2");
+  });
+
   it("goes quiet when the finished message arrives", () => {
     start({ type: "text", text: "" });
     delta({ type: "text_delta", text: "Hello" });

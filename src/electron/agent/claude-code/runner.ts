@@ -251,6 +251,17 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
+/** When a command last wrote to its output file. Nothing in it yet says nothing. */
+function lastWrittenAt(file?: string): number | undefined {
+  if (!file) return undefined;
+  try {
+    const stats = fsSync.statSync(file);
+    return stats.size > 0 ? stats.mtimeMs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The end of a command's output, which can be very long. Read at once, because the program can
  * exit right after it says that the command ended.
@@ -618,7 +629,7 @@ export class ClaudeCodeRunner {
     let received = 0;
     const calls = new Map<
       string,
-      { tool: string; path?: string; isNew?: boolean; input: Message }
+      { tool: string; name?: string; path?: string; isNew?: boolean; input: Message }
     >();
     const changedPaths = new Set<string>();
     const commands = new CommandOutputs((payload) => emitEvent("command_output", payload));
@@ -629,7 +640,7 @@ export class ClaudeCodeRunner {
     };
     options.active.stopCommand = stopOne;
     // Commands that go on while Claude Code does something else, by the id of their call.
-    const background = new Set<string>();
+    const background = new Map<string, { name: string; outputFile?: string }>();
     const groups = new BackgroundGroups();
     // The permission and the call itself arrive over two channels, in either order.
     const startCommand = (id: string) => {
@@ -685,6 +696,7 @@ export class ClaudeCodeRunner {
               : "";
           calls.set(text(block.id), {
             ...shown,
+            name: text(input.description).trim() || text(input.command),
             ...(file ? { path: file, isNew: name === "Write" && !options.files.exists(file) } : {}),
           });
           emitEvent("tool_call", {
@@ -715,10 +727,14 @@ export class ClaudeCodeRunner {
         const output = redactForHistory(toolResultText(block.content), MAX_EVENT_TEXT);
         const success = block.is_error !== true;
         const id = text(block.tool_use_id);
-        if (background.has(id)) {
+        const waitedFor = background.get(id);
+        if (waitedFor) {
           // The program's own words, not the command's: this result has no command output in it.
           const file = /Output is being written to: (\S.*?\.output)\b/.exec(output)?.[1];
-          if (file) options.commandOutputs.add(file);
+          if (file) {
+            options.commandOutputs.add(file);
+            waitedFor.outputFile = file;
+          }
           commands.start(id, text(call.input.command), cwd);
         } else if (call.tool === "run_command") {
           // It ran, so it is shown, even if its permission was never seen here.
@@ -749,8 +765,9 @@ export class ClaudeCodeRunner {
     const onBackgroundTask = async (message: Message) => {
       const id = text(message.tool_use_id);
       if (message.subtype === "task_started") {
-        if (message.is_backgrounded !== true || calls.get(id)?.tool !== "run_command") return;
-        background.add(id);
+        const call = calls.get(id);
+        if (message.is_backgrounded !== true || call?.tool !== "run_command") return;
+        background.set(id, { name: call.name ?? "" });
         if (child.pid) await groups.remember(child.pid);
         return;
       }
@@ -794,8 +811,14 @@ export class ClaudeCodeRunner {
       }
       if (message.type === "result") {
         result = message;
-        if (background.size > 0) progress.waitingForCommands(background.size);
-        else progress.clear();
+        if (background.size > 0) {
+          progress.waitingForCommands(
+            [...background.values()].map((command) => ({
+              name: command.name,
+              lastOutputAt: () => lastWrittenAt(command.outputFile),
+            })),
+          );
+        } else progress.clear();
         return;
       }
       if (message.type === "stream_event") {
@@ -849,7 +872,7 @@ export class ClaudeCodeRunner {
         const left = lastActive + backgroundIdleMs - Date.now();
         if (left > 0) return watch(left);
         // The answer may already be there, so only what it waits for is ended.
-        for (const id of background) {
+        for (const id of background.keys()) {
           void stopOne(id).then((stopped) => {
             if (!stopped) fail(claudeCodeErrors.timeout());
           });

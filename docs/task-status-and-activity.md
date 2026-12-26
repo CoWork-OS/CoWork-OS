@@ -87,7 +87,8 @@ counts the same list. Step events of tool calls (`tool_lane:` step ids) and mess
 while a step runs, such as a sub-agent's report, don't change it.
 
 While the model reasons, the timeline ends with a "Thinking" line. Its text shows when the line is
-opened, and the line leaves when the reasoning ends. An answer that is still being written looks like
+opened, and the line leaves when the reasoning ends. The line sits in the empty space under the last
+row and takes no height, so the feed does not move when it comes and goes. An answer that is still being written looks like
 the finished message. Neither falls back to a list of recent progress lines, because the status
 strip, the live plan, and the transcript already show them.
 

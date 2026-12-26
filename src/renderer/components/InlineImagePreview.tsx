@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
+import { recallPicture, rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
 import type { FileViewerResult } from "../../electron/preload";
 
 type InlineImagePreviewProps = {
@@ -22,10 +23,13 @@ export function InlineImagePreview({
   workspacePath,
   onOpenViewer,
 }: InlineImagePreviewProps) {
-  const [loading, setLoading] = useState(true);
-  const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
+  const [recalled] = useState(() => recallPicture(filePath, workspacePath));
+  const [loading, setLoading] = useState(!recalled);
+  const [result, setResult] = useState<FileViewerResult["data"] | null>(recalled?.file ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(
+    recalled?.width && recalled.height ? { width: recalled.width, height: recalled.height } : null,
+  );
 
   const meta = useMemo(() => {
     if (!result) return "";
@@ -38,26 +42,34 @@ export function InlineImagePreview({
     let cancelled = false;
 
     const run = async () => {
-      setLoading(true);
+      const before = recallPicture(filePath, workspacePath);
+      setLoading(!before);
       setError(null);
-      setResult(null);
-      setDimensions(null);
+      setResult(before?.file ?? null);
+      setDimensions(
+        before?.width && before.height ? { width: before.width, height: before.height } : null,
+      );
+      // A picture that was shown stays, even when its file can't be read any more.
+      const fail = (message: string) => {
+        if (!before) setError(message);
+      };
 
       try {
         const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
-          setError(response.error || "Failed to load image preview");
+          fail(response.error || "Failed to load image preview");
           return;
         }
         if (response.data.fileType !== "image" || !response.data.content) {
-          setError("File is not an image or cannot be previewed.");
+          fail("File is not an image or cannot be previewed.");
           return;
         }
+        rememberPicture(filePath, workspacePath, response.data);
         setResult(response.data);
       } catch (e: Any) {
         if (cancelled) return;
-        setError(e?.message || "Failed to load image preview");
+        fail(e?.message || "Failed to load image preview");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -106,8 +118,12 @@ export function InlineImagePreview({
                 src={result.content}
                 alt={result.fileName}
                 className="inline-image-preview-image"
+                width={dimensions?.width}
+                height={dimensions?.height}
+                decoding={recalled ? "sync" : undefined}
                 onLoad={(e) => {
                   const img = e.currentTarget;
+                  rememberPictureSize(filePath, workspacePath, img);
                   if (img?.naturalWidth && img?.naturalHeight) {
                     setDimensions({ width: img.naturalWidth, height: img.naturalHeight });
                   }

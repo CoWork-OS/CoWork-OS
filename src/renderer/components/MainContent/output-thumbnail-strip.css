@@ -154,6 +154,10 @@
     animation: output-strip-fade-in 0.18s var(--ease-out, ease-out);
   }
 
+  .output-strip-media.is-recalled {
+    animation: none;
+  }
+
   .output-strip-tile[data-status="loading"] .output-strip-thumb {
     animation: output-strip-pulse 1.4s ease-in-out infinite;
   }

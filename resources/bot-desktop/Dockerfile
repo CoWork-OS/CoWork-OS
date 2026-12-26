@@ -39,11 +39,13 @@ RUN apt-get update \
 RUN install -d -o bot -g bot -m 0755 /home/bot/work
 
 COPY start-desktop.sh /usr/local/bin/start-desktop
+COPY start-screen.sh /usr/local/bin/start-screen
 # Teach a task: records what the person does on this desktop and plays it back.
 COPY cowork-teach.py /usr/local/bin/cowork-teach
 # The network limit; only the helper container runs it (as root, with NET_ADMIN).
 COPY cowork-network.sh /usr/local/bin/cowork-network
-RUN chmod 0755 /usr/local/bin/start-desktop /usr/local/bin/cowork-teach /usr/local/bin/cowork-network
+RUN chmod 0755 /usr/local/bin/start-desktop /usr/local/bin/start-screen \
+    /usr/local/bin/cowork-teach /usr/local/bin/cowork-network
 
 USER bot
 WORKDIR /home/bot

@@ -121,6 +121,55 @@ describe("task computer completion gate", () => {
     );
   });
 
+  it("keeps the turn open while sub-agents still use the task's computer", async () => {
+    vi.useFakeTimers();
+    const daemon = createDaemonLike();
+    // The turn ended before any sub-agent had started the computer.
+    const parent: Any = {
+      id: "task-1",
+      status: "executing",
+      agentConfig: { executionEnvironment: { backend: "bot-desktop", lifetime: "task" } },
+    };
+    const child: Any = {
+      id: "child",
+      status: "executing",
+      agentConfig: { executionEnvironmentParentTaskId: "task-1" },
+    };
+    daemon.taskRepo.findById.mockImplementation(() => parent);
+    daemon.getChildTasks = async (id: string) => (id === "task-1" ? [child] : []);
+    daemon.getEffectiveWorkspaceForTask = () => ({ id: "workspace", path: "/tmp" });
+    const finish = vi
+      .spyOn(ExecutionEnvironmentController.prototype, "finish")
+      .mockResolvedValue({ released: true });
+    try {
+      const ready = vi.fn();
+      const completion = daemon.prepareTaskComputerCompletion("task-1").then(ready);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(ready).not.toHaveBeenCalled();
+      parent.agentConfig.executionEnvironmentBinding = {
+        id: "computer",
+        state: "ready",
+        selection: { lifetime: "task" },
+      };
+      child.status = "completed";
+      await vi.advanceTimersByTimeAsync(1000);
+      await completion;
+      expect(ready).toHaveBeenCalledWith(true);
+      expect(finish).toHaveBeenCalledOnce();
+
+      // Stopped by the person meanwhile: that decision stands.
+      child.status = "executing";
+      const stopped = daemon.prepareTaskComputerCompletion("task-1");
+      daemon.taskRepo.findById.mockImplementation(() => ({ ...parent, status: "cancelled" }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await stopped).toBe(false);
+      expect(finish).toHaveBeenCalledOnce();
+    } finally {
+      finish.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("gates completion on export and cleanup (fails=%s)", async (fails) => {
     const daemon = createDaemonLike();
     daemon.taskRepo.findById.mockReturnValue({

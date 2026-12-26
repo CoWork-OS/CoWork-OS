@@ -105,6 +105,25 @@ describe("browser computers", () => {
     expect(service.takeScreen(context(), String(revoked.screenId))).toBeNull();
   });
 
+  it("connects to the screen the viewer page names, for a sub-agent on a shared desktop", async () => {
+    openScreen.mockResolvedValueOnce({
+      name: "Task computer",
+      viewerId: "t1",
+      desktopKey: "task-computer:a#b",
+      viewOnly: true,
+      url: "http://127.0.0.1:4100/vnc.html?password=look&path=websockify%3Ftoken%3D2",
+    });
+    const opened = await call("openComputerScreen", ["t1"]);
+    const screen = service.takeScreen(context(), String(opened.screenId))!;
+    expect(screen.url).toBe("ws://127.0.0.1:4100/websockify?token=2");
+    screen.onOpen(vi.fn());
+    expect(
+      ["task-computer:a#b", "task-computer:a", "task-computer:a#c"].map((key) =>
+        screens.isOpen(key),
+      ),
+    ).toEqual([true, true, false]);
+  });
+
   it("cuts control the moment the person hands back, and leaves watching open", async () => {
     const watching = await call("openComputerScreen", ["t1"]);
     const cutWatching = vi.fn();

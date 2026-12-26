@@ -26,7 +26,11 @@ import { AgentDaemon } from "../electron/agent/daemon";
 import { ComputerViewService } from "../electron/computer-use/computer-view-service";
 import { computerScreens } from "../electron/computer-use/computer-screens";
 import { HostComputers } from "../electron/computer-use/host-computers";
-import { encodePngFrame, startHostDesktops } from "../electron/computer-use/host-desktops";
+import {
+  encodePngFrame,
+  isDesktopInUse,
+  startHostDesktops,
+} from "../electron/computer-use/host-desktops";
 import { LLMProviderFactory } from "../electron/agent/llm";
 import { SearchProviderFactory } from "../electron/agent/search";
 import { GuardrailManager } from "../electron/guardrails/guardrail-manager";
@@ -486,7 +490,7 @@ async function main(): Promise<void> {
   const hostDesktops = startHostDesktops({
     roles: agentDaemon,
     dataDir: getUserDataDir,
-    deps: { inUse: (desktopKey) => computerScreens.isOpen(desktopKey) },
+    deps: { inUse: isDesktopInUse },
   });
   const computers = new HostComputers(agentDaemon);
   ComputerViewService.getInstance().configure({

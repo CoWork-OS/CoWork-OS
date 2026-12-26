@@ -4,7 +4,8 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BotDesktopManager } from "../bot-desktop-manager";
 import { BotTaskRecordings } from "../bot-task-recordings";
-import { encodePngFrame, startHostDesktops } from "../host-desktops";
+import { ComputerViewService } from "../computer-view-service";
+import { encodePngFrame, isDesktopInUse, startHostDesktops } from "../host-desktops";
 
 const PNG = (() => {
   const header = Buffer.alloc(24);
@@ -14,6 +15,19 @@ const PNG = (() => {
   return header;
 })();
 const out = (text: string) => ({ stdout: Buffer.from(text), stderr: "" });
+
+describe("isDesktopInUse", () => {
+  it("keeps a sub-agent's screen that a person holds, without its viewer open", () => {
+    const view = ComputerViewService.resetForTesting({ encodeFrame: () => null });
+    view.bindEnvironment("child", "bot-desktop:local:task-computer:a#b");
+    view.takeOver("child");
+    expect(isDesktopInUse("task-computer:a#b")).toBe(true);
+    expect(isDesktopInUse("task-computer:a#c")).toBe(false);
+    view.handBack("child");
+    expect(isDesktopInUse("task-computer:a#b")).toBe(false);
+    ComputerViewService.resetForTesting();
+  });
+});
 
 describe("startHostDesktops", () => {
   let dataDir: string;

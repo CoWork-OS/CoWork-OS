@@ -553,15 +553,89 @@ describe("task computer routing and recovery", () => {
       child.id,
       () => backend,
     );
-    const inherited = await childController.ensure();
-    expect(inherited.resourceId).toBe(task.agentConfig!.executionEnvironmentBinding!.resourceId);
+    // Both can be the first to need the computer.
+    const [, inherited] = await Promise.all([parentController.ensure(), childController.ensure()]);
+    expect(backend.allocate).toHaveBeenCalledTimes(1);
+    const own = task.agentConfig!.executionEnvironmentBinding!;
+    expect(inherited.resourceId).toBe(own.resourceId);
     expect(inherited.owned).toBe(false);
     expect(backend.allocate).toHaveBeenCalledTimes(1);
     await expect(parentController.finish()).rejects.toThrow(/Delegated work/);
     expect(backend.release).not.toHaveBeenCalled();
     child.status = "completed";
     expect(await childController.finish()).toMatchObject({ retained: true });
+    expect(backend.release).toHaveBeenLastCalledWith(expect.objectContaining({ id: inherited.id }));
     expect(await parentController.finish()).toMatchObject({ released: true });
-    expect(backend.release).toHaveBeenCalledTimes(1);
+    expect(backend.release).toHaveBeenCalledTimes(2);
+    expect(backend.release).toHaveBeenLastCalledWith(expect.objectContaining({ id: own.id }));
+  });
+
+  it("gives a sub-agent its own screen on its parent's desktop, held apart from it", async () => {
+    BotDesktopManager.configure({ dataDir: () => folder, resourcesDir: () => null });
+    task.agentConfig!.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse({
+      backend: "bot-desktop",
+      lifetime: "task",
+    });
+    vi.mocked(backend.allocate).mockImplementation(async ({ resourceId, cwd }) => ({
+      resourceId,
+      cwd,
+    }));
+    let child = {
+      ...task,
+      id: "child",
+      status: "completed",
+      agentConfig: {
+        executionEnvironment: structuredClone(task.agentConfig!.executionEnvironment),
+        executionEnvironmentParentTaskId: task.id,
+      },
+    } as Task;
+    const daemon = {
+      getTask: (id: string) => structuredClone(id === "child" ? child : task),
+      updateTask: (id: string, update: { agentConfig: Task["agentConfig"] }) => {
+        if (id === "child") child = { ...child, ...structuredClone(update) };
+        else task = { ...task, ...structuredClone(update) };
+      },
+      getChildTasks: async (id: string) => (id === task.id ? [child] : []),
+      logEvent,
+    };
+    const open = (id: string) =>
+      new ExecutionEnvironmentController(workspace, daemon, id, () => backend);
+    const childController = open("child");
+    const parentController = open(task.id);
+    // Both can be the first to need the computer.
+    const [, inherited] = await Promise.all([parentController.ensure(), childController.ensure()]);
+    expect(backend.allocate).toHaveBeenCalledTimes(1);
+    const own = task.agentConfig!.executionEnvironmentBinding!;
+    const placement = (resource: string) => JSON.parse(resource.slice("environment:".length));
+    // The same computer and files, on a screen of its own that it cannot delete the computer by.
+    expect(placement(inherited.resourceId)).toEqual({
+      ...placement(own.resourceId),
+      disposable: false,
+      screen: inherited.id,
+    });
+    expect(environmentControlKey(inherited)).toBe(`${environmentControlKey(own)}#${inherited.id}`);
+    const view = ComputerViewService.getInstance();
+    view.takeOver("child");
+    await expect(childController.execute("run_command", { command: "pwd" })).rejects.toThrow(
+      /taken over/,
+    );
+    expect((await parentController.execute("run_command", { command: "printf ok" })).stdout).toBe(
+      "ok",
+    );
+    await expect(parentController.finish()).rejects.toThrow(/sub-agent's screen is held/);
+    view.handBack("child");
+    expect(await parentController.finish()).toMatchObject({ released: true });
+  });
+
+  it("stays usable when a call failed before anything was sent", async () => {
+    await controller.ensure();
+    vi.mocked(backend.request).mockRejectedValueOnce(
+      Object.assign(new Error("All screens are in use"), { notDispatched: true }),
+    );
+    await expect(
+      controller.execute("browser_navigate", { url: "http://127.0.0.1" }),
+    ).rejects.toThrow(/All screens/);
+    expect(task.agentConfig!.executionEnvironmentBinding).toMatchObject({ state: "ready" });
+    expect(task.agentConfig!.executionEnvironmentBinding!.pending).toBeUndefined();
   });
 });

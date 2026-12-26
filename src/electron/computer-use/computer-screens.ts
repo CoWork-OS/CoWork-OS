@@ -1,7 +1,7 @@
 /** A live screen shown outside the desktop app's own windows, such as in the browser app. */
 export interface OpenComputerScreen {
   taskId: string;
-  /** The desktop it shows: see `BotDesktopManager.desktopKey`. */
+  /** The screen it shows: see `BotDesktopManager.screenKey`. */
   desktopKey: string;
   /** It can type and click, because the person had taken over when it was opened. */
   interactive: boolean;
@@ -28,8 +28,12 @@ export class ComputerScreens {
     }
   }
 
+  /** Whether this screen is shown, or for a whole desktop's key, any of its screens. */
   isOpen(desktopKey: string): boolean {
-    return [...this.open].some((screen) => screen.desktopKey === desktopKey);
+    return [...this.open].some(
+      (screen) =>
+        screen.desktopKey === desktopKey || screen.desktopKey.startsWith(`${desktopKey}#`),
+    );
   }
 }
 

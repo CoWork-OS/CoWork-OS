@@ -864,6 +864,8 @@ function buildStructuredInputSelectionMessage(
 
 // Activity throttling constants
 const ACTIVITY_THROTTLE_WINDOW_MS = 2000; // 2 seconds - window for deduping similar activities
+/** How often a finished turn looks whether its sub-agents are done with the computer they share. */
+const DELEGATED_COMPUTER_POLL_MS = 1000;
 const THROTTLED_ACTIVITY_TYPES = new Set([
   "tool_call",
   "file_created",
@@ -19038,12 +19040,44 @@ export class AgentDaemon extends EventEmitter {
     };
   }
 
+  /** Whether the task has, or can still be given, a computer that its sub-agents share. */
+  private selectsTaskComputer(task: Task | undefined): boolean {
+    return Boolean(
+      task?.agentConfig?.executionEnvironmentBinding ||
+      task?.agentConfig?.executionEnvironment ||
+      (task?.assignedAgentRoleId &&
+        this.getAgentRoleById(task.assignedAgentRoleId)?.executionEnvironment),
+    );
+  }
+
+  /**
+   * A turn can end before the sub-agents it started, which still need its computer, or have yet to
+   * start it. False when the task moved on, or the app is closing, before they were done.
+   */
+  private async waitForComputerDelegates(task: Task): Promise<boolean> {
+    const workspace = this.selectsTaskComputer(task)
+      ? this.getEffectiveWorkspaceForTask(task.id)
+      : undefined;
+    if (!workspace) return true;
+    const computer = new ExecutionEnvironmentController(workspace, this, task.id);
+    // A task too large to inspect is refused below, when its computer is released.
+    while (await computer.hasRunningDelegates().catch(() => false)) {
+      await new Promise((resolve) => setTimeout(resolve, DELEGATED_COMPUTER_POLL_MS));
+      if (this.shutdownRequested || !sameRunState(this.taskRepo.findById(task.id), task))
+        return false;
+    }
+    return true;
+  }
+
   /** Exports and releases task computers before either initial or follow-up completion. */
   async prepareTaskComputerCompletion(taskId: string): Promise<boolean> {
     // A computer's unknown work or unexported results cannot be reported as completed.
     const computerTask = this.taskRepo.findById(taskId);
     const expectedComputerRun = computerTask && { ...computerTask };
-    const computerBinding = computerTask?.agentConfig?.executionEnvironmentBinding;
+    if (expectedComputerRun && !(await this.waitForComputerDelegates(expectedComputerRun)))
+      return false;
+    const computerBinding =
+      this.taskRepo.findById(taskId)?.agentConfig?.executionEnvironmentBinding;
     if (computerBinding && computerBinding.state !== "released") {
       let computerBlocker: string | undefined;
       if (computerBinding.pending || ["unknown", "allocating"].includes(computerBinding.state)) {
@@ -19262,7 +19296,7 @@ export class AgentDaemon extends EventEmitter {
     }
 
     if (
-      this.taskRepo.findById(taskId)?.agentConfig?.executionEnvironmentBinding &&
+      this.selectsTaskComputer(this.taskRepo.findById(taskId)) &&
       !(await this.prepareTaskComputerCompletion(taskId))
     )
       return;

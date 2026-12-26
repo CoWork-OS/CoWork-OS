@@ -605,7 +605,11 @@ import {
 import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
 import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
-import { botDesktopDeps, configureTaughtTasks } from "../computer-use/host-desktops";
+import {
+  botDesktopDeps,
+  configureTaughtTasks,
+  isDesktopInUse,
+} from "../computer-use/host-desktops";
 import { computerScreens } from "../computer-use/computer-screens";
 import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
@@ -1578,12 +1582,7 @@ export async function setupIpcHandlers(
   const botDesktops = BotDesktopManager.configure({
     ...botDesktopDeps(agentDaemon, () => _app.getPath("userData")),
     // An open viewer window (after take-over) is use: the desktop is not stopped as idle.
-    // Viewers are per bot, desktops per key (bots can share one).
-    inUse: (desktopKey) =>
-      computerScreens.isOpen(desktopKey) ||
-      [...desktopViewers].some(
-        ([botId, viewer]) => !viewer.isDestroyed() && botDesktops.desktopKey(botId) === desktopKey,
-      ),
+    inUse: isDesktopInUse,
   });
   void botDesktops.stopLeftovers();
   _app.on("will-quit", () => botDesktops.stopAllOnQuit());
@@ -1672,7 +1671,8 @@ export async function setupIpcHandlers(
   // The bot's own desktop in a window of its own: the full, interactive view for take-over.
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP);
-    const { viewerId, name, url } = await computers.openScreen(readComputerViewTaskId(taskId));
+    const id = readComputerViewTaskId(taskId);
+    const { viewerId, name, url, desktopKey, viewOnly } = await computers.openScreen(id);
     if (!url) return { opened: true };
     const origin = new URL(url).origin;
     if (await reuseDesktopViewer(desktopViewers.get(viewerId), url)) return { opened: true };
@@ -1694,7 +1694,16 @@ export async function setupIpcHandlers(
       if (new URL(target).origin !== origin) navigation.preventDefault();
     });
     viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
-    viewer.on("closed", () => desktopViewers.delete(viewerId));
+    const forgetScreen = computerScreens.add({
+      taskId: id,
+      desktopKey,
+      interactive: !viewOnly,
+      close: () => viewer.destroy(),
+    });
+    viewer.on("closed", () => {
+      forgetScreen();
+      desktopViewers.delete(viewerId);
+    });
     desktopViewers.set(viewerId, viewer);
     await viewer.loadURL(url);
     return { opened: true };

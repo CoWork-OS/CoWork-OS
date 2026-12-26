@@ -91,6 +91,17 @@ agent configuration. Renderer configuration cannot supply this binding.
 Descendants inherit the selected environment constraints. Host-only actions remain
 unavailable, even if explicitly named after being hidden from the catalog.
 
+Sub-agents of a task on a built-in Linux computer work on that same computer, each with
+a screen, pointer, keyboard and browser profile of its own, so several can use a browser at
+once. They share the work folder and guest network, but not browser sign-ins. A screen opens
+when a sub-agent first needs one and closes when it finishes; its browser profile goes with
+it. One computer has room for eight besides the task's own. When all are taken, a screen that
+was idle for five minutes is reused, and otherwise browser and desktop tools report that none
+is free. Screens keep the agents out of each other's way; they are not a security boundary,
+because everything on the computer runs as one user. Taking over a sub-agent's screen pauses
+that sub-agent only. On a Cua Space, and for bots on the older **Desktop tools only** setting,
+sub-agents still share one screen.
+
 Workspace/access-profile checks and the existing tool permission pipeline still
 apply before dispatch. Domain-scoped and on-request network policies refuse this
 coarse guest execution mode. Administrator subprocess-network restrictions also
@@ -126,7 +137,7 @@ waits for unresolved operations and selected result exports. Task-owned disposab
 resources are removed only after outputs publish; borrowed/persistent computers
 are retained after their configured results publish. Delegated tasks share the
 ancestor's work folder; the ancestor publishes its configured results when all
-delegated work has finished. Missing output or failed cleanup leaves the task paused with its
+delegated work has finished, and stays running until then if its own turn ends first. Missing output or failed cleanup leaves the task paused with its
 recovery state. Use **Reconcile computer**, inspect the outcome, then resume the
 task. Cancellation is not rollback of external effects. Recovery is driven by the
 task or an explicit reconciliation; it is not an always-running orphan collector.
@@ -153,7 +164,8 @@ npm run build:react
 
 The live smoke uses two real Linux containers and synthetic files. It checks
 separate files, imports, command readback, a web server bound to guest
-`127.0.0.1`, browser click/readback, screenshots, takeover, artifact publication
+`127.0.0.1`, browser click/readback, screenshots, takeover, two sub-agents using their own
+screens and browsers of one computer at once, artifact publication
 and confirmed container/storage deletion. It also checks that startup cleanup in
 another profile preserves the live browser and server. It removes only its own resources.
 Set `COWORK_QA_CONTAINER_RUNTIME=podman` for an explicit Podman run; the smoke

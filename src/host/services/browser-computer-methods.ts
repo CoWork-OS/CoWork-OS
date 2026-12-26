@@ -269,7 +269,7 @@ export class BrowserComputers {
       taskId,
       desktopKey: screen.desktopKey,
       viewOnly: screen.viewOnly,
-      url: `ws://${viewer.host}/websockify`,
+      url: `ws://${viewer.host}/${viewer.searchParams.get("path") ?? "websockify"}`,
       expiresAt: now + SCREEN_TTL_MS,
     });
     return {

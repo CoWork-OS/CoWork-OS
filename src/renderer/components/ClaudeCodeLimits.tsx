@@ -9,6 +9,7 @@ import {
   formatLimitTime,
   summarizeClaudeCodeLimits,
 } from "../claude-code/limits-text";
+import { usePageVisible } from "../hooks/usePageVisible";
 import { useDismissable } from "./calm/useDismissable";
 import "./claude-code.css";
 
@@ -108,13 +109,12 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const READ_INTERVAL_MS = 10 * 60 * 1000;
 
 /**
- * Asks for the figures now and while the session stays open. Otherwise they come only when a turn
+ * Asks for the figures now and while the session stays on screen. Otherwise they come only when a turn
  * ends, so after a restart the ring would be missing for as long as the next turn takes. The main
  * process leaves at least five minutes between two reads. Returns the way to stop.
  */
 export function keepLimitsCurrent(): () => void {
   const read = () => {
-    if (document.visibilityState === "hidden") return;
     void window.electronAPI.getClaudeCodeLimits?.({ refresh: false }).catch(() => {});
   };
   read();
@@ -142,7 +142,8 @@ export function ClaudeCodeLimitRing({ state }: { state: ClaudeCodeState | null }
   }, [state]);
 
   const signedIn = Boolean(state?.enabled && state.status?.signedIn);
-  useEffect(() => (signedIn ? keepLimitsCurrent() : undefined), [signedIn]);
+  const shown = usePageVisible() && signedIn;
+  useEffect(() => (shown ? keepLimitsCurrent() : undefined), [shown]);
 
   const summary = state ? summarizeClaudeCodeLimits(state.limits, now) : null;
   if (!state || !summary) return null;

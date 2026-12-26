@@ -162,20 +162,14 @@ describe("Claude Code plan limits", () => {
     expect(summarizeClaudeCodeLimits(reset, NOW)).toBeNull();
   });
 
-  it("asks for the figures when a session opens and now and then, but not in a hidden window", () => {
+  it("asks for the figures at once and now and then, until it is stopped", () => {
     const getClaudeCodeLimits = vi.fn().mockRejectedValue(new Error("busy"));
-    const page = { visibilityState: "visible" };
-    vi.stubGlobal("document", page);
     vi.stubGlobal("window", { electronAPI: { getClaudeCodeLimits }, setInterval, clearInterval });
 
     const stop = keepLimitsCurrent();
     expect(getClaudeCodeLimits).toHaveBeenCalledExactlyOnceWith({ refresh: false });
     vi.advanceTimersByTime(HOUR / 6);
     expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);
-    page.visibilityState = "hidden";
-    vi.advanceTimersByTime(HOUR / 6);
-    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);
-    page.visibilityState = "visible";
     stop();
     vi.advanceTimersByTime(HOUR);
     expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);

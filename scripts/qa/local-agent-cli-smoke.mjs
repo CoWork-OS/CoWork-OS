@@ -87,6 +87,11 @@ async function startModel() {
   return model;
 }
 
+const connectionFolders = () =>
+  fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cowork-claude-"));
+// A session that runs in the app meanwhile has one of its own.
+const alreadyThere = new Set(connectionFolders());
+
 const model = await startModel();
 const env = {
   PATH: process.env.PATH,
@@ -434,7 +439,7 @@ try {
     });
   }
 
-  const leftovers = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cowork-claude-"));
+  const leftovers = connectionFolders().filter((name) => !alreadyThere.has(name));
   assert.deepEqual(leftovers, [], "a connection file was left behind");
   console.log(`${results.length} checks passed`);
 } finally {

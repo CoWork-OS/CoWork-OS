@@ -31,6 +31,7 @@ describe("the arguments Claude Code is started with", () => {
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--permission-mode",
         "manual",
         "--setting-sources",
@@ -255,6 +256,21 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect((await runner.prompt("Two")).assistantText).toBe("All done");
   });
 
+  it("shows what it is writing, but not before the checks are in place", async () => {
+    const stream = (event: object) => ({ print: { type: "stream_event", event } });
+    const block = { type: "content_block_start", content_block: { type: "text", text: "Early" } };
+    steps(
+      stream(block),
+      { init: {} },
+      stream({ ...block, content_block: { type: "text", text: "Half an ans" } }),
+      { wait: 300 },
+      done(),
+    );
+    await create().prompt("One");
+    const shown = events.filter((event) => event.type === "llm_streaming");
+    expect(shown.map((event) => event.payload.text)).toEqual(["Half an ans"]);
+  });
+
   it("keeps secrets in a tool's output out of the task's history", async () => {
     const key = `sk-ant-api03-${"a1B2".repeat(20)}`;
     const result = (id: string, content: string) => ({
@@ -277,9 +293,10 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     );
     await create().prompt("Go");
     const kept = events.filter(({ type }) => ["command_output", "tool_result"].includes(type));
-    expect(kept).toHaveLength(3);
+    expect(kept).toHaveLength(5);
     expect(JSON.stringify(kept)).not.toContain("sk-ant-api03");
-    expect(JSON.stringify(kept[0])).toContain("REDACTED");
+    expect(kept[1].payload.type).toBe("stdout");
+    expect(JSON.stringify(kept[1])).toContain("REDACTED");
   });
 
   it("finishes normally when it goes on after a reported problem", async () => {

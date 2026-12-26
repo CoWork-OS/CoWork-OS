@@ -97,6 +97,7 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
     fs.writeFileSync(`${process.env.FAKE_LOG}.pid`, String(left.pid));
     left.unref();
   }
+  if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.hang) await new Promise((resolve) => setTimeout(resolve, 60_000));
   if (step.exit !== undefined) process.exit(step.exit);
 }

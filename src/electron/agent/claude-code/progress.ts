@@ -1,0 +1,119 @@
+/**
+ * What Claude Code is doing between two finished messages: its reasoning, the answer as it is
+ * written, or the file it is writing. A long step sends nothing else for minutes. This is only
+ * shown while it happens; it is not saved and decides nothing.
+ */
+import * as path from "node:path";
+import { redactForHistory } from "./process";
+
+const UPDATE_MS = 500;
+/** Reasoning can stay hidden, so the time that passed is shown again now and then. */
+const TICK_MS = 5_000;
+const MAX_SHOWN_CHARS = 20_000;
+
+type Block =
+  | { kind: "thinking" | "text"; text: string; since: number }
+  | { kind: "tool"; tool: string; head: string; lines: number; since: number };
+
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+const string = (value: unknown): string => (typeof value === "string" ? value : "");
+
+function elapsed(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** The file named at the start of a tool's input, which is still incomplete JSON. */
+function fileNameIn(head: string): string {
+  const match = /"(?:file_path|notebook_path)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(head);
+  if (!match) return "";
+  try {
+    return path.basename(JSON.parse(match[1]) as string);
+  } catch {
+    return "";
+  }
+}
+
+export class ClaudeCodeProgress {
+  private block: Block | undefined;
+  private lastShown = 0;
+  /** The next update, or the next tick when nothing new has come. */
+  private timer: NodeJS.Timeout | undefined;
+  private updating = false;
+
+  constructor(private readonly emit: (payload: Record<string, unknown>) => void) {}
+
+  /** One event of the model's stream, as Claude Code passes it on. */
+  observe(raw: unknown): void {
+    const event = record(raw);
+    if (event.type === "content_block_start") {
+      const block = record(event.content_block);
+      const since = Date.now();
+      if (block.type === "tool_use") {
+        this.block = { kind: "tool", tool: string(block.name), head: "", lines: 0, since };
+      } else if (block.type === "text") {
+        this.block = { kind: "text", text: string(block.text), since };
+      } else {
+        this.block = { kind: "thinking", text: string(block.thinking), since };
+      }
+      this.schedule();
+    } else if (event.type === "content_block_delta" && this.block) {
+      const delta = record(event.delta);
+      if (this.block.kind === "tool") {
+        const piece = string(delta.partial_json);
+        if (this.block.head.length < 4_000) this.block.head += piece;
+        // A line break inside a JSON string.
+        this.block.lines += piece.split("\\n").length - 1;
+      } else {
+        const text = this.block.text + (string(delta.text) || string(delta.thinking));
+        this.block.text = text.slice(-MAX_SHOWN_CHARS);
+      }
+      this.schedule();
+    } else if (event.type === "content_block_stop") {
+      this.clear();
+    }
+  }
+
+  /** The finished message says it now, or the turn ended. */
+  clear(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.updating = false;
+    this.block = undefined;
+  }
+
+  private schedule(): void {
+    if (this.updating) return;
+    this.updating = true;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => this.show(),
+      Math.max(0, this.lastShown + UPDATE_MS - Date.now()),
+    );
+  }
+
+  private show(): void {
+    this.updating = false;
+    const { block } = this;
+    if (!block) return;
+    this.lastShown = Date.now();
+    this.timer = setTimeout(() => this.show(), TICK_MS);
+    const text = this.describe(block);
+    this.emit({ text, streaming: true, ...(block.kind === "thinking" ? { reasoning: true } : {}) });
+  }
+
+  private describe(block: Block): string {
+    const time = elapsed(Date.now() - block.since);
+    if (block.kind !== "tool") {
+      const text = redactForHistory(block.text, MAX_SHOWN_CHARS).trim();
+      return text || `Thinking for ${time}`;
+    }
+    if (["Write", "Edit", "NotebookEdit"].includes(block.tool)) {
+      const name = fileNameIn(block.head);
+      const count = block.lines > 0 ? `, ${block.lines} lines so far` : "";
+      return `Writing ${name || "a file"}${count} (${time})`;
+    }
+    return `Preparing the next action (${time})`;
+  }
+}

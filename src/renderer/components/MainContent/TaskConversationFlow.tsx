@@ -3024,11 +3024,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               ) {
                 if (effectiveType === "llm_streaming" && isTaskWorking) {
                   const streamingText =
-                    typeof event.payload?.text === "string"
-                      ? event.payload.text
-                      : typeof event.payload?.message === "string"
-                        ? event.payload.message
-                        : "";
+                    // Reasoning is not the answer, so a chat bubble doesn't show it as one.
+                    event.payload?.reasoning === true
+                      ? "Thinking…"
+                      : typeof event.payload?.text === "string"
+                        ? event.payload.text
+                        : typeof event.payload?.message === "string"
+                          ? event.payload.message
+                          : "";
                   return (
                     <Fragment key={event.id || `event-${item.eventIndex}`}>
                       <div className="chat-message assistant-message">

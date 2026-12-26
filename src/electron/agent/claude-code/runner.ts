@@ -32,6 +32,7 @@ import {
   type HookEvent,
 } from "./approval-server";
 import { buildClaudeEnvironment } from "./environment";
+import { CommandOutputs } from "./command-outputs";
 import { ClaudeCodeError, claudeCodeErrors } from "./errors";
 import { knownWorkspaceRoots, locateClaude } from "./locate";
 import {
@@ -43,6 +44,7 @@ import {
   type PermissionQuestion,
 } from "./permission";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "./process";
+import { ClaudeCodeProgress } from "./progress";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
@@ -132,6 +134,7 @@ export function buildClaudeArgs(input: {
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-partial-messages",
     "--permission-mode",
     input.autoSettingsPath ? "auto" : "manual",
     "--setting-sources",
@@ -392,6 +395,11 @@ export class ClaudeCodeRunner {
       return next;
     };
     const allowedCalls = new Set<string>();
+    let onAllowed = (_id: string) => {};
+    const allow = (id: string) => {
+      allowedCalls.add(id);
+      onAllowed(id);
+    };
     // A brief from another agent keeps its own, narrower rules in every profile.
     const currentAccess = (): ClaudeCodeAccess => {
       const access = this.input.getAccess();
@@ -411,7 +419,7 @@ export class ClaudeCodeRunner {
       if (currentAccess() !== "auto" || event.permissionMode !== "auto") {
         return { decision: "ask", reason: "The user decides this in CoWork." };
       }
-      if (event.toolUseId) allowedCalls.add(event.toolUseId);
+      if (event.toolUseId) allow(event.toolUseId);
       return { decision: null, updatedInput: checked.input };
     };
     const decide: DecideRequest = async ({ tool, input, toolUseId }) => {
@@ -430,7 +438,7 @@ export class ClaudeCodeRunner {
         });
         // The person may have narrowed the access while the card was open.
         this.input.getAccess();
-        if (decision.behavior === "allow" && toolUseId) allowedCalls.add(toolUseId);
+        if (decision.behavior === "allow" && toolUseId) allow(toolUseId);
         return decision;
       } finally {
         openRequests -= 1;
@@ -481,6 +489,9 @@ export class ClaudeCodeRunner {
         cancelled: active.abort.signal,
         onExit: stopTurn,
         allowedCalls,
+        onAllowed: (callback) => {
+          onAllowed = callback;
+        },
         auto,
         checksMissing: () => auto && !hookSeen,
         hasOpenRequest: () => openRequests > 0,
@@ -512,6 +523,7 @@ export class ClaudeCodeRunner {
       cancelled: AbortSignal;
       onExit: () => void;
       allowedCalls: ReadonlySet<string>;
+      onAllowed: (callback: (id: string) => void) => void;
       auto: boolean;
       /** The hook reports before the first model call, so it is in place or the turn ends. */
       checksMissing: () => boolean;
@@ -531,8 +543,20 @@ export class ClaudeCodeRunner {
     let failure: Error | undefined;
     let limitResetsAt: number | undefined;
     let limitRejected = false;
+    const progress = new ClaudeCodeProgress((payload) => {
+      if (!failure && !options.cancelled.aborted) emitEvent("llm_streaming", payload);
+    });
+    let received = 0;
     const calls = new Map<string, { tool: string; path?: string; input: Message }>();
     const changedPaths = new Set<string>();
+    const commands = new CommandOutputs((payload) => emitEvent("command_output", payload));
+    // The permission and the call itself arrive over two channels, in either order.
+    const startCommand = (id: string) => {
+      const call = calls.get(id);
+      if (call?.tool !== "run_command" || !options.allowedCalls.has(id)) return;
+      commands.start(id, text(call.input.command), cwd);
+    };
+    options.onAllowed(startCommand);
 
     const fail = (error: Error) => {
       if (failure) return;
@@ -580,6 +604,7 @@ export class ClaudeCodeRunner {
               : "";
           calls.set(text(block.id), { ...shown, ...(file ? { path: file } : {}) });
           emitEvent("tool_call", { ...shown, toolCallId: text(block.id) });
+          startCommand(text(block.id));
         } else if (block.type === "thinking") {
           emitEvent("progress_update", {
             phase: "claude_code_runtime",
@@ -601,12 +626,10 @@ export class ClaudeCodeRunner {
         const output = redactForHistory(toolResultText(block.content), MAX_EVENT_TEXT);
         const success = block.is_error !== true;
         if (call.tool === "run_command") {
-          emitEvent("command_output", {
-            command: call.input.command,
-            cwd,
-            type: success ? "stdout" : "stderr",
-            output,
-          });
+          const id = text(block.tool_use_id);
+          // It ran, so it is shown, even if its permission was never seen here.
+          if (success) commands.start(id, text(call.input.command), cwd);
+          commands.finish(id, output, success);
         }
         emitEvent("tool_result", {
           tool: call.tool,
@@ -643,6 +666,14 @@ export class ClaudeCodeRunner {
         result = message;
         return;
       }
+      if (message.type === "stream_event") {
+        // Pieces of a message that follows in full: shown, never acted on, and not counted twice.
+        received -= line.length;
+        if (started && !options.checksMissing() && !message.parent_tool_use_id) {
+          progress.observe(message.event);
+        }
+        return;
+      }
       if (message.type === "rate_limit_event") {
         const notice = limits.observe(message.rate_limit_info);
         if (notice) {
@@ -657,6 +688,7 @@ export class ClaudeCodeRunner {
       if (options.checksMissing()) {
         return fail(claudeCodeErrors.unsafeStart("CoWork's own checks are not running"));
       }
+      progress.clear();
       if (message.type === "assistant") onAssistant(message);
       else onUser(message);
     };
@@ -679,14 +711,13 @@ export class ClaudeCodeRunner {
 
       const decoder = new StringDecoder("utf8");
       let buffer = "";
-      let total = 0;
       child.stdout.on("data", (chunk: Buffer) => {
         touch();
-        total += chunk.length;
+        received += chunk.length;
         const pieces = decoder.write(chunk).split("\n");
         for (const [index, piece] of pieces.entries()) {
           buffer += piece;
-          if (buffer.length > MAX_LINE_CHARS || total > MAX_TOTAL_BYTES) {
+          if (buffer.length > MAX_LINE_CHARS || received > MAX_TOTAL_BYTES) {
             buffer = "";
             return fail(
               new ClaudeCodeError(
@@ -710,6 +741,9 @@ export class ClaudeCodeRunner {
         if (settled) return;
         settled = true;
         options.onExit();
+        progress.clear();
+        options.onAllowed(() => {});
+        commands.stop();
         clearTimeout(startupTimer);
         clearTimeout(idleTimer);
         options.onTouch(() => {});

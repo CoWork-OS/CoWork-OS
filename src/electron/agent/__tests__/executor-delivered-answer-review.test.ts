@@ -28,7 +28,7 @@ function executorForReview(
     buildResultSummary: () => "Saved one candidate value.",
     getContractPrompt: () => "Recover the password and save it.",
     collectRunToolFailures: () => [],
-    buildTaskOutputSummary: () => ({ created: ["recovered_passwords.txt"], outputCount: 1 }),
+    describeRunFiles: () => ["recovered_passwords.txt (22 bytes)"],
     extractTextFromLLMContent: () => stub.replies.shift() ?? reply,
     updateTracking: () => {},
     emitEvent: (type: string, payload: Record<string, unknown>) => {

@@ -574,6 +574,8 @@ export interface SessionRuntimeDeps {
   getEffectiveTurnBudgetPolicy: () => string;
   getEmergencyFuseMaxTurns: () => number;
   isWindowTurnLimitExceededError: (error: unknown) => boolean;
+  /** Ends a run as a first run would after this error: waiting for the user, or partly done. */
+  finalizeAfterError?: (error: unknown) => boolean;
   assessContinuationWindow: () => Any;
   /** Optional bounded Jev advice after deterministic loop evidence is available. */
   evaluateJevLoopDecision?: (input: {
@@ -3717,6 +3719,13 @@ export class SessionRuntime {
 
       if (rethrowOnError) {
         throw error;
+      }
+
+      if (
+        !this.deps.isWindowTurnLimitExceededError(error) &&
+        this.deps.finalizeAfterError?.(error)
+      ) {
+        return;
       }
 
       this.saveSnapshot();

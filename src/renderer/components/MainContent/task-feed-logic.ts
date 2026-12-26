@@ -1395,22 +1395,25 @@ export function getStepMessageEventIds(
 }
 
 /**
- * Replies that another reply follows before the user speaks again. Their buttons float over the
- * space below, because a row kept for hidden buttons read as an empty gap between the two.
+ * Replies that another reply, more agent work or a stop follows before the user speaks again. Their
+ * buttons float over the space below, because a row kept for hidden buttons read as an empty gap.
  */
 export function getMidTurnReplyEventIds(
   timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
 ): Set<string> {
   const ids = new Set<string>();
-  let replyFollows = false;
+  let turnGoesOn = false;
   for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
-    const event = timelineItems[index].event;
+    const { kind, event } = timelineItems[index];
+    if (kind === "action_block") turnGoesOn = true;
     if (!event) continue;
     const type = getEffectiveTaskEventType(event);
-    if (type === "user_message") replyFollows = false;
+    if (type === "user_message") turnGoesOn = false;
+    // A resume needs no check of its own: the stop it ends comes before it.
+    if (type === "task_interrupted") turnGoesOn = true;
     if (type !== "assistant_message" || !isReadableAssistantMessage(event)) continue;
-    if (replyFollows && event.id) ids.add(event.id);
-    replyFollows = true;
+    if (turnGoesOn && event.id) ids.add(event.id);
+    turnGoesOn = true;
   }
   return ids;
 }

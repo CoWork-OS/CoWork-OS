@@ -13879,6 +13879,11 @@ a,
   box-shadow: none;
 }
 
+/* Folded, it is one more row in the list of steps. */
+.command-output-minimal:has(> .command-shell-summary:only-child) {
+  margin-block: 0;
+}
+
 .command-output-terminal > .command-output-container {
   margin: 0;
 }
@@ -13892,19 +13897,21 @@ a,
   align-self: flex-start;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 0;
+  padding: 3px 0;
   border: 0;
   background: transparent;
   color: var(--color-text-secondary);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 20px;
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
 }
 
 .command-shell-summary > svg {
   flex-shrink: 0;
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
   color: var(--color-text-muted);
 }
 

@@ -1,14 +1,16 @@
+import { BUILTIN_ACCESS_PROFILES } from "../../../shared/access-profiles";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CLAUDE_CODE_FULL_ACCESS_MESSAGE,
+  CLAUDE_CODE_ACCESS_MESSAGE,
   type ClaudeCodeLimits,
   type ClaudeCodeOptions,
   type ClaudeCodeState,
   type ClaudeCodeStatus,
 } from "../../../shared/claude-code-runtime";
 import {
+  describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
@@ -179,11 +181,35 @@ describe("Claude Code in the composer", () => {
     );
   });
 
+  const profile = (id: string) => BUILTIN_ACCESS_PROFILES.find((item) => item.id === id)!;
+  const readOnly = { ...profile("ask_for_approval"), sandbox: "read-only" as const };
+
+  it("runs in every built-in access profile, and the menu says what each one means", () => {
+    for (const [id, text] of [
+      ["ask_for_approval", "asks you before every change"],
+      ["approve_for_me", "own auto mode"],
+      ["full_access", "without asking"],
+    ]) {
+      expect(describeClaudeCodeDraftProblem({ access: profile(id) })).toBeNull();
+      expect(describeClaudeCodeAccess(profile(id))).toContain(text);
+    }
+    const siteRules = [{ pattern: "x.com", access: "deny" as const }];
+    for (const access of [
+      readOnly,
+      { ...profile("ask_for_approval"), domainRules: siteRules },
+      { ...profile("ask_for_approval"), network: "disabled" as const },
+    ]) {
+      expect(describeClaudeCodeAccess(access)).toBe(CLAUDE_CODE_ACCESS_MESSAGE);
+    }
+  });
+
   it("explains every draft it can't run, starting with the access profile", () => {
     const smart = { mode: "smart" } as const;
-    expect(describeClaudeCodeDraftProblem({ fullAccess: true, mode: smart })).toBeNull();
-    expect(describeClaudeCodeDraftProblem({ fullAccess: false, mode: smart })).toBe(
-      CLAUDE_CODE_FULL_ACCESS_MESSAGE,
+    expect(
+      describeClaudeCodeDraftProblem({ access: profile("full_access"), mode: smart }),
+    ).toBeNull();
+    expect(describeClaudeCodeDraftProblem({ access: readOnly, mode: smart })).toBe(
+      CLAUDE_CODE_ACCESS_MESSAGE,
     );
     for (const [draft, text] of [
       [{ mode: { mode: "chat" } }, "chat-only"],
@@ -194,7 +220,9 @@ describe("Claude Code in the composer", () => {
       [{ mentions: true }, "@mention"],
       [{ command: true }, "commands"],
     ] as const) {
-      expect(describeClaudeCodeDraftProblem({ fullAccess: true, ...draft })).toContain(text);
+      expect(
+        describeClaudeCodeDraftProblem({ access: profile("full_access"), ...draft }),
+      ).toContain(text);
     }
   });
 

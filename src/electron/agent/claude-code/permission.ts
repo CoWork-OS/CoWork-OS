@@ -1,7 +1,8 @@
 /**
  * Decides each permission request Claude Code sends. Reading in the workspace is the only thing
- * allowed without asking; hard limits are refused without asking; everything else is one card for
- * one action. Unknown tools are refused.
+ * allowed without asking; hard limits are refused without asking; everything else goes to `ask`,
+ * which is one card for one action unless the person chose Full access. Unknown tools are
+ * refused. In Claude Code's auto mode only the hard limits are applied here (checkHardLimits).
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -41,6 +42,8 @@ export interface PermissionDeps {
   workspace: Workspace;
   /** A child another agent started: its brief was approved, further requests are refused. */
   delegated: boolean;
+  /** Nobody reads this request, so it need not fit on a card. */
+  unattended?: boolean;
   signal: AbortSignal;
   /** One card for one action. Anything but a clear yes is false. */
   ask: (question: PermissionQuestion) => Promise<boolean>;
@@ -56,6 +59,9 @@ const DELEGATED =
   "This run may only read files in the workspace. Report what you would change in your reply instead.";
 const ASK_IN_REPLY =
   "Ask this in your reply as plain text and end your turn; the user will answer.";
+
+/** Outside the workspace is a question for `ask`, not a refusal. Hard limits still refuse. */
+const ASKED_FOR = { externalApprovalGranted: true } as const;
 
 const deny = (message: string): PermissionDecision => ({ behavior: "deny", message });
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -122,7 +128,7 @@ async function decideRead(
   const read = readTarget(tool, input, deps.workspace.path);
   if (!read) return deny("CoWork can't tell which files this would read. Use an absolute path.");
   const { target } = read;
-  const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read");
+  const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read", ASKED_FOR);
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (tool !== "Read") {
     const store = credentialStoreUnder(access.path);
@@ -168,13 +174,14 @@ async function decideWrite(
   const field = tool === "NotebookEdit" ? "notebook_path" : "file_path";
   const target = absoluteTarget(text(input[field]), deps.workspace.path);
   if (!target) return deny("The request did not say which file to change.");
-  const evaluate = () => evaluateWorkspaceFilesystemAccess(deps.workspace, target, "write");
+  const evaluate = () =>
+    evaluateWorkspaceFilesystemAccess(deps.workspace, target, "write", ASKED_FOR);
   const access = evaluate();
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (deps.delegated) return deny(DELEGATED);
   const inside = access.reason === "workspace_path";
   const preview = `${access.path}\n\n${editPreview(tool, input)}`;
-  if (preview.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+  if (!deps.unattended && preview.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny(
       "The change is too long for the user to review in one card. Make it in several smaller edits.",
     );
@@ -219,7 +226,7 @@ async function decideCommand(
   if (input.run_in_background === true) {
     return deny("Background commands are not available here. Run it in the foreground.");
   }
-  if (command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+  if (!deps.unattended && command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny("The command is too long for the user to review. Write a script file instead.");
   }
   const approved = await deps.ask({
@@ -345,6 +352,29 @@ export async function decidePermission(
   } catch {
     return deny("CoWork could not get a decision for this, so it was not allowed.");
   }
+}
+
+/**
+ * The limits that hold whoever decides: null when there is nothing against the request, else
+ * why it is refused. `input` names the exact places that were checked.
+ */
+export async function checkHardLimits(
+  tool: string,
+  input: Record<string, unknown>,
+  deps: Pick<PermissionDeps, "workspace" | "signal">,
+): Promise<{ refusal: string } | { refusal: null; input: Record<string, unknown> }> {
+  // Claude Code always sends a question to the person itself.
+  if (tool === "AskUserQuestion") return { refusal: null, input };
+  const decision = await decidePermission(tool, input, {
+    ...deps,
+    delegated: false,
+    unattended: true,
+    ask: async () => true,
+    askQuestions: async () => null,
+  });
+  return decision.behavior === "deny"
+    ? { refusal: decision.message }
+    : { refusal: null, input: decision.updatedInput };
 }
 
 /** `@path` in a prompt attaches a file before any permission check (see neutralizeMentions). */

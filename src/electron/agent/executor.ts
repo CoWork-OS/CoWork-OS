@@ -543,6 +543,7 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
+import { resolveClaudeCodeAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
@@ -4446,9 +4447,13 @@ export class TaskExecutor {
   private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
-    assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
     const runtime = this.getAcpxExternalRuntimeConfig();
     if (!runtime) throw new Error("Missing ACP runtime configuration.");
+    if (runtime.agent === "claude") {
+      resolveClaudeCodeAccess(this.workspace.permissions, loadPolicies().runtime);
+    } else {
+      assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
+    }
     const scope = JSON.stringify([
       this.workspace.id,
       this.workspace.path,

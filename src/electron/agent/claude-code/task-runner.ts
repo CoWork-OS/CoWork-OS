@@ -7,10 +7,10 @@ import type {
   Workspace,
 } from "../../../shared/types";
 import { loadPolicies } from "../../admin/policies";
-import { assertAcpxExecutionAuthority } from "../AcpxRuntimeRunner";
 import type { LLMImageContent, LLMImageMimeType } from "../llm/types";
 import { loadImageFromFile } from "../llm/image-utils";
 import type { AgentDaemon } from "../daemon";
+import { resolveClaudeCodeAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
 import { ClaudeCodeRunner } from "./runner";
 import {
@@ -69,12 +69,15 @@ export function createClaudeCodeTaskRunner(input: {
     getOptions: () => input.getTask().agentConfig?.externalRuntime,
     delegated: Boolean(input.getTask().parentTaskId),
     emitEvent: input.emitEvent,
-    assertAuthority: () =>
-      assertAcpxExecutionAuthority(input.getWorkspace().permissions, loadPolicies().runtime),
-    ask: (question, signal) =>
+    getAccess: () =>
+      resolveClaudeCodeAccess(input.getWorkspace().permissions, loadPolicies().runtime),
+    ask: (question, signal, access) =>
+      // Full access answers by the task's own permission rules: an action they allow gets no
+      // card, a denied one stays denied, and one that needs consent in every profile still asks.
+      // In the other profiles every action that comes here is the person's to decide.
       daemon.requestApproval(taskId, question.type, question.description, question.details, {
-        allowAutoApprove: false,
-        requireExplicitApproval: true,
+        allowAutoApprove: access === "full",
+        requireExplicitApproval: access !== "full",
         noStandingApproval: true,
         askInFullAccess: true,
         signal,

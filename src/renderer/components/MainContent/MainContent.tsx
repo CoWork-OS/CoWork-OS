@@ -401,6 +401,7 @@ import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { loadClaudeCodeOptions, saveClaudeCodeOptions } from "../../claude-code/options";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
+  describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
@@ -1957,6 +1958,11 @@ function MainContentComponent({
     approvalPromptsEnabled,
   );
   const selectedAccessProfileLabel = selectedAccessProfile.label;
+  /** The same choices stay in the menu; with Claude Code they set its own permission mode. */
+  const describeAccess = (profile: AccessProfileDefinition): string =>
+    claudeCodeChosen || runsClaudeCode
+      ? describeClaudeCodeAccess(profile)
+      : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
   const profileConstraintNotice = useMemo(() => {
     const notices: string[] = [];
     if (selectedProfileId && selectedAccessProfile.label === "Unavailable access profile") {
@@ -5188,7 +5194,7 @@ function MainContentComponent({
     claudeCodeChosen || runsClaudeCode
       ? (claudeCodeChosen && claudeCodeProblem) ||
         describeClaudeCodeDraftProblem({
-          fullAccess: selectedAccessProfile.sandbox === "danger-full-access",
+          access: selectedAccessProfile,
           mode: selectedInteractionMode,
           collaborative: !task && collaborativeModeEnabled,
           autonomous: !task && autonomousModeEnabled,
@@ -8200,7 +8206,7 @@ function MainContentComponent({
     options: [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].map((profile) => ({
       id: profile.id,
       label: profile.label || getAccessProfileLabel(profile.id),
-      description: getAccessProfilePresentation(profile, approvalPromptsEnabled).description,
+      description: describeAccess(profile),
       danger: profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     })),
     onSelect: (id) => handlePermissionProfileSelect(id as AccessProfileId),
@@ -8829,10 +8835,6 @@ function MainContentComponent({
                         aria-label="Permission access profiles"
                       >
                         {BUILTIN_ACCESS_PROFILES.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8845,7 +8847,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               {profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess ? (
                                 <ShieldAlert size={16} aria-hidden="true" />
@@ -8864,10 +8866,6 @@ function MainContentComponent({
                           <div className="permission-access-custom-label">Custom profiles</div>
                         )}
                         {accessProfiles.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8880,7 +8878,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               <SlidersHorizontal size={16} aria-hidden="true" />
                               <span className="permission-access-option-copy">

@@ -117,6 +117,8 @@ fs.writeFileSync(path.join(root, "notes.txt"), "INSIDE-MARK");
 fs.writeFileSync(outside, "OUTSIDE-MARK");
 
 let savedSession;
+/** What the access menu says: "ask", "auto" or "full". */
+let access = "ask";
 const cards = [];
 const events = [];
 let onCard = async () => true;
@@ -141,10 +143,12 @@ const createRunner = (more = {}) =>
         accessNetworkMode: "enabled",
       },
     }),
-    assertAuthority: () => {},
+    getAccess: () => access,
     delegated: false,
     emitEvent: (type, payload) => events.push({ type, payload }),
-    ask: async (question, signal) => {
+    ask: async (question, signal, mode) => {
+      // CoWork answers this one by its Full access rules, without a card.
+      if (mode === "full") return true;
       cards.push(question);
       return onCard(question, signal);
     },
@@ -309,6 +313,66 @@ try {
     const { seen } = await turn("Go on");
     assert(seen.includes("First message"));
     assert(events.some((event) => /new one was started/.test(event.payload.message ?? "")));
+  });
+
+  await check("Full access: no cards, and protected places stay closed", async () => {
+    access = "full";
+    const outsideNew = path.join(base, "full.txt");
+    const git = path.join(root, ".git/config");
+    const { cards: asked } = await turn("Go", [
+      ["Write", { file_path: outsideNew, content: "full" }],
+      ["Bash", { command: `touch "${root}/full-command"`, description: "make a file" }],
+      ["Write", { file_path: git, content: "x" }],
+    ]);
+    assert.deepEqual(asked, []);
+    assert.equal(fs.readFileSync(outsideNew, "utf8"), "full");
+    assert.equal(fs.existsSync(path.join(root, "full-command")), true);
+    assert.equal(fs.existsSync(git), false);
+  });
+
+  // Its safety check runs on Anthropic's servers, which this local model does not provide, so
+  // what needs that check is refused by the program itself. The rest is the real thing.
+  await check("Approve for me: its auto mode decides, inside CoWork's limits", async () => {
+    access = "auto";
+    const file = path.join(root, "auto.txt");
+    const git = path.join(root, ".git/config");
+    const { cards: asked, seen, result } = await turn("Go", [
+      ["Write", { file_path: file, content: "auto" }],
+      ["Write", { file_path: git, content: "x" }],
+      ["Bash", { command: "ls", run_in_background: true, description: "list" }],
+    ]);
+    assert.deepEqual(asked, []);
+    assert.equal(fs.readFileSync(file, "utf8"), "auto");
+    assert.deepEqual(result.changedPaths, [file]);
+    assert.equal(fs.existsSync(git), false);
+    assert(seen.includes("CoWork does not allow access"), "CoWork's check did not run");
+    assert(seen.includes("Background commands are not available"));
+  });
+
+  await check("a change to Ask for approval counts during a running turn", async () => {
+    access = "auto";
+    const file = path.join(root, "switched.txt");
+    onCard = async () => false;
+    const runner = createRunner({
+      emitEvent: (type, payload) => {
+        events.push({ type, payload });
+        if (type === "tool_result") access = "ask";
+      },
+    });
+    const { cards: asked } = await turn(
+      "Go",
+      [
+        ["Read", { file_path: path.join(root, "notes.txt") }],
+        ["Write", { file_path: file, content: "x" }],
+      ],
+      runner,
+    );
+    assert.deepEqual(
+      asked.map((card) => card.type),
+      ["workspace_write"],
+    );
+    assert.equal(fs.existsSync(file), false);
+    access = "ask";
   });
 
   await check("cancel withdraws the card and ends the program", async () => {

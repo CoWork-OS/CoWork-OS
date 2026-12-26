@@ -1,6 +1,6 @@
 /**
  * The check every Claude Code turn passes in the main process before anything starts. The access
- * profile is checked separately, by assertAcpxExecutionAuthority, on every turn as well.
+ * profile is checked separately, by resolveClaudeCodeAccess, on every turn as well.
  */
 import type { Task } from "../../../shared/types";
 import { isHeadlessMode } from "../../utils/runtime-mode";

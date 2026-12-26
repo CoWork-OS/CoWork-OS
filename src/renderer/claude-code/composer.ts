@@ -1,8 +1,12 @@
 import {
-  CLAUDE_CODE_FULL_ACCESS_MESSAGE,
+  CLAUDE_CODE_ACCESS_MESSAGE,
   CLAUDE_CODE_SIGN_IN_COMMAND,
+  CLAUDE_CODE_ACCESS_DESCRIPTIONS,
+  claudeCodeAccessFor,
+  type ClaudeCodeAccess,
   type ClaudeCodeState,
 } from "../../shared/claude-code-runtime";
+import { hasAccessProfileScope, type AccessProfileDefinition } from "../../shared/access-profiles";
 import type { InteractionModeSelection } from "../../shared/interaction-mode";
 
 /** Why Claude Code can't be picked now. Null when it can, undefined when it isn't offered. */
@@ -17,13 +21,28 @@ export function describeClaudeCodeOffer(state: ClaudeCodeState | null): string |
   return null;
 }
 
+/** What a profile means for Claude Code, or null when Claude Code can't keep to its limits. */
+function claudeCodeAccessOf(profile: AccessProfileDefinition): ClaudeCodeAccess | null {
+  const limited =
+    hasAccessProfileScope(profile) ||
+    profile.network === "disabled" ||
+    profile.shellAccess === false;
+  return limited ? null : claudeCodeAccessFor(profile);
+}
+
+/** The access menu's text for a profile while Claude Code is selected. */
+export function describeClaudeCodeAccess(profile: AccessProfileDefinition): string {
+  const access = claudeCodeAccessOf(profile);
+  return access ? CLAUDE_CODE_ACCESS_DESCRIPTIONS[access] : CLAUDE_CODE_ACCESS_MESSAGE;
+}
+
 /**
  * Why the session being written can't start in Claude Code. The main process refuses all of these
  * again; saying it here keeps the draft and explains the fix. Nothing is changed for the person.
  */
 export function describeClaudeCodeDraftProblem(draft: {
-  /** Whether the chosen access profile is Full access. */
-  fullAccess: boolean;
+  /** The chosen access profile. */
+  access: AccessProfileDefinition;
   mode?: InteractionModeSelection;
   collaborative?: boolean;
   autonomous?: boolean;
@@ -33,7 +52,7 @@ export function describeClaudeCodeDraftProblem(draft: {
   /** The message starts with a CoWork command that runs a task of its own. */
   command?: boolean;
 }): string | null {
-  if (!draft.fullAccess) return CLAUDE_CODE_FULL_ACCESS_MESSAGE;
+  if (!claudeCodeAccessOf(draft.access)) return CLAUDE_CODE_ACCESS_MESSAGE;
   const cannot =
     draft.mode?.mode === "chat"
       ? "a chat-only session"

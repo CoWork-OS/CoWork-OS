@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { GuardrailManager } from "../../../guardrails/guardrail-manager";
 import {
+  checkHardLimits,
   CLAUDE_CODE_TOOLS,
   decidePermission,
   neutralizeMentions,
@@ -297,5 +298,52 @@ describe("Claude Code permission requests", () => {
     const input = { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) };
     expect((await decidePermission("Write", input, deps())).behavior).toBe("deny");
     expect(ask).not.toHaveBeenCalled();
+    // Nobody has to read it in Full access.
+    const unattended = deps({ unattended: true });
+    expect((await decidePermission("Write", input, unattended)).behavior).toBe("allow");
+  });
+
+  it.each([true, false])("keeps the hard limits in auto mode (Full access: %s)", async (full) => {
+    if (!full) {
+      Object.assign(workspace.permissions, {
+        unrestrictedFileAccess: false,
+        accessSandboxMode: "workspace-write",
+      });
+    }
+    const refused = [
+      ["Write", { file_path: path.join(root, ".git/config"), content: "x" }],
+      ["Edit", { file_path: path.join(root, ".cowork/policy/a.json") }],
+      ["Write", { file_path: "/etc/hosts", content: "x" }],
+      ["Read", { file_path: path.join(os.homedir(), ".ssh/id_ed25519") }],
+      ["Bash", { command: "BLOCKED" }],
+      ["Bash", { command: "ls", run_in_background: true }],
+      ["Agent", {}],
+    ] as const;
+    for (const [tool, input] of refused) {
+      expect((await checkHardLimits(tool, input, deps())).refusal).toEqual(expect.any(String));
+      const answer = await decidePermission(tool, input, deps({ unattended: true }));
+      expect(answer.behavior).toBe("deny");
+    }
+    for (const [tool, input] of [
+      ["Write", { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) }],
+      ["Read", { file_path: path.join(base, "outside.txt") }],
+      ["Bash", { command: "npm test" }],
+      ["AskUserQuestion", {}],
+    ] as const) {
+      expect((await checkHardLimits(tool, input, deps())).refusal).toBeNull();
+    }
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("still asks for a place outside the workspace in a profile that is limited to it", async () => {
+    workspace.permissions.unrestrictedFileAccess = false;
+    workspace.permissions.accessSandboxMode = "workspace-write";
+    const outside = path.join(base, "outside.txt");
+    await decidePermission("Read", { file_path: outside }, deps());
+    await decidePermission("Write", { file_path: outside, content: "x" }, deps());
+    expect(asked().map((question) => question.type)).toEqual([
+      "external_file_access",
+      "external_file_access",
+    ]);
   });
 });

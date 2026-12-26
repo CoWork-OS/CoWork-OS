@@ -7,8 +7,8 @@ import type {
   ClaudeCodeEffort,
   ClaudeCodeModel,
   ExternalRuntimeConfig,
-  WorkspacePermissions,
 } from "./types";
+import type { AccessApprovalPolicy, AccessReviewer, AccessSandboxMode } from "./access-profiles";
 
 export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_STATE: "claudeCode:getState",
@@ -28,12 +28,12 @@ export const CLAUDE_CODE_SIGN_IN_COMMAND = "claude auth login";
 export const CLAUDE_CODE_SIGN_OUT_COMMAND = "claude auth logout";
 
 /** Raise this when the disclosure changes in substance: everyone is then asked again. */
-export const CLAUDE_CODE_DISCLOSURE_VERSION = 1;
+export const CLAUDE_CODE_DISCLOSURE_VERSION = 2;
 
 export const CLAUDE_CODE_DISCLOSURE: readonly string[] = [
   "CoWork starts the Claude Code you installed yourself. Claude Code keeps its own sign-in; CoWork never reads or stores it.",
   "Usage counts against your own account and follows Anthropic's terms. Anthropic may bill it as extra usage, limit it or block it. Anthropic has not approved this integration.",
-  "Claude Code runs outside CoWork's sandbox and needs Full access. CoWork still asks you before it changes a file, runs a command or uses the network.",
+  "Claude Code runs outside CoWork's sandbox. Ask for approval shows you every change, command and web request first. With Approve for me, Claude Code's own auto mode decides. With Full access, it does not ask.",
   "Only tasks and messages you send yourself in this app can use it. For anything unattended or shared, use an API key under AI provider settings instead.",
 ];
 
@@ -186,17 +186,37 @@ export function isClaudeCodeReady(state: ClaudeCodeState | null | undefined): bo
   );
 }
 
-/** Why this access cannot run Claude Code, or null when it can. Presentation only. */
-export function describeClaudeCodeAccessProblem(
-  permissions: Pick<WorkspacePermissions, "accessSandboxMode"> | null | undefined,
-): string | null {
-  return permissions?.accessSandboxMode === "danger-full-access"
-    ? null
-    : CLAUDE_CODE_FULL_ACCESS_MESSAGE;
+/**
+ * Who answers when Claude Code wants to act: the person, for every action ("ask"); Claude Code's
+ * own auto mode ("auto"); or nobody, because the person chose Full access ("full").
+ */
+export type ClaudeCodeAccess = "ask" | "auto" | "full";
+
+/**
+ * What an access profile means for Claude Code. Null when the profile promises something that
+ * can't be kept for a program outside the sandbox, such as read-only work.
+ */
+export function claudeCodeAccessFor(profile: {
+  sandbox?: AccessSandboxMode;
+  approval?: AccessApprovalPolicy;
+  reviewer?: AccessReviewer;
+}): ClaudeCodeAccess | null {
+  if (!profile.sandbox || profile.sandbox === "read-only") return null;
+  if (profile.approval === "never") {
+    return profile.sandbox === "danger-full-access" ? "full" : null;
+  }
+  return profile.approval === "on-request" && profile.reviewer === "auto-review" ? "auto" : "ask";
 }
 
-export const CLAUDE_CODE_FULL_ACCESS_MESSAGE =
-  "Claude Code runs outside CoWork's sandbox, so it needs the Full access profile. CoWork still asks before it changes files, runs commands or uses the network. Choose Full access yourself, or pick another model.";
+/** What the access menu says about a choice while Claude Code is selected. */
+export const CLAUDE_CODE_ACCESS_DESCRIPTIONS: Record<ClaudeCodeAccess, string> = {
+  ask: "Claude Code asks you before every change, command and web request. Reading in the workspace doesn't ask.",
+  auto: "Claude Code's own auto mode checks each action and decides, without asking you. CoWork's protected locations and blocked commands stay off limits.",
+  full: "Claude Code changes files, runs commands and uses the network without asking. CoWork's protected locations and blocked commands stay off limits.",
+};
+
+export const CLAUDE_CODE_ACCESS_MESSAGE =
+  "Claude Code runs outside CoWork's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";
 
 const LIMIT_LABELS: Record<ClaudeCodeLimitKind, string> = {
   session: "5-hour limit",

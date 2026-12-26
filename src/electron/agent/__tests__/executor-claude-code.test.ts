@@ -96,8 +96,8 @@ describe("a task that runs in the person's Claude Code", () => {
     expect(executor.providerConnection.key).toBeUndefined();
   });
 
-  it("refuses less than Full access, on every turn", async () => {
-    const executor = create({}, "workspace-write");
+  it("refuses a profile it can't keep to, on every turn", async () => {
+    const executor = create({}, "read-only");
     claudeCodeTurnPermits.permitTask(executor.task.id);
     await expect(executor.executeWithAcpxRuntime("First")).rejects.toThrow();
     claudeCodeTurnPermits.permitMessage(executor.task.id, "Next");

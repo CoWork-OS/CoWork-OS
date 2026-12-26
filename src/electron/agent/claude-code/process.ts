@@ -180,8 +180,9 @@ export class BackgroundGroups {
   async end(): Promise<void> {
     if (this.groups.size === 0) return;
     for (const { pid, group, startedAt } of await listProcesses()) {
-      // A process from before this turn can't belong to it, even if the numbers match.
-      if (!this.groups.has(group) || !(startedAt >= this.startedAt - 1_000)) continue;
+      // A process from before this turn can't belong to it, even if the numbers match. Linux works
+      // out the start from two times in whole seconds, so it can read up to two seconds early.
+      if (!this.groups.has(group) || !(startedAt >= this.startedAt - 3_000)) continue;
       try {
         process.kill(pid, "SIGKILL");
       } catch {

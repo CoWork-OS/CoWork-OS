@@ -46,7 +46,7 @@ describe("text a command only writes to a file", () => {
       write(
         "vol/k.metal",
         SHADER,
-        'F="75 98 150"\nxcrun metal -c vol/k.metal -o k.air && ./vol/vol out $F',
+        'F="75 98 150"\nxcrun metal -c vol/k.metal -o k.air 2>&1 | grep -E "error|warning: x"\n/Applications/Blender.app/Contents/MacOS/Blender -b a.blend && ./vol/vol out $F',
       ),
     ],
     [
@@ -104,6 +104,19 @@ describe("text a command only writes to a file", () => {
       "Python that writes a script",
       `python3 - <<'EOF'\nopen("a.sh","w").write("sudo reboot")\nEOF\n./a`,
     ],
+    ["source read by an unlisted shell", write("a.c", "sudo reboot", "cc x.c; ksh93 a.c")],
+    ["source given to a program", write("a.c", "sudo reboot", "cc x.c -o x && ./x a.c")],
+    ["source matched by a pattern", write("a.c", "sudo reboot", "cc x.c -o x && ./x *.c")],
+    ["source copied to a program", write("a.c", "sudo reboot", "cat a.c > run; ./run")],
+    ["source that hides `system`", write("a.cpp", 'auto f=system; f("sudo x");', "c++ a.cpp")],
+    ["source that uses NSTask", write("a.mm", 'NSTask *t; t.path = @"sudo";', "clang a.mm")],
+    ["Python that hides `system`", `python3 - <<'EOF'\ng=os.system\ng("sudo reboot")\nEOF`],
+    [
+      "Python that writes a program",
+      `python3 - <<'EOF'\nopen("run","w").write("sudo reboot")\nEOF\n./run`,
+    ],
+    ["a heredoc in a comment", "# ; python3 - <<'EOF'\nsudo reboot\nEOF"],
+    ["a written file in a comment", "# ; cat > a.c <<'EOF'\nsudo reboot\nEOF"],
     ["Python piped into a shell", `python3 - <<'EOF' | sh\nprint("sudo reboot")\nEOF`],
     ["a zx script", write("a.mjs", 'import "zx/globals";\nawait $`sudo reboot`', "node a.mjs")],
     ["os.system", write("a.py", 'import os\nos.system("sudo reboot")', "python3 a.py")],

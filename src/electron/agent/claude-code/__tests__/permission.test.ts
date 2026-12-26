@@ -314,6 +314,29 @@ describe("Claude Code permission requests", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("checks the folder of a command that deletes the session's own files in Full access", async () => {
+    fs.mkdirSync(path.join(root, "render"));
+    const input = { command: "rm -rf render" };
+    const own = { ...workspace, isTemp: true };
+
+    const full = await decidePermission("Bash", input, deps({ workspace: own, unattended: true }));
+    expect(full).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        command: expect.stringMatching(/pwd -P[\s\S]*exit 1[\s\S]*\nrm -rf render$/),
+      },
+    });
+    expect(ask.mock.calls[0][0]).toMatchObject({
+      startsInOwnFolder: true,
+      details: { command: "rm -rf render" },
+    });
+    for (const other of [{ workspace: own }, { unattended: true }]) {
+      const answer = await decidePermission("Bash", input, deps(other));
+      expect(answer).toMatchObject({ updatedInput: input });
+      expect(ask.mock.lastCall![0]).not.toHaveProperty("startsInOwnFolder");
+    }
+  });
+
   it("refuses a change too long to show in full", async () => {
     const input = { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) };
     expect((await decidePermission("Write", input, deps())).behavior).toBe("deny");

@@ -1900,6 +1900,26 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
   });
 
+  it("takes the mark of a checked starting folder only from its caller", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = vi.fn((daemon as Any).evaluatePermissionRequest);
+    (daemon as Any).evaluatePermissionRequest = evaluate;
+    const seen = async (opts: object, details: object) => {
+      await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test", ...details },
+        { askInFullAccess: true, ...opts },
+      );
+      return (evaluate.mock.lastCall as Any[])[2].startsInOwnFolder;
+    };
+    expect(await seen({}, { startsInOwnFolder: true })).toBeUndefined();
+    expect(await seen({ startsInOwnFolder: true }, {})).toBe(true);
+  });
+
   it("offers no Always allow where a kept answer would never be used", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

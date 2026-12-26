@@ -118,6 +118,11 @@ export interface PermissionEngineRequest {
    * question in Full access. requestApproval refuses it when nobody can answer a card.
    */
   askInFullAccess?: boolean;
+  /**
+   * Set by requestApproval for an external runtime, never by a tool: the command will be run with
+   * the check of guardOwnScratchDeletes, so it can only start inside the session's own folder.
+   */
+  startsInOwnFolder?: boolean;
 }
 
 type PermissionFacts = {
@@ -1510,9 +1515,10 @@ export class PermissionEngine {
     const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
     const isIrreversibleCommand = isShell && isIrreversibleShellCommand(rawCommand);
     // Deleting what the session made in its own temporary folder needs no consent.
-    const consentCommand = isShell
-      ? withoutOwnScratchDeletes(executableCommand, request.workspace, request.toolInput)
-      : executableCommand;
+    const consentCommand =
+      isShell && request.startsInOwnFolder === true
+        ? withoutOwnScratchDeletes(executableCommand, request.workspace)
+        : executableCommand;
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||

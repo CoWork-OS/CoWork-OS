@@ -10,6 +10,8 @@ export interface StepRunPart {
   /** The newest action, as it reads on the folded line. */
   label: string;
   isRunning: boolean;
+  /** The person has something in the row open, so folding it away would close it on them. */
+  isOpen?: boolean;
 }
 
 export interface StepRun {
@@ -18,6 +20,8 @@ export interface StepRun {
   isRunning: boolean;
   steps: number;
   expanded: boolean;
+  /** Open until the person closes it, because a step in it was open already. */
+  opensByDefault: boolean;
 }
 
 /** One command as a line: "Ran git status". */
@@ -35,15 +39,19 @@ export function commandStepLabel(
 export function foldStepRuns(
   rows: readonly TaskFeedRow[],
   options: {
-    /** What the row adds to a run, or null when it is not a step and so ends the run. */
-    describe: (row: TaskFeedRow) => StepRunPart | null;
-    isExpanded: (runId: string) => boolean;
+    /**
+     * What the row adds to a run, or null when it is not a step and so ends the run. A "status"
+     * row says what goes on now: it neither ends the run nor folds, and is drawn below it.
+     */
+    describe: (row: TaskFeedRow) => StepRunPart | "status" | null;
+    isExpanded: (runId: string, opensByDefault: boolean) => boolean;
     /** A row that must be in view, such as a search match. */
     revealRowKey?: string | null;
   },
 ): TaskFeedRow[] {
   const folded: TaskFeedRow[] = [];
   let run: Array<{ row: TaskFeedRow; part: StepRunPart }> = [];
+  let status: TaskFeedRow[] = [];
   const endRun = () => {
     const drawn = run.filter(({ part }) => part.lines > 0);
     const lines = drawn.reduce((sum, { part }) => sum + part.lines, 0);
@@ -53,13 +61,15 @@ export function foldStepRuns(
       const newest = drawn[drawn.length - 1].part;
       // Steps are added at the end, so the first row names the run for as long as it grows.
       const id = `step-run:${drawn[0].row.key}`;
+      const opensByDefault = run.some(({ part }) => part.isOpen);
       const stepRun: StepRun = {
         id,
         label: newest.label,
         isRunning: newest.isRunning,
         steps: drawn.reduce((sum, { part }) => sum + part.steps, 0),
+        opensByDefault,
         expanded:
-          options.isExpanded(id) ||
+          options.isExpanded(id, opensByDefault) ||
           (Boolean(options.revealRowKey) &&
             run.some(({ row }) => row.key === options.revealRowKey)),
       };
@@ -68,7 +78,13 @@ export function foldStepRuns(
         key: id,
         run: stepRun,
         estimatedHeight: 32,
-        revision: [stepRun.label, stepRun.isRunning, stepRun.steps, stepRun.expanded].join(":"),
+        revision: [
+          stepRun.label,
+          stepRun.isRunning,
+          stepRun.steps,
+          stepRun.expanded,
+          opensByDefault,
+        ].join(":"),
         visiblePerfEventId: null,
       });
       if (stepRun.expanded) {
@@ -77,10 +93,16 @@ export function foldStepRuns(
         }
       }
     }
+    folded.push(...status);
     run = [];
+    status = [];
   };
   for (const row of rows) {
     const part = options.describe(row);
+    if (part === "status") {
+      status.push(row);
+      continue;
+    }
     if (part) {
       run.push({ row, part });
       continue;

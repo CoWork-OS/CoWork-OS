@@ -26,8 +26,11 @@ const fold = (
   } = {},
 ) =>
   foldStepRuns(keys.map(row), {
-    describe: ({ key }) => (key.startsWith("text") ? null : (options.parts?.[key] ?? step(key))),
-    isExpanded: (id) => options.open?.includes(id) ?? false,
+    describe: ({ key }) => {
+      if (key.startsWith("text")) return null;
+      return key.startsWith("status") ? "status" : (options.parts?.[key] ?? step(key));
+    },
+    isExpanded: (id, opensByDefault) => options.open?.includes(id) ?? opensByDefault,
     revealRowKey: options.revealRowKey,
   });
 const keys = (rows: TaskFeedRow[]) => rows.map(({ key }) => key);
@@ -61,6 +64,17 @@ describe("foldStepRuns", () => {
     });
     expect(keys(rows)).toEqual(["step-run:a"]);
     expect(rows[0]).toMatchObject({ run: { label: "b", steps: 2 } });
+  });
+
+  it("keeps a status line below the run instead of cutting the run in two", () => {
+    expect(keys(fold(["a", "b", "status", "c"]))).toEqual(["step-run:a", "status"]);
+    expect(keys(fold(["a", "status", "text"]))).toEqual(["a", "status", "text"]);
+  });
+
+  it("starts open when the person has a step in it open, until they close it", () => {
+    const parts = { a: step("a", { isOpen: true }) };
+    expect(keys(fold(["a", "b"], { parts }))).toEqual(["step-run:a", "a", "b"]);
+    expect(keys(fold(["a", "b"], { parts, open: [] }))).toEqual(["step-run:a"]);
   });
 
   it("opens for a search match inside it", () => {

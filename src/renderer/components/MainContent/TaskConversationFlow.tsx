@@ -2103,8 +2103,50 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     [feedTranscriptMode, turnProjectedFeedRows],
   );
   // The steps between two messages read as one line, the newest step, until the person opens it.
+  const blockSummaryCacheRef = useRef(
+    new Map<string, { signature: string; summary: ReturnType<typeof buildActionBlockSummary> }>(),
+  );
   const visibleFeedRows = useMemo(() => {
     if (!commandsListedApart) return transcriptRows;
+    const isOpen = (scope: DisclosureScope, id: string) =>
+      getDisclosureIntent(disclosureIntents, scope, id) === "expanded";
+    // Summing up a block reads the whole transcript, and a long task has many blocks. One that a
+    // later message closed off no longer changes, so its summary is worked out once.
+    let lastMessageIndex = timelineItems.length - 1;
+    for (; lastMessageIndex >= 0; lastMessageIndex -= 1) {
+      const item = timelineItems[lastMessageIndex];
+      if (item.kind !== "event") continue;
+      const type = getEffectiveTaskEventType(item.event as TaskEvent);
+      if (type === "user_message" || type === "assistant_message") break;
+    }
+    const previousSummaries = blockSummaryCacheRef.current;
+    const summaries: typeof previousSummaries = new Map();
+    const summarize = (
+      row: Extract<TaskFeedRow, { kind: "timeline" }>,
+      blockId: string,
+      blockEvents: TaskEvent[],
+      isActive: boolean,
+    ) => {
+      const signature = [
+        row.revision,
+        blockEvents.length,
+        blockEvents[0]?.id,
+        blockEvents.at(-1)?.id,
+        events[0]?.id,
+        verboseSteps,
+      ].join(":");
+      const cached = row.timelineIndex < lastMessageIndex ? previousSummaries.get(blockId) : null;
+      const summary =
+        cached?.signature === signature
+          ? cached.summary
+          : buildActionBlockSummary(blockEvents, events, {
+              isActive,
+              showApprovalNarration: verboseSteps,
+            });
+      // Worked out while the block could still change, it must not be kept for later.
+      if (row.timelineIndex < lastMessageIndex) summaries.set(blockId, { signature, summary });
+      return summary;
+    };
     const isNotCommand = (call: { tool?: unknown; toolName?: unknown }) =>
       (call.toolName ?? call.tool) !== "run_command";
     const describeCommands = (sessions: CommandOutputSession[]): StepRunPart => {
@@ -2114,14 +2156,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         steps: sessions.length,
         label: newest ? commandStepLabel(newest) : "",
         isRunning: Boolean(newest?.isRunning),
+        isOpen: sessions.some((session) => isOpen("activity", session.id)),
       };
     };
-    return foldStepRuns(transcriptRows, {
+    const folded = foldStepRuns(transcriptRows, {
       revealRowKey: searchRowKey,
-      isExpanded: (runId) =>
+      isExpanded: (runId, opensByDefault) =>
         resolveDisclosureExpanded({
           intent: getDisclosureIntent(disclosureIntents, "group", runId),
-          isCurrent: false,
+          isCurrent: opensByDefault,
         }),
       describe: (row) => {
         if (row.kind === "command-outputs") return describeCommands(row.sessions);
@@ -2132,8 +2175,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           const receipt = approvalReceipts.receiptByEventId.get(event.id);
           if (receipt) {
             const label = [receipt.label, receipt.subject].filter(Boolean).join(" · ");
-            return { lines: 1, steps: 1, label, isRunning: false };
+            return {
+              lines: 1,
+              steps: 1,
+              label,
+              isRunning: false,
+              isOpen: isOpen("activity", event.id),
+            };
           }
+          if (getEffectiveTaskEventType(event) === "progress_update") return "status";
           // A turn that only called tools has nothing to read and draws no row.
           return getEffectiveTaskEventType(event) === "assistant_message" &&
             !isReadableAssistantMessage(event)
@@ -2148,10 +2198,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           isTaskWorking &&
           row.timelineIndex === timelineItems.length - 1 &&
           isActivityBlockInLatestTurn(blockEvents, events);
-        const { summary, activityPhrase, toolCallCount } = buildActionBlockSummary(
+        const { summary, activityPhrase, toolCallCount } = summarize(
+          row,
+          item.blockId,
           block.renderableEvents,
-          events,
-          { isActive, showApprovalNarration: verboseSteps },
+          isActive,
         );
         if (
           !verboseSteps &&
@@ -2184,9 +2235,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               activityPhrase ||
               summary,
           isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
+          isOpen:
+            isOpen("group", item.blockId) ||
+            block.commandOutputsForBlock.some((session) => isOpen("activity", session.id)),
         };
       },
     });
+    blockSummaryCacheRef.current = summaries;
+    return folded;
   }, [
     activityGroupsById,
     approvalReceipts,
@@ -2197,7 +2253,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     isTaskWorking,
     parallelGroupsByAnchorEventId,
     searchRowKey,
-    timelineItems.length,
+    timelineItems,
     transcriptRows,
     verboseSteps,
   ]);
@@ -2459,7 +2515,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 return (
                   <StepRunLine
                     run={row.run}
-                    onToggle={() => toggleDisclosureIntent("group", row.run.id, false)}
+                    onToggle={() =>
+                      toggleDisclosureIntent("group", row.run.id, row.run.opensByDefault)
+                    }
                   />
                 );
               }

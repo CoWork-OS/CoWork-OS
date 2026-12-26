@@ -97,7 +97,11 @@ import {
   type SubAgentLook,
   waitForStepSubAgents,
 } from "../step-sub-agent-wait";
-import { delegatedBatchResult, delegatedTaskResult } from "../runtime/delegated-outcome";
+import {
+  delegatedBatchResult,
+  delegatedNodeMessage,
+  delegatedTaskResult,
+} from "../runtime/delegated-outcome";
 import {
   approveExternalDelegation,
   externalDelegationBrief,
@@ -15184,10 +15188,7 @@ ${skillDescriptions}`;
         : {
             success: pushedNode.status === "completed",
             status: nodeTerminal ? pushedNode.status : "running",
-            message:
-              pushedNode.status === "completed"
-                ? "Delegated work completed successfully"
-                : `Delegated work ${pushedNode.status}`,
+            message: delegatedNodeMessage(pushedNode),
             resultSummary: pushedNode.summary || pushedNode.output,
             error: pushedNode.error,
           };

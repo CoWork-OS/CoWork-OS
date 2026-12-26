@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+// Two bots use their own desktops at the same time in the real Node daemon, with real
+// containers and a synthetic local model. No account or paid model call.
+//
+//   npm run build:daemon && node scripts/qa/smoke-daemon-bot-desktop.cjs
+//
+// Needs Docker or Podman. The first run may build the desktop image, which takes minutes.
+const assert = require("node:assert/strict");
+const { execFileSync, spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+
+const root = path.resolve(__dirname, "../..");
+const daemonEntry = path.join(root, "dist/daemon/daemon/main.js");
+assert.ok(fs.existsSync(daemonEntry), "Run npm run build:daemon first.");
+const { BoundedControlPlaneClient } = require("./run_battery.cjs");
+const runtime = process.env.COWORK_QA_CONTAINER_RUNTIME || "docker";
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-bot-desktop-"));
+const profile = path.join(dir, "profile");
+const workspace = path.join(dir, "workspace");
+fs.mkdirSync(profile, { mode: 0o700 });
+fs.mkdirSync(workspace, { mode: 0o700 });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const TIMEOUT_MS = Number(process.env.COWORK_QA_TIMEOUT_MS) || 120_000;
+
+const BOTS = ["alpha", "beta"].map((name) => ({ name, marker: `typed-by-${name}`, results: [] }));
+// A page that reports what is typed into it to its own server, inside the bot's desktop.
+const page =
+  "<title>probe</title><input autofocus style='position:fixed;inset:0;font-size:60px' " +
+  "oninput='fetch(`/typed?v=${this.value}`)'>";
+const steps = (bot) => [
+  [
+    "desktop_run",
+    {
+      command:
+        `echo ${Buffer.from(page).toString("base64")} | base64 -d > ~/work/index.html; cd ~/work; ` +
+        "nohup python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>~/work/requests.log & sleep 1",
+    },
+  ],
+  ["desktop_open_url", { url: "http://127.0.0.1:8765/" }],
+  ["desktop_run", { command: "sleep 4" }],
+  ["desktop_click", { x: 640, y: 500 }],
+  ["desktop_type", { text: bot.marker }],
+  ["desktop_run", { command: "sleep 1; tail -n 1 ~/work/requests.log" }],
+];
+
+/** Plays each bot's steps and keeps the tool results it is sent back. */
+const provider = http.createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  let input = {};
+  try {
+    input = JSON.parse(body || "{}");
+  } catch {
+    // Not a chat request.
+  }
+  res.setHeader("Content-Type", "application/json");
+  if (req.url === "/api/tags") {
+    const model = "fixture-model:latest";
+    return res.end(JSON.stringify({ models: [{ name: model, model }] }));
+  }
+  if (req.url !== "/api/chat") {
+    return res.end(
+      JSON.stringify({
+        model_info: { "llama.context_length": 65536 },
+        details: { family: "llama" },
+        capabilities: ["tools"],
+      }),
+    );
+  }
+  const text = JSON.stringify(input.messages || []);
+  const bot = BOTS.find(({ name }) => text.includes(`probe for bot ${name}`));
+  const tools = (input.tools || []).map((tool) => tool.function?.name);
+  const message = { role: "assistant", content: "The probe is done." };
+  if (bot && tools.includes("desktop_run")) {
+    const plan = steps(bot);
+    bot.step ??= 0;
+    if (bot.step > 0) bot.lastMessages = text;
+    if (bot.step < plan.length) {
+      const [name, args] = plan[bot.step];
+      bot.step += 1;
+      bot.startedAt ??= Date.now();
+      message.content = "";
+      message.tool_calls = [{ function: { name, arguments: args } }];
+    }
+  }
+  res.end(
+    JSON.stringify({
+      model: input.model,
+      message,
+      done: true,
+      done_reason: "stop",
+      prompt_eval_count: 20,
+      eval_count: 10,
+    }),
+  );
+});
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+const env = {
+  PATH: process.env.PATH,
+  HOME: dir,
+  LANG: "en_US.UTF-8",
+  TMPDIR: os.tmpdir(),
+  COWORK_DISABLE_OS_KEYCHAIN: "1",
+  COWORK_USER_DATA_DIR: profile,
+  COWORK_HEADLESS: "1",
+  ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
+};
+
+/** Saves the two bots before the daemon starts, as the app would have. */
+function createBots() {
+  const script = `
+    const { DatabaseManager } = require(${JSON.stringify(path.join(root, "dist/daemon/electron/database/schema.js"))});
+    const { AgentRoleStore } = require(${JSON.stringify(path.join(root, "dist/daemon/electron/agents/AgentRoleRepository.js"))});
+    const database = new DatabaseManager();
+    const roles = new AgentRoleStore(database.getDatabase());
+    const ids = ${JSON.stringify(BOTS.map(({ name }) => name))}.map((name) =>
+      roles.create({ name, displayName: name, capabilities: ["code"], worksOn: "own_desktop" }).id);
+    console.log("BOT_IDS " + JSON.stringify(ids));
+    database.close();
+    process.exit(0);`;
+  const output = execFileSync(process.execPath, ["-e", script], { cwd: root, env }).toString();
+  const ids = JSON.parse(output.match(/BOT_IDS (.*)/)[1]);
+  BOTS.forEach((bot, index) => (bot.id = ids[index]));
+}
+
+/** The running desktops of this smoke's profile only. */
+function runningDesktops() {
+  const key = createHash("sha256").update(fs.realpathSync(profile)).digest("hex").slice(0, 32);
+  return execFileSync(runtime, [
+    "ps",
+    "--filter",
+    `label=cowork.profile=${key}`,
+    "--format",
+    "{{.Names}}",
+  ])
+    .toString()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+let child;
+let client;
+let log = "";
+const exited = () => child.exitCode !== null || child.signalCode !== null;
+
+async function main() {
+  await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  createBots();
+  const port = await freePort();
+  child = spawn(
+    process.execPath,
+    [daemonEntry, "--headless", "--enable-control-plane", "--import-env-settings"],
+    {
+      cwd: root,
+      env: {
+        ...env,
+        COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
+        COWORK_CONTROL_PLANE_PORT: String(port),
+        COWORK_IMPORT_ENV_SETTINGS: "1",
+        COWORK_LLM_PROVIDER: "ollama",
+        OLLAMA_BASE_URL: `http://127.0.0.1:${provider.address().port}`,
+        OLLAMA_MODEL: "fixture-model",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (log += data));
+  const startBy = Date.now() + 30_000;
+  let token;
+  while (!(token && log.includes("Control Plane listening:"))) {
+    assert.ok(!exited() && Date.now() < startBy, "The daemon did not start.");
+    await sleep(100);
+    token = log.match(/Control Plane token: (\S+)/)?.[1];
+  }
+  client = new BoundedControlPlaneClient({
+    url: `ws://127.0.0.1:${port}`,
+    token,
+    deviceName: "bot-desktop-smoke",
+  });
+  await client.connect(Date.now() + 5000);
+  const request = (method, params) => client.request(method, params, Date.now() + 15_000);
+  const created = await request("workspace.create", { name: "Bot desktops", path: workspace });
+  const workspaceId = created.workspace?.id || created.id;
+  await Promise.all(
+    BOTS.map(async (bot) => {
+      const task = await request("task.create", {
+        title: `Desktop ${bot.name}`,
+        prompt: `Run the desktop probe for bot ${bot.name}.`,
+        workspaceId,
+        assignedAgentRoleId: bot.id,
+        agentConfig: { permissionMode: "bypass_permissions", accessProfileId: "full_access" },
+      });
+      bot.taskId = task.taskId || task.task?.id;
+    }),
+  );
+
+  const doneBy = Date.now() + TIMEOUT_MS;
+  let most = 0;
+  while (!BOTS.every((bot) => bot.lastMessages && bot.step === steps(bot).length)) {
+    assert.ok(!exited() && Date.now() < doneBy, "The bots did not finish their probes in time.");
+    most = Math.max(most, runningDesktops().length);
+    await sleep(500);
+  }
+  // The last tool result arrives with the request after the last step.
+  await sleep(3000);
+  for (const bot of BOTS) {
+    const other = BOTS.find((candidate) => candidate !== bot);
+    assert.ok(!bot.lastMessages.includes("not ready yet"), `${bot.name}: no desktop service`);
+    assert.match(bot.lastMessages, new RegExp(`typed\\?v=${bot.marker} HTTP`), bot.name);
+    assert.ok(!bot.lastMessages.includes(`typed?v=${other.marker} `), `${bot.name} saw the other`);
+  }
+  assert.equal(most, 2, "Both desktops should run at once.");
+}
+
+main()
+  .then(() => console.log("Two bots used their own desktops at once in the daemon."))
+  .catch((error) => {
+    process.exitCode = 1;
+    console.error(error);
+    console.error(log.slice(-4000));
+    for (const bot of BOTS) console.error(bot.name, bot.step, bot.lastMessages?.slice(-1500));
+  })
+  .finally(async () => {
+    client?.close();
+    if (child && !exited()) {
+      child.kill("SIGTERM");
+      for (let i = 0; i < 300 && !exited(); i++) await sleep(100);
+      if (!exited()) child.kill("SIGKILL");
+    }
+    const left = runningDesktops();
+    if (left.length > 0) {
+      process.exitCode = 1;
+      console.error("Desktops still running after the daemon stopped:", left);
+      execFileSync(runtime, ["rm", "--force", ...left]);
+    } else console.log("No desktop was left running.");
+    provider.closeAllConnections();
+    provider.close();
+    if (process.exitCode) console.error("Kept for inspection:", dir);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  });

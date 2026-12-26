@@ -301,6 +301,27 @@ For public HTTP(S) sites, Browser Use Cloud can be used instead of local Chromiu
 If you’re running under Docker and want Playwright inside the container, you’ll want a container image that includes
 the required libraries. (We can add an optional “Playwright-ready” Docker profile/image next.)
 
+## Optional: Private Desktops for Bots
+
+A bot set to **Works on: Its own desktop** gets a private Linux desktop with its own screen,
+browser and files, also on a server without the desktop app. Several bots can use theirs at the
+same time. Each desktop is a container, so the server needs Docker (or Podman), and the first use
+builds the image, which takes a few minutes. Each desktop can use up to 4 GB of memory and 2 processor cores.
+
+With the systemd units in `deploy/systemd`:
+
+1. [Install Docker Engine](https://docs.docker.com/engine/install/).
+2. Uncomment `SupplementaryGroups=docker` in the unit. This lets CoWork OS control Docker, and
+   whoever controls Docker controls the whole machine. Do it only on a machine meant for CoWork OS.
+3. Run `sudo systemctl daemon-reload && sudo systemctl restart cowork-os`.
+
+Rootless Podman cannot start from these units, because `NoNewPrivileges=true` blocks the helpers
+it needs. CoWork OS installed with Docker Compose cannot start desktops either: its container has
+no access to Docker, on purpose.
+
+Desktops stop after an hour without use and when CoWork OS stops. Leftovers from a crash are
+stopped at the next start. See [Task computers](task-computers.md) for what they can do.
+
 ## Option D: Systemd from Source (Headless Electron)
 
 This is a good fit when you don’t want Docker.

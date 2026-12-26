@@ -59,7 +59,9 @@ export function withoutOwnScratchDeletes(command: string, workspace: SessionFold
   if (found.folders.some((target) => throughLink(target.split("/")))) return command;
   const madeHere = (entry: string, since: number) => {
     try {
-      return fs.lstatSync(path.join(root, entry)).birthtimeMs >= since;
+      // `mv` from another disk makes a new file, which keeps only the time of the last change.
+      const { birthtimeMs, mtimeMs } = fs.lstatSync(path.join(root, entry));
+      return Math.min(birthtimeMs, mtimeMs) >= since;
     } catch {
       return false;
     }

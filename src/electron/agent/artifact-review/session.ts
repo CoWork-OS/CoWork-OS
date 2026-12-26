@@ -24,6 +24,8 @@ const MAX_REVISIONS = 3;
 const MAX_TURN_BYTES = 32 * 1024 * 1024;
 const MAX_BATCH_MS = 8500;
 const reader = new WorkspaceArtifactEvidenceInspector();
+// Files too large to review are still compared before a correction replaces them. Only hashes.
+const hashReader = new WorkspaceArtifactEvidenceInspector({ maxBytes: 512 * 1024 * 1024 });
 
 interface Pending {
   file: string;
@@ -96,6 +98,8 @@ const prompts: Partial<Record<ArtifactReviewKind, string>> = {
 export class ArtifactReviewSession {
   private pending = new Map<string, Pending>();
   private latest = new Map<string, ArtifactReview>();
+  // The bytes a host write reported, so a file is protected even when its review is cut short.
+  private written = new Map<string, string>();
   private exportInputs = new Map<string, string>();
   // Keep the original basis even through an inconclusive second revision. Internal
   // fingerprints must never be copied into the persisted report or model prompt.
@@ -135,6 +139,8 @@ export class ArtifactReviewSession {
       if (this.attempts.size >= ARTIFACT_REVIEW_LIMIT) return;
       this.attempts.set(relative, 0);
     }
+    if (digest === undefined) this.written.delete(relative);
+    else this.written.set(relative, digest);
     // Within a single batch inspect only the last saved revision, never an intermediate draft.
     const queued = this.pending.get(relative);
     if (digest && queued?.digest === digest) {
@@ -348,20 +354,34 @@ export class ArtifactReviewSession {
     const originals = files
       .map((file) => this.latest.get(file))
       .filter((review): review is ArtifactReview => !!review?.sha256);
+    // The same correction may also replace a file that got no feedback, such as the PDF of a
+    // Word and PDF pair when the review ran out of time. Compare it with what was last saved.
+    const others = [...this.latest].flatMap(([file, review]) => {
+      if (this.prompted.has(file) || !targets.has(canonical(file))) return [];
+      const sha256 = this.written.get(file) ?? (this.pending.has(file) ? undefined : review.sha256);
+      return sha256 === undefined ? [] : [{ review, saved: { ...review, sha256 } }];
+    });
     return async () => {
-      const current = await this.validateForDelivery(originals);
+      const current = await this.validateForDelivery(
+        [...originals, ...others.map((other) => other.saved)],
+        hashReader,
+      );
+      const reviewed = current.slice(0, originals.length);
       if (
-        current.length === files.length &&
-        current.every(
+        reviewed.length === files.length &&
+        current.length === originals.length + others.length &&
+        reviewed.every(
           (review, i) =>
             review === originals[i] &&
             review === this.latest.get(review.path) &&
             !this.pending.has(review.path),
-        )
+        ) &&
+        others.every((other, i) => current[originals.length + i] === other.saved)
       )
         return;
+      const before = [...originals, ...others.map((other) => other.review)];
       for (const [i, review] of current.entries()) {
-        if (review.limit === "changed" && this.latest.get(review.path) === originals[i])
+        if (review.limit === "changed" && this.latest.get(review.path) === before[i])
           this.latest.set(review.path, review);
       }
       throw new Error(
@@ -372,7 +392,10 @@ export class ArtifactReviewSession {
 
   /** Re-authorize after any independent verification, then hash immediately before commit.
    * Do not use a previous permission decision for a new read. */
-  async validateForDelivery(records: ArtifactReview[]): Promise<ArtifactReview[]> {
+  async validateForDelivery(
+    records: ArtifactReview[],
+    files: WorkspaceArtifactEvidenceInspector = reader,
+  ): Promise<ArtifactReview[]> {
     const allowed = new Set<string>();
     for (const record of records) {
       if (!this.options.active()) return [];
@@ -386,7 +409,7 @@ export class ArtifactReviewSession {
     return records.map((record) => {
       if (!record.sha256) return record;
       if (allowed.has(record.path)) {
-        const current = reader.inspect(this.workspace, record.path);
+        const current = files.inspect(this.workspace, record.path);
         if (current.status === "present" && current.sha256 === record.sha256) return record;
       }
       return {

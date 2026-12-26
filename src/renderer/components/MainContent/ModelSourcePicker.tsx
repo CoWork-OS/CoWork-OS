@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, Search, Settings2, SquareTerminal } from "lucide-react";
+import { Check, ChevronLeft, Search, Settings2 } from "lucide-react";
 import type {
   LLMModelInfo,
   LLMProviderInfo,
@@ -7,7 +7,7 @@ import type {
   LLMReasoningEffort,
 } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
-import { getLLMProviderIcon } from "../llm-provider-icons";
+import { LLMProviderIcon } from "../llm-provider-icons";
 import { getModelDetail } from "../../utils/model-detail";
 import type { ClaudeCodeChoice } from "../ClaudeCodeComposer";
 import { ClaudeCodeSource } from "./ClaudeCodeSource";
@@ -109,7 +109,7 @@ export function ModelSourcePicker({
       title="The Claude Code installed on this computer, with its own sign-in"
     >
       <span className="msp-source-icon" aria-hidden="true">
-        <SquareTerminal size={14} />
+        <LLMProviderIcon provider="claude-code" size={14} />
       </span>
       <span>Claude Code</span>
       {claudeCode.chosen && <span className="msp-source-dot" aria-label="in use" />}
@@ -156,7 +156,7 @@ export function ModelSourcePicker({
                   title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
                 >
                   <span className="msp-source-icon" aria-hidden="true">
-                    {getLLMProviderIcon(provider.type)}
+                    <LLMProviderIcon provider={provider.type} size={14} />
                   </span>
                   <span>{provider.name}</span>
                   {modelInUse && provider.type === selectedProvider && (

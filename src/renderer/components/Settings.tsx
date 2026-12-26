@@ -115,7 +115,7 @@ import {
 } from "../../shared/model-access";
 import { getLlmModelReasoningEfforts } from "../../shared/llm-model-selection";
 import { secretFieldInputType } from "../../shared/secret-references";
-import { getLLMProviderIcon } from "./llm-provider-icons";
+import { LLMProviderIcon } from "./llm-provider-icons";
 import { RetiredGroqModelNotice } from "./RetiredGroqModelNotice";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
@@ -6293,9 +6293,6 @@ export function Settings({
               <div className="llm-provider-tabs">
                 {groupedProviders.map((provider) => {
                   const providerType = provider.type as LLMProviderType;
-                  const resolvedCustomType = resolveCustomProviderId(providerType);
-                  const customEntry = CUSTOM_PROVIDER_MAP.get(resolvedCustomType);
-                  const icon = getLLMProviderIcon(providerType, customEntry);
                   const access = getModelAccessDescriptor(providerType);
 
                   return (
@@ -6306,7 +6303,7 @@ export function Settings({
                       onClick={() => handleProviderSelect(providerType)}
                       title={`${provider.name}: ${access.label}. ${access.billingNotice}`}
                     >
-                      {icon}
+                      <LLMProviderIcon provider={providerType} />
                       <span className="llm-provider-tab-label">{provider.name}</span>
                       <span className="llm-provider-access-label">{access.label}</span>
                       {provider.configured && (

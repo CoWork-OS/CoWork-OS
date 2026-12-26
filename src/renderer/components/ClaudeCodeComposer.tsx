@@ -1,11 +1,12 @@
 import { useId } from "react";
-import { Check, SquareTerminal } from "lucide-react";
+import { Check } from "lucide-react";
 import {
   CLAUDE_CODE_EFFORT_LABELS,
   CLAUDE_CODE_MODEL_LABELS,
   type ClaudeCodeOptions,
 } from "../../shared/claude-code-runtime";
 import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS } from "../../shared/types";
+import { LLMProviderIcon } from "./llm-provider-icons";
 import "./claude-code.css";
 
 export interface ClaudeCodeChoice {
@@ -33,7 +34,7 @@ export function ClaudeCodeOption({ choice }: { choice: ClaudeCodeChoice }) {
       disabled={blocked && !choice.onOpenSettings}
       onClick={() => (blocked ? choice.onOpenSettings?.() : choice.onChoose(!choice.chosen))}
     >
-      <SquareTerminal size={16} aria-hidden="true" />
+      <LLMProviderIcon provider="claude-code" />
       <span className="claude-code-option-copy">
         <strong>Claude Code</strong>
         <span>

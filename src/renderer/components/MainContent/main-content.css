@@ -2351,6 +2351,9 @@
   /* The feed keeps the reader's row in place itself (see the reading anchor in
      MainContent); the browser's own scroll anchoring would correct the same shift again. */
   overflow-anchor: none;
+  /* A scrollbar that takes space must not shift the feed when it gets long enough to scroll,
+     nor set it off from the message box below. */
+  scrollbar-gutter: stable both-edges;
   position: relative;
   z-index: 1;
 }
@@ -3203,6 +3206,20 @@ button.user-quote:focus-visible {
   gap: 2px;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
+}
+
+/* The line comes and goes every few seconds. It takes no height of its own but shows in the
+   space every feed keeps under its last row, so the feed doesn't move with it. */
+.feed-tail-line {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+}
+
+/* Opened, the reasoning needs its height; its line stays where it was. */
+.feed-tail-step {
+  margin-top: -6px;
 }
 
 /* What the model is doing now, below the feed. Set like the step lines above it. */

@@ -1453,11 +1453,15 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
 export function getFeedTailSpacing(
   rows: readonly TaskFeedRow[],
   receiptEventIds: ReadonlyMap<string, unknown>,
-  tail: "reply" | "step",
+  tail: "reply" | "step" | "line",
 ): number {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const role = getFeedRowRole(rows[index], receiptEventIds);
-    if (role !== "hidden") return getFeedRowGap(role, tail);
+    if (role === "hidden") continue;
+    if (tail !== "line") return getFeedRowGap(role, tail);
+    // The line has only the space under the feed, where a full section gap would push it into
+    // the fade above the message box.
+    return Math.min(getFeedRowGap(role, "step"), FEED_REPLY_STEP_SPACING);
   }
   return 0;
 }

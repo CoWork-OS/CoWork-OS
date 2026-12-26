@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { recallPicture, rememberPicture, rememberPictureSize } from "../utils/shown-pictures";
 import { ImageLightbox } from "./ImageLightbox";
 
 type MarkdownImagePreviewProps = {
@@ -50,17 +51,22 @@ export function MarkdownImagePreview({
   quiet = false,
   taskId,
 }: MarkdownImagePreviewProps) {
-  const [resolvedPath, setResolvedPath] = useState("");
   const trimmedSrc = src.trim();
   const localPath = useMemo(
     () => (isLocalImageSrc(trimmedSrc) ? normalizeFileSrc(trimmedSrc) : null),
     [trimmedSrc],
   );
-  const [displaySrc, setDisplaySrc] = useState(
-    DATA_IMAGE_RE.test(trimmedSrc) || REMOTE_IMAGE_RE.test(trimmedSrc) ? trimmedSrc : "",
+  const [recalled] = useState(() =>
+    localPath && workspacePath ? recallPicture(localPath, workspacePath) : undefined,
   );
-  const [fileName, setFileName] = useState("");
-  const [loading, setLoading] = useState(Boolean(localPath && workspacePath));
+  const [resolvedPath, setResolvedPath] = useState(recalled?.file.path ?? "");
+  const [displaySrc, setDisplaySrc] = useState(
+    DATA_IMAGE_RE.test(trimmedSrc) || REMOTE_IMAGE_RE.test(trimmedSrc)
+      ? trimmedSrc
+      : (recalled?.file.content ?? ""),
+  );
+  const [fileName, setFileName] = useState(recalled?.file.fileName ?? "");
+  const [loading, setLoading] = useState(Boolean(localPath && workspacePath && !recalled));
   const [error, setError] = useState("");
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -76,26 +82,32 @@ export function MarkdownImagePreview({
     }
 
     let cancelled = false;
-    setLoading(true);
+    const before = recallPicture(localPath, workspacePath);
+    setLoading(!before);
     setError("");
-    setDisplaySrc("");
-    setFileName("");
-    setResolvedPath("");
+    setDisplaySrc(before?.file.content ?? "");
+    setFileName(before?.file.fileName ?? "");
+    setResolvedPath(before?.file.path ?? "");
+    // A picture that was shown stays, even when its file can't be read any more.
+    const fail = (message: string) => {
+      if (!before) setError(message);
+    };
 
     window.electronAPI
       .readFileForViewer(localPath, workspacePath)
       .then((response) => {
         if (cancelled) return;
         if (!response.success || !response.data?.content || response.data.fileType !== "image") {
-          setError(response.error || "Image preview unavailable.");
+          fail(response.error || "Image preview unavailable.");
           return;
         }
+        rememberPicture(localPath, workspacePath, response.data);
         setDisplaySrc(response.data.content);
         setFileName(response.data.fileName || "");
         setResolvedPath(typeof response.data.path === "string" ? response.data.path : "");
       })
       .catch((err: Any) => {
-        if (!cancelled) setError(err?.message || "Image preview unavailable.");
+        if (!cancelled) fail(err?.message || "Image preview unavailable.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -132,7 +144,15 @@ export function MarkdownImagePreview({
               src={displaySrc}
               alt={alt || label}
               className="markdown-image-preview-img"
-              loading="lazy"
+              width={recalled?.width}
+              height={recalled?.height}
+              loading={recalled ? undefined : "lazy"}
+              decoding={recalled ? "sync" : undefined}
+              onLoad={(event) => {
+                if (localPath && workspacePath) {
+                  rememberPictureSize(localPath, workspacePath, event.currentTarget);
+                }
+              }}
             />
           </button>
         )}

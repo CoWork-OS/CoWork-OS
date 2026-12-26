@@ -459,7 +459,8 @@ const TaskConversationRenderedRows = memo(
     reasoningPanel?: React.ReactNode;
     reasoningPanelSignature: string;
     /** An answer is spaced like a reply; every other live line like a step. */
-    reasoningPanelRole: "reply" | "step";
+    /** A line only borrows the empty space under the rows, so it moves nothing. */
+    reasoningPanelRole: "reply" | "step" | "line";
     mainBodyRef: React.RefObject<HTMLDivElement | null>;
     timelineRef: React.RefObject<HTMLDivElement | null>;
     getRenderedFeedRow: (row: TaskFeedRow) => React.ReactNode;
@@ -1213,6 +1214,7 @@ const TaskConversationRenderedRows = memo(
           {/* After the rows, where the reader follows a long session. */}
           {reasoningPanel ? (
             <div
+              className={`feed-tail-${reasoningPanelRole}`}
               style={{
                 paddingTop: getFeedTailSpacing(
                   renderableFeedRows,
@@ -1695,7 +1697,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         if (stacks) itemStacks.push(...stacks);
       }
       for (const stack of itemStacks) {
-        const rowKey = `image-stack:${stack.anchorEventIndex}`;
+        // By event, not by position: a long session drops its oldest events, which moves every
+        // position, and a row with a new key is drawn anew.
+        const rowKey = `image-stack:${stack.images[0].eventId ?? stack.anchorEventIndex}`;
         if (pushedImageStackKeys.has(rowKey)) continue;
         pushedImageStackKeys.add(rowKey);
         rows.push({
@@ -4196,9 +4200,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 }
                 reasoningPanelSignature={reasoningPanelSignature}
                 reasoningPanelRole={
-                  reasoningPanelState.isReasoning || reasoningPanelState.isActivity
-                    ? "step"
-                    : "reply"
+                  reasoningPanelState.isActivity ||
+                  (reasoningPanelState.isReasoning && !reasoningOpen)
+                    ? "line"
+                    : reasoningPanelState.isReasoning
+                      ? "step"
+                      : "reply"
                 }
                 mainBodyRef={mainBodyRef}
                 timelineRef={timelineRef}

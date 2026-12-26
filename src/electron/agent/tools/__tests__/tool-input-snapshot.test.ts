@@ -27,7 +27,7 @@ describe("tool input snapshot", () => {
     expect(Object.isFrozen(result.first)).toBe(true);
     expect(snapshotToolInput(undefined)).toBeUndefined();
   });
-  it.each([new Map([["key", "value"]]), new Date(), new Uint8Array([1]), Infinity, NaN, () => 1])(
+  it.each([new Map([["key", "value"]]), new Date(0), new Uint8Array([1]), Infinity, NaN, () => 1])(
     "rejects non-JSON values before dispatch (%s)",
     (value) => {
       expect(() => snapshotToolInput({ value })).toThrow(

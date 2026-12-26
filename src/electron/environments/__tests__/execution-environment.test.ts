@@ -436,9 +436,16 @@ describe("task computer routing and recovery", () => {
       command: "printf ready",
       background: true,
     });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const output = await controller.execute("process_output", { process_id: started.process_id });
-    expect(output).toMatchObject({ status: "completed", exitCode: 0, stdout: "ready" });
+    // The output can arrive before the exit is recorded, so ask until both are there.
+    await vi.waitFor(
+      async () => {
+        const output = await controller.execute("process_output", {
+          process_id: started.process_id,
+        });
+        expect(output).toMatchObject({ status: "completed", exitCode: 0, stdout: "ready" });
+      },
+      { timeout: 10_000, interval: 50 },
+    );
   });
 
   it("blocks a persisted in-flight operation after restart until its receipt is reconciled", async () => {

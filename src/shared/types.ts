@@ -2713,6 +2713,8 @@ export interface AgentConfig {
   allowedTools?: string[];
   /** Internal one-turn side-chat context injected by the daemon; never persisted as user-visible transcript. */
   sideChatTurnContext?: string;
+  /** Set only by the daemon, on the hidden session of a second opinion: what it is about. */
+  secondOpinion?: import("./second-opinion").SecondOpinionConfig;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */
   scheduledJobId?: string;
   /** Exact persisted cron run lease timestamp; scopes restart recovery to one occurrence. */

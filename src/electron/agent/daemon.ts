@@ -256,6 +256,7 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { SecondOpinionService } from "./second-opinion/service";
 import {
   HELD_AFTER_RESTART_MESSAGE,
   SENT_IN_WINDOW_FIELD,
@@ -1164,6 +1165,7 @@ export class AgentDaemon extends EventEmitter {
   private annotationRepo: AnnotationRepository;
   private annotationResults?: AnnotationResultService;
   private turnChangeJournal?: TurnChangeJournal;
+  private secondOpinions?: SecondOpinionService;
   private activityRepo: ActivityStore;
   private agentRoleRepo: AgentRoleStore;
   private mentionRepo: MentionStore;
@@ -2447,9 +2449,9 @@ export class AgentDaemon extends EventEmitter {
   private resolveRequiredWorktreeWorkspace(task: Task, workspace: Workspace): Workspace {
     const requiresWorktree =
       task.agentConfig?.requireWorktree === true || task.agentConfig?.worktreeMode === "worktree";
-    const hasActiveWorktree = task.worktreeStatus === "active" && Boolean(task.worktreePath);
-    if (requiresWorktree || hasActiveWorktree) {
-      const worktreePath = task.worktreePath?.trim();
+    const activeWorktree = this.activeWorktreePath(task);
+    if (requiresWorktree || activeWorktree) {
+      const worktreePath = (activeWorktree ?? task.worktreePath)?.trim();
       if (!worktreePath || !fs.existsSync(worktreePath)) {
         throw new Error(
           `Task ${task.id} requires its isolated worktree, but the checkout is missing. Recreate the worktree before continuing.`,
@@ -2458,6 +2460,19 @@ export class AgentDaemon extends EventEmitter {
       return this.applyTaskWorkspaceOverridesForPath(task, workspace, worktreePath);
     }
     return this.applyTaskWorkspaceOverrides(task, workspace);
+  }
+
+  /**
+   * The checkout a task works in, or undefined for the workspace folder. A second opinion reads
+   * the checkout of the session it reviews, without owning it: its own row names none, so
+   * nothing that merges or removes a task's worktree can act on it through the review.
+   */
+  private activeWorktreePath(task: Task): string | undefined {
+    const owner =
+      task.agentConfig?.secondOpinion && task.branchFromTaskId
+        ? this.taskRepo.findById(task.branchFromTaskId)
+        : task;
+    return owner?.worktreeStatus === "active" ? owner.worktreePath || undefined : undefined;
   }
 
   /** Return the live task workspace, resolving profile rules against its checkout. */
@@ -2473,9 +2488,7 @@ export class AgentDaemon extends EventEmitter {
     if (!baseWorkspace) return undefined;
 
     const liveWorkspace = this.getExecutorForTask(taskId)?.getWorkspace?.();
-    const runtimePath =
-      liveWorkspace?.path ||
-      (task.worktreeStatus === "active" && task.worktreePath ? task.worktreePath : undefined);
+    const runtimePath = liveWorkspace?.path || this.activeWorktreePath(task);
     return this.applyTaskWorkspaceOverridesForPath(task, baseWorkspace, runtimePath);
   }
 
@@ -5522,6 +5535,9 @@ export class AgentDaemon extends EventEmitter {
     const sideChatAgentConfig: AgentConfig | undefined = params.sideChat
       ? {
           ...sourceTask.agentConfig,
+          // A side chat only talks, and an outside runtime has no such mode: a connected
+          // model answers instead.
+          externalRuntime: undefined,
           conversationMode: "chat",
           executionMode: "chat",
           executionModeSource: "user",
@@ -5596,6 +5612,64 @@ export class AgentDaemon extends EventEmitter {
     }
 
     return forkedTask;
+  }
+
+  /** Reviews of a session's replies by another model, each in a hidden session of its own. */
+  getSecondOpinions(): SecondOpinionService {
+    this.secondOpinions ??= new SecondOpinionService({
+      getTask: (taskId) => this.taskRepo.findById(taskId),
+      getEvents: (taskId, types) => this.getTaskEvents(taskId, types ? { types } : undefined),
+      getWorkspace: (taskId) => this.getEffectiveWorkspaceForTask(taskId),
+      findReviews: (taskId) =>
+        this.taskRepo
+          .findSideSessions(taskId)
+          .filter((task) => Boolean(task.agentConfig?.secondOpinion)),
+      createReview: (source, { title, agentConfig }) =>
+        this.createTaskRecord({
+          title,
+          prompt: "Give a second opinion on a reply. The request is in the first message.",
+          workspaceId: source.workspaceId,
+          agentConfig,
+          // Hidden everywhere a side chat is: it belongs to the session it is about.
+          source: "side_chat",
+          taskOverrides: {
+            sessionId: crypto.randomUUID(),
+            branchFromTaskId: source.id,
+            branchFromEventId: agentConfig.secondOpinion?.eventId,
+            branchLabel: "second opinion",
+          },
+        }).task,
+      saveConfig: (taskId, agentConfig) => this.taskRepo.update(taskId, { agentConfig }),
+      isWorking: (taskId) => this.getExecutorForTask(taskId)?.isRunning === true,
+      // CoWork wrote this request and it quotes the session, so it isn't marked as typed.
+      sendRequest: (taskId, message) =>
+        this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" }),
+      stop: (taskId) => this.cancelTask(taskId),
+      carryUntrustedSources: (from, to) => this.carryUntrustedSources(from, to),
+      sendToSession: (taskId, message, { messageId, fromMainWindow }) => {
+        // The person chose these points and pressed Send in the app's own window, which is what
+        // a Claude Code turn needs. The words are the reviewer's, so the message is not marked
+        // "user_typed": it can't expose the tools that change the person's own settings.
+        if (fromMainWindow) claudeCodeTurnPermits.permitMessage(taskId, message, messageId);
+        return this.sendMessage(taskId, message, undefined, undefined, {
+          messageId,
+          messageSource: "user",
+          returnOnAccepted: true,
+        });
+      },
+      onStartFailed: (taskId, error) => {
+        log.error(`[AgentDaemon] Second opinion ${taskId} failed to run:`, error);
+        const task = this.taskRepo.findById(taskId);
+        // A review that never began would wait for its first message forever.
+        if (task?.status === "pending") {
+          this.taskRepo.update(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    });
+    return this.secondOpinions;
   }
 
   private buildForkHistory(
@@ -5782,8 +5856,9 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /** A second opinion is stored like a side chat, but never takes in the session's history. */
   private isSideChatTask(task: Task): boolean {
-    return task.source === "side_chat";
+    return task.source === "side_chat" && !task.agentConfig?.secondOpinion;
   }
 
   private isSideChatStatusQuestion(message: string): boolean {
@@ -17569,7 +17644,7 @@ export class AgentDaemon extends EventEmitter {
     const current = task.agentConfig?.externalRuntime;
     const enters = !isClaudeCodeRuntime(task.agentConfig);
     if (enters) {
-      if (current || task.parentTaskId || this.isSideChatTask(task)) {
+      if (current || task.parentTaskId || task.source === "side_chat") {
         throw new Error("This session can't move to Claude Code. Start a new one for it.");
       }
       if (!ClaudeCodeSettingsManager.isEnabled()) throw claudeCodeErrors.disabled();
@@ -21130,8 +21205,7 @@ export class AgentDaemon extends EventEmitter {
     const effectiveWorkspace = this.applyTaskWorkspaceOverridesForPath(
       effectiveTask,
       workspace,
-      cached?.executor.getWorkspace?.().path ||
-        (effectiveTask.worktreeStatus === "active" ? effectiveTask.worktreePath : undefined),
+      cached?.executor.getWorkspace?.().path || this.activeWorktreePath(effectiveTask),
     );
     const effectiveAccessProfile = resolveEffectiveAccessProfile({
       task: effectiveTask,

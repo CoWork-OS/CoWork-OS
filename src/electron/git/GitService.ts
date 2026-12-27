@@ -526,6 +526,15 @@ export class GitService {
     return stdout;
   }
 
+  /** What one file, staged or not, differs from the last commit. */
+  static async getDiffFromLastCommit(folder: string, file: string): Promise<string> {
+    const { stdout } = await GitService.execRead(
+      ["diff", "--relative", "HEAD", "--", `:(literal)${file}`],
+      folder,
+    );
+    return stdout;
+  }
+
   /**
    * Generate a branch name from a task title.
    * e.g., "Fix login bug" -> "cowork/fix-login-bug-a1b2c3"

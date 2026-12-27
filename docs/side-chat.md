@@ -28,6 +28,8 @@ You can also launch it with the first question inline:
 
 CoWork opens a right-side Side Chat panel and keeps the parent task selected on the left. Follow-up questions typed into the Side Chat composer stay inside the side conversation. Closing the panel only hides the side conversation; it does not stop the parent task.
 
+Beside a session that runs in Claude Code, your default connected model answers: Claude Code has no chat-only mode. To have another model check a reply and the files behind it, use [Second opinion](second-opinion.md).
+
 ## Behavior Contract
 
 Side Chat is a first-class session type with a stricter contract than a normal task fork:

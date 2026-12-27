@@ -137,6 +137,8 @@ import {
   getIntegrationMentionsSignature,
   isLastAssistantMessageEvent,
 } from "./message-ui";
+import { SecondOpinionButton } from "../../second-opinion/SecondOpinionButton";
+import { SecondOpinionLines } from "../../second-opinion/SecondOpinionLines";
 import { BotMessageAvatar } from "./BotEarlierConversations";
 import { InboundAgentMessage } from "./InboundAgentMessage";
 import { type BotMascotLookup } from "./bot-earlier-conversations";
@@ -3776,6 +3778,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                     onFork={() => onForkTaskSessionFromEvent(event)}
                                   />
                                 )}
+                              {event.id &&
+                                event.taskId &&
+                                !(isLastAssistant && isTaskWorking) &&
+                                !midTurnReplyEventIds.has(event.id) && (
+                                  <SecondOpinionButton taskId={event.taskId} eventId={event.id} />
+                                )}
                               {isLastAssistant && event.id && !isTaskWorking && (
                                 <>
                                   <button
@@ -3849,6 +3857,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               )}
                             </div>
                           )}
+                          {event.id && <SecondOpinionLines eventId={event.id} />}
                           {/* Memory the reply used (hidden memory_used events, attributed in main). */}
                           {!isBotConversation && (
                             <MemoryUsedAffordance

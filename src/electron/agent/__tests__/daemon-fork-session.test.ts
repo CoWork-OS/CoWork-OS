@@ -215,6 +215,7 @@ describe("AgentDaemon.forkTaskSession", () => {
             executionMode: "execute",
             allowedTools: ["read_file"],
             connectorsOff: ["notes"],
+            externalRuntime: { kind: "acpx", agent: "claude" },
             worktreeMode: "worktree",
             worktreeBaseBranch: "feature/base",
           },
@@ -250,6 +251,8 @@ describe("AgentDaemon.forkTaskSession", () => {
           toolRestrictions: ["*"],
           allowedTools: [],
           connectorsOff: ["notes"],
+          // It only talks, so a connected model answers, also beside an outside runtime.
+          externalRuntime: undefined,
         }),
       }),
     );
@@ -359,6 +362,21 @@ describe("AgentDaemon.forkTaskSession", () => {
       initialMessage: "   ",
     });
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("lets a second opinion read the checkout of the session it is about", () => {
+    const source = { id: "s", worktreeStatus: "active", worktreePath: "/checkout" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: { findById: (id: string) => (id === "s" ? source : undefined) },
+    } as Any);
+    const side = { id: "side", source: "side_chat", branchFromTaskId: "s" };
+    const review = { ...side, agentConfig: { secondOpinion: { eventId: "reply" } } };
+    expect(daemonLike.activeWorktreePath(source)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(review)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(side)).toBeUndefined();
+    // Nor does it take in the session's history as a side chat does.
+    expect(daemonLike.isSideChatTask(review)).toBe(false);
+    expect(daemonLike.isSideChatTask(side)).toBe(true);
   });
 
   it("refreshes sidechat parent context with missing parent events before later turns", () => {

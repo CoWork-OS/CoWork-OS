@@ -4602,6 +4602,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   stopGpuJob: (data: { taskId: string; jobId: string }) =>
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
   checkCodexSignIn: () => ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.CHECK_CODEX_SIGN_IN),
+  listInstalledAgents: () => ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.LIST_INSTALLED_AGENTS),
+  findProjects: (data: { includeUsage: boolean }) =>
+    ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.FIND_PROJECTS, data),
+  addFoundProjects: (data: { paths: string[] }) =>
+    ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.ADD_PROJECTS, data),
   // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
@@ -8808,6 +8813,14 @@ export interface ElectronAPI {
   ) => Promise<void>;
   /** Desktop only: whether the person's own Codex is signed in. No account details. */
   checkCodexSignIn?: () => Promise<import("../shared/onboarding").CodexSignIn>;
+  /** Desktop only: which coding agents are installed on this computer. */
+  listInstalledAgents?: () => Promise<import("../shared/types").ExternalRuntimeAgent[]>;
+  /** Desktop only: folders from the session history of Claude Code and Codex. */
+  findProjects?: (data: {
+    includeUsage: boolean;
+  }) => Promise<import("../shared/onboarding").FoundProjects>;
+  /** Desktop only: adds folders from the last search as projects and returns their ids. */
+  addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;

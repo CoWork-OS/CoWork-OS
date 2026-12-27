@@ -17158,14 +17158,12 @@ a,
   max-width: 880px;
 }
 
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-orb-container {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-orb-container {
   width: 96px;
   height: 96px;
 }
 
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-orb {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-orb {
   width: 72px;
   height: 72px;
 }
@@ -17184,8 +17182,7 @@ a,
 }
 
 .cinematic-onboarding.onboarding-state-recap .onboarding-typewriter,
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-typewriter {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-typewriter {
   font-size: 1.2rem;
   min-height: 0;
 }
@@ -19061,8 +19058,7 @@ a,
     min-height: 118px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-content {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-content {
     gap: 14px;
     padding-top: calc(env(safe-area-inset-top, 0px) + 24px);
   }
@@ -19073,21 +19069,18 @@ a,
     padding-bottom: 28px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-orb-container {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-orb-container {
     width: 76px;
     height: 76px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-orb {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-orb {
     width: 58px;
     height: 58px;
   }
 
   .cinematic-onboarding.onboarding-state-recap .onboarding-typewriter,
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-typewriter {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-typewriter {
     font-size: 1.05rem;
     line-height: 1.35;
   }

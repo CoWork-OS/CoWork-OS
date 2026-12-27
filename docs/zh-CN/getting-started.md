@@ -24,7 +24,7 @@ irm https://coworkosapp.com/install.ps1 | iex
 
 安装脚本会从 GitHub 获取最新版本、校验其校验和，然后打开应用。不需要 Git 检出，也不需要编译器。如果你更愿意在浏览器里下载 DMG 或 EXE，请按照 [macOS Installation](../macos-installation.md) 或 [Windows Installation](../windows-installation.md) 处理那一次性的安全提示。终端界面见 [CLI guide](../cli.md)；从源码构建见 [development guide](../development.md)。
 
-首次启动会打开 **What would you like to get done?**。选择一条建议或写下你自己的需求，然后点击 **Start task**。CoWork 会复用已配置的模型接入，需要时会打开模型设置。**Personalize first** 会打开可选的引导设置；**Explore CoWork** 会直接打开应用，以便你按下面的步骤手动操作。参见 [First-result onboarding](../first-result-onboarding.md)。
+首次启动会打开一个页面 **Welcome to CoWork**。在这里连接 AI：页面会列出本机已登录的账户，**Add more agents** 提供其他方式。如果你使用 Claude Code 或 Codex，**Find my projects** 可以导入你正在使用的项目文件夹。也可以写下第一个任务，然后点击 **Start**。页面上的每一项都是可选的；**Personalize first** 会打开更详细的引导设置。参见 [First-result onboarding](../first-result-onboarding.md)。
 
 ### 第 2 步：接入并测试一个模型
 

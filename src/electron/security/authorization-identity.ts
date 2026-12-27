@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
  * Fields the main process adds to an approval's details after evaluating it; they describe the
  * prompt, not the operation, so they are not part of its identity. `alwaysAllowApp` is the
  * "Always allow <app>" offer on a computer use card; the app's `bundleId` stays in the identity.
+ * `appAccess` is what the card says about the app a tool asked for.
  */
 const DERIVED_APPROVAL_DETAIL_KEYS = new Set([
   "permissionPrompt",
@@ -12,6 +13,7 @@ const DERIVED_APPROVAL_DETAIL_KEYS = new Set([
   "reason",
   "draftRevision",
   "alwaysAllowApp",
+  "appAccess",
 ]);
 
 export function authorizationToolInput(details: Record<string, unknown>): unknown {

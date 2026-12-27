@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When CoWork asks to open or control an app, the card now shows the app's icon and name, why the agent needs it, how far the access goes and how long it lasts, with a warning for apps that hold passwords, run commands or change system settings. **Esc** denies and **⌘Enter** allows. An app the agent starts and then controls in the background is asked about once instead of twice. See [Computer use](docs/computer-use.md#the-card-that-asks-for-an-app).
 - Ask another connected model for a **second opinion** on a reply. Press the glasses icon under it, or type `/second-opinion`. The model reads the reply, the files that turn changed and the rest of the folder, can change nothing, and lists its points beside the session. Tick the ones you agree with to send them back. It works in every kind of session, also one that runs in Claude Code. See [Second opinion](docs/second-opinion.md).
 - Run a session in your own installed Claude Code, with its own sign-in, an approval for each write, command and web request, and your plan limits shown. Off by default. See [Running a session in your own Claude Code](docs/claude-code-runtime.md).
 - The left sidebar can be resized: drag its right edge, or focus the edge and use the arrow keys. The width is kept after a restart. Double-click the edge to go back to the automatic width. See [Getting Started](docs/getting-started.md#sidebar-left).

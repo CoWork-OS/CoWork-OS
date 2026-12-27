@@ -371,6 +371,7 @@ import {
   ComputerUseAppAllowlist,
   computerUseAlwaysAllowCandidate,
   type AlwaysAllowAppCandidate,
+  sensitiveAppCategory,
 } from "../computer-use/always-allowed-apps";
 import { normalizeBotConversationAgentConfig } from "../../shared/bot-conversation-config";
 import { findUnfinishedBotUserTurn, findUnfinishedUserFollowUp } from "../agents/bot-turn-recovery";
@@ -417,6 +418,7 @@ import { mainTaskCanAnswerPictureQuestion } from "./sub-agent-picture-question";
 import { rulesForTaskConsent } from "./runtime/task-consent-rules";
 import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
+import type { AppAccessRequest } from "../../shared/approval-app-card";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
 import {
   buildAssistantApprovalMessage,
@@ -10159,9 +10161,11 @@ export class AgentDaemon extends EventEmitter {
     scope: PermissionRule["scope"],
   ): RecurringApprovalFingerprintInput {
     const toolName = this.inferPermissionToolName(type, details);
+    // The app card's wording changes from one request to the next; the operation does not.
+    const { appAccess: _appAccess, ...operation } = details;
     const toolInput = Object.prototype.hasOwnProperty.call(details, "permissionInput")
       ? details.permissionInput
-      : (details.params ?? details);
+      : (details.params ?? operation);
     return {
       workspaceId: workspace.id,
       toolName,
@@ -10303,6 +10307,7 @@ export class AgentDaemon extends EventEmitter {
       signal?: AbortSignal;
       requireExplicitApproval?: boolean;
       noStandingApproval?: boolean;
+      appAccess?: AppAccessRequest;
       /** Called when a permission rule refused the action without asking anyone. */
       onPolicyDeny?: () => void;
     },
@@ -10340,6 +10345,7 @@ export class AgentDaemon extends EventEmitter {
         signal: request.signal,
         requireExplicitApproval: request.requireExplicitApproval,
         ...(request.noStandingApproval ? { noStandingApproval: true } : {}),
+        ...(request.appAccess ? { appAccess: request.appAccess } : {}),
       },
     );
   }
@@ -11787,6 +11793,8 @@ export class AgentDaemon extends EventEmitter {
       /** Counts as a no when nobody answers for this long, in place of the usual window. */
       answerWithinMs?: number;
       onUnanswered?: () => void;
+      /** The app this opens or controls, for the card to show. Never part of the decision. */
+      appAccess?: AppAccessRequest;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -11812,6 +11820,7 @@ export class AgentDaemon extends EventEmitter {
         : { value: details };
     // Only this method marks a request as one the card may offer "Always allow <app>" for.
     delete enrichedDetails.alwaysAllowApp;
+    delete enrichedDetails.appAccess;
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
     delete enrichedDetails.startsInOwnFolder;
@@ -11934,6 +11943,14 @@ export class AgentDaemon extends EventEmitter {
     const permissionDetails = {
       ...enrichedDetails,
       ...(alwaysAllowApp ? { alwaysAllowApp } : {}),
+      ...(opts?.appAccess
+        ? {
+            appAccess: {
+              ...opts.appAccess,
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId),
+            },
+          }
+        : {}),
       permissionPrompt: permission.promptDetails,
       ...(permission.authorizationKey
         ? { authorization: { version: 1, key: permission.authorizationKey } }

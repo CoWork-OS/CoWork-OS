@@ -1806,6 +1806,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const cancelAccountSignIn = useCallback(() => {
     invalidateAsyncMutations();
     setAccountSignInLoading(null);
+    setConnecting(false);
   }, [invalidateAsyncMutations]);
 
   // Claude Code was turned on and picked. In the provider step that finishes the step.

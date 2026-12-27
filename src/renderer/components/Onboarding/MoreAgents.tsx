@@ -246,6 +246,15 @@ export function MoreAgents({
             >
               {flow.connecting ? "Checking…" : "Use key"}
             </button>
+            {flow.connecting && (
+              <button
+                type="button"
+                className="onboarding-route-link"
+                onClick={() => flow.cancelAccountSignIn()}
+              >
+                Cancel
+              </button>
+            )}
           </form>
           {needsKey && site && (
             <p className="welcome-note">

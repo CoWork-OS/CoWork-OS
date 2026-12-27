@@ -38,6 +38,7 @@ export interface FindProjectsOptions {
   now?: number;
   timeLimitMs?: number;
   includeUsage?: boolean;
+  maxSessionFiles?: number;
   /** Folders that are projects in CoWork already. */
   known?: readonly string[];
 }
@@ -196,10 +197,13 @@ async function entries(dir: string) {
 
 const isSession = (name: string) => name.endsWith(".jsonl") && !name.startsWith("agent-");
 
-async function claudeSessions(configDir: string): Promise<SessionFile[][]> {
+async function claudeSessions(
+  configDir: string,
+  limit: number,
+): Promise<{ folders: SessionFile[][]; cut: boolean }> {
   const root = path.join(configDir, "projects");
   const folders: SessionFile[][] = [];
-  let left = MAX_SESSION_FILES;
+  let left = limit;
   await eachOf(await entries(root), async (folder) => {
     if (!folder.isDirectory()) return;
     const dir = path.join(root, folder.name);
@@ -213,19 +217,26 @@ async function claudeSessions(configDir: string): Promise<SessionFile[][]> {
     }
     if (files.length) folders.push(files.sort((a, b) => b.modifiedAt - a.modifiedAt));
   });
-  return folders;
+  return { folders, cut: left < 0 };
 }
 
 /** Codex files its sessions by year, month and day, so the newest come first. */
-async function codexSessions(codexHome: string): Promise<SessionFile[]> {
+async function codexSessions(
+  codexHome: string,
+  limit: number,
+): Promise<{ sessions: SessionFile[]; cut: boolean }> {
   const names: string[] = [];
+  let cut = false;
   const walk = async (dir: string, depth: number): Promise<void> => {
     const found = (await entries(dir)).sort((a, b) => b.name.localeCompare(a.name));
     for (const entry of found) {
-      if (names.length >= MAX_SESSION_FILES) return;
+      if (cut) return;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory() && depth < 3) await walk(full, depth + 1);
-      else if (entry.isFile() && isSession(entry.name)) names.push(full);
+      else if (entry.isFile() && isSession(entry.name)) {
+        if (names.length < limit) names.push(full);
+        else cut = true;
+      }
     }
   };
   await walk(path.join(codexHome, "sessions"), 0);
@@ -234,7 +245,7 @@ async function codexSessions(codexHome: string): Promise<SessionFile[]> {
     const stat = await fs.stat(file).catch(() => null);
     if (stat) files.push({ file, modifiedAt: stat.mtimeMs });
   });
-  return files.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  return { sessions: files.sort((a, b) => b.modifiedAt - a.modifiedAt), cut };
 }
 
 /** The plan limits in the last answer of a Codex session, if it reported any. */
@@ -284,7 +295,8 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
   )
     // A home folder kept in a temporary place still holds real projects.
     .filter((root) => !isPathInside(root, home));
-  const known = new Set(await Promise.all((options.known ?? []).map(real)));
+  const maxFiles = options.maxSessionFiles ?? MAX_SESSION_FILES;
+  let known = new Set<string>();
   const claudeDir = env.CLAUDE_CONFIG_DIR || path.join(homedir, ".claude");
   const codexHome = env.CODEX_HOME || path.join(homedir, ".codex");
 
@@ -293,6 +305,7 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
   const usage = new Map<HistoryAgent, AgentHistoryUsage>();
   const repositories = new Map<string, ReturnType<typeof repositoryOf>>();
   let stopped = false;
+  let cutShort = false;
 
   const take = async (session: SessionFile, agent: HistoryAgent): Promise<boolean> => {
     const cwd = sessionFolder(await readPart(session.file, HEAD_BYTES, "start").catch(() => ""));
@@ -333,7 +346,8 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
   };
 
   const readClaude = async () => {
-    const folders = await claudeSessions(claudeDir);
+    const { folders, cut } = await claudeSessions(claudeDir, maxFiles);
+    cutShort ||= cut;
     countWeek("claude", folders.flat());
     await eachOf(folders, async (files) => {
       for (const session of files.slice(0, FILES_PER_CLAUDE_FOLDER)) {
@@ -342,7 +356,8 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
     });
   };
   const readCodex = async () => {
-    const sessions = await codexSessions(codexHome);
+    const { sessions, cut } = await codexSessions(codexHome, maxFiles);
+    cutShort ||= cut;
     countWeek("codex", sessions);
     if (options.includeUsage) {
       for (const { file } of sessions.slice(0, FILES_FOR_LIMITS)) {
@@ -359,8 +374,14 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
 
   // A folder on a disk that no longer answers must not keep the screen waiting.
   let timer: NodeJS.Timeout | undefined;
-  const incomplete = await Promise.race([
-    Promise.all([readClaude(), readCodex()]).then(() => false),
+  const search = async () => {
+    // Also inside the time limit: a project may be on such a disk.
+    known = new Set(await Promise.all((options.known ?? []).map(real)));
+    await Promise.all([readClaude(), readCodex()]);
+    return false;
+  };
+  const timedOut = await Promise.race([
+    search(),
     new Promise<boolean>((resolve) => {
       timer = setTimeout(() => resolve(true), options.timeLimitMs ?? TIME_LIMIT_MS);
     }),
@@ -372,7 +393,7 @@ export async function findProjects(options: FindProjectsOptions = {}): Promise<F
   return {
     projects: found.slice(0, MAX_FOUND_PROJECTS),
     alreadyAdded: added.size,
-    incomplete: incomplete || found.length > MAX_FOUND_PROJECTS,
+    incomplete: timedOut || cutShort || found.length > MAX_FOUND_PROJECTS,
     usage: [...usage.values()],
   };
 }

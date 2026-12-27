@@ -110,6 +110,16 @@ try {
     ),
     ["app"],
   );
+  // The guided setup replaces this page, so the ticked folders are added before it opens.
+  await page.goto(origin + "/projects");
+  await button("Find my projects").click();
+  await page.getByText("1 of 2 chosen, added when you start.").waitFor();
+  await button("Personalize first").click();
+  await page.getByText("That folder is gone.").waitFor();
+  await button("Personalize first").click();
+  await button("Skip onboarding").waitFor();
+  assert.equal(await page.evaluate(() => window.projectCalls.length), 3);
+
   console.log(
     "PASS onboarding retry, lost reply, double click, explore, cancel, missing AI access and projects",
   );

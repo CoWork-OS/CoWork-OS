@@ -233,7 +233,7 @@ export function Welcome({
           type="button"
           className="onboarding-route-link"
           disabled={busy}
-          onClick={onPersonalize}
+          onClick={() => leave(onPersonalize)}
         >
           Personalize first
         </button>

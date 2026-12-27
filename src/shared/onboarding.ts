@@ -42,7 +42,7 @@ export interface FoundProjects {
   projects: FoundProject[];
   /** Folders in the history that are projects in CoWork already. */
   alreadyAdded: number;
-  /** The history was too long to read in the time allowed. */
+  /** The history was too long to read all of it. */
   incomplete: boolean;
   usage: AgentHistoryUsage[];
 }

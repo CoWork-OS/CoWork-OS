@@ -55,9 +55,10 @@ folder it ran in. Nothing is sent anywhere, and nothing is saved until you start
 | What is listed | The folder, or the main folder of its git repository, with the git remote and when you last worked there. A user name or password inside a remote is removed |
 | What is left out | Your home folder itself, Desktop, Documents and Downloads themselves, system, hidden and temporary folders, folders that are gone, and folders CoWork already has |
 | What is ticked | Up to 10 projects used in the last 30 days. You can change every tick |
-| What **Start** does | Adds the ticked folders as projects in the sidebar, with the default permissions: shell access is off. If adding fails, you stay on the page and can try again |
+| When they are added | When you leave the page: this adds the ticked folders as projects in the sidebar, with the default permissions: shell access is off. If adding fails, you stay on the page and can try again |
 
-The search stops after 20 seconds, and says so if it did not get through everything.
+The search stops after 20 seconds or 5,000 sessions of either program, and says so if it did not
+get through everything.
 
 **Also show my recent use** counts your sessions of the last 7 days in the same history. For Codex
 it also shows how much of your plan limit was used when Codex last noted it, with the age of that

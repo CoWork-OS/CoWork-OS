@@ -124,6 +124,19 @@ describe("projects from session history", () => {
     expect((await find({ timeLimitMs: 0 })).incomplete).toBe(true);
   });
 
+  it("says so when there are more sessions than it reads", async () => {
+    for (const name of ["one", "two"]) {
+      const root = await repo(name);
+      await claude(name, root);
+      await codex(name, root);
+    }
+    expect((await find({ maxSessionFiles: 2 })).incomplete).toBe(false);
+    const none = { env: { CODEX_HOME: path.join(base, "none") }, maxSessionFiles: 1 };
+    expect((await find(none)).incomplete).toBe(true);
+    const other = { env: { CLAUDE_CONFIG_DIR: path.join(base, "none") }, maxSessionFiles: 1 };
+    expect((await find(other)).incomplete).toBe(true);
+  });
+
   it("reads the folder from a first line longer than what is read, not from what was said", () => {
     const said = JSON.stringify({ type: "user", text: '"cwd":"/said"' });
     const cut = `${JSON.stringify({ payload: { cwd: "/a \\ b", text: "x".repeat(50) } }).slice(0, 45)}`;

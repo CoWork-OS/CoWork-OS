@@ -105,10 +105,9 @@ export function createClaudeCodeTaskRunner(input: {
           requireExplicitApproval: access !== "full",
           noStandingApproval: true,
           askInFullAccess: true,
-          startsInOwnFolder: access === "full" && question.startsInOwnFolder === true,
           ...(access === "full"
             ? {
-                clearsOwnTempFiles: true,
+                allowOrdinaryDeletes: true,
                 answerWithinMs: UNATTENDED_ANSWER_MS,
                 onUnanswered: () => {
                   unanswered = true;

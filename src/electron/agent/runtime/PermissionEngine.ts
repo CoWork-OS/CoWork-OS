@@ -72,7 +72,7 @@ import {
 } from "../../security/access-profile-paths";
 import { ENVIRONMENT_BROWSER_TOOLS } from "../../../shared/execution-environment";
 import { isDiskFormatCommand, matchesDangerousCommandRule } from "./command-risks";
-import { withoutHarmlessDeletes, withoutOwnScratchDeletes } from "./scratch-deletes";
+import { withoutOrdinaryDeletes } from "./ordinary-deletes";
 import { EXPLICIT_CONSENT_KINDS, type ExplicitConsentKind } from "../../../shared/explicit-consent";
 
 const SOURCE_PRECEDENCE: Record<string, number> = {
@@ -119,15 +119,11 @@ export interface PermissionEngineRequest {
    */
   askInFullAccess?: boolean;
   /**
-   * Set by requestApproval for an external runtime, never by a tool: the command will be run with
-   * the check of guardOwnScratchDeletes, so it can only start inside the session's own folder.
+   * Set by requestApproval for an external runtime in Full access, never by a tool: everyday
+   * deletes and putting back named files ask nothing. The person chose Full access to have that
+   * work done; what reaches far still asks (ordinary-deletes.ts).
    */
-  startsInOwnFolder?: boolean;
-  /**
-   * Set by requestApproval for an external runtime in Full access, never by a tool: when the
-   * session began. Deleting temporary files made since then, or a Python cache, asks nothing.
-   */
-  ownTempFilesSince?: number;
+  allowOrdinaryDeletes?: boolean;
 }
 
 type PermissionFacts = {
@@ -1518,16 +1514,13 @@ export class PermissionEngine {
     const isShell =
       approvalType === "run_command" || toolName === "run_command" || toolName === "execute_code";
     const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
-    const isIrreversibleCommand = isShell && isIrreversibleShellCommand(rawCommand);
-    // Deleting what the session made in its own temporary folder needs no consent.
-    const withoutScratch =
-      isShell && request.startsInOwnFolder === true
-        ? withoutOwnScratchDeletes(executableCommand, request.workspace)
-        : executableCommand;
+    const ordinary = request.allowOrdinaryDeletes === true;
+    const isIrreversibleCommand =
+      isShell && isIrreversibleShellCommand(rawCommand, { allowNamedFiles: ordinary });
     const consentCommand =
-      isShell && request.ownTempFilesSince !== undefined
-        ? withoutHarmlessDeletes(withoutScratch, request.ownTempFilesSince)
-        : withoutScratch;
+      isShell && ordinary
+        ? withoutOrdinaryDeletes(executableCommand, request.workspace.path)
+        : executableCommand;
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||

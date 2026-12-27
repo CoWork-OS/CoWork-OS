@@ -9815,9 +9815,7 @@ export class AgentDaemon extends EventEmitter {
     let evaluation = PermissionEngine.evaluate({
       trustedLocalComputerUse,
       askInFullAccess: details?.askInFullAccess === true,
-      startsInOwnFolder: details?.startsInOwnFolder === true,
-      ownTempFilesSince:
-        typeof details?.ownTempFilesSince === "number" ? details.ownTempFilesSince : undefined,
+      allowOrdinaryDeletes: details?.allowOrdinaryDeletes === true,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -10195,8 +10193,7 @@ export class AgentDaemon extends EventEmitter {
         tool: opts.toolName,
         // Only requestApproval sets this (see its option).
         askInFullAccess: undefined,
-        startsInOwnFolder: undefined,
-        ownTempFilesSince: undefined,
+        allowOrdinaryDeletes: undefined,
       },
       opts.allowPersistence !== false,
     );
@@ -11786,10 +11783,8 @@ export class AgentDaemon extends EventEmitter {
        * and a task that can't show a card is still refused.
        */
       askInFullAccess?: boolean;
-      /** The caller runs the command only from inside the session's own temporary folder. */
-      startsInOwnFolder?: boolean;
-      /** Full access of an external runtime: clearing its own temporary files asks nothing. */
-      clearsOwnTempFiles?: boolean;
+      /** Full access of an external runtime: everyday deletes ask nothing (ordinary-deletes.ts). */
+      allowOrdinaryDeletes?: boolean;
       /** Counts as a no when nobody answers for this long, in place of the usual window. */
       answerWithinMs?: number;
       onUnanswered?: () => void;
@@ -11823,14 +11818,10 @@ export class AgentDaemon extends EventEmitter {
     delete enrichedDetails.appAccess;
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
-    delete enrichedDetails.startsInOwnFolder;
-    delete enrichedDetails.ownTempFilesSince;
+    delete enrichedDetails.allowOrdinaryDeletes;
     delete enrichedDetails.answerWithinMs;
-    if (opts?.clearsOwnTempFiles === true) {
-      enrichedDetails.ownTempFilesSince = this.taskRepo.findById(taskId)?.createdAt;
-    }
+    if (opts?.allowOrdinaryDeletes === true) enrichedDetails.allowOrdinaryDeletes = true;
     if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
-    if (opts?.startsInOwnFolder === true) enrichedDetails.startsInOwnFolder = true;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
       this.taskRepo,

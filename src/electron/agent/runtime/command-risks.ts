@@ -3,7 +3,10 @@
  * PermissionEngine asks because of these rules and the approval card quotes them, so the card
  * can't give a reason the check did not have.
  */
-import { irreversibleShellInvocations } from "../../../shared/irreversible-commands";
+import {
+  irreversibleShellInvocations,
+  type IrreversibleCommandOptions,
+} from "../../../shared/irreversible-commands";
 import {
   DD_PROGRAM,
   maskShellDataInPlace,
@@ -118,6 +121,7 @@ export function describeCommandRisks(
   command: string,
   /** Blanks out, at the same places, what the check did not ask about. */
   withoutAllowed: (command: string) => string = (text) => text,
+  irreversible: IrreversibleCommandOptions = {},
 ): {
   asks: boolean;
   risks: CommandRisk[];
@@ -128,7 +132,7 @@ export function describeCommandRisks(
     // Two rules can name the same command; the first reason stands.
     if (!risks.has(text)) risks.set(text, { reason, text });
   };
-  for (const text of irreversibleShellInvocations(command)) {
+  for (const text of irreversibleShellInvocations(command, irreversible)) {
     add("Can't be undone", text.length > MAX_EXCERPT ? `${text.slice(0, MAX_EXCERPT)}…` : text);
   }
   const { text: source, masked: readable } = maskShellDataInPlace(command);

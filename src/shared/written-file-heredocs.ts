@@ -150,7 +150,7 @@ function onlyHarmlessCommands(
 const unquote = (word: string): string => word.replace(/^(['"])(.*)\1$/, "$2");
 
 /** Whether what follows this text is read as commands, not as part of a string or a comment. */
-export function endsOutsideQuotesAndComments(text: string): boolean {
+function endsOutsideQuotesAndComments(text: string): boolean {
   let quote = "";
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];

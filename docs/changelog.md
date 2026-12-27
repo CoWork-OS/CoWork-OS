@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The folder menu under the message box shows each folder on one line with its location, fits more folders on the screen and can be used with the arrow keys. It no longer jumps above its button while you search, and the button that removes a folder shows its icon again in the Calm theme.
 - `.m4a`, `.ogg`, `.flac` and `.aac` files over 25 MB play in the file preview instead of failing.
 - A plan step that needs the result of a sub-agent it started now waits until the sub-agent is done, then goes on with that result. Before, the step was judged while the sub-agent was still at work, so it failed, and so did the later steps that built on it. Your messages, **Stop** and **Wrap up** still get through during the wait, and a step that only starts a sub-agent in the background does not wait.
 - A task whose early steps failed because their input did not exist yet is no longer reported as failed once the repair after the final check has done their work and the re-check passed. Before a failed step can fail a task, CoWork now also weighs what its tools and sub-agents returned, not only its commands and files. A missing file, a refused permission or a failed re-check still fails the task.

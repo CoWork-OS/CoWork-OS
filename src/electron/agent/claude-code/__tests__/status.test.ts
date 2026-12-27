@@ -15,17 +15,29 @@ describe("Claude Code status", () => {
     expect(isSupportedVersion(undefined)).toBe(false);
   });
 
-  it("returns the sign-in method and nothing about the account", () => {
-    const output = JSON.stringify({
-      loggedIn: true,
-      authMethod: "claude.ai",
-      apiProvider: "firstParty",
-      email: "someone@example.org",
-      orgId: "org-1",
-      orgName: "Example",
-      subscriptionType: "max",
+  it("returns the sign-in method and only a fingerprint of the account", () => {
+    const read = (account: object) =>
+      parseSignIn(
+        JSON.stringify({
+          loggedIn: true,
+          authMethod: "claude.ai",
+          apiProvider: "firstParty",
+          email: "someone@example.org",
+          orgId: "org-1",
+          orgName: "Example",
+          subscriptionType: "max",
+          ...account,
+        }),
+      );
+    const signIn = read({});
+    expect(signIn).toEqual({
+      signedIn: true,
+      method: "claude_account",
+      account: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
-    expect(parseSignIn(output)).toEqual({ signedIn: true, method: "claude_account" });
+    expect(read({ subscriptionType: "pro" })).toEqual(signIn);
+    expect(read({ email: "other@example.org" })?.account).not.toBe(signIn?.account);
+    expect(read({ orgId: "org-2" })?.account).not.toBe(signIn?.account);
   });
 
   it.each([

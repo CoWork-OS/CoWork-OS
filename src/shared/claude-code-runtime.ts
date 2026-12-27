@@ -97,13 +97,17 @@ export interface ClaudeCodeLimits {
    */
   state: "available" | "not_applicable" | "unavailable" | "unchecked";
   windows: ClaudeCodeLimitWindow[];
+  /** How many limits were reported in a form CoWork can't read, so `windows` lacks them. */
+  unreadable?: number;
   extraUsage?: { enabled: boolean; percent?: number };
   /** When the figures in `windows` were read. A failed refresh keeps the older time. */
   checkedAt?: number;
-  /** The last refresh failed; `windows` may hold older figures. */
-  refreshFailed?: boolean;
-  /** Not before this time, after a failed or rate-limited read. */
+  /** When the last refresh failed; `windows` may hold older figures. */
+  failedAt?: number;
+  /** No automatic read before this time, after a failed one. */
   retryAt?: number;
+  /** Reading the limits would now cost a model call, so CoWork no longer asks. */
+  stopped?: boolean;
   notice?: ClaudeCodeLimitNotice;
 }
 

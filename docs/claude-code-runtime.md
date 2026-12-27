@@ -37,7 +37,7 @@ No other model provider is needed. CoWork never moves a session out of Claude Co
 | CoWork reads | From |
 | --- | --- |
 | The version | `claude --version` |
-| Whether you are signed in, and the kind of sign-in | `claude auth status --json`. Account name, email, organization and plan are dropped before anything else sees the answer |
+| Whether you are signed in, and the kind of sign-in | `claude auth status --json`. Account name, email, organization and plan are dropped before anything else sees the answer. To notice a switch to another account, the desktop app keeps a fingerprint made with a random key in memory until it closes |
 | The conversation it shows you | The output of the session it started |
 | The conversation's id, kept in the session's log so a follow-up can continue it | The same output |
 | Plan limits | See [Plan limits](#plan-limits) |
@@ -141,12 +141,12 @@ CoWork used to run Claude Code through the acpx adapter. That route is gone for 
 Settings shows how much of your 5-hour, weekly and per-model weekly limits is used, when each resets, and whether extra usage is on. A Claude Code session shows the fullest limit as a small ring under the message box; click it for all of them. The ring changes color when a limit is close, reached, or when extra usage is being billed.
 
 - **Source.** The structured report behind Claude Code's `/usage` command, and the limit notices it sends during a turn. Anthropic marks the report as experimental, so it can change or disappear.
-- **How often.** When you open the Claude Code settings or a Claude Code session, every ten minutes while that session is on screen, after a turn, and when you choose **Refresh**. Automatic reads are at least five minutes apart, and failures wait longer each time.
+- **How often.** When you open the Claude Code settings or a Claude Code session, about every five minutes while either is on screen, after a turn, right after a limit resets, and when you choose **Refresh**. Other automatic reads are at least five minutes apart, and failures wait longer each time. **Refresh** also works during that wait. The panel says how long ago the figures were read, and when a refresh failed.
 - **Cost.** `/usage` makes no model call. CoWork checks that on every read and stops asking if a version ever makes one.
 - **What is kept.** Percentages, the name of each limit, reset times and the state of extra usage, in memory only.
-- **What it means.** The figures are Claude Code's own, include your use outside CoWork, and may lag. CoWork only shows them. It never uses them to change your account, model or runtime.
+- **What it means.** The figures are Claude Code's own, include your use outside CoWork, and don't include your use since they were read. A limit that has reset since then shows no percentage until the next read, and the figures of one account are removed when CoWork sees another one. CoWork only shows them. It never uses them to change your account, model or runtime.
 
-With an API key or a cloud provider there are no plan limits, and Settings says so. What can't be read is left out instead of guessed.
+With an API key or a cloud provider there are no plan limits, and Settings says so. What can't be read is left out instead of guessed, and the panel says so.
 
 ## Troubleshooting
 

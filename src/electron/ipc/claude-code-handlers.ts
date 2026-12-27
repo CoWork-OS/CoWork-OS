@@ -14,10 +14,13 @@ import {
 import type { SendQueuedNowInput } from "../../shared/queued-task-input";
 import { CLAUDE_CODE_EFFORTS, CLAUDE_CODE_MODELS, type Task } from "../../shared/types";
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
-import { checkClaudeStatus } from "../agent/claude-code/status";
+import { checkClaudeStatus, type ClaudeCodeAccountStatus } from "../agent/claude-code/status";
 import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
+
+/** Opening the limits looks again who is signed in, unless that was just done. */
+const ACCOUNT_CHECK_INTERVAL_MS = 10 * 1000;
 
 const enabledSchema = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(true), acceptedDisclosureVersion: z.number().int() }).strict(),
@@ -46,7 +49,7 @@ const newSessionSchema = z
 
 export interface ClaudeCodeIpcDeps {
   getMainWindow: () => BrowserWindow | null;
-  checkStatus?: () => Promise<ClaudeCodeStatus>;
+  checkStatus?: () => Promise<ClaudeCodeAccountStatus>;
   /** Refuses a window that is bound to someone who may not manage this task. */
   authorizeTask: (event: IpcMainInvokeEvent, taskId: string) => Promise<unknown>;
   /** Saves the choice; it refuses a session that does not run in Claude Code. */
@@ -71,7 +74,9 @@ export function isMainWindowSender(
 export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   const checkStatus = deps.checkStatus ?? checkClaudeStatus;
   let status: ClaudeCodeStatus | null = null;
-  let checking: Promise<ClaudeCodeStatus> | null = null;
+  let checking: Promise<ClaudeCodeAccountStatus> | null = null;
+  /** The sign-in the shown limits belong to. */
+  let signIn: string | undefined;
 
   const state = (): ClaudeCodeState => ({
     enabled: ClaudeCodeSettingsManager.isEnabled(),
@@ -85,10 +90,14 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     checking ??= checkStatus().finally(() => {
       checking = null;
     });
-    const next = await checking;
-    // Figures of one sign-in must not be shown for another.
-    if (status && (status.signedIn !== next.signedIn || status.method !== next.method)) {
-      claudeCodeUsageLimits.reset();
+    // The account's fingerprint stays here; the window gets the rest.
+    const { account, ...next } = await checking;
+    // A check that failed says nothing about who is signed in.
+    if (!next.problem) {
+      const current = JSON.stringify([next.signedIn, next.method, account]);
+      // Figures of one sign-in must not be shown for another.
+      if (signIn !== undefined && signIn !== current) claudeCodeUsageLimits.reset();
+      signIn = current;
     }
     status = next;
     return next;
@@ -164,7 +173,9 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   handle(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const { refresh } = validateInput(limitsSchema, raw, "Claude Code limits");
     if (ClaudeCodeSettingsManager.isEnabled()) {
-      const current = status ?? (await check());
+      // Someone can switch accounts in a terminal at any time, so look before showing figures.
+      const recent = status && Math.abs(Date.now() - status.checkedAt) < ACCOUNT_CHECK_INTERVAL_MS;
+      const current = status && recent ? status : await check();
       if (current.supported && current.signedIn) {
         await claudeCodeUsageLimits.refresh(refresh ? "person" : "automatic");
       }

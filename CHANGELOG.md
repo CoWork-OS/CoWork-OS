@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Claude Code plan limits no longer show outdated figures as if they were current. A limit that has reset shows no percentage until it is read again, and another account's figures are removed. The panel updates about every five minutes while it is open, says how old its figures are, and tells you when a refresh failed or a limit could not be read. See [Plan limits](docs/claude-code-runtime.md#plan-limits).
 - A Claude Code session in **Full access** no longer stands still for hours when nobody answers an approval. After 15 minutes the step counts as not allowed, and the work goes on without it. See [Full access while you are away](docs/claude-code-runtime.md#full-access-while-you-are-away).
 - Fewer needless approvals: a variable named `dd` or the word "format" in a script is no longer taken for a command that erases a disk. In Full access, Claude Code may also delete temporary files made since the session began, and Python's cache folders, without asking.
 - Side Chat works beside a session that runs in Claude Code. It failed before; now your default connected model answers it.

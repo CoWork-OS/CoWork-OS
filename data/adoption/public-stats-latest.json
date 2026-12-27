@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-26T09:52:47.366Z",
-  "generatedDay": "2026-12-26",
+  "generatedAt": "2026-12-27T10:12:32.442Z",
+  "generatedDay": "2026-12-27",
   "privacy": {
     "source": "Public GitHub/npm APIs plus owner-only GitHub traffic APIs when available.",
     "appTelemetry": false,
@@ -13,13 +13,13 @@
       "fullName": "CoWork-OS/CoWork-OS",
       "htmlUrl": "https://github.com/CoWork-OS/CoWork-OS",
       "defaultBranch": "main",
-      "stars": 587,
-      "forks": 130,
+      "stars": 589,
+      "forks": 132,
       "watchers": 3,
-      "openIssues": 18,
+      "openIssues": 21,
       "archived": false,
-      "pushedAt": "2026-12-26T09:47:15Z",
-      "updatedAt": "2026-12-25T13:32:00Z"
+      "pushedAt": "2026-12-27T09:47:51Z",
+      "updatedAt": "2026-12-27T06:23:18Z"
     },
     "releases": {
       "releaseCount": 64,
@@ -29,13 +29,13 @@
         "publishedAt": "2026-12-23T16:52:14Z",
         "htmlUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/tag/v0.5.66"
       },
-      "totalAssetDownloadCount": 23683,
-      "totalInstallAssetDownloadCount": 12435,
-      "metadataAssetDownloadCount": 11248,
+      "totalAssetDownloadCount": 23955,
+      "totalInstallAssetDownloadCount": 12641,
+      "metadataAssetDownloadCount": 11314,
       "platformTotals": {
-        "macos": 8953,
-        "server": 428,
-        "windows": 3054
+        "macos": 8990,
+        "server": 435,
+        "windows": 3216
       },
       "assets": [
         {
@@ -45,9 +45,9 @@
           "assetName": "builder-debug.yml",
           "platform": "metadata",
           "sizeBytes": 848,
-          "downloadCount": 6,
+          "downloadCount": 8,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/builder-debug.yml",
-          "previousDownloadCount": 4,
+          "previousDownloadCount": 6,
           "deltaSincePreviousSnapshot": 2
         },
         {
@@ -57,10 +57,10 @@
           "assetName": "CoWork-OS-0.5.66-arm64-mac.zip",
           "platform": "macos",
           "sizeBytes": 386141282,
-          "downloadCount": 56,
+          "downloadCount": 71,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-0.5.66-arm64-mac.zip",
-          "previousDownloadCount": 37,
-          "deltaSincePreviousSnapshot": 19
+          "previousDownloadCount": 56,
+          "deltaSincePreviousSnapshot": 15
         },
         {
           "releaseTag": "v0.5.66",
@@ -69,9 +69,9 @@
           "assetName": "CoWork-OS-0.5.66-arm64-mac.zip.blockmap",
           "platform": "metadata",
           "sizeBytes": 404256,
-          "downloadCount": 7,
+          "downloadCount": 8,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-0.5.66-arm64-mac.zip.blockmap",
-          "previousDownloadCount": 6,
+          "previousDownloadCount": 7,
           "deltaSincePreviousSnapshot": 1
         },
         {
@@ -81,10 +81,10 @@
           "assetName": "CoWork-OS-0.5.66-arm64.dmg",
           "platform": "macos",
           "sizeBytes": 400617142,
-          "downloadCount": 30,
+          "downloadCount": 38,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-0.5.66-arm64.dmg",
-          "previousDownloadCount": 24,
-          "deltaSincePreviousSnapshot": 6
+          "previousDownloadCount": 30,
+          "deltaSincePreviousSnapshot": 8
         },
         {
           "releaseTag": "v0.5.66",
@@ -93,9 +93,9 @@
           "assetName": "CoWork-OS-0.5.66-arm64.dmg.blockmap",
           "platform": "metadata",
           "sizeBytes": 418390,
-          "downloadCount": 5,
+          "downloadCount": 6,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-0.5.66-arm64.dmg.blockmap",
-          "previousDownloadCount": 4,
+          "previousDownloadCount": 5,
           "deltaSincePreviousSnapshot": 1
         },
         {
@@ -105,10 +105,10 @@
           "assetName": "cowork-os-cli-linux-x64-v0.5.66.tar.gz",
           "platform": "server",
           "sizeBytes": 269782096,
-          "downloadCount": 6,
+          "downloadCount": 9,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/cowork-os-cli-linux-x64-v0.5.66.tar.gz",
-          "previousDownloadCount": 5,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 6,
+          "deltaSincePreviousSnapshot": 3
         },
         {
           "releaseTag": "v0.5.66",
@@ -117,10 +117,10 @@
           "assetName": "cowork-os-cli-linux-x64-v0.5.66.tar.gz.sha256",
           "platform": "metadata",
           "sizeBytes": 105,
-          "downloadCount": 7,
+          "downloadCount": 9,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/cowork-os-cli-linux-x64-v0.5.66.tar.gz.sha256",
-          "previousDownloadCount": 6,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 7,
+          "deltaSincePreviousSnapshot": 2
         },
         {
           "releaseTag": "v0.5.66",
@@ -129,9 +129,9 @@
           "assetName": "cowork-os-server-linux-x64-v0.5.66.tar.gz",
           "platform": "server",
           "sizeBytes": 329633785,
-          "downloadCount": 7,
+          "downloadCount": 9,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/cowork-os-server-linux-x64-v0.5.66.tar.gz",
-          "previousDownloadCount": 5,
+          "previousDownloadCount": 7,
           "deltaSincePreviousSnapshot": 2
         },
         {
@@ -141,10 +141,10 @@
           "assetName": "cowork-os-server-linux-x64-v0.5.66.tar.gz.sha256",
           "platform": "metadata",
           "sizeBytes": 108,
-          "downloadCount": 6,
+          "downloadCount": 8,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/cowork-os-server-linux-x64-v0.5.66.tar.gz.sha256",
           "previousDownloadCount": 6,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 2
         },
         {
           "releaseTag": "v0.5.66",
@@ -153,10 +153,10 @@
           "assetName": "CoWork-OS-Setup-0.5.66.exe",
           "platform": "windows",
           "sizeBytes": 332016878,
-          "downloadCount": 129,
+          "downloadCount": 251,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-Setup-0.5.66.exe",
-          "previousDownloadCount": 78,
-          "deltaSincePreviousSnapshot": 51
+          "previousDownloadCount": 129,
+          "deltaSincePreviousSnapshot": 122
         },
         {
           "releaseTag": "v0.5.66",
@@ -165,10 +165,10 @@
           "assetName": "CoWork-OS-Setup-0.5.66.exe.blockmap",
           "platform": "metadata",
           "sizeBytes": 347036,
-          "downloadCount": 27,
+          "downloadCount": 31,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/CoWork-OS-Setup-0.5.66.exe.blockmap",
-          "previousDownloadCount": 21,
-          "deltaSincePreviousSnapshot": 6
+          "previousDownloadCount": 27,
+          "deltaSincePreviousSnapshot": 4
         },
         {
           "releaseTag": "v0.5.66",
@@ -177,10 +177,10 @@
           "assetName": "latest-mac.yml",
           "platform": "metadata",
           "sizeBytes": 544,
-          "downloadCount": 69,
+          "downloadCount": 101,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/latest-mac.yml",
-          "previousDownloadCount": 49,
-          "deltaSincePreviousSnapshot": 20
+          "previousDownloadCount": 69,
+          "deltaSincePreviousSnapshot": 32
         },
         {
           "releaseTag": "v0.5.66",
@@ -189,10 +189,10 @@
           "assetName": "latest.yml",
           "platform": "metadata",
           "sizeBytes": 350,
-          "downloadCount": 53,
+          "downloadCount": 68,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/latest.yml",
-          "previousDownloadCount": 39,
-          "deltaSincePreviousSnapshot": 14
+          "previousDownloadCount": 53,
+          "deltaSincePreviousSnapshot": 15
         },
         {
           "releaseTag": "v0.5.66",
@@ -201,10 +201,10 @@
           "assetName": "registry-packages-0.5.66-0530688913056209b97e614921f814d71f317678.tar.gz",
           "platform": "server",
           "sizeBytes": 126535808,
-          "downloadCount": 11,
+          "downloadCount": 13,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.66/registry-packages-0.5.66-0530688913056209b97e614921f814d71f317678.tar.gz",
           "previousDownloadCount": 11,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 2
         },
         {
           "releaseTag": "v0.5.65",
@@ -215,8 +215,8 @@
           "sizeBytes": 848,
           "downloadCount": 3,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.65/builder-debug.yml",
-          "previousDownloadCount": 2,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 3,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.65",
@@ -321,10 +321,10 @@
           "assetName": "CoWork-OS-Setup-0.5.65.exe",
           "platform": "windows",
           "sizeBytes": 332017820,
-          "downloadCount": 14,
+          "downloadCount": 54,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.65/CoWork-OS-Setup-0.5.65.exe",
           "previousDownloadCount": 14,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 40
         },
         {
           "releaseTag": "v0.5.65",
@@ -333,10 +333,10 @@
           "assetName": "CoWork-OS-Setup-0.5.65.exe.blockmap",
           "platform": "metadata",
           "sizeBytes": 347184,
-          "downloadCount": 6,
+          "downloadCount": 7,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.65/CoWork-OS-Setup-0.5.65.exe.blockmap",
           "previousDownloadCount": 6,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 1
         },
         {
           "releaseTag": "v0.5.65",
@@ -383,8 +383,8 @@
           "sizeBytes": 848,
           "downloadCount": 16,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/builder-debug.yml",
-          "previousDownloadCount": 15,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 16,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.64",
@@ -393,10 +393,10 @@
           "assetName": "CoWork-OS-0.5.64-arm64-mac.zip",
           "platform": "macos",
           "sizeBytes": 370454543,
-          "downloadCount": 5971,
+          "downloadCount": 5984,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/CoWork-OS-0.5.64-arm64-mac.zip",
           "previousDownloadCount": 5971,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 13
         },
         {
           "releaseTag": "v0.5.64",
@@ -405,10 +405,10 @@
           "assetName": "CoWork-OS-0.5.64-arm64-mac.zip.blockmap",
           "platform": "metadata",
           "sizeBytes": 383427,
-          "downloadCount": 11,
+          "downloadCount": 12,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/CoWork-OS-0.5.64-arm64-mac.zip.blockmap",
           "previousDownloadCount": 11,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 1
         },
         {
           "releaseTag": "v0.5.64",
@@ -417,9 +417,9 @@
           "assetName": "CoWork-OS-0.5.64-arm64.dmg",
           "platform": "macos",
           "sizeBytes": 384486195,
-          "downloadCount": 211,
+          "downloadCount": 212,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/CoWork-OS-0.5.64-arm64.dmg",
-          "previousDownloadCount": 210,
+          "previousDownloadCount": 211,
           "deltaSincePreviousSnapshot": 1
         },
         {
@@ -443,8 +443,8 @@
           "sizeBytes": 323232918,
           "downloadCount": 51,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/cowork-os-server-linux-x64-v0.5.64.tar.gz",
-          "previousDownloadCount": 50,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 51,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.64",
@@ -453,10 +453,10 @@
           "assetName": "cowork-os-server-linux-x64-v0.5.64.tar.gz.sha256",
           "platform": "metadata",
           "sizeBytes": 108,
-          "downloadCount": 11,
+          "downloadCount": 12,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/cowork-os-server-linux-x64-v0.5.64.tar.gz.sha256",
           "previousDownloadCount": 11,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 1
         },
         {
           "releaseTag": "v0.5.64",
@@ -467,8 +467,8 @@
           "sizeBytes": 319710969,
           "downloadCount": 835,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/CoWork-OS-Setup-0.5.64.exe",
-          "previousDownloadCount": 833,
-          "deltaSincePreviousSnapshot": 2
+          "previousDownloadCount": 835,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.64",
@@ -477,10 +477,10 @@
           "assetName": "CoWork-OS-Setup-0.5.64.exe.blockmap",
           "platform": "metadata",
           "sizeBytes": 333625,
-          "downloadCount": 71,
+          "downloadCount": 73,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/CoWork-OS-Setup-0.5.64.exe.blockmap",
-          "previousDownloadCount": 67,
-          "deltaSincePreviousSnapshot": 4
+          "previousDownloadCount": 71,
+          "deltaSincePreviousSnapshot": 2
         },
         {
           "releaseTag": "v0.5.64",
@@ -501,10 +501,10 @@
           "assetName": "latest.yml",
           "platform": "metadata",
           "sizeBytes": 350,
-          "downloadCount": 283,
+          "downloadCount": 284,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/latest.yml",
           "previousDownloadCount": 283,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 1
         },
         {
           "releaseTag": "v0.5.64",
@@ -515,8 +515,8 @@
           "sizeBytes": 114958664,
           "downloadCount": 33,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.64/registry-packages-0.5.64-2cab177538bedd99903418b4db97c3e3db573fb1.tar.gz",
-          "previousDownloadCount": 31,
-          "deltaSincePreviousSnapshot": 2
+          "previousDownloadCount": 33,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.63",
@@ -623,8 +623,8 @@
           "sizeBytes": 333826,
           "downloadCount": 81,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.63/CoWork-OS-Setup-0.5.63.exe.blockmap",
-          "previousDownloadCount": 80,
-          "deltaSincePreviousSnapshot": 1
+          "previousDownloadCount": 81,
+          "deltaSincePreviousSnapshot": 0
         },
         {
           "releaseTag": "v0.5.63",
@@ -765,10 +765,10 @@
           "assetName": "CoWork-OS-Setup-0.5.62.exe.blockmap",
           "platform": "metadata",
           "sizeBytes": 334367,
-          "downloadCount": 52,
+          "downloadCount": 53,
           "browserDownloadUrl": "https://github.com/CoWork-OS/CoWork-OS/releases/download/v0.5.62/CoWork-OS-Setup-0.5.62.exe.blockmap",
           "previousDownloadCount": 52,
-          "deltaSincePreviousSnapshot": 0
+          "deltaSincePreviousSnapshot": 1
         },
         {
           "releaseTag": "v0.5.62",
@@ -4101,14 +4101,9 @@
       "views": {
         "status": "available",
         "data": {
-          "count": 1826,
-          "uniques": 1000,
+          "count": 1859,
+          "uniques": 1019,
           "views": [
-            {
-              "timestamp": "2026-12-12T00:00:00Z",
-              "count": 122,
-              "uniques": 69
-            },
             {
               "timestamp": "2026-12-13T00:00:00Z",
               "count": 119,
@@ -4173,6 +4168,11 @@
               "timestamp": "2026-12-25T00:00:00Z",
               "count": 86,
               "uniques": 71
+            },
+            {
+              "timestamp": "2026-12-26T00:00:00Z",
+              "count": 155,
+              "uniques": 119
             }
           ]
         }
@@ -4180,14 +4180,9 @@
       "clones": {
         "status": "available",
         "data": {
-          "count": 14420,
-          "uniques": 1979,
+          "count": 17212,
+          "uniques": 2082,
           "clones": [
-            {
-              "timestamp": "2026-12-12T00:00:00Z",
-              "count": 380,
-              "uniques": 153
-            },
             {
               "timestamp": "2026-12-13T00:00:00Z",
               "count": 260,
@@ -4252,6 +4247,11 @@
               "timestamp": "2026-12-25T00:00:00Z",
               "count": 3584,
               "uniques": 469
+            },
+            {
+              "timestamp": "2026-12-26T00:00:00Z",
+              "count": 3172,
+              "uniques": 348
             }
           ]
         }
@@ -4261,33 +4261,33 @@
         "data": [
           {
             "referrer": "Google",
-            "count": 158,
-            "uniques": 134
+            "count": 157,
+            "uniques": 136
           },
           {
             "referrer": "github.com",
-            "count": 114,
-            "uniques": 79
+            "count": 121,
+            "uniques": 81
           },
           {
             "referrer": "chatgpt.com",
-            "count": 67,
-            "uniques": 55
+            "count": 66,
+            "uniques": 54
           },
           {
             "referrer": "search.brave.com",
             "count": 28,
-            "uniques": 13
+            "uniques": 14
           },
           {
             "referrer": "Bing",
-            "count": 22,
-            "uniques": 17
+            "count": 23,
+            "uniques": 18
           },
           {
             "referrer": "coworkosapp.com",
-            "count": 12,
-            "uniques": 10
+            "count": 13,
+            "uniques": 11
           },
           {
             "referrer": "t.co",
@@ -4300,12 +4300,12 @@
             "uniques": 2
           },
           {
-            "referrer": "yandex.ru",
+            "referrer": "sourceforge.net",
             "count": 2,
             "uniques": 2
           },
           {
-            "referrer": "diedong.com",
+            "referrer": "Yahoo",
             "count": 2,
             "uniques": 1
           }
@@ -4317,32 +4317,32 @@
           {
             "path": "/CoWork-OS/CoWork-OS",
             "title": "Overview",
-            "count": 465,
-            "uniques": 336
+            "count": 454,
+            "uniques": 322
           },
           {
             "path": "/cowork-os/cowork-os",
             "title": "Overview",
-            "count": 230,
-            "uniques": 181
+            "count": 235,
+            "uniques": 185
           },
           {
             "path": "/CoWork-OS/CoWork-OS/releases/tag/v0.5.64",
             "title": "/releases/tag/v0.5.64",
-            "count": 76,
-            "uniques": 54
+            "count": 67,
+            "uniques": 50
           },
           {
             "path": "/CoWork-OS/CoWork-OS/releases",
             "title": "/releases",
-            "count": 55,
-            "uniques": 46
+            "count": 52,
+            "uniques": 42
           },
           {
             "path": "/CoWork-OS/CoWork-OS/blob/main/i18n/README.zh-CN.md",
             "title": "/blob/main/i18n/README.zh-CN.md",
-            "count": 47,
-            "uniques": 31
+            "count": 50,
+            "uniques": 33
           },
           {
             "path": "/CoWork-OS/CoWork-OS/pulls",
@@ -4353,26 +4353,26 @@
           {
             "path": "/CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-today.webp",
             "title": "/blob/main/resources/branding/images/readme-today.webp",
-            "count": 30,
-            "uniques": 27
-          },
-          {
-            "path": "/CoWork-OS/CoWork-OS/issues",
-            "title": "/issues",
-            "count": 24,
-            "uniques": 17
+            "count": 34,
+            "uniques": 30
           },
           {
             "path": "/CoWork-OS/CoWork-OS/releases/tag/v0.5.66",
             "title": "/releases/tag/v0.5.66",
-            "count": 22,
-            "uniques": 20
+            "count": 28,
+            "uniques": 24
+          },
+          {
+            "path": "/CoWork-OS/CoWork-OS/issues",
+            "title": "/issues",
+            "count": 23,
+            "uniques": 17
           },
           {
             "path": "/CoWork-OS/CoWork-OS/blob/main/resources/branding/images/readme-approval.webp",
             "title": "/blob/main/resources/branding/images/readme-approval.webp",
-            "count": 18,
-            "uniques": 15
+            "count": 14,
+            "uniques": 11
           }
         ]
       }
@@ -4385,27 +4385,27 @@
     "downloads": {
       "lastDay": {
         "period": "last-day",
-        "downloads": 105,
-        "start": "2026-12-25",
-        "end": "2026-12-25"
+        "downloads": 46,
+        "start": "2026-12-26",
+        "end": "2026-12-26"
       },
       "lastWeek": {
         "period": "last-week",
-        "downloads": 787,
-        "start": "2026-12-19",
-        "end": "2026-12-25"
+        "downloads": 816,
+        "start": "2026-12-20",
+        "end": "2026-12-26"
       },
       "lastMonth": {
         "period": "last-month",
-        "downloads": 2369,
-        "start": "2026-11-26",
-        "end": "2026-12-25"
+        "downloads": 2404,
+        "start": "2026-11-27",
+        "end": "2026-12-26"
       },
       "allTime": {
         "period": "all-time",
-        "downloads": 13701,
-        "start": "2025-06-26",
-        "end": "2026-12-26",
+        "downloads": 13747,
+        "start": "2025-06-27",
+        "end": "2026-12-27",
         "packageFirstPublished": "2026-02-01",
         "coverage": "complete"
       }
@@ -4413,13 +4413,13 @@
   },
   "deltas": {
     "releaseDownloads": {
-      "totalDeltaSincePreviousSnapshot": 85,
+      "totalDeltaSincePreviousSnapshot": 206,
       "platformDeltasSincePreviousSnapshot": {
-        "macos": 26,
-        "server": 6,
-        "windows": 53
+        "macos": 37,
+        "server": 7,
+        "windows": 162
       }
     },
-    "previousSnapshotGeneratedAt": "2026-12-25T10:25:36.402Z"
+    "previousSnapshotGeneratedAt": "2026-12-26T09:52:47.366Z"
   }
 }

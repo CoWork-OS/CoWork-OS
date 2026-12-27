@@ -51,6 +51,7 @@ export type VideoShortcut =
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2, 0.5];
 const FRAME_SECONDS = 1 / 30;
 const IDLE_MS = 2200;
+const SLOW_LOAD_MS = 1500;
 
 /** "0:02", "1:05", "1:02:09". */
 export function formatVideoTime(seconds: number): string {
@@ -112,6 +113,25 @@ export function nextPlaybackRate(rate: number): number {
 }
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+/** A spinner that says what takes so long once the wait is noticeable. */
+function VideoLoading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SLOW_LOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="video-lightbox-loading" role="status">
+      <div className="image-lightbox-spinner" aria-label="Loading video" />
+      {slow && (
+        <p className="video-lightbox-loading-text">
+          Preparing a preview. Large videos can take a few minutes the first time.
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Full-viewport video player that matches ImageLightbox: dimmed, blurred backdrop with the
@@ -458,7 +478,7 @@ export function VideoLightbox({
 
       <div className="image-lightbox-stage video-lightbox-stage">
         {!src ? (
-          <div className="image-lightbox-spinner" aria-label="Loading video" />
+          <VideoLoading />
         ) : playbackError ? (
           <div className="video-lightbox-error" onClick={(event) => event.stopPropagation()}>
             <p className="video-lightbox-error-title">This video can't be played here</p>

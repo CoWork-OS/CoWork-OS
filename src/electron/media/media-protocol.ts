@@ -15,7 +15,7 @@ const ALLOWED_MIME_TYPES = new Set([
   "audio/wav",
   "image/png",
 ]);
-const ALLOWED_EXTENSIONS = new Set([".mp4", ".webm", ".mp3", ".wav", ".png"]);
+const ALLOWED_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mp3", ".wav", ".png"]);
 
 type MediaTokenRecord = {
   resolvedPath: string;

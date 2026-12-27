@@ -560,11 +560,7 @@ import { registerTaskToolUsageHandlers } from "./task-tool-usage-handlers";
 import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
-import {
-  buildVideoPreviewProbeArgs,
-  buildVideoPreviewTranscodeArgs,
-  canPlayVideoAsIs,
-} from "./video-preview-transcode";
+import { prepareVideoPreviewCopy, VIDEO_PREVIEW_CACHE_DIR } from "./video-preview-transcode";
 import { YouTubeQuestionService } from "../youtube";
 import { assertYouTubeIngestionAccess, createYouTubeIngestionOptions } from "../youtube/access";
 
@@ -944,104 +940,6 @@ function warnLargeTaskEventPayloads(
   );
 }
 const ProfileNameSchema = z.string().trim().min(1).max(80);
-const VIDEO_PREVIEW_CACHE_DIR = path.join(os.tmpdir(), "cowork-video-preview-cache");
-const VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS = 60_000;
-const MAX_TRANSCODED_VIDEO_PREVIEW_SIZE = 64 * 1024 * 1024;
-
-let ffmpegCheckedAt = 0;
-let ffmpegAvailable: boolean | null = null;
-
-const isFfmpegInstalled = async (): Promise<boolean> => {
-  const now = Date.now();
-  if (ffmpegAvailable !== null && now - ffmpegCheckedAt < 5 * 60 * 1000) {
-    return ffmpegAvailable;
-  }
-
-  ffmpegCheckedAt = now;
-  try {
-    await execFileAsync("ffmpeg", ["-version"], { timeout: 5_000 });
-    ffmpegAvailable = true;
-    return true;
-  } catch {
-    ffmpegAvailable = false;
-    return false;
-  }
-};
-
-const sanitizeVideoPreviewBaseName = (resolvedPath: string): string => {
-  const baseName = path.basename(resolvedPath, path.extname(resolvedPath));
-  const normalized = baseName.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-  return normalized.length > 0 ? normalized.slice(0, 80) : "video-preview";
-};
-
-const getCachedVideoPreviewPath = (resolvedPath: string, stats: fsSync.Stats): string => {
-  const safeBase = sanitizeVideoPreviewBaseName(resolvedPath);
-  return path.join(
-    VIDEO_PREVIEW_CACHE_DIR,
-    `${safeBase}-${stats.size}-${Math.floor(stats.mtimeMs)}.webm`,
-  );
-};
-
-const generateTranscodedVideoPreviewDataUrl = async (
-  resolvedPath: string,
-  stats: fsSync.Stats,
-): Promise<string | null> => {
-  if (stats.size > MAX_TRANSCODED_VIDEO_PREVIEW_SIZE) {
-    return null;
-  }
-
-  const hasFfmpeg = await isFfmpegInstalled();
-  if (!hasFfmpeg) {
-    return null;
-  }
-
-  try {
-    const { stdout } = await execFileAsync("ffprobe", buildVideoPreviewProbeArgs(resolvedPath), {
-      timeout: VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS,
-    });
-    if (canPlayVideoAsIs(String(stdout))) return null;
-  } catch {
-    // Without an answer from ffprobe, make the copy that is sure to play.
-  }
-
-  try {
-    await fs.mkdir(VIDEO_PREVIEW_CACHE_DIR, { recursive: true });
-    const previewPath = getCachedVideoPreviewPath(resolvedPath, stats);
-
-    try {
-      await fs.access(previewPath);
-    } catch {
-      const tempOutputPath = `${previewPath}.${process.pid}.tmp.webm`;
-      try {
-        await execFileAsync(
-          "ffmpeg",
-          buildVideoPreviewTranscodeArgs(resolvedPath, tempOutputPath),
-          {
-            timeout: VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS,
-            maxBuffer: 8 * 1024 * 1024,
-          },
-        );
-        await fs.rename(tempOutputPath, previewPath);
-      } catch (ffmpegError) {
-        // Clean up partial output before re-throwing so the outer catch can log and return null.
-        try {
-          await fs.unlink(tempOutputPath);
-        } catch {
-          /* ignore if never created */
-        }
-        throw ffmpegError;
-      }
-    }
-
-    const previewBuffer = await fs.readFile(previewPath);
-    return `data:video/webm;base64,${previewBuffer.toString("base64")}`;
-  } catch (error) {
-    logger.warn(
-      `Video preview transcode failed for ${resolvedPath}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return null;
-  }
-};
 
 const isMacSystemSettingsTarget = (value: unknown): value is MacSystemSettingsTarget =>
   value === "microphone" || value === "dictation" || value === "accessibility";
@@ -2971,7 +2869,7 @@ export async function setupIpcHandlers(
           ".eslintrc",
         ];
         const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"];
-        const videoExtensions = [".mp4", ".webm"];
+        const videoExtensions = [".mp4", ".mov", ".webm"];
         const audioExtensions = [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"];
 
         if (ext === ".md" || ext === ".markdown") return "markdown";
@@ -3044,7 +2942,6 @@ export async function setupIpcHandlers(
       const MAX_PDF_SIZE = 75 * 1024 * 1024; // 75MB
       const MAX_PDF_BASE64_SIZE = 25 * 1024 * 1024; // 25MB for inline review surfaces
       const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
-      const MAX_VIDEO_SIZE = 500 * 1024 * 1024; // 500MB
       const MAX_AUDIO_SIZE = 200 * 1024 * 1024; // 200MB
       const MAX_PPTX_VIEWER_SIZE = 50 * 1024 * 1024; // 50MB before hard-stop
       const MAX_XLSX_SIZE = 20 * 1024 * 1024; // 20MB for spreadsheets
@@ -3056,12 +2953,6 @@ export async function setupIpcHandlers(
         return {
           success: false,
           error: "File too large for preview (max 10MB for images)",
-        };
-      }
-      if (fileType === "video" && stats.size > MAX_VIDEO_SIZE) {
-        return {
-          success: false,
-          error: "File too large for preview (max 500MB for videos)",
         };
       }
       if (fileType === "audio" && stats.size > MAX_AUDIO_SIZE) {
@@ -3246,18 +3137,24 @@ export async function setupIpcHandlers(
           }
 
           case "video": {
-            mimeType =
-              ((mime.lookup(fileReadPath) || undefined) as string | undefined) || undefined;
-            if (!mimeType || (mimeType !== "video/mp4" && mimeType !== "video/webm")) {
-              return { success: false, error: "Unsupported video type" };
-            }
-            if (mimeType === "video/mp4") {
-              const transcodedPreviewUrl = await generateTranscodedVideoPreviewDataUrl(
-                fileReadPath,
-                stats,
-              );
-              if (transcodedPreviewUrl) {
-                playbackUrl = transcodedPreviewUrl;
+            // A MOV that plays as it is holds the same streams as an MP4, and is served as one.
+            mimeType = extension === ".webm" ? "video/webm" : "video/mp4";
+            if (extension !== ".webm") {
+              let copyPath: string | null = null;
+              try {
+                copyPath = await prepareVideoPreviewCopy(fileReadPath, stats);
+              } catch (error) {
+                // The player then says that it can't play this file.
+                logger.warn(
+                  `Video preview copy failed for ${fileReadPath}: ${error instanceof Error ? error.message : String(error)}`,
+                );
+              }
+              if (copyPath) {
+                playbackUrl = createLocalPreviewFileUrl({
+                  resolvedPath: copyPath,
+                  rootPath: VIDEO_PREVIEW_CACHE_DIR,
+                  mimeType,
+                });
                 content = null;
                 break;
               }

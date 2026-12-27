@@ -1,4 +1,5 @@
-import { app, ipcMain, nativeImage, type IpcMainInvokeEvent } from "electron";
+import { realpath } from "node:fs/promises";
+import { ipcMain, nativeImage, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { findInstalledApp } from "../computer-use/installed-app";
 import { IPC_CHANNELS } from "../../shared/types";
@@ -12,28 +13,28 @@ const ICON_TIMEOUT_MS = 2000;
 const MAX_CACHED_ICONS = 100;
 const icons = new Map<string, string>();
 
+/**
+ * The Quick Look thumbnail of an app is its icon. `app.getFileIcon` is no fallback: it draws the
+ * same generic icon for every app on macOS.
+ */
 async function drawIcon(appPath: string): Promise<string | null> {
-  const sources = [
-    () => nativeImage.createThumbnailFromPath(appPath, ICON_SIZE),
-    () => app.getFileIcon(appPath, { size: "normal" }),
-  ];
-  for (const source of sources) {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const image = await Promise.race([
-        source(),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), ICON_TIMEOUT_MS);
-        }),
-      ]);
-      if (image && !image.isEmpty()) return image.toDataURL();
-    } catch {
-      // The next source, or the card's own icon.
-    } finally {
-      clearTimeout(timer);
-    }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // Safari in /Applications is a link into a system volume, and a link has no icon of its own.
+    const target = await realpath(appPath);
+    const image = await Promise.race([
+      nativeImage.createThumbnailFromPath(target, ICON_SIZE),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ICON_TIMEOUT_MS);
+      }),
+    ]);
+    return image && !image.isEmpty() ? image.toDataURL() : null;
+  } catch {
+    // The card keeps its plain window icon.
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
-  return null;
 }
 
 /** The icon of an app an approval card is about, as a data URL; null when it has none to show. */

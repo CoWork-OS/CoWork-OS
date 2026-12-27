@@ -3460,13 +3460,13 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 }
                 const userMessageActions = (
                   <div className="message-actions">
-                    <MessageCopyButton text={messageText} />
                     {event.id && task?.id && !isBotConversation && (
                       <TurnBookmarkButton
                         active={turnBookmarks.isBookmarked(event.id)}
                         onToggle={() => turnBookmarks.toggle(event.id, messageText)}
                       />
                     )}
+                    <MessageCopyButton text={messageText} />
                   </div>
                 );
                 return (

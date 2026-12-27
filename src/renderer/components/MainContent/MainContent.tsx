@@ -8049,7 +8049,6 @@ function MainContentComponent({
         <CollapsibleUserBubble
           actions={
             <div className="message-actions">
-              <MessageCopyButton text={cleanedDisplayPrompt} />
               {task?.id && (
                 <TurnBookmarkButton
                   active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
@@ -8058,6 +8057,7 @@ function MainContentComponent({
                   }
                 />
               )}
+              <MessageCopyButton text={cleanedDisplayPrompt} />
             </div>
           }
         >

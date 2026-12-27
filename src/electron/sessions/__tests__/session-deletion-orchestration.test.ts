@@ -207,6 +207,31 @@ describeWithSqlite("orchestration records of a deleted session", () => {
         | undefined
     )?.status;
 
+  it("deletes a session's second opinions with it, and leaves its side chats", async () => {
+    const root = session();
+    const side = (secondOpinion?: object) => {
+      const task = taskRepo.create({
+        title: "Side",
+        prompt: "private question",
+        status: "completed",
+        workspaceId,
+        source: "side_chat",
+        agentConfig: secondOpinion ? { secondOpinion: secondOpinion as never } : {},
+      });
+      taskRepo.update(task.id, { branchFromTaskId: root.id });
+      return task;
+    };
+    const review = side({ eventId: "reply", replyId: "reply", files: [] });
+    const chat = side();
+    addEvent(review.id);
+
+    await deleter.deleteTaskCompletely(root.id);
+
+    expect(taskRepo.findById(review.id)).toBeUndefined();
+    expect(count("SELECT COUNT(*) AS n FROM task_events WHERE task_id = ?", review.id)).toBe(0);
+    expect(taskRepo.findById(chat.id)).toBeDefined();
+  });
+
   it("closes a finished session's running run and deletes its records; the sub-agents stay", async () => {
     const ordinary = session();
     addEvent(ordinary.id);

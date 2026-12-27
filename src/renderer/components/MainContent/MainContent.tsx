@@ -111,6 +111,7 @@ import {
   type InteractionModeSelection,
 } from "../../../shared/interaction-mode";
 import { parseLeadingMessageAppShortcut } from "../../../shared/message-shortcuts";
+import { useSecondOpinionActions } from "../../second-opinion/context";
 import {
   detectModeSuggestions,
   type ModeSuggestion,
@@ -1525,6 +1526,7 @@ function MainContentComponent({
   );
   // The person's own Claude Code. The last choice stays for the next new session.
   const claudeCodeState = useClaudeCodeState();
+  const secondOpinionActions = useSecondOpinionActions();
   const openClaudeCodeSettings = onOpenSettings ? () => onOpenSettings("claudecode") : undefined;
   const claudeCodeProblem = newLocalWorkspaceId
     ? describeClaudeCodeOffer(claudeCodeState)
@@ -5440,6 +5442,33 @@ function MainContentComponent({
         taskId: task.id,
         ...(sideQuestion ? { initialMessage: sideQuestion } : {}),
       });
+      return;
+    }
+
+    if (appSlashCommand.matched && appSlashCommand.shortcut?.action === "second-opinion") {
+      if (!secondOpinionActions || !lastAssistantMessage?.id || isTaskWorking) {
+        setAttachmentError(
+          !secondOpinionActions
+            ? "/second-opinion is not available in this session."
+            : "/second-opinion needs a finished reply.",
+        );
+        return;
+      }
+      if (hasAttachments) {
+        setAttachmentError("/second-opinion takes a text question only.");
+        return;
+      }
+      pendingProgrammaticResizeRef.current = true;
+      setInputValue("");
+      void onDraftAccepted?.(draftRevision);
+      setIntegrationMentionSpans([]);
+      setSlashOpen(false);
+      setSlashQuery("");
+      setSlashTarget(null);
+      setModeSuggestions([]);
+      setQuotedAssistantMessage(null);
+      setAttachmentError(null);
+      secondOpinionActions.ask(lastAssistantMessage.id, String(appSlashCommand.args || "").trim());
       return;
     }
 

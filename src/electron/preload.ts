@@ -70,6 +70,7 @@ import type {
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
+import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -4619,6 +4620,25 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
     return () => ipcRenderer.removeListener(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
   },
+  // Another model's opinion of a reply (docs/second-opinion.md)
+  previewSecondOpinion: (data: {
+    taskId: string;
+    eventId: string;
+  }): Promise<import("../shared/second-opinion").SecondOpinionPreview> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.PREVIEW, data),
+  startSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionStartInput,
+  ): Promise<import("../shared/second-opinion").SecondOpinionView> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.START, data),
+  listSecondOpinions: (data: {
+    taskId: string;
+  }): Promise<import("../shared/second-opinion").SecondOpinionView[]> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.LIST, data),
+  stopSecondOpinion: (data: { id: string }): Promise<void> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.STOP, data),
+  sendSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionSendInput,
+  ): Promise<void> => ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.SEND, data),
   // 3D model cards (::model{}) and the Meshy connector's cards and gallery
   readModel3d: (data: { filePath: string; workspacePath?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL3D_READ, data),
@@ -8765,6 +8785,21 @@ export interface ElectronAPI {
     taskId: string;
     jobId: string;
   }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
+  /** Another connected model's read-only review of one reply (docs/second-opinion.md). */
+  previewSecondOpinion: (data: {
+    taskId: string;
+    eventId: string;
+  }) => Promise<import("../shared/second-opinion").SecondOpinionPreview>;
+  startSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionStartInput,
+  ) => Promise<import("../shared/second-opinion").SecondOpinionView>;
+  listSecondOpinions: (data: {
+    taskId: string;
+  }) => Promise<import("../shared/second-opinion").SecondOpinionView[]>;
+  stopSecondOpinion: (data: { id: string }) => Promise<void>;
+  sendSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionSendInput,
+  ) => Promise<void>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;

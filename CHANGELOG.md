@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Ask another connected model for a **second opinion** on a reply. Press the glasses icon under it, or type `/second-opinion`. The model reads the reply, the files that turn changed and the rest of the folder, can change nothing, and lists its points beside the session. Tick the ones you agree with to send them back. It works in every kind of session, also one that runs in Claude Code. See [Second opinion](docs/second-opinion.md).
 - Run a session in your own installed Claude Code, with its own sign-in, an approval for each write, command and web request, and your plan limits shown. Off by default. See [Running a session in your own Claude Code](docs/claude-code-runtime.md).
 - The left sidebar can be resized: drag its right edge, or focus the edge and use the arrow keys. The width is kept after a restart. Double-click the edge to go back to the automatic width. See [Getting Started](docs/getting-started.md#sidebar-left).
 - Claude Opus 5.6 and Claude Sonnet 5.6 can be selected on the Claude API, Azure Anthropic, Amazon Bedrock, OpenRouter, OpenCode Zen, Vercel AI Gateway and NanoGPT. Existing model choices and defaults do not change. See [Models and Access](docs/providers.md#claude-opus-56-and-sonnet-56).
@@ -42,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Side Chat works beside a session that runs in Claude Code. It failed before; now your default connected model answers it.
 - A session started without a folder no longer loses its files when the computer restarts. Its folder was in the system's temporary folder, which a restart empties; it is now in CoWork's data folder and counts under **Settings > Storage**. Folders of existing sessions stay where they are. A session whose folder has gone says so and goes on in an empty one, instead of failing. Leaving a **Temporary** session also deletes the files it made there.
 - Going to another session and back no longer turns the pictures and file previews of a session into "Preview unavailable". They were looked up in the other session's folder and never tried again.
 - The saved run time of a follow-up counts from the message that started it, not from an earlier or later one.

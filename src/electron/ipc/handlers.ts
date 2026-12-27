@@ -710,6 +710,7 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
@@ -11679,6 +11680,12 @@ export async function setupIpcHandlers(
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
     sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
+  });
+
+  setupSecondOpinionHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    service: () => agentDaemon.getSecondOpinions(),
   });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.

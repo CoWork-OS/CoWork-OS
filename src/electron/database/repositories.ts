@@ -2817,13 +2817,25 @@ export class TaskStore {
     ).map((row) => row.id);
   }
 
+  /** Side chats and second opinions of a session, oldest first. */
+  findSideSessions(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND source = 'side_chat'", taskId);
+  }
+
   findByParent(parentTaskId: string): Task[] {
+    return this.findLinked("parent_task_id = ?", parentTaskId);
+  }
+
+  private findLinked(
+    condition: "parent_task_id = ?" | "branch_from_task_id = ? AND source = 'side_chat'",
+    taskId: string,
+  ): Task[] {
     const stmt = this.db.prepare(`
       SELECT * FROM tasks
-      WHERE parent_task_id = ?
+      WHERE ${condition}
       ORDER BY created_at ASC
     `);
-    const rows = stmt.all(parentTaskId) as Any[];
+    const rows = stmt.all(taskId) as Any[];
     return rows.map((row) => this.mapRowToTask(row));
   }
 

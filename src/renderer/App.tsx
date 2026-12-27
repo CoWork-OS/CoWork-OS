@@ -406,6 +406,11 @@ const SessionTabStrip = lazy(() =>
     default: module.SessionTabStrip,
   })),
 );
+const SecondOpinionPanel = lazy(() =>
+  import("./second-opinion/SecondOpinionPanel").then((module) => ({
+    default: module.SecondOpinionPanel,
+  })),
+);
 const SideChatPanel = lazy(() =>
   import("./components/SideChatPanel").then((module) => ({ default: module.SideChatPanel })),
 );
@@ -456,6 +461,8 @@ import {
   type ArtifactTab,
 } from "./utils/artifact-tabs";
 import { useBrowserSettings } from "./hooks/useBrowserSettings";
+import { SecondOpinionActionsContext, SecondOpinionReviewsContext } from "./second-opinion/context";
+import { useSecondOpinions } from "./second-opinion/use-second-opinions";
 const BrowserWorkbenchView = lazy(() =>
   import("./components/BrowserWorkbenchView").then((module) => ({
     default: module.BrowserWorkbenchView,
@@ -1368,12 +1375,14 @@ const SelectedTaskWorkspaceView = memo(
       readPersistedSpreadsheetSidebarWidth,
     );
     const [isSpreadsheetResizing, setIsSpreadsheetResizing] = useState(false);
+    const closeSecondOpinionRef = useRef<(() => void) | null>(null);
     useEffect(() => {
       if (!sideChat?.task?.id) return;
       // The side chat takes the slot temporarily. The hidden file dock stays mounted
       // so closing the chat returns to the same tabs and unsaved edits.
       setBrowserWorkbench(null);
       setSpawnedAgentSidebar(null);
+      closeSecondOpinionRef.current?.();
     }, [sideChat?.task?.id]);
     useEffect(() => {
       if (!canUseInteractiveBrowser && browserWorkbench) setBrowserWorkbench(null);
@@ -1398,12 +1407,33 @@ const SelectedTaskWorkspaceView = memo(
     // File chips are cached by turn, so use the latest side-chat state when activated.
     const sideChatOpenRef = useRef(false);
     sideChatOpenRef.current = Boolean(sideChat);
+    /** The side chat and the second opinion cover the side panel's files, browser and helpers. */
+    const closeSidePanels = useCallback(() => {
+      if (sideChatOpenRef.current) onCloseSideChat();
+      closeSecondOpinionRef.current?.();
+    }, [onCloseSideChat]);
+    const secondOpinions = useSecondOpinions(
+      task,
+      task?.agentConfig?.externalRuntime?.agent === "claude"
+        ? { provider: "anthropic", model: "" }
+        : { provider: selectedProvider, model: selectedModel },
+      {
+        enabled: !remoteTaskView,
+        onOpen: () => {
+          if (sideChatOpenRef.current) onCloseSideChat();
+          setBrowserWorkbench(null);
+          setSpawnedAgentSidebar(null);
+        },
+      },
+    );
+    closeSecondOpinionRef.current = secondOpinions.close;
+    const secondOpinionPanel = secondOpinions.panel;
     const openArtifact = useCallback(
       (kind: ArtifactTab["kind"], requestedPath: string) => {
         const path = normalizeWorkspacePathKey(workspace?.path, requestedPath);
         const current = spreadsheetArtifactRef.current;
         if (current?.path === path && current.kind === kind) {
-          if (sideChatOpenRef.current) onCloseSideChat();
+          closeSidePanels();
           return;
         }
         // Opening another file replaces the one showing: ask first when it has unsaved edits.
@@ -1411,7 +1441,7 @@ const SelectedTaskWorkspaceView = memo(
         if (current && !confirmLeaveArtifact(current.path, artifactUnsavedRef.current)) return;
         setBrowserWorkbench(null);
         setSpawnedAgentSidebar(null);
-        if (sideChatOpenRef.current) onCloseSideChat();
+        closeSidePanels();
         setArtifactTabs((tabs) =>
           addArtifactTab(
             current && !tabs.some((tab) => tab.path === current.path)
@@ -1423,7 +1453,7 @@ const SelectedTaskWorkspaceView = memo(
         );
         showArtifact({ kind, path }, current?.mode ?? "sidebar");
       },
-      [onCloseSideChat, showArtifact, workspace?.path],
+      [closeSidePanels, showArtifact, workspace?.path],
     );
     const openSpreadsheetArtifact = useCallback(
       (path: string) => openArtifact("spreadsheet", path),
@@ -1494,12 +1524,12 @@ const SelectedTaskWorkspaceView = memo(
     const openSpawnedAgentSidebar = useCallback(
       (taskId: string) => {
         if (!canReplaceArtifact()) return;
-        if (sideChatOpenRef.current) onCloseSideChat();
+        closeSidePanels();
         setSpreadsheetArtifact(null);
         setBrowserWorkbench(null);
         setSpawnedAgentSidebar({ taskId });
       },
-      [canReplaceArtifact, onCloseSideChat],
+      [canReplaceArtifact, closeSidePanels],
     );
     const closeSpawnedAgentSidebar = useCallback(() => {
       setSpawnedAgentSidebar(null);
@@ -1511,9 +1541,9 @@ const SelectedTaskWorkspaceView = memo(
       setSpreadsheetArtifact(null);
       setBrowserWorkbench(null);
       setSpawnedAgentSidebar(null);
-      if (sideChatOpenRef.current) onCloseSideChat();
+      closeSidePanels();
       onViewSubAgents();
-    }, [canReplaceArtifact, onCloseSideChat, onViewSubAgents]);
+    }, [canReplaceArtifact, closeSidePanels, onViewSubAgents]);
     const selectSpawnedAgentSidebarTask = useCallback((taskId: string) => {
       setSpawnedAgentSidebar({ taskId });
     }, []);
@@ -1540,7 +1570,7 @@ const SelectedTaskWorkspaceView = memo(
       (request: { sessionId?: string; url?: string; requestId?: string }) => {
         if (!canUseInteractiveBrowser) return;
         if (!canReplaceArtifact()) return;
-        if (sideChatOpenRef.current) onCloseSideChat();
+        closeSidePanels();
         setSpreadsheetArtifact(null);
         setSpawnedAgentSidebar(null);
         const sessionId = request.sessionId || "default";
@@ -1553,7 +1583,7 @@ const SelectedTaskWorkspaceView = memo(
           requestId: request.requestId,
         }));
       },
-      [canUseInteractiveBrowser, canReplaceArtifact, onCloseSideChat],
+      [canUseInteractiveBrowser, canReplaceArtifact, closeSidePanels],
     );
     // Cmd/Ctrl+Shift+B anywhere in the task view opens the browser, or switches
     // it between sidebar and full view. Inside the browser its own handler runs.
@@ -1692,7 +1722,11 @@ const SelectedTaskWorkspaceView = memo(
       spreadsheetArtifact?.mode !== "fullscreen" && visibleBrowserWorkbench?.mode !== "fullscreen",
     );
     const workbenchOpen = Boolean(
-      (spreadsheetArtifact || visibleBrowserWorkbench || spawnedAgentSidebar || sideChat) &&
+      (spreadsheetArtifact ||
+        visibleBrowserWorkbench ||
+        spawnedAgentSidebar ||
+        sideChat ||
+        secondOpinionPanel) &&
       workspace?.path &&
       !remoteTaskView,
     );
@@ -2131,7 +2165,7 @@ const SelectedTaskWorkspaceView = memo(
     const workspaceViewStyle = rightPanelBesideWorkbench
       ? ({ "--workbench-reserved-right": `${reservedRightWidth}px` } as React.CSSProperties)
       : undefined;
-    return (
+    const workspaceView = (
       <>
         {workbenchDocks}
         <div
@@ -2249,13 +2283,13 @@ const SelectedTaskWorkspaceView = memo(
                 onOpenChildAgentSidebar={openSpawnedAgentSidebar}
               />
             </Suspense>
-            {sideChat && workspace?.path && !remoteTaskView ? (
+            {(sideChat || secondOpinionPanel) && workspace?.path && !remoteTaskView ? (
               <>
                 <ResizableDividerHandle
                   className="spreadsheet-sidebar-resize-handle"
                   role="separator"
                   orientation="vertical"
-                  aria-label="Resize side conversation"
+                  aria-label={sideChat ? "Resize side conversation" : "Resize second opinion"}
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
                   aria-valuenow={Math.round(spreadsheetSidebarWidth)}
@@ -2268,21 +2302,32 @@ const SelectedTaskWorkspaceView = memo(
                   style={{ width: `${spreadsheetSidebarWidth}px` }}
                 >
                   <Suspense fallback={<RightPanelFallback />}>
-                    <SideChatPanel
-                      parentTask={sideChat.parentTask}
-                      sideTask={sideChat.task}
-                      events={sideChat.events}
-                      loading={sideChat.loading}
-                      sending={sideChat.sending}
-                      onSendMessage={onSendSideChatMessage}
-                      draftValue={sideChatDraftValue}
-                      draftRevision={sideChatDraftRevision}
-                      draftSnapshot={sideChatDraftSnapshot}
-                      onDraftValueChange={onSideChatDraftValueChange}
-                      onDraftAccepted={onSideChatDraftAccepted}
-                      onClose={onCloseSideChat}
-                      onOpenSideTask={onOpenSideChatFullThread}
-                    />
+                    {sideChat ? (
+                      <SideChatPanel
+                        parentTask={sideChat.parentTask}
+                        sideTask={sideChat.task}
+                        events={sideChat.events}
+                        loading={sideChat.loading}
+                        sending={sideChat.sending}
+                        onSendMessage={onSendSideChatMessage}
+                        draftValue={sideChatDraftValue}
+                        draftRevision={sideChatDraftRevision}
+                        draftSnapshot={sideChatDraftSnapshot}
+                        onDraftValueChange={onSideChatDraftValueChange}
+                        onDraftAccepted={onSideChatDraftAccepted}
+                        onClose={onCloseSideChat}
+                        onOpenSideTask={onOpenSideChatFullThread}
+                      />
+                    ) : secondOpinionPanel ? (
+                      <SecondOpinionPanel
+                        panel={secondOpinionPanel}
+                        onClose={secondOpinions.close}
+                        onOpenThread={(id) => {
+                          secondOpinions.close();
+                          return onOpenSideChatFullThread(id);
+                        }}
+                      />
+                    ) : null}
                   </Suspense>
                 </div>
               </>
@@ -2422,6 +2467,13 @@ const SelectedTaskWorkspaceView = memo(
           )}
         </div>
       </>
+    );
+    return (
+      <SecondOpinionActionsContext.Provider value={secondOpinions.actions}>
+        <SecondOpinionReviewsContext.Provider value={secondOpinions.reviews}>
+          {workspaceView}
+        </SecondOpinionReviewsContext.Provider>
+      </SecondOpinionActionsContext.Provider>
     );
   },
   (prev, next) =>
@@ -3480,6 +3532,18 @@ export function App() {
     };
     const unsubscribe = scheduler.subscribe(target, applySideChatSnapshot);
     applySideChatSnapshot();
+    // What was written between the panel's first read and this subscription reached nobody.
+    void window.electronAPI
+      .getTaskEvents(target.taskId)
+      .then((stored: TaskEvent[]) => {
+        if (sideChatEventGenerationRef.current !== generation || stored.length === 0) return;
+        setSideChat((previous) =>
+          previous?.task?.id === target.taskId
+            ? { ...previous, events: capTaskEvents(mergeUniqueTaskEvents(previous.events, stored)) }
+            : previous,
+        );
+      })
+      .catch(() => {});
     return () => {
       scheduler.unsubscribe(target);
       unsubscribe();

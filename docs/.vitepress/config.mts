@@ -140,6 +140,7 @@ export default defineConfig({
           { text: "CoWork CLI", link: "/cli" },
           { text: "Long-Document Analysis", link: "/document-analysis" },
           { text: "Side Chat", link: "/side-chat" },
+          { text: "Second opinion", link: "/second-opinion" },
           { text: "Terminal Tabs", link: "/terminal-tabs" },
           { text: "Inbox Agent", link: "/inbox-agent" },
           { text: "Automation Studio", link: "/automation-studio" },

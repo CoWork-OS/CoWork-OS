@@ -39,10 +39,19 @@ export type AttentionKind =
   /** A reply CoWork drafted to mail that needs one, or the offer to draft them. */
   | "mail_reply";
 
+export type AttentionSystemActorId =
+  | "you"
+  | "heartbeat"
+  | "scheduledTask"
+  | "selfImprovement"
+  | "subAgent";
+
 /** Who is asking. */
 export interface AttentionActor {
   kind: "you" | "agent" | "bot" | "background" | "schedule" | "flow";
   name: string;
+  /** Set by task attribution for built-in actors, even if a named agent uses the same label. */
+  systemId?: AttentionSystemActorId;
 }
 
 /** What started the work. */
@@ -57,6 +66,8 @@ export interface AttentionPlace {
   label: string;
   /** The remote node the task is routed to. */
   deviceId?: string;
+  /** The remote device is unknown or has no name, so the label comes from the app. */
+  isFallback?: true;
 }
 
 /** The record an item stands for, so a surface can open it. */
@@ -242,7 +253,7 @@ export function indexDevicesByNode(
   const byNode = new Map<string, AttentionDeviceRef>();
   for (const device of devices) {
     if (!device?.id || isLocalTaskNode(device.id)) continue;
-    const ref = { id: device.id, name: device.name || "Another device" };
+    const ref = { id: device.id, name: device.name };
     for (const nodeId of [
       device.taskNodeId,
       `remote-gateway:${device.id}`,
@@ -273,13 +284,19 @@ export function attentionActorForTask(task: Task, context: AttentionTaskContext)
     ? context.agentNames?.get(task.assignedAgentRoleId)
     : undefined;
   if (roleName) return { kind: isBotConversation(task) ? "bot" : "agent", name: roleName };
-  if (task.heartbeatRunId) return { kind: "background", name: "Heartbeat" };
-  if (task.source === "cron") return { kind: "schedule", name: "Scheduled task" };
-  if (task.source === "improvement" || task.source === "subconscious") {
-    return { kind: "background", name: "Self-improvement" };
+  if (task.heartbeatRunId) {
+    return { kind: "background", name: "Heartbeat", systemId: "heartbeat" };
   }
-  if (task.parentTaskId) return { kind: "agent", name: "Sub-agent" };
-  return { kind: "you", name: "You" };
+  if (task.source === "cron") {
+    return { kind: "schedule", name: "Scheduled task", systemId: "scheduledTask" };
+  }
+  if (task.source === "improvement" || task.source === "subconscious") {
+    return { kind: "background", name: "Self-improvement", systemId: "selfImprovement" };
+  }
+  if (task.parentTaskId) {
+    return { kind: "agent", name: "Sub-agent", systemId: "subAgent" };
+  }
+  return { kind: "you", name: "You", systemId: "you" };
 }
 
 export function attentionOriginForTask(task: Task): AttentionOrigin {
@@ -310,6 +327,7 @@ export function attentionPlaceForTask(task: Task, context: AttentionTaskContext)
   return {
     kind: "remote",
     label: device?.name || "Another device",
+    ...(!device?.name ? { isFallback: true } : {}),
     // The managed device's id, so a surface can match it against the device list.
     deviceId: device?.id ?? nodeId,
   };

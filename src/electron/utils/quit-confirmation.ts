@@ -1,3 +1,6 @@
+import { translate } from "../i18n/catalog";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../i18n/language";
+
 export interface QuitConfirmationDeps {
   isEnabled: () => boolean;
   /** Tasks that would stop if the app quit now. */
@@ -63,16 +66,18 @@ export function createQuitConfirmation(
 }
 
 /** Wording for the question, shared by the dialog and its tests. */
-export function quitConfirmationText(workingTaskCount: number): {
+export function quitConfirmationText(
+  workingTaskCount: number,
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
+): {
   message: string;
   detail: string;
 } {
   return {
-    message: "Quit CoWork OS while it is working?",
+    message: translate(language, "dialog.quit.message"),
     detail:
-      (workingTaskCount === 1
-        ? "1 task is still running and will stop."
-        : `${workingTaskCount} tasks are still running and will stop.`) +
-      " You can turn this question off in Settings > System & Security.",
+      workingTaskCount === 1
+        ? translate(language, "dialog.quit.detail.one")
+        : translate(language, "dialog.quit.detail.many", { count: workingTaskCount }),
   };
 }

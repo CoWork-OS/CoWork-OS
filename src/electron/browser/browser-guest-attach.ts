@@ -17,6 +17,7 @@
  */
 
 import { matchBrowserShortcut } from "../../shared/browser-shortcuts";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../i18n/language";
 import { buildBrowserContextMenuTemplate } from "./browser-context-menu";
 import type { BrowserSessionManager, BrowserTabOwner } from "./browser-session-manager";
 import type { BrowserUnloadGuard } from "./browser-unload-guard";
@@ -41,6 +42,8 @@ export interface BrowserGuestAttachDeps {
   ) => void;
   /** Developer mode (Settings > Browser) adds Inspect Element to the page menu. */
   isDeveloperMode?: () => boolean;
+  /** Desktop UI language for the page context menu, resolved per right-click. */
+  getLanguage?: () => SupportedLanguage;
   /** Save an image from a page into the task workspace (download manager). */
   saveToWorkspace?: (guest: Any, url: string) => void;
   /** Give the app window keyboard focus (native tab views hold it otherwise). */
@@ -179,6 +182,7 @@ function attachContextMenu(guest: Any, deps: BrowserGuestAttachDeps, isPopup: bo
       openExternal: (url) => deps.openExternal?.(url),
       sendAction: (action) => deps.service.sendContextAction(owner, action),
       developerMode: deps.isDeveloperMode?.() === true,
+      language: deps.getLanguage?.() ?? DEFAULT_LANGUAGE,
     });
     if (template.length === 0) return;
     const host = guest.hostWebContents || guest;

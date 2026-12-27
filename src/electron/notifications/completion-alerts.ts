@@ -1,6 +1,9 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp, matchesRunEvent } from "../../shared/run-outcome-presentation";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
+import { translate } from "../i18n/catalog";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../i18n/language";
+import { localizeFollowUpGuidance, localizeOutcomeLabel } from "../i18n/outcome-copy";
 import type {
   CompletionNotificationMode,
   NotificationType,
@@ -58,11 +61,14 @@ export function completionAlertContent(
   task: Pick<Task, "title"> & Partial<Task>,
   outcome: "completed" | "failed",
   payload: Record<string, unknown> | null | undefined,
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
 ): { type: NotificationType; title: string; message: string } {
   const name = task.title?.trim();
   const snapshot = { ...task, status: task.status ?? outcome };
   const decision = classifyRunOutcome(snapshot);
-  const base = decision.successful ? "Finished" : decision.label;
+  const base = decision.successful
+    ? translate(language, "notifications.completion.finished")
+    : localizeOutcomeLabel(language, decision.label);
   const failed = decision.kind === "failed" || decision.kind === "verification_failed";
   const summary = failed
     ? firstText(task.error, payload?.error, payload?.message)
@@ -71,10 +77,11 @@ export function completionAlertContent(
         payload?.resultSummary,
         decision.successful ? payload?.message : "",
       );
-  const guidance = describeOutcomeFollowUp(snapshot, decision);
+  const guidance = localizeFollowUpGuidance(language, describeOutcomeFollowUp(snapshot, decision));
   const message = decision.successful
-    ? summary || "The task is done."
-    : [guidance, summary].filter(Boolean).join(" ") || decision.label;
+    ? summary || translate(language, "notifications.completion.done")
+    : [guidance, summary].filter(Boolean).join(" ") ||
+      localizeOutcomeLabel(language, decision.label);
   return {
     type: decision.successful ? "task_completed" : failed ? "task_failed" : "warning",
     title: name ? `${base} · ${name}` : base,
@@ -111,6 +118,8 @@ interface CompletionAlertDeps {
   isAppFocused: () => boolean;
   /** True when this task's notifications are delivered by another path (a bot's route). */
   isRoutedElsewhere?: (task: Task) => boolean | Promise<boolean>;
+  /** Desktop UI language, resolved when the turn ends (not at module load). */
+  getLanguage?: () => SupportedLanguage;
   notify: (notification: {
     type: NotificationType;
     title: string;
@@ -162,7 +171,12 @@ export function attachCompletionAlerts(deps: CompletionAlertDeps): void {
       return;
     if (!firstInWindow(`${taskId}:${current.runId ?? ""}:${current.runRevision ?? ""}`)) return;
     await deps.notify({
-      ...completionAlertContent(current, outcome, payload),
+      ...completionAlertContent(
+        current,
+        outcome,
+        payload,
+        deps.getLanguage?.() ?? DEFAULT_LANGUAGE,
+      ),
       taskId,
       workspaceId: task.workspaceId,
     });

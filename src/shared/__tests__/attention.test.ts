@@ -126,7 +126,12 @@ describe("devices", () => {
     expect(placed("node-studio")).toMatchObject({ label: "Studio", deviceId: "studio" });
     expect(placed("client-7")).toMatchObject({ label: "Studio", deviceId: "studio" });
     expect(placed("mini")).toMatchObject({ label: "Mac mini", deviceId: "mini" });
-    expect(placed("gone")).toEqual({ kind: "remote", label: "Another device", deviceId: "gone" });
+    expect(placed("gone")).toEqual({
+      kind: "remote",
+      label: "Another device",
+      isFallback: true,
+      deviceId: "gone",
+    });
     expect(isLocalTaskNode("local:this-device")).toBe(true);
     expect(devicesByNode.has("local:this-device")).toBe(false);
   });
@@ -148,10 +153,15 @@ describe("task context", () => {
     expect(attentionPlaceForTask(remote, context)).toEqual({
       kind: "remote",
       label: "Another device",
+      isFallback: true,
       deviceId: "node-1",
     });
     const mine = task("m");
-    expect(attentionActorForTask(mine, context)).toEqual({ kind: "you", name: "You" });
+    expect(attentionActorForTask(mine, context)).toEqual({
+      kind: "you",
+      name: "You",
+      systemId: "you",
+    });
     // A task routed to this machine's own node id runs here.
     expect(
       attentionPlaceForTask(task("l", { targetNodeId: "local:this-device" }), context),

@@ -193,6 +193,26 @@ import { trayManager } from "./tray";
 import { attachCompletionAlerts } from "./notifications/completion-alerts";
 import { KeepAwakeController, countWorkingTasks } from "./power/keep-awake";
 import { createQuitConfirmation, quitConfirmationText } from "./utils/quit-confirmation";
+import { buildApplicationMenuTemplate } from "./i18n/application-menu";
+import { currentDesktopLanguage, watchDesktopLanguage } from "./i18n/current-language";
+import {
+  confirmCancelButton,
+  credentialFillDialogCopy,
+  cronScheduledTaskName,
+  dreamReviewCopy,
+  keyRotationDialogCopy,
+  keychainMismatchCopy,
+  leaveSiteDialogCopy,
+  mcpInstallDialogCopy,
+  migrationDialogCopy,
+  pageDialogCopy,
+  pickCookiesFileTitle,
+  pickPasswordExportTitle,
+  profileOpenErrorTitle,
+  quitDialogButtons,
+  selectFilesToUploadTitle,
+  selectWorkspaceFolderTitle,
+} from "./main-dialogs";
 import {
   CRON_ACTIVE_TASK_STATUSES,
   CronService,
@@ -646,12 +666,13 @@ const quitConfirmation = createQuitConfirmation({
   isUnattended: () =>
     HEADLESS || systemShutdownInProgress || app.commandLine.hasSwitch(MOCK_KEYCHAIN_SWITCH),
   ask: (workingTaskCount) => {
+    const language = currentDesktopLanguage();
     const options = {
       type: "question" as const,
-      buttons: ["Quit", "Cancel"],
+      buttons: quitDialogButtons(language),
       defaultId: 0,
       cancelId: 1,
-      ...quitConfirmationText(workingTaskCount),
+      ...quitConfirmationText(workingTaskCount, language),
     };
     const parent =
       mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
@@ -949,6 +970,7 @@ function attachBrowserWorkbenchGuest(guest: Electron.WebContents, partition: str
     openExternal: (url) => void openExternalIfSafe(url),
     recordHistory: createBrowserHistoryRecorder(() => dbManager.getDatabase(), profileKey),
     isDeveloperMode: () => BrowserSettingsManager.loadSettings().developerMode,
+    getLanguage: currentDesktopLanguage,
     unloadGuard: getBrowserUnloadGuard(),
     focusApp: (contents) => {
       if (!contents.hostWebContents && mainWindow && !mainWindow.isDestroyed()) {
@@ -1033,12 +1055,10 @@ function getBrowserUnloadGuard(): BrowserUnloadGuard {
       const window = BrowserWindow.fromWebContents(owner) || mainWindow;
       const options = {
         type: "question" as const,
-        buttons: [closingTab ? "Close Tab" : "Leave", "Stay"],
+        ...leaveSiteDialogCopy(currentDesktopLanguage(), closingTab),
         defaultId: 0,
         cancelId: 1,
         noLink: true,
-        message: "Leave site?",
-        detail: "Changes you made may not be saved.",
       };
       const choice =
         window && !window.isDestroyed()
@@ -1056,13 +1076,17 @@ function getBrowserUnloadGuard(): BrowserUnloadGuard {
     );
     const popup = typeof contentsId === "number" ? webContents.fromId(contentsId) : undefined;
     const window = popup ? BrowserWindow.fromWebContents(popup) : null;
+    const pageDialog = pageDialogCopy(currentDesktopLanguage(), {
+      type: event.type ?? "",
+      originHost: event.origin ? new URL(event.origin).host : null,
+    });
     const options = {
       type: "none" as const,
-      buttons: event.type === "alert" ? ["OK"] : ["OK", "Cancel"],
+      buttons: pageDialog.buttons,
       defaultId: 0,
       cancelId: event.type === "alert" ? 0 : 1,
       noLink: true,
-      message: event.origin ? `${new URL(event.origin).host} says` : "This page says",
+      message: pageDialog.message,
       detail: event.message || "",
     };
     void (
@@ -1256,33 +1280,17 @@ function getDevServerUrl(): string {
  */
 function installMcpInstallConfirmationHandler(): void {
   MCPRegistryManager.setInstallConfirmationHandler(async (request) => {
-    const lines = [
-      `Publisher: ${request.publisher || "unknown"}`,
-      `Transport: ${request.transport}`,
-    ];
-    if (request.command) {
-      lines.push("", "Command that will run:", `  ${request.command} ${request.args.join(" ")}`);
-    }
-    if (request.url) {
-      lines.push("", `Endpoint: ${request.url}`);
-    }
-    if (request.envKeys.length > 0) {
-      lines.push("", `Environment variables set: ${request.envKeys.join(", ")}`);
-    }
-    lines.push(
-      "",
-      "This command comes from the online MCP registry, not from CoWork OS, and will run with the same privileges as the app.",
-    );
+    const copy = mcpInstallDialogCopy(currentDesktopLanguage(), request);
 
     const parentWindow = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
     const options: Electron.MessageBoxOptions = {
       type: "warning",
-      buttons: ["Cancel", "Install and run"],
+      buttons: copy.buttons,
       defaultId: 0,
       cancelId: 0,
-      title: "Confirm MCP server installation",
-      message: `Install "${request.name}" from the online registry?`,
-      detail: lines.join("\n"),
+      title: copy.title,
+      message: copy.message,
+      detail: copy.detail,
       noLink: true,
     };
 
@@ -1512,86 +1520,14 @@ function installNativeApplicationMenu(): void {
     mainWindow?.webContents.send(channel);
   };
 
-  const template: Electron.MenuItemConstructorOptions[] = [
-    {
-      label: APP_DISPLAY_NAME,
-      submenu: [
-        { role: "about" },
-        {
-          label: "Check for Updates...",
-          click: () => void getUpdatePrompt().checkNow(),
-        },
-        { type: "separator" },
-        {
-          label: "Settings...",
-          accelerator: "Command+,",
-          click: () => sendToMainWindow(IPC_CHANNELS.TRAY_OPEN_SETTINGS),
-        },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
+  const template = buildApplicationMenuTemplate(currentDesktopLanguage(), APP_DISPLAY_NAME, {
+    checkForUpdates: () => void getUpdatePrompt().checkNow(),
+    openSettings: () => sendToMainWindow(IPC_CHANNELS.TRAY_OPEN_SETTINGS),
+    newTask: () => sendToMainWindow(IPC_CHANNELS.TRAY_NEW_TASK),
+    openProjectPage: () => {
+      void shell.openExternal("https://github.com/CoWork-OS/CoWork-OS");
     },
-    {
-      label: "File",
-      submenu: [
-        {
-          label: "New Task",
-          accelerator: "Command+N",
-          click: () => sendToMainWindow(IPC_CHANNELS.TRAY_NEW_TASK),
-        },
-        { role: "close" },
-      ],
-    },
-    {
-      label: "Edit",
-      submenu: [
-        { role: "undo" },
-        { role: "redo" },
-        { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "pasteAndMatchStyle" },
-        { role: "delete" },
-        { role: "selectAll" },
-      ],
-    },
-    {
-      label: "View",
-      submenu: [
-        { role: "reload" },
-        { role: "forceReload" },
-        { role: "toggleDevTools" },
-        { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    {
-      label: "Window",
-      submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }],
-    },
-    {
-      role: "help",
-      submenu: [
-        {
-          label: "CoWork OS on GitHub",
-          click: () => {
-            void shell.openExternal("https://github.com/CoWork-OS/CoWork-OS");
-          },
-        },
-      ],
-    },
-  ];
+  });
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -1662,11 +1598,11 @@ async function notifyKeychainIdentityMismatch(): Promise<void> {
   // advice (adopt the current key) does not apply.
   if (app.commandLine.hasSwitch(MOCK_KEYCHAIN_SWITCH)) return;
   try {
+    const copy = keychainMismatchCopy(currentDesktopLanguage());
     await getNotificationService()?.add({
       type: "error",
-      title: "Settings can't be saved",
-      message:
-        "CoWork OS can't use the Keychain key that encrypted your settings, so changes won't be saved to avoid losing them. Allow CoWork OS access to \"CoWork OS Safe Storage\" in Keychain Access and relaunch. To start over with the current key, relaunch with COWORK_ACCEPT_NEW_KEYCHAIN_KEY=1; unreadable settings are archived, not deleted.",
+      title: copy.title,
+      message: copy.message,
     });
   } catch (error) {
     logger.warn("Could not show the keychain mismatch notification:", error);
@@ -2461,6 +2397,9 @@ if (isMacSafeStorageMigrationWorker) {
       // Decoding the full-size icon takes tens of milliseconds, and the Dock already shows
       // the bundle's icon (or Electron's in development) until then.
       deferStartupTask("dock-icon", async () => installDevelopmentBranding());
+      // Installs with the default language until the settings database is open
+      // (currentDesktopLanguage does not read AppearanceManager before that);
+      // it is rebuilt with the persisted language after AppearanceManager.initialize().
       installNativeApplicationMenu();
 
       // Set up Content Security Policy for production builds
@@ -2513,7 +2452,7 @@ if (isMacSafeStorageMigrationWorker) {
           error instanceof UnsupportedSchemaVersionError ||
           error instanceof MigrationLockTimeoutError
         ) {
-          dialog.showErrorBox("CoWork OS cannot open this profile", error.message);
+          dialog.showErrorBox(profileOpenErrorTitle(currentDesktopLanguage()), error.message);
           app.exit(1);
           return;
         }
@@ -2775,6 +2714,10 @@ if (isMacSafeStorageMigrationWorker) {
       SearchProviderFactory.initialize();
       GuardrailManager.initialize();
       AppearanceManager.initialize();
+      // The settings database is open now: rebuild the native menu with the
+      // persisted language and keep it in sync from here on.
+      installNativeApplicationMenu();
+      watchDesktopLanguage(() => installNativeApplicationMenu());
       PersonalityManager.initialize();
       MemoryFeaturesManager.initialize();
       logPhase("core-init", coreInitStartedAt);
@@ -2888,17 +2831,16 @@ if (isMacSafeStorageMigrationWorker) {
               : [],
           // A dream that left changes for review tells the user; the click opens Memory > Review.
           notifyDreamReview: (record) => {
+            const copy = dreamReviewCopy(currentDesktopLanguage(), {
+              reviewCount: record.reviewCount,
+              summary: record.summary,
+            });
             void getNotificationService()
               ?.add({
                 id: `memory-dream-review:${record.id}`,
                 type: "info",
-                title:
-                  record.reviewCount === 1
-                    ? "Memory: 1 change to review"
-                    : `Memory: ${record.reviewCount} changes to review`,
-                message:
-                  record.summary.trim() ||
-                  "Dreaming suggested changes to your memory folder. Accept or reject them in Settings > Memory > Review.",
+                title: copy.title,
+                message: copy.message,
                 openTarget: "memory_review",
               })
               .catch((error) =>
@@ -3028,6 +2970,7 @@ if (isMacSafeStorageMigrationWorker) {
                   })
                 ).enabled
               : false,
+          getLanguage: currentDesktopLanguage,
           notify: (notification) => getNotificationService()?.add(notification),
           reportError: (error) => logger.warn("Could not raise a completion alert:", error),
         });
@@ -3290,7 +3233,7 @@ if (isMacSafeStorageMigrationWorker) {
                 const job = cronService ? await cronService.get(evt.jobId) : null;
                 // The automation's own setting: every run, only one needing attention, or none.
                 if (!shouldNotifyCronRun(job?.notify, evt.status)) return;
-                const jobName = job?.name || "Scheduled Task";
+                const jobName = job?.name || cronScheduledTaskName(currentDesktopLanguage());
                 const task = evt.taskId ? taskRepo.findById(evt.taskId) : null;
                 if (
                   task?.assignedAgentRoleId &&
@@ -5167,17 +5110,16 @@ if (isMacSafeStorageMigrationWorker) {
         // Show migration notification after window is ready
         if (migrationResult.migrated && migrationResult.migratedKeys.length > 0) {
           mainWindow.webContents.once("did-finish-load", () => {
+            const copy = migrationDialogCopy(
+              currentDesktopLanguage(),
+              migrationResult.migratedKeys,
+            );
             void dialog.showMessageBox(mainWindow!, {
               type: "info",
-              title: "Configuration Migrated",
-              message: "Your API credentials have been migrated",
-              detail:
-                `The following credentials were migrated from your .env file to secure Settings storage:\n\n` +
-                `${migrationResult.migratedKeys.map((k) => `• ${k}`).join("\n")}\n\n` +
-                `Your .env file has been renamed to .env.migrated. ` +
-                `You can safely delete it after verifying your settings work correctly.\n\n` +
-                `Open Settings (gear icon) to review your configuration.`,
-              buttons: ["OK"],
+              title: copy.title,
+              message: copy.message,
+              detail: copy.detail,
+              buttons: copy.buttons,
             });
           });
         }
@@ -5727,7 +5669,7 @@ if (isMacSafeStorageMigrationWorker) {
     });
     ipcMain.handle(BROWSER_TOOLBAR_MENU_POPUP, (event, data: Any) => {
       if (!mainWindow || event.sender.id !== mainWindow.webContents.id || !data) return null;
-      return popupBrowserToolbarMenu(mainWindow, data);
+      return popupBrowserToolbarMenu(mainWindow, data, currentDesktopLanguage());
     });
     ipcMain.handle(IPC_CHANNELS.BROWSER_TAB_VIEW_CAPTURE, async (event, data: Any) => {
       const key = readTabViewKey(event, data);
@@ -5803,14 +5745,14 @@ if (isMacSafeStorageMigrationWorker) {
       downloads: getBrowserDownloadManager(),
       sessionFromPartition: (partition) => session.fromPartition(partition),
       confirmAgentKeyRotation: async () => {
+        const copy = keyRotationDialogCopy(currentDesktopLanguage());
         const options: Electron.MessageBoxOptions = {
           type: "warning",
-          buttons: ["Create new key", "Cancel"],
+          buttons: copy.buttons,
           defaultId: 1,
           cancelId: 1,
-          message: "Create a new agent identity key?",
-          detail:
-            "Sites verify CoWork's signatures with the key in your published directory. Publish the new directory before sites see the new key; the old key stays listed for 7 days.",
+          message: copy.message,
+          detail: copy.detail,
         };
         const result =
           mainWindow && !mainWindow.isDestroyed()
@@ -5869,25 +5811,30 @@ if (isMacSafeStorageMigrationWorker) {
         ) {
           try {
             await systemPreferences.promptTouchID(
-              `fill ${purpose === "code" ? "a verification code" : "a login"} on ${new URL(origin).host}`,
+              credentialFillDialogCopy(currentDesktopLanguage(), {
+                purpose: purpose ?? "",
+                kind: item.kind,
+                origin,
+                label: item.label,
+                host: new URL(origin).host,
+              }).touchIdReason,
             );
             return true;
           } catch {
             return false;
           }
         }
+        const copy = credentialFillDialogCopy(currentDesktopLanguage(), {
+          purpose: purpose ?? "",
+          kind: item.kind,
+          origin,
+          label: item.label,
+        });
         const result = await dialog.showMessageBox(mainWindow, {
           type: "question",
-          message:
-            purpose === "code"
-              ? "Fill a verification code?"
-              : item.kind === "payment"
-                ? "Fill this payment card?"
-                : item.kind === "address"
-                  ? "Fill this saved address?"
-                  : "Fill this saved login?",
-          detail: `Destination: ${origin}\nSaved item: ${item.label}\n${item.kind === "payment" ? "This enters card details only. It does not approve placing an order." : "The saved fields will be entered on this site only."}`,
-          buttons: ["Fill", "Cancel"],
+          message: copy.message,
+          detail: copy.detail,
+          buttons: copy.buttons,
           defaultId: 1,
           cancelId: 1,
         });
@@ -5929,7 +5876,7 @@ if (isMacSafeStorageMigrationWorker) {
         getBrowserWorkbenchService().getTabContents(taskId, sessionId),
       pickPasswordFile: async () => {
         const options = {
-          title: "Choose a password export",
+          title: pickPasswordExportTitle(currentDesktopLanguage()),
           properties: ["openFile" as const],
           filters: [{ name: "CSV", extensions: ["csv"] }],
         };
@@ -5941,7 +5888,7 @@ if (isMacSafeStorageMigrationWorker) {
       },
       pickCookiesFile: async () => {
         const options = {
-          title: "Choose a cookies.txt file",
+          title: pickCookiesFileTitle(currentDesktopLanguage()),
           properties: ["openFile" as const],
           filters: [{ name: "cookies.txt", extensions: ["txt"] }],
         };
@@ -5956,7 +5903,7 @@ if (isMacSafeStorageMigrationWorker) {
           type: "question" as const,
           message,
           detail,
-          buttons: [confirmLabel, "Cancel"],
+          buttons: [confirmLabel, confirmCancelButton(currentDesktopLanguage())],
           defaultId: 1,
           cancelId: 1,
         };
@@ -6465,7 +6412,7 @@ if (isMacSafeStorageMigrationWorker) {
           {
             // Allow creating folders directly from the native picker when supported.
             properties: ["openDirectory", "createDirectory"],
-            title: "Select Workspace Folder",
+            title: selectWorkspaceFolderTitle(currentDesktopLanguage()),
             defaultPath: resolvedDefaultPath,
           },
           ownerWindow,
@@ -6507,7 +6454,7 @@ if (isMacSafeStorageMigrationWorker) {
         "files",
         {
           properties: ["openFile", "multiSelections"],
-          title: "Select Files to Upload",
+          title: selectFilesToUploadTitle(currentDesktopLanguage()),
           defaultPath: resolvedDefaultPath,
         },
         ownerWindow,

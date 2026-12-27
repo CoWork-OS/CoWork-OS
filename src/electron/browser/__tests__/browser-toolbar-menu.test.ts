@@ -122,3 +122,71 @@ describe("native browser toolbar menu", () => {
     ).toBe(false);
   });
 });
+
+describe("native browser toolbar menu (es-ES)", () => {
+  function setupEs(overrides: Partial<BrowserToolbarMenuRequest> = {}) {
+    const window = {
+      webContents: { getZoomFactor: () => 1.5 },
+      getContentBounds: () => ({ width: 800, height: 600 }),
+    } as BrowserWindow;
+    const result = popupBrowserToolbarMenu(window, { ...request, ...overrides }, "es-ES");
+    const template = mock.build.mock.calls[0][0] as MenuItemConstructorOptions[];
+    const options = mock.popup.mock.calls[0][0] as PopupOptions;
+    return { result, template, options };
+  }
+
+  const labelsOf = (template: MenuItemConstructorOptions[]) =>
+    template.map((entry) => entry.label ?? entry.type);
+
+  it("labels the menu in Spanish", () => {
+    const { template } = setupEs();
+    expect(labelsOf(template)).toEqual([
+      "Anotar captura de pantalla",
+      "Guardar captura de pantalla",
+      "Abrir en el navegador del sistema",
+      "separator",
+      "Tamaño de página",
+      "Ajustar al panel",
+      "Desktop (1440 × 900)",
+      "separator",
+      "Contornos de elementos",
+      "Diagnósticos",
+    ]);
+  });
+
+  it.each([
+    ["Anotar captura de pantalla", "annotate"],
+    ["Guardar captura de pantalla", "screenshot"],
+    ["Abrir en el navegador del sistema", "external"],
+    ["Ajustar al panel", "fit"],
+    ["Desktop (1440 × 900)", "viewport:0"],
+    ["Contornos de elementos", "outlines"],
+    ["Diagnósticos", "diagnostics"],
+  ])("returns the same %s action in Spanish", async (label, action) => {
+    const { result, template, options } = setupEs();
+    template.find((entry) => entry.label === label)!.click!(undefined!, undefined!, undefined!);
+    options.callback!();
+    expect(await result).toBe(action);
+  });
+
+  it("labels the appearance section in Spanish, keeping the checked state", () => {
+    const { template } = setupEs({ colorScheme: "dark" });
+    const labels = labelsOf(template);
+    expect(labels).toContain("Apariencia");
+    expect(labels).toContain("Igual que la app");
+    expect(labels).toContain("Claro");
+    expect(labels).toContain("Oscuro");
+    const dark = template.find((entry) => entry.label === "Oscuro");
+    expect(dark).toMatchObject({ type: "checkbox", checked: true });
+    const matchApp = template.find((entry) => entry.label === "Igual que la app");
+    expect(matchApp).toMatchObject({ type: "checkbox", checked: false });
+  });
+
+  it("keeps viewport labels from the request verbatim", () => {
+    const { template } = setupEs({
+      viewports: [{ label: "Mi vista $& {x}", width: 100, height: 200 }],
+      activeViewport: null,
+    });
+    expect(labelsOf(template)).toContain("Mi vista $& {x} (100 × 200)");
+  });
+});

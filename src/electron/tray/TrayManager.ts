@@ -28,7 +28,6 @@ import * as fs from "fs";
 import { randomUUID } from "node:crypto";
 import { ChannelGateway } from "../gateway";
 import { DatabaseManager } from "../database/schema";
-import { type Channel } from "../database/repositories";
 import { AgentDaemon } from "../agent/daemon";
 import { QuickInputWindow } from "./QuickInputWindow";
 import { WindowCaptureShortcut } from "../window-capture/window-capture-shortcut";
@@ -97,6 +96,11 @@ import { PermissionSettingsManager } from "../security/permission-settings-manag
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
 import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
+import { translate } from "../i18n/catalog";
+import { currentDesktopLanguage, watchDesktopLanguage } from "../i18n/current-language";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../i18n/language";
+import { quickInputCopy } from "./quick-input-copy";
+import { buildTrayMenuTemplate, trayStatusText } from "./tray-menu";
 
 const trayLogger = createLogger("TrayManager");
 const LEGACY_SETTINGS_FILE = "tray-settings.json";
@@ -281,6 +285,9 @@ export class TrayManager {
   private statusUpdateTimer: ReturnType<typeof setInterval> | null = null;
   /** Set by destroy() at quit so closing the window is no longer turned into hiding it. */
   private shuttingDown = false;
+  /** Desktop UI language, mirrored from the persisted appearance preference. */
+  private language: SupportedLanguage = DEFAULT_LANGUAGE;
+  private stopLanguageWatch: (() => void) | null = null;
 
   private static instance: TrayManager | null = null;
   private static migrationCompleted = false;
@@ -324,6 +331,15 @@ export class TrayManager {
     // Load settings
     this.loadSettings();
 
+    // Follow the persisted language preference: rebuild the tray menu and the
+    // quick input copy in hot when it changes (single source: AppearanceManager).
+    this.language = currentDesktopLanguage();
+    this.stopLanguageWatch = watchDesktopLanguage((language) => {
+      this.language = language;
+      this.quickInputWindow?.setLanguage(language);
+      this.updateContextMenu();
+    });
+
     // Apply options overrides
     if (options.showDockIcon !== undefined) {
       this.settings.showDockIcon = options.showDockIcon;
@@ -357,8 +373,8 @@ export class TrayManager {
     // Set up task event listening for quick input responses
     this.setupTaskEventListener();
 
-    // Initialize quick input window
-    this.quickInputWindow = new QuickInputWindow();
+    // Initialize quick input window in the current desktop language
+    this.quickInputWindow = new QuickInputWindow(this.language);
     this.quickInputWindow.setOnSubmit((task, workspaceId) => {
       void this.handleQuickTaskSubmit(task, workspaceId).catch((error: unknown) => {
         trayLogger.warn("Quick task submission failed:", error);
@@ -470,7 +486,7 @@ export class TrayManager {
         if (event.taskId !== this.currentQuickTaskId) return;
         // Show step info above the response
         if (event.step?.description) {
-          const stepInfo = `**Step ${event.step.id}:** ${event.step.description}\n\n`;
+          const stepInfo = `${translate(this.language, "quickInput.step", { id: event.step.id })} ${event.step.description}\n\n`;
           // Prepend step info (it will be replaced by next step)
           this.currentStepInfo = stepInfo;
           this.quickInputWindow?.updateResponse(
@@ -492,7 +508,7 @@ export class TrayManager {
           const planSummary = event.plan.steps
             .map((s, i) => `${i + 1}. ${s.description}`)
             .join("\n");
-          this.quickTaskAccumulatedResponse = `**Plan:**\n${planSummary}\n\n`;
+          this.quickTaskAccumulatedResponse = `${quickInputCopy(this.language).plan}\n${planSummary}\n\n`;
           this.quickInputWindow?.updateResponse(
             this.formatResponseWithQuestion(this.quickTaskAccumulatedResponse),
             false,
@@ -536,7 +552,8 @@ export class TrayManager {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
-      return `<div class="user-question"><strong>You:</strong> ${escapedQuestion}</div>${formattedResponse}`;
+      const you = quickInputCopy(this.language).you;
+      return `<div class="user-question"><strong>${you}</strong> ${escapedQuestion}</div>${formattedResponse}`;
     }
 
     return formattedResponse;
@@ -658,12 +675,14 @@ export class TrayManager {
       await this.agentDaemon.startTask(task);
     } catch (error) {
       console.error("[TrayManager] Failed to create quick task:", error);
+      const copy = quickInputCopy(this.language);
       const question = this.quickInputWindow?.getCurrentQuestion() || "";
       const questionHtml = question
-        ? `<div class="user-question"><strong>You:</strong> ${question.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`
+        ? `<div class="user-question"><strong>${copy.you}</strong> ${question.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>`
         : "";
+      const errorText = error instanceof Error ? error.message : copy.unknownError;
       this.quickInputWindow?.updateResponse(
-        `${questionHtml}<div class="error-message">Failed to create task: ${error instanceof Error ? error.message : "Unknown error"}</div>`,
+        `${questionHtml}<div class="error-message">${translate(this.language, "quickInput.createTaskFailed", { error: errorText })}</div>`,
         true,
       );
       this.currentQuickTaskId = null;
@@ -805,7 +824,10 @@ export class TrayManager {
   private async toggleLiveSession(): Promise<void> {
     const host = await this.getLiveSessionHost();
     if (!host) {
-      this.showNotification("Live session", "Live session isn't available in this build.");
+      this.showNotification(
+        translate(this.language, "tray.liveSession.title"),
+        translate(this.language, "tray.liveSession.unavailable"),
+      );
       return;
     }
     try {
@@ -813,7 +835,7 @@ export class TrayManager {
     } catch (error) {
       trayLogger.warn("Live session shortcut failed:", error);
       const message = error instanceof Error && error.message ? error.message : String(error);
-      this.showNotification("Live session", message);
+      this.showNotification(translate(this.language, "tray.liveSession.title"), message);
     }
   }
 
@@ -1059,163 +1081,54 @@ export class TrayManager {
     // overlapping later one has superseded drops its result.
     const channels = (await this.gateway?.getChannels()) || [];
     if (!this.tray || sequence !== this.contextMenuSequence) return;
-    const statusText = this.getStatusText(channels);
+    const chronicleSettings = ChronicleSettingsManager.loadSettings();
+    this.connectedChannels = channels.filter((c) => c.status === "connected").length;
+    const statusText = trayStatusText(this.language, {
+      activeTaskCount: this.activeTaskCount,
+      connectedChannels: this.connectedChannels,
+      chroniclePaused: chronicleSettings.enabled && chronicleSettings.paused,
+    });
     const workspaces = await this.getWorkspaces();
 
-    const menuTemplate: Electron.MenuItemConstructorOptions[] = [
-      // Status section
-      {
-        label: statusText,
-        enabled: false,
-        icon: this.getStatusIcon(),
-      },
-      { type: "separator" },
-
-      // Quick actions
-      {
-        label: "Quick Task...",
-        accelerator: "CmdOrCtrl+Shift+Space",
-        click: () => {
-          this.showQuickInput();
-        },
-      },
-      {
-        label: "New Task...",
-        accelerator: "CmdOrCtrl+N",
-        click: () => {
+    const menuTemplate: Electron.MenuItemConstructorOptions[] = buildTrayMenuTemplate({
+      language: this.language,
+      statusText,
+      statusIcon: this.getStatusIcon(),
+      workspaces,
+      channels,
+      windowVisible: this.mainWindow?.isVisible() ?? false,
+      chroniclePaused: chronicleSettings.enabled ? chronicleSettings.paused : null,
+      handlers: {
+        showQuickInput: () => this.showQuickInput(),
+        newTask: () => {
           this.showMainWindow();
           this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_NEW_TASK);
         },
-      },
-      { type: "separator" },
-
-      // Workspaces submenu
-      {
-        label: "Workspaces",
-        submenu:
-          workspaces.length > 0
-            ? workspaces.map((ws) => ({
-                label: ws.name,
-                click: () => {
-                  this.showMainWindow();
-                  this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_SELECT_WORKSPACE, ws.id);
-                },
-              }))
-            : [{ label: "No workspaces", enabled: false }],
-      },
-
-      // Channels submenu
-      {
-        label: "Channels",
-        submenu: this.buildChannelsSubmenu(channels),
-      },
-      { type: "separator" },
-
-      // Window controls
-      {
-        label: this.mainWindow?.isVisible() ? "Hide Window" : "Show Window",
-        accelerator: "CmdOrCtrl+H",
-        click: () => this.toggleMainWindow(),
-      },
-      {
-        label: "Settings...",
-        accelerator: "CmdOrCtrl+,",
-        click: () => {
+        selectWorkspace: (workspaceId) => {
+          this.showMainWindow();
+          this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_SELECT_WORKSPACE, workspaceId);
+        },
+        toggleWindow: () => this.toggleMainWindow(),
+        openSettings: () => {
           this.showMainWindow();
           this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_OPEN_SETTINGS);
         },
-      },
-      ...(this.buildChronicleMenuItems().length > 0
-        ? [...this.buildChronicleMenuItems(), { type: "separator" as const }]
-        : []),
-
-      // App controls
-      {
-        label: "About CoWork OS",
-        click: () => {
+        openAbout: () => {
           this.showMainWindow();
           this.mainWindow?.webContents.send(IPC_CHANNELS.TRAY_OPEN_ABOUT);
         },
-      },
-      {
-        label: "Check for Updates...",
-        click: () => void getUpdatePrompt().checkNow(),
-      },
-      { type: "separator" },
-      {
-        label: "Quit CoWork OS",
-        accelerator: "CmdOrCtrl+Q",
-        click: () => {
+        checkForUpdates: () => void getUpdatePrompt().checkNow(),
+        quit: () => {
           // Force quit (bypass close-to-tray)
           this.settings.closeToTray = false;
           app.quit();
         },
+        setChroniclePaused: (paused) => void this.toggleChroniclePause(paused),
       },
-    ];
+    });
 
     const contextMenu = Menu.buildFromTemplate(menuTemplate);
     this.tray.setContextMenu(contextMenu);
-  }
-
-  /**
-   * Build the channels submenu
-   */
-  private buildChannelsSubmenu(channels: Channel[]): Electron.MenuItemConstructorOptions[] {
-    if (channels.length === 0) {
-      return [{ label: "No channels configured", enabled: false }];
-    }
-
-    return channels.map((channel) => {
-      const statusIcon =
-        channel.status === "connected"
-          ? "🟢"
-          : channel.status === "connecting"
-            ? "🟡"
-            : channel.status === "error"
-              ? "🔴"
-              : "⚪";
-      return {
-        label: `${statusIcon} ${channel.name} (${channel.type})`,
-        enabled: false,
-      };
-    });
-  }
-
-  /**
-   * Get status text for the menu
-   */
-  private getStatusText(channels: Channel[]): string {
-    const chronicleSettings = ChronicleSettingsManager.loadSettings();
-    this.connectedChannels = channels.filter((c) => c.status === "connected").length;
-
-    if (this.activeTaskCount > 0) {
-      return `${chronicleSettings.enabled && chronicleSettings.paused ? "Chronicle paused • " : ""}Working on ${this.activeTaskCount} task${this.activeTaskCount > 1 ? "s" : ""}`;
-    }
-
-    if (this.connectedChannels > 0) {
-      return `${chronicleSettings.enabled && chronicleSettings.paused ? "Chronicle paused • " : ""}${this.connectedChannels} channel${this.connectedChannels > 1 ? "s" : ""} connected`;
-    }
-
-    if (chronicleSettings.enabled && chronicleSettings.paused) {
-      return "Chronicle paused";
-    }
-
-    return "Ready";
-  }
-
-  private buildChronicleMenuItems(): Electron.MenuItemConstructorOptions[] {
-    const chronicleSettings = ChronicleSettingsManager.loadSettings();
-    if (!chronicleSettings.enabled) {
-      return [];
-    }
-    return [
-      {
-        label: chronicleSettings.paused ? "Resume Chronicle" : "Pause Chronicle",
-        click: () => {
-          void this.toggleChroniclePause(!chronicleSettings.paused);
-        },
-      },
-    ];
   }
 
   private async toggleChroniclePause(paused: boolean): Promise<void> {
@@ -1508,6 +1421,8 @@ export class TrayManager {
    */
   destroy(): Promise<void> {
     this.shuttingDown = true;
+    this.stopLanguageWatch?.();
+    this.stopLanguageWatch = null;
     if (this.statusUpdateTimer) {
       clearInterval(this.statusUpdateTimer);
       this.statusUpdateTimer = null;

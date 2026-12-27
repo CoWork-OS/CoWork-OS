@@ -268,4 +268,34 @@ describe("AppearanceManager settings", () => {
 
     expect(AppearanceManager.loadSettings().commandOutputStyle).toBe("terminal");
   });
+
+  it("restores the persisted language preference", () => {
+    mocks.storedSettings = { language: "es-ES" };
+    expect(AppearanceManager.loadSettings().language).toBe("es-ES");
+
+    mocks.storedSettings = { language: "en" };
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().language).toBe("en");
+  });
+
+  it("round-trips the language through save and load", () => {
+    AppearanceManager.saveSettings({ language: "es-ES" });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().language).toBe("es-ES");
+  });
+
+  it("keeps the stored language when a save patch omits it", () => {
+    mocks.storedSettings = { language: "es-ES" };
+    AppearanceManager.saveSettings({ themeMode: "dark" });
+    expect(AppearanceManager.loadSettings().language).toBe("es-ES");
+    expect(AppearanceManager.loadSettings().themeMode).toBe("dark");
+  });
+
+  it("notifies onChange listeners with the saved language", () => {
+    const seen: unknown[] = [];
+    const stop = AppearanceManager.onChange((settings) => seen.push(settings.language));
+    AppearanceManager.saveSettings({ language: "es-ES" });
+    stop();
+    expect(seen).toEqual(["es-ES"]);
+  });
 });

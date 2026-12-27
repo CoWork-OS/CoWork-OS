@@ -10673,7 +10673,7 @@ export interface UpdateChannelRequest {
 }
 
 // Extension / Plugin types
-export type ExtensionType = "channel" | "tool" | "provider" | "integration";
+export type ExtensionType = "channel" | "tool" | "provider" | "integration" | "pack";
 export type ExtensionState = "loading" | "loaded" | "registered" | "active" | "error" | "disabled";
 
 export interface ExtensionCapabilities {
@@ -11524,6 +11524,8 @@ export interface ToastNotification {
     variant?: "primary" | "secondary" | "danger";
     dismissOnClick?: boolean;
   }>;
+  language?: string;
+  messageLanguage?: string;
 }
 
 // Custom User Skills

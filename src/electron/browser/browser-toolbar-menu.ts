@@ -1,5 +1,7 @@
 import { Menu } from "electron";
 import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
+import { translate } from "../i18n/catalog";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../i18n/language";
 import type {
   BrowserToolbarMenuAction,
   BrowserToolbarMenuRequest,
@@ -9,6 +11,7 @@ import type {
 export function popupBrowserToolbarMenu(
   window: BrowserWindow,
   request: BrowserToolbarMenuRequest,
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
 ): Promise<BrowserToolbarMenuAction | null> {
   return new Promise((resolve) => {
     let selected: BrowserToolbarMenuAction | null = null;
@@ -24,30 +27,39 @@ export function popupBrowserToolbarMenu(
       },
     });
     const template: MenuItemConstructorOptions[] = [
-      item("Annotate screenshot", "annotate", { enabled: request.hasPage === true }),
-      item("Save screenshot", "screenshot", { enabled: request.hasPage === true }),
-      item("Open in system browser", "external", { enabled: request.hasPage === true }),
+      item(translate(language, "browser.toolbar.annotateScreenshot"), "annotate", {
+        enabled: request.hasPage === true,
+      }),
+      item(translate(language, "browser.toolbar.saveScreenshot"), "screenshot", {
+        enabled: request.hasPage === true,
+      }),
+      item(translate(language, "browser.toolbar.openInSystemBrowser"), "external", {
+        enabled: request.hasPage === true,
+      }),
       { type: "separator" },
       ...(request.colorScheme !== undefined
         ? [
-            { label: "Appearance", enabled: false },
-            item("Match app", "appearance:app", {
+            { label: translate(language, "browser.toolbar.appearance"), enabled: false },
+            item(translate(language, "browser.toolbar.matchApp"), "appearance:app", {
               type: "checkbox",
               checked: request.colorScheme === null,
             }),
-            item("Light", "appearance:light", {
+            item(translate(language, "browser.toolbar.light"), "appearance:light", {
               type: "checkbox",
               checked: request.colorScheme === "light",
             }),
-            item("Dark", "appearance:dark", {
+            item(translate(language, "browser.toolbar.dark"), "appearance:dark", {
               type: "checkbox",
               checked: request.colorScheme === "dark",
             }),
             { type: "separator" as const },
           ]
         : []),
-      { label: "Page size", enabled: false },
-      item("Fit to panel", "fit", { type: "checkbox", checked: request.activeViewport === null }),
+      { label: translate(language, "browser.toolbar.pageSize"), enabled: false },
+      item(translate(language, "browser.toolbar.fitToPanel"), "fit", {
+        type: "checkbox",
+        checked: request.activeViewport === null,
+      }),
     ];
     for (const [index, viewport] of (Array.isArray(request.viewports) ? request.viewports : [])
       .slice(0, 10)
@@ -70,11 +82,11 @@ export function popupBrowserToolbarMenu(
     }
     template.push(
       { type: "separator" },
-      item("Element outlines", "outlines", {
+      item(translate(language, "browser.toolbar.elementOutlines"), "outlines", {
         type: "checkbox",
         checked: request.snapshotOverlay === true,
       }),
-      item("Diagnostics", "diagnostics", {
+      item(translate(language, "browser.toolbar.diagnostics"), "diagnostics", {
         type: "checkbox",
         checked: request.diagnosticsOpen === true,
       }),

@@ -251,3 +251,87 @@ describe("attachCompletionAlerts", () => {
     expect(status.notify).toHaveBeenCalledWith(expect.objectContaining({ type: "task_failed" }));
   });
 });
+
+describe("completion alert content (es-ES)", () => {
+  it("titles a finished task in Spanish, keeping the task title literal", () => {
+    const content = completionAlertContent(
+      task({ title: "Draft $& {report}" }),
+      "completed",
+      null,
+      "es-ES",
+    );
+    expect(content.type).toBe("task_completed");
+    expect(content.title).toBe("Finalizada · Draft $& {report}");
+  });
+
+  it("uses the Spanish done fallback when there is no summary", () => {
+    const content = completionAlertContent(task(), "completed", null, "es-ES");
+    expect(content.message).toBe("La tarea ha terminado.");
+  });
+
+  it("keeps an external result summary literal", () => {
+    const content = completionAlertContent(
+      task(),
+      "completed",
+      { resultSummary: "Guardado $& {borrador}" },
+      "es-ES",
+    );
+    expect(content.message).toBe("Guardado $& {borrador}");
+  });
+
+  it("localizes the outcome label and guidance on failure, keeping the error literal", () => {
+    const content = completionAlertContent(
+      task({
+        title: "Informe $&",
+        status: "failed",
+        terminalStatus: "failed",
+        error: "boom ${x}",
+      }),
+      "failed",
+      null,
+      "es-ES",
+    );
+    expect(content.type).toBe("task_failed");
+    expect(content.title).toBe("Fallida · Informe $&");
+    expect(content.message).toBe("Revisa la tarea para ver los detalles. boom ${x}");
+  });
+
+  it("matches the default English output when the language is English", () => {
+    const row = task({ title: "Draft $& {report}" });
+    expect(completionAlertContent(row, "completed", null, "en")).toEqual(
+      completionAlertContent(row, "completed", null),
+    );
+    const failed = task({ status: "failed", terminalStatus: "failed", error: "boom" });
+    expect(completionAlertContent(failed, "failed", null, "en")).toEqual(
+      completionAlertContent(failed, "failed", null),
+    );
+  });
+});
+
+describe("attachCompletionAlerts language", () => {
+  function setupEs() {
+    const emitter = new EventEmitter();
+    const notify = vi.fn(async () => undefined);
+    attachCompletionAlerts({
+      daemon: {
+        on: (event, listener) => emitter.on(event, listener),
+        getTask: () => task({ title: "Informe $&" }),
+      },
+      getSettings: () => ({ showNotifications: true, completionNotifications: "always" }),
+      isAppFocused: () => false,
+      getLanguage: () => "es-ES" as const,
+      notify,
+    });
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    return { emitter, notify, settle };
+  }
+
+  it("raises the alert in the language resolved at event time", async () => {
+    const { emitter, notify, settle } = setupEs();
+    emitter.emit("task_completed", { taskId: "task-1" });
+    await settle();
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Finalizada · Informe $&" }),
+    );
+  });
+});

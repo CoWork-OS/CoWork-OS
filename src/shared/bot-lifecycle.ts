@@ -49,11 +49,15 @@ export interface BotHandoffProjection {
   error?: string;
 }
 
+export type BotAttentionDetailSource = "system" | "external";
+
 export interface BotAttentionProjection {
   kind: "input" | "blocked" | "failed" | "delivery";
   title: string;
   detail: string;
   handoffId?: string;
+  /** Where detail came from: system fallback copy or an external message. */
+  detailSource?: BotAttentionDetailSource;
 }
 
 export interface BotOutcomeProjection {
@@ -392,7 +396,7 @@ function getAttention(
   handoffs: BotHandoffProjection[],
   latestAgentEvent?: TaskEvent,
   scopeStart?: number,
-): BotAttentionProjection | null {
+): { attention: BotAttentionProjection | null; detailSource?: BotAttentionDetailSource } {
   const scopedHandoffs = handoffs.filter(
     (handoff) => scopeStart === undefined || handoff.timestamp >= scopeStart,
   );
@@ -431,18 +435,24 @@ function getAttention(
   );
   if (latestActionableHandoff?.state === "failed") {
     return {
-      kind: "delivery",
-      title: `Message to ${latestActionableHandoff.recipientLabel} failed`,
-      detail: latestActionableHandoff.error || "Retry the handoff or choose another teammate.",
-      handoffId: latestActionableHandoff.id,
+      attention: {
+        kind: "delivery",
+        title: `Message to ${latestActionableHandoff.recipientLabel} failed`,
+        detail: latestActionableHandoff.error || "Retry the handoff or choose another teammate.",
+        handoffId: latestActionableHandoff.id,
+      },
+      detailSource: latestActionableHandoff.error ? "external" : "system",
     };
   }
   if (latestActionableHandoff?.replyState === "timed_out") {
     return {
-      kind: "delivery",
-      title: `No reply from ${latestActionableHandoff.recipientLabel}`,
-      detail: "The team kept the partial result so you can review it or retry the handoff.",
-      handoffId: latestActionableHandoff.id,
+      attention: {
+        kind: "delivery",
+        title: `No reply from ${latestActionableHandoff.recipientLabel}`,
+        detail: "The team kept the partial result so you can review it or retry the handoff.",
+        handoffId: latestActionableHandoff.id,
+      },
+      detailSource: "system",
     };
   }
   if (
@@ -450,52 +460,70 @@ function getAttention(
     (task.status === "blocked" || task.status === "paused" || task.status === "interrupted")
   ) {
     return {
-      kind: "blocked",
-      title: `Waiting on ${waitingHandoff.recipientLabel}`,
-      detail: "The teammate has the task. The conversation will continue when its reply arrives.",
-      handoffId: waitingHandoff.id,
+      attention: {
+        kind: "blocked",
+        title: `Waiting on ${waitingHandoff.recipientLabel}`,
+        detail: "The teammate has the task. The conversation will continue when its reply arrives.",
+        handoffId: waitingHandoff.id,
+      },
+      detailSource: "system",
     };
   }
   if (failedHandoff) {
     return {
-      kind: "delivery",
-      title: `Message to ${failedHandoff.recipientLabel} failed`,
-      detail: failedHandoff.error || "Retry the handoff or choose another teammate.",
-      handoffId: failedHandoff.id,
+      attention: {
+        kind: "delivery",
+        title: `Message to ${failedHandoff.recipientLabel} failed`,
+        detail: failedHandoff.error || "Retry the handoff or choose another teammate.",
+        handoffId: failedHandoff.id,
+      },
+      detailSource: failedHandoff.error ? "external" : "system",
     };
   }
   if (task.status === "failed" || taskError) {
     return {
-      kind: "failed",
-      title: "The bot could not finish",
-      detail: taskError || "Review the activity details and retry the request.",
+      attention: {
+        kind: "failed",
+        title: "The bot could not finish",
+        detail: taskError || "Review the activity details and retry the request.",
+      },
+      detailSource: taskError ? "external" : "system",
     };
   }
   if (task.status === "blocked" || task.status === "paused" || task.status === "interrupted") {
     return {
-      kind: "input",
-      title: "The team is waiting for you",
-      detail: "Provide the missing decision or resume the conversation to continue.",
+      attention: {
+        kind: "input",
+        title: "The team is waiting for you",
+        detail: "Provide the missing decision or resume the conversation to continue.",
+      },
+      detailSource: "system",
     };
   }
   if (timedOutHandoff) {
     return {
-      kind: "delivery",
-      title: `No reply from ${timedOutHandoff.recipientLabel}`,
-      detail: "The team kept the partial result so you can review it or retry the handoff.",
-      handoffId: timedOutHandoff.id,
+      attention: {
+        kind: "delivery",
+        title: `No reply from ${timedOutHandoff.recipientLabel}`,
+        detail: "The team kept the partial result so you can review it or retry the handoff.",
+        handoffId: timedOutHandoff.id,
+      },
+      detailSource: "system",
     };
   }
   if (latestAgentEvent && getEventType(latestAgentEvent) === "agent_failed") {
     const payload = asRecord(latestAgentEvent.payload);
+    const eventDetail = cleanPreview(readString(payload, "error", "message"));
     return {
-      kind: "failed",
-      title: "A teammate needs recovery",
-      detail:
-        cleanPreview(readString(payload, "error", "message")) || "Review the teammate result.",
+      attention: {
+        kind: "failed",
+        title: "A teammate needs recovery",
+        detail: eventDetail || "Review the teammate result.",
+      },
+      detailSource: eventDetail ? "external" : "system",
     };
   }
-  return null;
+  return { attention: null };
 }
 
 /** Derive a compact, human-facing collaboration state from durable events. */
@@ -752,12 +780,22 @@ export function deriveBotConversationProjection(input: {
     latestCollaborationEvent ? readTimestamp(latestCollaborationEvent) : 0,
     latestHandoff?.timestamp || 0,
   );
-  const attention =
+  const attentionResult =
     result.nextAction === "reconcile"
-      ? { kind: "blocked" as const, title: "Check the result", detail: guidance }
+      ? {
+          attention: { kind: "blocked" as const, title: "Check the result", detail: guidance },
+          detailSource: "system" as const,
+        }
       : automaticWait || result.kind === "cancelled"
-        ? null
+        ? { attention: null }
         : getAttention(input.task, handoffs, latestCollaborationEvent, handoffScopeStart);
+  const attention = attentionResult.attention
+    ? Object.defineProperty(attentionResult.attention, "detailSource", {
+        value: attentionResult.detailSource,
+        enumerable: false,
+        configurable: true,
+      })
+    : null;
   const teammates = scopedChildTasks.map((childTask) => {
     const childState = teammateStateFromTask(childTask);
     const childResult = classifyRunOutcome(childTask);

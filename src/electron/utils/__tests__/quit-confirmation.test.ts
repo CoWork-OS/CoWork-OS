@@ -83,4 +83,25 @@ describe("quit confirmation", () => {
     expect(quitConfirmationText(1).detail).toContain("1 task is still running");
     expect(quitConfirmationText(3).detail).toContain("3 tasks are still running");
   });
+
+  it("words the question in Spanish with singular and plural counts", () => {
+    expect(quitConfirmationText(1, "es-ES")).toEqual({
+      message: "¿Salir de CoWork OS mientras está trabajando?",
+      detail:
+        "1 tarea sigue en ejecución y se detendrá. Puedes desactivar esta pregunta en Ajustes > Sistema y seguridad.",
+    });
+    expect(quitConfirmationText(3, "es-ES")).toEqual({
+      message: "¿Salir de CoWork OS mientras está trabajando?",
+      detail:
+        "3 tareas siguen en ejecución y se detendrán. Puedes desactivar esta pregunta en Ajustes > Sistema y seguridad.",
+    });
+  });
+
+  it("keeps the exact English wording by default", () => {
+    expect(quitConfirmationText(2)).toEqual({
+      message: "Quit CoWork OS while it is working?",
+      detail:
+        "2 tasks are still running and will stop. You can turn this question off in Settings > System & Security.",
+    });
+  });
 });

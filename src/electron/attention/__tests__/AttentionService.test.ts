@@ -215,10 +215,10 @@ describe("AttentionService", () => {
     const named = new AttentionService(
       sources({
         listRecentTasks: async () => [waiting],
-        listAgentNames: async () => new Map([["r", "Ops bot"]]),
+        listAgentNames: async () => new Map([["r", "You"]]),
       }),
     );
-    expect((await named.snapshot()).items[0].actor).toEqual({ kind: "agent", name: "Ops bot" });
+    expect((await named.snapshot()).items[0].actor).toEqual({ kind: "agent", name: "You" });
     const unnamed = new AttentionService(
       sources({
         listRecentTasks: async () => [waiting],
@@ -229,7 +229,7 @@ describe("AttentionService", () => {
     );
     const snapshot = await unnamed.snapshot();
     expect(snapshot.failedSources).toEqual([]);
-    expect(snapshot.items[0].actor).toEqual({ kind: "you", name: "You" });
+    expect(snapshot.items[0].actor).toEqual({ kind: "you", name: "You", systemId: "you" });
   });
 
   it("lists the roles an item's work belongs to, nearest first", async () => {
@@ -318,12 +318,12 @@ describe("AttentionService", () => {
     const named = new AttentionService(
       sources({
         listRecentTasks: async () => [remote],
-        listDevices: async () => [{ id: "mini", name: "Mac mini" }],
+        listDevices: async () => [{ id: "mini", name: "Another device" }],
       }),
     );
     expect((await named.snapshot()).items[0].place).toEqual({
       kind: "remote",
-      label: "Mac mini",
+      label: "Another device",
       deviceId: "mini",
     });
     const unnamed = new AttentionService(
@@ -336,7 +336,12 @@ describe("AttentionService", () => {
     );
     const snapshot = await unnamed.snapshot();
     expect(snapshot.failedSources).toEqual([]);
-    expect(snapshot.items[0].place.label).toBe("Another device");
+    expect(snapshot.items[0].place).toEqual({
+      kind: "remote",
+      label: "Another device",
+      isFallback: true,
+      deviceId: "remote-gateway:mini",
+    });
   });
 
   it("lists undoable memory changes as handled work, and reports a failing read", async () => {

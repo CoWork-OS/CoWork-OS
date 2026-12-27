@@ -65,6 +65,7 @@ import {
   foldStepRuns,
   type StepRunPart,
 } from "./step-run-fold";
+import { stepActionForTool, type StepAction } from "./step-run-summary";
 import { QuestionAnswersCard } from "./QuestionAnswersCard";
 import { foldAdjacentAgentMessageRows, summarizeAgentMessageGroup } from "./agent-message-fold";
 import { deriveApprovalReceipts, getApprovalReceiptSignature } from "../../utils/approval-receipts";
@@ -105,6 +106,7 @@ import {
   collectGeneratedImageStacks,
   estimateGeneratedImageStackHeight,
   findShownAnchorEventId,
+  getInlinePreviewKindForTaskEvent,
   type GeneratedImageStack,
   isReadableAssistantMessage,
 } from "./artifact-logic";
@@ -2192,13 +2194,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       return {
         lines: sessions.length,
         steps: sessions.length,
+        actions: sessions.map(() => ({ kind: "command" })),
         label: newest ? commandStepLabel(newest) : "",
+        icon: "command",
         isRunning: Boolean(newest?.isRunning),
         isOpen: sessions.some((session) => isOpen("activity", session.id)),
       };
     };
     const folded = foldStepRuns(transcriptRows, {
       revealRowKey: searchRowKey,
+      isWorking: isTaskWorking,
       isExpanded: (runId, opensByDefault) =>
         resolveDisclosureExpanded({
           intent: getDisclosureIntent(disclosureIntents, "group", runId),
@@ -2216,12 +2221,34 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
             return {
               lines: 1,
               steps: 1,
+              actions: receipt.outcome === "denied" ? [{ kind: "denied" }] : [],
               label,
               isRunning: false,
               isOpen: isOpen("activity", event.id),
             };
           }
           if (getEffectiveTaskEventType(event) === "progress_update") return "status";
+          // A changed file is a step like the others, unless its row shows what is in it.
+          const type = getEffectiveTaskEventType(event);
+          const file = event.payload?.path;
+          if (
+            (type === "file_created" || type === "file_modified") &&
+            typeof file === "string" &&
+            file &&
+            event.payload?.type !== "directory" &&
+            getInlinePreviewKindForTaskEvent(event) === null
+          ) {
+            const kind = type === "file_created" ? "create" : "edit";
+            return {
+              lines: 1,
+              // The call that changed it is counted already.
+              steps: 0,
+              actions: [{ kind, file }],
+              label: `${kind === "create" ? "Created" : "Edited"} ${file.split(/[\\/]/).at(-1)}`,
+              isRunning: false,
+              isOpen: isOpen("activity", event.id),
+            };
+          }
           // A turn that only called tools has nothing to read and draws no row.
           return getEffectiveTaskEventType(event) === "assistant_message" &&
             !isReadableAssistantMessage(event)
@@ -2255,23 +2282,46 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           .at(-1);
         const endsWithCommand =
           newestCommand && newestCommand.startTimestamp >= (newestCall?.timestamp ?? 0);
+        const calls = block.renderableEvents.flatMap((event) => {
+          const group = parallelGroupsByAnchorEventId.get(event.id);
+          if (group) {
+            return group.lanes.filter(isNotCommand).map((lane) => ({
+              tool: lane.toolName ?? "",
+              file: undefined,
+              failed: lane.status === "failed",
+            }));
+          }
+          const payload = event.payload ?? {};
+          if (getEffectiveTaskEventType(event) !== "tool_call" || !isNotCommand(payload)) return [];
+          const result = toolCallPairing.completions.get(event.id)?.payload;
+          return [
+            {
+              tool: String(payload.tool ?? ""),
+              file: payload.input?.file_path ?? payload.input?.path,
+              failed: result?.success === false || result?.result?.success === false,
+            },
+          ];
+        });
         return {
           lines: 1,
+          // A file that was not changed after all is not named as changed.
+          actions: [
+            ...block.commandOutputsForBlock.map((): StepAction => ({ kind: "command" })),
+            ...calls
+              .filter(({ tool, failed }) => tool && !failed)
+              .map(({ tool, file }) =>
+                stepActionForTool(tool, typeof file === "string" ? file : undefined),
+              ),
+          ],
           // The summary reaches to the next message, so its count can hold a command that is
           // listed after this block, such as one that waited for approval.
-          steps:
-            block.commandOutputsForBlock.length +
-              block.renderableEvents.reduce((count, event) => {
-                const group = parallelGroupsByAnchorEventId.get(event.id);
-                if (group) return count + group.lanes.filter(isNotCommand).length;
-                const isCall = getEffectiveTaskEventType(event) === "tool_call";
-                return count + (isCall && isNotCommand(event.payload ?? {}) ? 1 : 0);
-              }, 0) || Math.max(1, toolCallCount),
+          steps: block.commandOutputsForBlock.length + calls.length || Math.max(1, toolCallCount),
           label: endsWithCommand
             ? commandStepLabel(newestCommand)
             : namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
               activityPhrase ||
               summary,
+          icon: endsWithCommand ? "command" : undefined,
           isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
           isOpen:
             isOpen("group", item.blockId) ||
@@ -2292,6 +2342,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     parallelGroupsByAnchorEventId,
     searchRowKey,
     timelineItems,
+    toolCallPairing,
     transcriptRows,
     verboseSteps,
   ]);

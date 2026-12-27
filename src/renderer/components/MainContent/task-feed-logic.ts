@@ -1420,8 +1420,10 @@ export function getMidTurnReplyEventIds(
 
 /** Space below a user message, around cards and between two replies. */
 const FEED_SECTION_SPACING = 16;
-/** Space between a reply or a strip of images and the steps next to it. Step rows add 8px of their own padding. */
-const FEED_REPLY_STEP_SPACING = 8;
+/** Space between a strip of images and the steps next to it. Step rows add 8px of their own padding. */
+const FEED_IMAGES_STEP_SPACING = 8;
+/** Steps sit close under the reply they follow, so the two read as one part of the work. */
+const FEED_STEP_BELOW_REPLY_SPACING = 2;
 
 type FeedRowRole =
   | "step"
@@ -1460,11 +1462,10 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
   // Steps bring their own padding, so a run of steps reads as one list.
   if (above === "step" && row === "step") return 0;
   // The answer above a video already ends in the space of its buttons.
-  if (row === "video" && (above === "reply" || above === "card")) return FEED_REPLY_STEP_SPACING;
+  if (row === "video" && (above === "reply" || above === "card")) return FEED_IMAGES_STEP_SPACING;
+  if (above === "reply" && row === "step") return FEED_STEP_BELOW_REPLY_SPACING;
   const pair = [above, row];
-  if (pair.includes("step") && (pair.includes("reply") || pair.includes("images"))) {
-    return FEED_REPLY_STEP_SPACING;
-  }
+  if (pair.includes("step") && pair.includes("images")) return FEED_IMAGES_STEP_SPACING;
   return FEED_SECTION_SPACING;
 }
 
@@ -1480,7 +1481,7 @@ export function getFeedTailSpacing(
     if (tail !== "line") return getFeedRowGap(role, tail);
     // The line has only the space under the feed, where a full section gap would push it into
     // the fade above the message box.
-    return Math.min(getFeedRowGap(role, "step"), FEED_REPLY_STEP_SPACING);
+    return Math.min(getFeedRowGap(role, "step"), FEED_IMAGES_STEP_SPACING);
   }
   return 0;
 }

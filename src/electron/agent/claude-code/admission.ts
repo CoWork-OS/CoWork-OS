@@ -2,6 +2,7 @@
  * The check every Claude Code turn passes in the main process before anything starts. The access
  * profile is checked separately, by resolveClaudeCodeAccess, on every turn as well.
  */
+import { isClaudeCodeReview } from "../../../shared/second-opinion";
 import type { Task } from "../../../shared/types";
 import { isHeadlessMode } from "../../utils/runtime-mode";
 import { isReadOnlyWorkerRole } from "../runtime/worker-role-registry";
@@ -48,15 +49,17 @@ export function admitClaudeCodeTurn(
 /** Refuses every kind of task whose limits CoWork can't enforce on Claude Code. */
 export function assertClaudeCodeMode(task: Task): void {
   const config = task.agentConfig;
+  // It gets reading tools only, and every read is checked, so here read-only can be kept.
+  const review = isClaudeCodeReview(task);
   // CoWork's own guess from the wording of a prompt is not a limit the person set.
   const chosenMode = config?.executionModeSource === "strategy" ? undefined : config?.executionMode;
   if (config?.interactionMode?.mode === "chat" || chosenMode === "chat") {
     throw claudeCodeErrors.mode("a chat-only session");
   }
-  if (chosenMode === "plan" || chosenMode === "analyze") {
+  if (chosenMode === "plan" || (chosenMode === "analyze" && !review)) {
     throw claudeCodeErrors.mode("a planning or analysis session");
   }
-  if (config?.readOnlyExecution || isReadOnlyWorkerRole(task.workerRole, config)) {
+  if ((config?.readOnlyExecution && !review) || isReadOnlyWorkerRole(task.workerRole, config)) {
     throw claudeCodeErrors.mode("a read-only task");
   }
   if (config?.autonomousMode) throw claudeCodeErrors.mode("an autonomous task");

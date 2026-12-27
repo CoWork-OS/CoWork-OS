@@ -97,6 +97,26 @@ describe("the arguments Claude Code is started with", () => {
     expect(unknown).not.toMatch(/--model|--effort|--dangerously/);
   });
 
+  it("offers a second opinion nothing but reading, and refuses a start with more", () => {
+    const args = buildClaudeArgs({ mcpConfigPath: "/tmp/mcp.json", review: true });
+    expect(args[args.indexOf("--tools") + 1]).toBe("Glob,Grep,Read");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+    const start = (tools: string[]) =>
+      findUnsafeStart(
+        {
+          session_id: SESSION,
+          claude_code_version: "2.1.358",
+          permissionMode: "default",
+          mcp_servers: [{ name: "cowork", status: "connected" }],
+          tools,
+        },
+        false,
+        true,
+      );
+    expect(start(["Glob", "Grep", "Read"])).toBeNull();
+    expect(start(["Read", "Bash"])).toBe("unexpected tools are available");
+  });
+
   it("recognizes a start without the checks in place", () => {
     const good = {
       session_id: SESSION,
@@ -200,6 +220,38 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     saved = undefined;
   });
   afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  it("holds a second opinion to reading in the folder, also with full access", async () => {
+    fs.writeFileSync(path.join(root, "a.ts"), "one");
+    getAccess.mockReturnValue("full");
+    const request = (tool_name: string, input: object) => ({
+      approve: { tool_use_id: tool_name, tool_name, input },
+    });
+    steps(
+      { init: { tools: ["Glob", "Grep", "Read"] } },
+      request("Read", { file_path: path.join(root, "a.ts") }),
+      request("Write", { file_path: path.join(root, "b.ts"), content: "x" }),
+      request("Bash", { command: "ls" }),
+      request("Read", { file_path: path.join(base, "log.jsonl") }),
+      done(),
+    );
+    // A file that the reviewed session makes meanwhile is not the reviewer's.
+    fs.writeFileSync(path.join(root, "made.png"), "x");
+    const result = await create({ review: true }).prompt("Check this");
+    expect(result.changedPaths ?? []).toEqual([]);
+    expect(ask).not.toHaveBeenCalled();
+    const [{ args }] = starts();
+    expect(args[args.indexOf("--tools") + 1]).toBe("Glob,Grep,Read");
+    // Every refusal is in the timeline as a failed step; only the read in the folder went on.
+    const failed = events.filter(
+      ({ type, payload }) => type === "tool_result" && payload.success === false,
+    );
+    expect(failed.map(({ payload }) => payload.tool)).toEqual([
+      "write_file",
+      "run_command",
+      "read_file",
+    ]);
+  });
 
   it("sends the prompt on stdin, reports the reply and cleans up", async () => {
     steps({ init: {} }, say("Working"), done());

@@ -29,6 +29,9 @@ export const CLAUDE_CODE_TOOLS = [
   "Write",
 ] as const;
 
+/** All that a second opinion is started with. */
+export const CLAUDE_CODE_REVIEW_TOOLS = ["Glob", "Grep", "Read"] as const;
+
 export type PermissionDecision =
   | { behavior: "allow"; updatedInput: Record<string, unknown> }
   | { behavior: "deny"; message: string };

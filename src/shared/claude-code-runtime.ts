@@ -232,6 +232,9 @@ export const CLAUDE_CODE_NOTICE_CHANGED_MESSAGE =
 export const CLAUDE_CODE_ACCESS_MESSAGE =
   "Claude Code runs outside CoWork's sandbox, so it can't keep to this access profile's limits. Choose Ask for approval, Approve for me or Full access, or pick another model.";
 
+export const CLAUDE_CODE_REVIEW_ACCESS_MESSAGE =
+  "This session's access has folder or site rules, or your administrator limits it, and Claude Code can't be held to that. Ask another model.";
+
 const LIMIT_LABELS: Record<ClaudeCodeLimitKind, string> = {
   session: "5-hour limit",
   weekly_all: "Weekly limit",

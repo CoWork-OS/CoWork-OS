@@ -148,7 +148,7 @@ export function SecondOpinionAsk({
       />
       {(preview || !error) && groups?.length !== 0 && (
         <p className="second-opinion-note">
-          {choice && preview ? sendsWhat(preview, choice.group.name) : "Checking what changed…"}
+          {choice && preview ? sendsWhat(preview, choice.group) : "Checking what changed…"}
           {left && ` ${left}`}
         </p>
       )}

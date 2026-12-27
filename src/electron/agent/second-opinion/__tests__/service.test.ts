@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isClaudeCodeReview } from "../../../../shared/second-opinion";
 import type { AgentConfig, Task, TaskEvent, Workspace } from "../../../../shared/types";
 import { resolveEffectiveAccessProfile } from "../../../security/access-profile-resolver";
 import { buildSecondOpinionRequest } from "../prompt";
@@ -105,7 +106,10 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const start = (question?: string) =>
-  service.start({ taskId: "s", eventId: "reply", reviewer, ...(question ? { question } : {}) });
+  service.start(
+    { taskId: "s", eventId: "reply", reviewer, ...(question ? { question } : {}) },
+    { fromMainWindow: true },
+  );
 
 describe("SecondOpinionService", () => {
   it("says what would be sent before anything is", async () => {
@@ -208,7 +212,10 @@ describe("SecondOpinionService", () => {
     add("s", "task_completed", { message: "Task completed" }, "end");
     add("s", "user_message", { message: "Thanks" });
     expect(await service.preview("s", "end")).toEqual({ files: ["a.ts"], leftOut: 0 });
-    const view = await service.start({ taskId: "s", eventId: "end", reviewer });
+    const view = await service.start(
+      { taskId: "s", eventId: "end", reviewer },
+      { fromMainWindow: true },
+    );
     expect(view).toMatchObject({ eventId: "end", replyId: "reply" });
     expect(vi.mocked(host.sendRequest).mock.calls[0][1]).toContain("All tests are fixed.");
     await expect(service.preview("s", "gone")).rejects.toThrow("no longer available");
@@ -231,7 +238,9 @@ describe("SecondOpinionService", () => {
     const { id } = await start();
     const reopened = new SecondOpinionService({ ...host, isWorking: () => false });
     expect((await reopened.list("s"))[0]).toMatchObject({ id, status: "stopped" });
-    await expect(reopened.start({ taskId: "s", eventId: "reply", reviewer })).resolves.toBeTruthy();
+    await expect(
+      reopened.start({ taskId: "s", eventId: "reply", reviewer }, { fromMainWindow: true }),
+    ).resolves.toBeTruthy();
   });
 
   it("says why a review failed", async () => {
@@ -314,6 +323,22 @@ describe("reviewerConfig", () => {
     for (const entry of ["group:write", "spawn_agent"]) {
       expect(config.toolRestrictions).toContain(entry);
     }
+  });
+
+  it("runs the person's own Claude Code read-only, and tells it who asked", async () => {
+    const own = { label: "Opus 5.6", runtime: "claude-code", modelKey: "opus" } as const;
+    const { id } = await service.start(
+      { taskId: "s", eventId: "reply", reviewer: own },
+      { fromMainWindow: true },
+    );
+    const review = tasks.get(id) as Task;
+    expect(isClaudeCodeReview(review)).toBe(true);
+    expect(review.agentConfig).toMatchObject({
+      readOnlyExecution: true,
+      externalRuntime: { agent: "claude", model: "opus" },
+    });
+    expect(review.agentConfig?.providerType).toBeUndefined();
+    expect(host.sendRequest).toHaveBeenCalledWith(id, expect.any(String), { fromMainWindow: true });
   });
 
   it("cannot write, run commands, go online or ask for more, whatever the session may do", () => {

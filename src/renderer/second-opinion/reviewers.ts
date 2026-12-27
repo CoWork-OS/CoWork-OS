@@ -1,9 +1,10 @@
+import { CLAUDE_CODE_MODEL_LABELS, isClaudeCodeReady } from "../../shared/claude-code-runtime";
 import { CLAUDE_OPUS_5_6_MODEL, isGpt63Astra } from "../../shared/llm-provider-catalog";
 import type { SecondOpinionReviewer } from "../../shared/second-opinion";
-import type { LLMProviderType } from "../../shared/types";
+import { CLAUDE_CODE_MODELS, type ClaudeCodeModel, type LLMProviderType } from "../../shared/types";
 
 export interface ReviewerGroup {
-  type: LLMProviderType;
+  type: LLMProviderType | "claude-code";
   /** The provider's name: the company or program the content goes to. */
   name: string;
   models: { key: string; displayName: string }[];
@@ -19,7 +20,10 @@ const REMEMBERED_KEY = "cowork:second-opinion-reviewer";
 
 /** Every connected provider with its models. */
 export async function loadReviewers(): Promise<ReviewerGroup[]> {
-  const status = await window.electronAPI.getLLMConfigStatus();
+  const [status, claudeCode] = await Promise.all([
+    window.electronAPI.getLLMConfigStatus(),
+    loadClaudeCode(),
+  ]);
   const groups = await Promise.all(
     status.providers
       .filter((provider) => provider.configured)
@@ -31,7 +35,28 @@ export async function loadReviewers(): Promise<ReviewerGroup[]> {
         ),
       })),
   );
-  return groups.filter((group) => group.models.length > 0);
+  return [...groups, ...claudeCode].filter((group) => group.models.length > 0);
+}
+
+/** The person's own Claude Code, while it is turned on, installed and signed in. */
+async function loadClaudeCode(): Promise<ReviewerGroup[]> {
+  try {
+    let state = await window.electronAPI.getClaudeCodeState?.();
+    if (state?.enabled && !state.status) state = await window.electronAPI.checkClaudeCode?.();
+    if (!isClaudeCodeReady(state)) return [];
+    return [
+      {
+        type: "claude-code",
+        name: "Your Claude Code",
+        models: CLAUDE_CODE_MODELS.map((key) => ({
+          key,
+          displayName: CLAUDE_CODE_MODEL_LABELS[key],
+        })),
+      },
+    ];
+  } catch {
+    return [];
+  }
 }
 
 export const reviewerId = (provider: string, model: string) => `${provider}\n${model}`;
@@ -43,10 +68,12 @@ export function findReviewer(
   for (const group of groups) {
     const model = group.models.find((entry) => reviewerId(group.type, entry.key) === id);
     if (model) {
-      return {
-        group,
-        reviewer: { label: model.displayName, providerType: group.type, modelKey: model.key },
-      };
+      const label = model.displayName;
+      const reviewer: SecondOpinionReviewer =
+        group.type === "claude-code"
+          ? { label, runtime: "claude-code", modelKey: model.key as ClaudeCodeModel }
+          : { label, providerType: group.type, modelKey: model.key };
+      return { group, reviewer };
     }
   }
   return null;
@@ -65,10 +92,14 @@ export function suggestReviewer(
     group.models.map((model) => ({ group, key: model.key, id: reviewerId(group.type, model.key) })),
   );
   if (remembered && all.some((entry) => entry.id === remembered)) return remembered;
-  const others = all.filter((entry) => entry.group.type !== session.provider);
+  const others = all.filter(
+    ({ group }) => (group.type === "claude-code" ? "anthropic" : group.type) !== session.provider,
+  );
   const { key: catalogKey, id, bedrockId, gatewayId } = CLAUDE_OPUS_5_6_MODEL;
   const strong = (key: string) =>
-    isGpt63Astra(key) || [catalogKey, id, bedrockId, gatewayId].some((name) => name === key);
+    isGpt63Astra(key) ||
+    key === "opus" ||
+    [catalogKey, id, bedrockId, gatewayId].some((name) => name === key);
   const pick =
     others.find((entry) => strong(entry.key)) ??
     others[0] ??

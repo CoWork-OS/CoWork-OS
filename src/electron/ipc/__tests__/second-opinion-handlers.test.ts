@@ -69,6 +69,21 @@ describe("second opinion handlers", () => {
     expect(service[method]).not.toHaveBeenCalled();
   });
 
+  it("takes the person's own Claude Code as a reviewer, with a model it knows", async () => {
+    const own = { label: "Opus 5.6", runtime: "claude-code", modelKey: "opus" };
+    const raw = { taskId: TASK, eventId: "e", reviewer: own };
+    await call(CHANNELS.START, raw);
+    expect(service.start).toHaveBeenCalledWith(raw, { fromMainWindow: true });
+    for (const change of [
+      { modelKey: "--help" },
+      { runtime: "codex" },
+      { providerType: "openai" },
+    ]) {
+      const bad = { ...raw, reviewer: { ...own, ...change } };
+      await expect(call(CHANNELS.START, bad)).rejects.toThrow();
+    }
+  });
+
   it.each([
     [CHANNELS.PREVIEW, { taskId: "x", eventId: "e" }],
     [CHANNELS.START, { taskId: TASK, eventId: "e" }],

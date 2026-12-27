@@ -3,7 +3,7 @@
  * changed, and says what it would do differently (docs/second-opinion.md). It can only read.
  * Shared types, IPC channels, and the reading and writing of the reviewer's answer.
  */
-import type { LLMProviderType, Task } from "./types";
+import type { ClaudeCodeModel, LLMProviderType, Task } from "./types";
 
 export const SECOND_OPINION_IPC_CHANNELS = {
   PREVIEW: "secondOpinion:preview",
@@ -15,12 +15,14 @@ export const SECOND_OPINION_IPC_CHANNELS = {
 
 export const SECOND_OPINION_QUESTION_MAX = 2_000;
 
-export interface SecondOpinionReviewer {
+/** Who gives the opinion: a connected model, or the person's own installed Claude Code. */
+export type SecondOpinionReviewer = {
   /** The model's name as the person picked it, for display only. */
   label: string;
-  providerType: LLMProviderType;
-  modelKey: string;
-}
+} & (
+  | { runtime?: undefined; providerType: LLMProviderType; modelKey: string }
+  | { runtime: "claude-code"; modelKey: ClaudeCodeModel }
+);
 
 /** Stored with the review's own hidden session (AgentConfig.secondOpinion). */
 export interface SecondOpinionConfig {
@@ -120,6 +122,25 @@ export function whyNoSecondOpinion(task: Pick<Task, "source" | "agentConfig">): 
     return "This kind of session can't be reviewed.";
   }
   return undefined;
+}
+
+/**
+ * A second opinion written by Claude Code. Only such a session may be read-only and run there:
+ * the same answer lets it start (claude-code/admission.ts) and limits it to reading tools
+ * (claude-code/task-runner.ts), so a task that claims to be one can only do less.
+ */
+export function isClaudeCodeReview(
+  task: Pick<Task, "source" | "branchFromTaskId" | "parentTaskId" | "agentConfig">,
+): boolean {
+  const config = task.agentConfig;
+  return (
+    task.source === "side_chat" &&
+    Boolean(task.branchFromTaskId) &&
+    !task.parentTaskId &&
+    config?.readOnlyExecution === true &&
+    config.externalRuntime?.agent === "claude" &&
+    config.secondOpinion?.reviewer.runtime === "claude-code"
+  );
 }
 
 const VERDICTS: [RegExp, SecondOpinionVerdict][] = [

@@ -5645,8 +5645,11 @@ export class AgentDaemon extends EventEmitter {
       saveConfig: (taskId, agentConfig) => this.taskRepo.update(taskId, { agentConfig }),
       isWorking: (taskId) => this.getExecutorForTask(taskId)?.isRunning === true,
       // CoWork wrote this request and it quotes the session, so it isn't marked as typed.
-      sendRequest: (taskId, message) =>
-        this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" }),
+      sendRequest: (taskId, message, { fromMainWindow }) => {
+        // The person pressed Ask in the app's own window, which is what a Claude Code turn needs.
+        if (fromMainWindow) claudeCodeTurnPermits.permitMessage(taskId, message);
+        return this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" });
+      },
       stop: (taskId) => this.cancelTask(taskId),
       carryUntrustedSources: (from, to) => this.carryUntrustedSources(from, to),
       sendToSession: (taskId, message, { messageId, fromMainWindow }) => {

@@ -100,6 +100,27 @@ describe("the suggested reviewer", () => {
   });
 });
 
+it("offers your own Claude Code as another view, but not first to an Anthropic session", () => {
+  const own: ReviewerGroup = {
+    type: "claude-code",
+    name: "Your Claude Code",
+    models: [
+      { key: "fable", displayName: "Fable 5.2" },
+      { key: "opus", displayName: "Opus 5.6" },
+    ],
+  };
+  const id = reviewerId("claude-code", "opus");
+  expect(findReviewer([own], id)?.reviewer).toEqual({
+    label: "Opus 5.6",
+    runtime: "claude-code",
+    modelKey: "opus",
+  });
+  expect(suggestReviewer([own], { provider: "openai", model: "" }, null)).toBe(id);
+  expect(suggestReviewer([own, groups[1]], { provider: "anthropic", model: "" }, null)).toBe(
+    reviewerId("openai", "gpt-6.3-astra"),
+  );
+});
+
 describe("the words around a review", () => {
   it("says how it stands in one line", () => {
     expect(reviewLine(review)).toBe("GPT-6.3 Astra: 2 points");
@@ -111,10 +132,16 @@ describe("the words around a review", () => {
   });
 
   it("says what is sent, to whom, and what is left out", () => {
-    expect(sendsWhat({ files: ["a", "b"], leftOut: 0 }, "OpenAI")).toContain(
+    expect(sendsWhat({ files: ["a", "b"], leftOut: 0 }, groups[1])).toContain(
       "Sends this reply and 2 changed files to OpenAI.",
     );
-    expect(sendsWhat({ files: [], leftOut: 0 }, "OpenAI")).toContain("Sends this reply to OpenAI.");
+    expect(sendsWhat({ files: [], leftOut: 0 }, groups[1])).toContain(
+      "Sends this reply to OpenAI.",
+    );
+    const own = { type: "claude-code" as const, name: "Your Claude Code" };
+    expect(sendsWhat({ files: [], leftOut: 0 }, own)).toMatch(
+      /to Anthropic, through your own Claude Code\..*counts against your Claude usage/,
+    );
     expect(leavesOut({ files: [], leftOut: 0 })).toBeNull();
     expect(leavesOut({ files: [], leftOut: 1 })).toContain("1 changed file is left out");
   });

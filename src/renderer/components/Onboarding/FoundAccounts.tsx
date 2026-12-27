@@ -10,7 +10,7 @@ import type { CodexSignIn } from "../../../shared/onboarding";
 import {
   announceClaudeCodeState,
   claudeCodeAvailable,
-  saveClaudeCodeNewSession,
+  keepClaudeCodeNewSession,
 } from "../../claude-code/use-claude-code";
 import { hasHostMethods } from "../../host/browser-capabilities";
 import { LLMProviderIcon } from "../llm-provider-icons";
@@ -116,7 +116,8 @@ export function FoundAccounts(props: FoundAccountsProps) {
             acceptedDisclosureVersion: CLAUDE_CODE_DISCLOSURE_VERSION,
           });
       announceClaudeCodeState(enabled);
-      setClaude(saveClaudeCodeNewSession(enabled, { chosen: true }));
+      setClaude(enabled);
+      setClaude(await keepClaudeCodeNewSession(enabled, { chosen: true }));
       setShowNotice(false);
       props.onClaudeCode();
     } catch (error) {

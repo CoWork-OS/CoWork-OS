@@ -131,6 +131,13 @@ describe("what the first task runs with", () => {
     expect(api.setClaudeCodeNewSession).toHaveBeenCalledWith({ chosen: false, model: "opus" });
   });
 
+  it("says so when the choice could not be saved", async () => {
+    const api = stub(inUse);
+    api.setClaudeCodeNewSession.mockRejectedValue(new Error("not saved"));
+    await expect(leaveClaudeCode()).rejects.toThrow("not saved");
+    expect(window.dispatchEvent).not.toHaveBeenCalled();
+  });
+
   it("restores a Claude Code draft after a reload and notices a changed route", () => {
     const values = new Map<string, string>();
     const storage = {

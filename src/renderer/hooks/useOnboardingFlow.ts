@@ -781,7 +781,16 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         break;
 
       case "llm_confirmed":
-        if (!usesClaudeCode) void leaveClaudeCode();
+        if (!usesClaudeCode) {
+          // If this isn't kept, the task would still go to Claude Code, so the choice is asked again.
+          void leaveClaudeCode().catch((error) => {
+            clearPendingTransition();
+            setAccountSignInError(error instanceof Error ? error.message : String(error));
+            setState("llm_setup");
+            setCurrentText(SCRIPT.llm_intro);
+            setShowProviders(true);
+          });
+        }
         timeoutRef.current = setTimeout(() => {
           setState(firstResultModeRef.current ? "completion" : "recap");
           setCurrentText(
@@ -830,6 +839,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     }
   }, [
     beginAsyncMutation,
+    clearPendingTransition,
     clearStyleCountdownInterval,
     data.assistantName,
     greetingIndex,
@@ -1786,12 +1796,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setAccountSignInError(null);
     setAccountSignInLoading(null);
     setUsesClaudeCode(true);
+    pendingLlmSettingsRef.current = null;
+    setData((d) => ({ ...d, apiKey: "", selectedProvider: null }));
     if (state !== "llm_setup") {
       accessChosenRef.current = true;
       return;
     }
-    pendingLlmSettingsRef.current = null;
-    setData((d) => ({ ...d, apiKey: "", selectedProvider: null }));
     setShowProviders(false);
     setState("llm_confirmed");
     setCurrentText(SCRIPT.llm_success);

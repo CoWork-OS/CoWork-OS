@@ -5,7 +5,7 @@ import {
   type ClaudeCodeState,
 } from "../../../shared/claude-code-runtime";
 import type { AgentConfig } from "../../../shared/types";
-import { claudeCodeAvailable, saveClaudeCodeNewSession } from "../../claude-code/use-claude-code";
+import { claudeCodeAvailable, keepClaudeCodeNewSession } from "../../claude-code/use-claude-code";
 import { firstTaskRoute, type FirstTaskRoute } from "./first-task-submission";
 
 async function chosenClaudeCode(): Promise<ClaudeCodeState | null> {
@@ -42,5 +42,5 @@ export async function firstTaskAgentConfig(route?: FirstTaskRoute): Promise<Part
 /** A model provider was picked instead, so new sessions no longer start in Claude Code. */
 export async function leaveClaudeCode(): Promise<void> {
   const chosen = await chosenClaudeCode();
-  if (chosen) saveClaudeCodeNewSession(chosen, { chosen: false });
+  if (chosen) await keepClaudeCodeNewSession(chosen, { chosen: false });
 }

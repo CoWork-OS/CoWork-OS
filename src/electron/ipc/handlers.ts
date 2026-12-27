@@ -11583,7 +11583,7 @@ export async function setupIpcHandlers(
     sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
   });
 
-  setupOnboardingHandlers({ getMainWindow: computerUseMainWindow });
+  setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });
 
   setupSecondOpinionHandlers({
     getMainWindow: computerUseMainWindow,

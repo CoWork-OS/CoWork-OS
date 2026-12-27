@@ -1,15 +1,21 @@
 # First-result onboarding and contextual connections
 
-New users start with a task, before naming their assistant or completing a profile.
-The opening screen offers a project update, inbox triage, a local meeting checklist,
-and a comparison task, alongside an editable request. Suggestions only fill the
-request. **Start task** submits it. **Personalize first** retains the existing
-guided setup. **Explore CoWork**, **Explore without AI** and **Skip onboarding**
-leave setup without starting any pending task.
+New users see one page, **Welcome to CoWork**, with up to three sections:
+
+- **AI**: accounts found on this computer, and **Add more agents** for every other way to connect.
+- **Projects**: shown when Claude Code or Codex is installed. **Find my projects** looks for the
+  folders you already work in.
+- **First task**: optional. **Try an example** offers a project update, inbox triage, a local
+  meeting checklist and a comparison task. An example only fills the box.
+
+Every section can be left alone. **Start** opens the app; it reads **Start without AI** until an
+AI is connected, and **Start task** once the box holds a request. With a request in the box,
+**Explore CoWork** opens the app without starting it. **Personalize first** opens the optional
+guided setup, which also offers the import from another assistant.
 
 ## Accounts found on this computer
 
-The opening screen and the model setup list the AI subscriptions that are already signed in on
+The opening page and the model setup list the AI subscriptions that are already signed in on
 this computer, each with one step to use it. Nothing is listed when none is found.
 
 | Found | How CoWork knows | What the button does |
@@ -24,21 +30,58 @@ workspaces is never started. The browser app doesn't look for accounts. Tests:
 `src/renderer/components/Onboarding/__tests__/found-accounts.test.ts`.
 
 If Claude Code was picked but is signed out by the time the task starts, the task doesn't move to
-another provider: the model setup opens and you choose. Picking a provider there ends the choice
+another provider: you stay on the page and choose. Picking a provider there ends the choice
 of Claude Code for new sessions.
+
+## Add more agents
+
+**Add more agents** opens the other ways to connect, on the same page: sign in to OpenRouter,
+ChatGPT or Grok, use a local Ollama or LM Studio that is already running, or paste an API key. A
+key is tested before it is saved, and a refused key says why. When Claude Code is not signed in,
+the section says how to install it or sign in, with **Check again**.
+
+It also names other coding agents installed here, such as Codex or OpenCode. CoWork only looks
+whether the program is there and starts none of them. Test:
+`src/electron/onboarding/__tests__/installed-agents.test.ts`.
+
+## Find my projects
+
+CoWork reads nothing until you press **Find my projects**. It then looks through the session
+history that Claude Code and Codex keep on this computer, and takes from each session only the
+folder it ran in. Nothing is sent anywhere, and nothing is saved until you start.
+
+| Rule | Detail |
+| --- | --- |
+| What is listed | The folder, or the main folder of its git repository, with the git remote and when you last worked there. A user name or password inside a remote is removed |
+| What is left out | Your home folder itself, Desktop, Documents and Downloads themselves, system, hidden and temporary folders, folders that are gone, and folders CoWork already has |
+| What is ticked | Up to 10 projects used in the last 30 days. You can change every tick |
+| When they are added | When you leave the page: this adds the ticked folders as projects in the sidebar, with the default permissions: shell access is off. If adding fails, you stay on the page and can try again |
+
+The search stops after 20 seconds or 5,000 sessions of either program, and says so if it did not
+get through everything.
+
+**Also show my recent use** counts your sessions of the last 7 days in the same history. For Codex
+it also shows how much of your plan limit was used when Codex last noted it, with the age of that
+figure. A limit that has reset since is not shown. CoWork never reads the sign-in of either
+program for this. For current Claude Code limits, see
+[Running a session in your own Claude Code](claude-code-runtime.md).
+
+The browser app has no project search. Tests: `src/electron/onboarding/__tests__/project-history.test.ts`,
+`src/electron/ipc/__tests__/onboarding-handlers.test.ts` and
+`src/renderer/components/Onboarding/__tests__/welcome.test.ts`.
 
 ## Model access
 
-The task-first path reuses the selected model route when configured. Otherwise it
-opens the existing model setup, preserving the request until setup succeeds. It
-does not supply a free model or install a local model runtime. Quick setup leaves
-existing identity, voice, memory, and workspace preferences alone. Model setup
-still uses the existing credential storage and connection test.
+The task-first path reuses the selected model route when configured. Otherwise the
+page opens **Add more agents** and keeps the request; connect one, then choose
+**Start task** again. It does not supply a free model or install a local model
+runtime. Existing identity, voice, memory, and workspace preferences stay as they
+are. Connecting still uses the existing credential storage and connection test.
 
 After the existing security notice, a first task enters the normal task runtime
 in the current workspace or a private starter workspace. Launch failure or
 connector cancellation returns to the editable request. **Cancel task** during
-the AI access check and Back from provider setup also restore the request.
+the AI access check also restores the request.
 Changing workspaces invalidates the pending submission and requires a fresh click.
 
 After an unconfirmed start, **Retry task** uses the original submission ID and
@@ -63,8 +106,8 @@ dispatch agents. To select a role, open the desktop new-task composer and
 Run `node scripts/qa/smoke-onboarding-project-review.mjs` with Playwright Chromium
 installed, or set `COWORK_QA_CHROME_CHANNEL=chrome` for local Chrome. This offline
 smoke test serves synthetic replies from inside the browser automation process.
-It covers the real wizard, reload and explicit retry, provider Back, Skip,
-Explore, cancellation, and the [project review UI](project-delivery.md).
+It covers the real page, reload and explicit retry, missing AI access, project
+search and adding, Explore, cancellation, and the [project review UI](project-delivery.md).
 
 ## Contextual connector setup
 

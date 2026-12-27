@@ -6,7 +6,7 @@ import {
   type ClaudeCodeSignInMethod,
   type ClaudeCodeState,
 } from "../../../shared/claude-code-runtime";
-import type { CodexSignIn } from "../../../shared/onboarding";
+import type { CodexSignIn, HistoryAgent } from "../../../shared/onboarding";
 import {
   announceClaudeCodeState,
   claudeCodeAvailable,
@@ -41,6 +41,10 @@ interface FoundAccountsProps {
   onClaudeCode: () => void;
   /** The provider step only: goes on with an account that is already in use. */
   onContinue?: (account: "claude" | "chatgpt") => void;
+  /** Recent use, by agent, once someone asked to see it. */
+  usage?: Partial<Record<HistoryAgent, string>>;
+  /** Without its own heading, where the page has one. */
+  bare?: boolean;
 }
 
 async function readChatGptReady(): Promise<boolean> {
@@ -56,11 +60,13 @@ async function readChatGptReady(): Promise<boolean> {
 }
 
 /** Asks Claude Code and Codex whether they are signed in. Null until both have answered. */
-function useFoundAccounts(signingIn: boolean) {
+export function useFoundAccounts(signingIn: boolean) {
   const [found, setFound] = useState<FoundAccountsState | null>(null);
+  const [checks, setChecks] = useState(0);
 
   useEffect(() => {
     let current = true;
+    setFound(null);
     void Promise.all([
       claudeCodeAvailable() ? window.electronAPI.checkClaudeCode!().catch(() => null) : null,
       hasHostMethods("checkCodexSignIn")
@@ -73,7 +79,7 @@ function useFoundAccounts(signingIn: boolean) {
     return () => {
       current = false;
     };
-  }, []);
+  }, [checks]);
 
   // Signing in to ChatGPT changes the provider and takes the choice away from Claude Code.
   useEffect(() => {
@@ -95,12 +101,32 @@ function useFoundAccounts(signingIn: boolean) {
     (claude: ClaudeCodeState) => setFound((known) => known && { ...known, claude }),
     [],
   );
-  return { found, setClaude };
+  const checkAgain = useCallback(() => setChecks((count) => count + 1), []);
+  return { found, setClaude, checkAgain };
+}
+
+/** Which rows there are, so the page can say what to do when there are none. */
+export function listFoundAccounts(found: FoundAccountsState | null) {
+  const status = found?.claude?.status;
+  const claudeInUse = isClaudeCodeReady(found?.claude) && found!.claude!.newSession.chosen;
+  const chatGptInUse = Boolean(found?.chatGptReady && !claudeInUse);
+  return {
+    claude: Boolean(status?.installed && status.supported && status.signedIn),
+    claudeInUse,
+    chatGpt: found?.codex === "chatgpt" || chatGptInUse,
+    chatGptInUse,
+  };
 }
 
 /** The AI subscriptions already signed in on this computer, each with one step to use it. */
 export function FoundAccounts(props: FoundAccountsProps) {
-  const { found, setClaude } = useFoundAccounts(props.signingIn);
+  return <FoundAccountRows {...props} {...useFoundAccounts(props.signingIn)} />;
+}
+
+export function FoundAccountRows(
+  props: FoundAccountsProps & Pick<ReturnType<typeof useFoundAccounts>, "found" | "setClaude">,
+) {
+  const { found, setClaude } = props;
   const [showNotice, setShowNotice] = useState(false);
   const [failed, setFailed] = useState("");
 
@@ -153,6 +179,8 @@ export function FoundAccountsView({
   onConnectChatGPT,
   onCancelSignIn,
   onContinue,
+  usage,
+  bare,
 }: Omit<FoundAccountsProps, "onClaudeCode"> & {
   found: FoundAccountsState | null;
   showNotice: boolean;
@@ -161,11 +189,12 @@ export function FoundAccountsView({
   onAccept: () => void;
 }) {
   const [accepted, setAccepted] = useState(false);
-  const status = found?.claude?.status;
-  const claudeFound = Boolean(status?.installed && status.supported && status.signedIn);
-  const claudeInUse = isClaudeCodeReady(found?.claude) && found!.claude!.newSession.chosen;
-  const chatGptInUse = Boolean(found?.chatGptReady && !claudeInUse);
-  const chatGptFound = found?.codex === "chatgpt" || chatGptInUse;
+  const {
+    claude: claudeFound,
+    claudeInUse,
+    chatGpt: chatGptFound,
+    chatGptInUse,
+  } = listFoundAccounts(found);
 
   if (!found) {
     return (
@@ -177,8 +206,8 @@ export function FoundAccountsView({
   if (!claudeFound && !chatGptFound) return null;
 
   return (
-    <section className="found-accounts" aria-labelledby="found-accounts-title">
-      <h2 id="found-accounts-title">Found on this computer</h2>
+    <section className="found-accounts" aria-label="Found on this computer">
+      {!bare && <h2>Found on this computer</h2>}
       <ul>
         {claudeFound && (
           <li>
@@ -186,7 +215,8 @@ export function FoundAccountsView({
               <LLMProviderIcon provider="claude-code" size={18} />
               <div className="found-accounts-text">
                 <strong>Claude Code</strong>
-                <span>{CLAUDE_CODE_DETAIL[status!.method]}</span>
+                <span>{CLAUDE_CODE_DETAIL[found.claude!.status!.method]}</span>
+                {usage?.claude && <span>{usage.claude}</span>}
               </div>
               {claudeInUse ? (
                 <InUse onContinue={onContinue && (() => onContinue("claude"))} />
@@ -256,6 +286,7 @@ export function FoundAccountsView({
                       ? "Finish signing in in your browser"
                       : "Codex is signed in here. Approve CoWork once in your browser."}
                 </span>
+                {usage?.codex && <span>{usage.codex}</span>}
               </div>
               {chatGptInUse ? (
                 <InUse onContinue={onContinue && (() => onContinue("chatgpt"))} />

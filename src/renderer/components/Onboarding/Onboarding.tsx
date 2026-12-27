@@ -3,11 +3,12 @@ import { useOnboardingFlow, SCRIPT } from "../../hooks/useOnboardingFlow";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { AwakeningOrb } from "./AwakeningOrb";
 import { TypewriterText } from "./TypewriterText";
-import type { LLMProviderType } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { STARTER_MISSIONS } from "../../../shared/starter-missions";
 import { FoundAccounts } from "./FoundAccounts";
 import { OnboardingImportStep } from "./OnboardingImportStep";
+import { PROVIDER_KEY_SITES, PROVIDERS } from "./providers";
+import { Welcome } from "./Welcome";
 import { TasteEditor } from "../taste/TasteEditor";
 import { useTasteProfile } from "../../hooks/useTasteProfile";
 import { TASTE_MIN_REFERENCES } from "../../../shared/taste";
@@ -70,53 +71,6 @@ interface OnboardingAmbientAudio {
   shimmerTimer: number;
   currentChordIndex: number;
 }
-
-// Provider display info
-const PROVIDERS: {
-  id: LLMProviderType;
-  name: string;
-  requiresKey: boolean;
-}[] = [
-  { id: "openrouter", name: "OpenRouter", requiresKey: true },
-  { id: "anthropic", name: "Claude", requiresKey: true },
-  { id: "openai", name: "OpenAI", requiresKey: true },
-  { id: "gemini", name: "Gemini", requiresKey: true },
-  { id: "groq", name: "Groq", requiresKey: true },
-  { id: "xai", name: "Grok", requiresKey: true },
-  { id: "deepseek", name: "DeepSeek", requiresKey: true },
-  { id: "kimi", name: "Kimi", requiresKey: true },
-  { id: "opencode-go", name: "OpenCode Go", requiresKey: true },
-  { id: "zai", name: "Z.ai (GLM)", requiresKey: true },
-  { id: "minimax", name: "MiniMax", requiresKey: true },
-  { id: "nano-gpt", name: "NanoGPT", requiresKey: true },
-  { id: "ollama", name: "Ollama (local)", requiresKey: false },
-  { id: "bedrock", name: "AWS Bedrock", requiresKey: false },
-];
-
-// Where to get an API key for each provider, plus any key-type caveat.
-const PROVIDER_KEY_SITES: Partial<
-  Record<LLMProviderType, { url: string; label: string; note?: string }>
-> = {
-  anthropic: { url: "https://console.anthropic.com/settings/keys", label: "Anthropic" },
-  openai: { url: "https://platform.openai.com/api-keys", label: "OpenAI" },
-  gemini: { url: "https://aistudio.google.com/app/apikey", label: "Google AI Studio" },
-  openrouter: { url: "https://openrouter.ai/keys", label: "OpenRouter" },
-  groq: { url: "https://console.groq.com/keys", label: "Groq Console" },
-  xai: { url: "https://console.x.ai/", label: "xAI Console" },
-  deepseek: { url: "https://platform.deepseek.com/api_keys", label: "DeepSeek Platform" },
-  kimi: { url: "https://platform.moonshot.ai/", label: "Moonshot Platform" },
-  "nano-gpt": { url: "https://nano-gpt.com/api", label: "NanoGPT" },
-  "opencode-go": { url: "https://opencode.ai/workspace", label: "OpenCode" },
-  zai: {
-    url: "https://z.ai/manage-apikey/apikey-list",
-    label: "Z.ai",
-    note: "Use a pay-as-you-go API key. Z.ai's GLM Coding Plan only covers the coding tools Z.ai lists.",
-  },
-  minimax: {
-    url: "https://platform.minimax.io/user-center/basic-information/interface-key",
-    label: "MiniMax Platform",
-  },
-};
 
 const CAPABILITY_PILLARS = [
   "Everything workspace",
@@ -215,7 +169,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     initialDraft && initialDraft.workspaceId !== (workspaceId ?? null)
       ? FIRST_TASK_WORKSPACE_CHANGED
       : initialDraft?.message;
-  const firstDraftRef = useRef(initialDraft?.prompt ?? ONBOARDING_FIRST_TASK_PROMPT);
+  const firstDraftRef = useRef(initialDraft?.prompt ?? "");
   const exitRef = useRef<OnboardingExit>({ kind: "explore" });
   const handleFlowComplete = useCallback(
     (done: boolean) => {
@@ -227,7 +181,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   );
   const uiDraftRef = useRef<OnboardingUiDraft | null>(null);
   const [inputValue, setInputValue] = useState(
-    initialDraft?.prompt ?? uiDraftRef.current?.inputValue ?? ONBOARDING_FIRST_TASK_PROMPT,
+    initialDraft?.prompt ?? uiDraftRef.current?.inputValue ?? "",
   );
   const [inputMode, setInputMode] = useState<"voice" | "keyboard">(
     uiDraftRef.current?.inputMode ?? "keyboard",
@@ -254,10 +208,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const taste = useTasteProfile();
   const isSensitiveInputState =
     onboarding.state === "llm_api_key" || onboarding.state === "llm_testing";
-  const isCompactRecapStep =
-    onboarding.state === "recap" ||
-    onboarding.state === "final_try" ||
-    onboarding.state === "first_result";
+  const isCompactRecapStep = onboarding.state === "recap" || onboarding.state === "final_try";
+  const isWelcome = onboarding.firstResultMode;
 
   // Voice input integration
   const voiceInput = useVoiceInput({
@@ -306,7 +258,10 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   useEffect(() => {
     if (onboarding.state !== "first_result" && onboarding.state !== "final_try") return;
     exitRef.current = { kind: "cancel" };
-    setInputValue(firstDraftRef.current);
+    setInputValue(
+      firstDraftRef.current ||
+        (onboarding.state === "final_try" ? ONBOARDING_FIRST_TASK_PROMPT : ""),
+    );
   }, [onboarding.state]);
 
   useEffect(() => {
@@ -756,9 +711,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     setVoiceError(null);
     if (onboarding.state === "first_result") {
       void onboarding.startFirstResult().then((route) => {
-        if (route && "prompt" in action && exitRef.current === action) {
-          exitRef.current = { ...action, route };
-        }
+        if (exitRef.current !== action) return;
+        // Without a route the page stays open for connecting one, and starting takes a new click.
+        exitRef.current = route && "prompt" in action ? { ...action, route } : { kind: "cancel" };
       });
     } else onboarding.completeOnboarding();
   }, [inputValue, workspaceId, initialDraft, onboarding]);
@@ -770,8 +725,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
 
   const skipProvider = () => {
     exitRef.current = { kind: "explore" };
-    if (onboarding.firstResultMode) onboarding.exitOnboarding();
-    else void onboarding.skipLLMSetup();
+    void onboarding.skipLLMSetup();
   };
 
   // Handle input submission
@@ -1590,31 +1544,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
 
   const renderFinalTryPrompt = () => (
     <div className="onboarding-final-try">
-      {onboarding.state === "first_result" && (
-        <h1 className="onboarding-first-result-title">What would you like to get done?</h1>
-      )}
-      {onboarding.state === "first_result" && (
-        <FoundAccounts
-          signingIn={onboarding.accountSignInLoading === "chatgpt"}
-          error={onboarding.accountSignInError}
-          disabled={onboarding.preparingFirstResult}
-          onConnectChatGPT={() => void onboarding.signInWithAccount("chatgpt", { stay: true })}
-          onCancelSignIn={onboarding.cancelAccountSignIn}
-          onClaudeCode={onboarding.confirmClaudeCode}
-        />
-      )}
       <p className="onboarding-final-try-copy">{FINAL_TRY_HEADLINE}</p>
       {draftNotice && <p role="alert">{draftNotice}</p>}
-      {onboarding.state === "first_result" && onboarding.currentText && (
-        <p role="status">{onboarding.currentText}</p>
-      )}
 
       <div className="onboarding-final-try-suggestions">
         {FINAL_TRY_SUGGESTIONS.map((mission) => (
           <button
             key={mission.title}
             className="onboarding-final-try-suggestion"
-            disabled={onboarding.preparingFirstResult}
             onClick={() => {
               selectFinalTrySuggestion(mission.prompt, setInputValue, () => setVoiceError(null));
             }}
@@ -1627,7 +1564,6 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       <div className="onboarding-final-try-input-row">
         <textarea
           aria-label="Your first task"
-          disabled={onboarding.preparingFirstResult}
           rows={3}
           className="onboarding-input onboarding-final-try-input"
           placeholder="Describe a task for your workspace…"
@@ -1642,7 +1578,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               voiceInput.state === "recording" ? "recording" : ""
             }`}
             onClick={handleVoiceClick}
-            disabled={voiceInput.state === "processing" || onboarding.preparingFirstResult}
+            disabled={voiceInput.state === "processing"}
             aria-label="Use voice input"
             title="Use voice input"
           >
@@ -1687,51 +1623,21 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <button
           className="onboarding-btn onboarding-btn-primary"
           onClick={handleConfidencePromptSubmit}
-          disabled={
-            !inputValue.trim() ||
-            onboarding.preparingFirstResult ||
-            onboarding.accountSignInLoading !== null
-          }
+          disabled={!inputValue.trim()}
         >
-          {onboarding.preparingFirstResult
-            ? "Checking AI access…"
-            : firstTaskAction(inputValue, workspaceId ?? null, initialDraft)?.kind === "retry"
-              ? "Retry task"
-              : "Start task"}
+          {firstTaskAction(inputValue, workspaceId ?? null, initialDraft)?.kind === "retry"
+            ? "Retry task"
+            : "Start task"}
         </button>
         <button
           className="onboarding-btn onboarding-btn-secondary"
           onClick={() => {
             exitRef.current = { kind: "explore" };
-            if (onboarding.firstResultMode) onboarding.exitOnboarding();
-            else onboarding.completeOnboarding();
+            onboarding.completeOnboarding();
           }}
         >
           Explore CoWork
         </button>
-        {onboarding.preparingFirstResult && (
-          <button
-            type="button"
-            className="onboarding-btn onboarding-btn-secondary"
-            onClick={cancelFirstTask}
-          >
-            Cancel task
-          </button>
-        )}
-        {onboarding.firstResultMode && (
-          <button
-            className="onboarding-btn onboarding-btn-secondary"
-            onClick={() => {
-              exitRef.current = { kind: "cancel" };
-              firstDraftRef.current = inputValue;
-              setInputValue("");
-              onboarding.personalizeFirst();
-            }}
-            disabled={onboarding.preparingFirstResult}
-          >
-            Personalize first
-          </button>
-        )}
       </div>
 
       <p className="onboarding-final-try-prompt">{FINAL_TRY_NEXT_STEP}</p>
@@ -2038,7 +1944,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
 
   return (
     <div
-      className={`cinematic-onboarding onboarding-state-${onboarding.state} ${
+      className={`cinematic-onboarding ${isWelcome ? "welcome-page " : ""}onboarding-state-${onboarding.state} ${
         onboarding.state === "transitioning" ? "transitioning" : ""
       }`}
     >
@@ -2066,18 +1972,20 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       )}
 
       <div className="onboarding-top-right-controls">
-        <button
-          className="onboarding-skip-btn"
-          onClick={() => {
-            exitRef.current = { kind: "skip" };
-            onboarding.exitOnboarding();
-          }}
-          aria-label="Skip onboarding"
-          title="Skip onboarding"
-          type="button"
-        >
-          Skip onboarding
-        </button>
+        {!isWelcome && (
+          <button
+            className="onboarding-skip-btn"
+            onClick={() => {
+              exitRef.current = { kind: "skip" };
+              onboarding.exitOnboarding();
+            }}
+            aria-label="Skip onboarding"
+            title="Skip onboarding"
+            type="button"
+          >
+            Skip onboarding
+          </button>
+        )}
 
         <div className="onboarding-control-btn-wrap">
           <button
@@ -2123,158 +2031,186 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           )}
         </div>
 
-        <div className="onboarding-control-btn-wrap">
-          <button
-            className={`onboarding-music-btn ${musicEnabled ? "active" : ""}`}
-            onClick={toggleMusicEnabled}
-            aria-label={musicEnabled ? "Mute background music" : "Enable background music"}
-            title={musicEnabled ? "Mute background music" : "Enable background music"}
-          >
-            {musicEnabled ? (
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-                <path d="M18.5 5.5a9 9 0 0 1 0 13" />
-              </svg>
-            ) : (
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </svg>
-            )}
-          </button>
-          {showControlHints && onboarding.state === "greeting" && (
-            <span className="onboarding-control-once-hint">Music</span>
-          )}
-        </div>
-      </div>
-
-      {/* Main content */}
-      <div
-        className={`onboarding-content ${isCompactRecapStep ? "onboarding-content-compact" : ""}`}
-      >
-        {/* Orb */}
-        <AwakeningOrb
-          state={getOrbState()}
-          audioLevel={voiceInput.state === "recording" ? voiceInput.audioLevel : 0}
-        />
-
-        {/* Text */}
-        {onboarding.currentText &&
-          onboarding.state !== "dormant" &&
-          onboarding.state !== "recap" &&
-          onboarding.state !== "first_result" && (
-            <TypewriterText
-              text={onboarding.currentText}
-              speed={onboarding.firstResultMode ? 8 : 40}
-              onComplete={onboarding.onTextComplete}
-              showCursor={
-                onboarding.state !== "ask_name" &&
-                onboarding.state !== "ask_assistant_traits" &&
-                onboarding.state !== "ask_user_profile" &&
-                onboarding.state !== "ask_taste" &&
-                onboarding.state !== "ask_time_drains" &&
-                onboarding.state !== "ask_priorities" &&
-                onboarding.state !== "ask_tools" &&
-                onboarding.state !== "ask_response_style" &&
-                onboarding.state !== "ask_additional_guidance" &&
-                onboarding.state !== "ask_voice" &&
-                onboarding.state !== "ask_work_style" &&
-                onboarding.state !== "ask_memory_trust" &&
-                onboarding.state !== "llm_setup" &&
-                onboarding.state !== "llm_api_key" &&
-                onboarding.state !== "final_try"
-              }
-            />
-          )}
-
-        {/* Product positioning cue (intro only) */}
-        {showCapabilityPillarsOnce && renderCapabilityPillars()}
-
-        {/* Name input */}
-        {onboarding.showInput && onboarding.state === "ask_name" && renderNameInput()}
-
-        {onboarding.state === "ask_assistant_traits" && renderAssistantTraitStep()}
-
-        {onboarding.state === "ask_user_profile" && renderUserProfileStep()}
-
-        {onboarding.state === "ask_taste" && renderTasteStep()}
-
-        {onboarding.state === "ask_time_drains" && renderTimeDrainsStep()}
-
-        {onboarding.state === "ask_priorities" && renderPrioritiesStep()}
-
-        {onboarding.state === "ask_tools" && renderToolsStep()}
-
-        {onboarding.state === "ask_response_style" && renderResponseStyleStep()}
-
-        {onboarding.state === "ask_additional_guidance" && renderAdditionalGuidanceStep()}
-
-        {/* Voice suggestion */}
-        {onboarding.showVoiceOptions && onboarding.state === "ask_voice" && renderVoiceOptions()}
-
-        {/* Work style buttons */}
-        {onboarding.showInput && onboarding.state === "ask_work_style" && renderWorkStyleButtons()}
-
-        {/* Style implications with countdown */}
-        {onboarding.showStyleImplications && renderStyleImplications()}
-
-        {/* Memory trust toggle */}
-        {onboarding.state === "ask_memory_trust" && renderMemoryTrustStep()}
-
-        {/* Import from Hermes Agent / OpenClaw, before provider setup */}
-        {onboarding.state === "import_offer" && (
-          <OnboardingImportStep
-            workspaceId={workspaceId}
-            onFinish={(imported) => void onboarding.finishImportOffer(imported)}
-          />
-        )}
-
-        {/* Provider selection */}
-        {onboarding.showProviders && renderProviders()}
-
-        {/* API key input */}
-        {onboarding.showApiInput && renderApiKeyInput()}
-
-        {/* Personalized recap */}
-        {onboarding.state === "recap" && renderPersonalizedRecap()}
-
-        {/* Final confidence moment */}
-        {(onboarding.state === "final_try" || onboarding.state === "first_result") &&
-          renderFinalTryPrompt()}
-
-        {/* Testing indicator */}
-        {onboarding.state === "llm_testing" && (
-          <div className="onboarding-test-result">
-            <svg
-              className="onboarding-spinner"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
+        {!isWelcome && (
+          <div className="onboarding-control-btn-wrap">
+            <button
+              className={`onboarding-music-btn ${musicEnabled ? "active" : ""}`}
+              onClick={toggleMusicEnabled}
+              aria-label={musicEnabled ? "Mute background music" : "Enable background music"}
+              title={musicEnabled ? "Mute background music" : "Enable background music"}
             >
-              <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10" />
-            </svg>
+              {musicEnabled ? (
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+                </svg>
+              ) : (
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <line x1="23" y1="9" x2="17" y2="15" />
+                  <line x1="17" y1="9" x2="23" y2="15" />
+                </svg>
+              )}
+            </button>
+            {showControlHints && onboarding.state === "greeting" && (
+              <span className="onboarding-control-once-hint">Music</span>
+            )}
           </div>
         )}
       </div>
+
+      {/* Main content */}
+      {isWelcome ? (
+        <Welcome
+          onboarding={onboarding}
+          notice={draftNotice}
+          text={inputValue}
+          onText={setInputValue}
+          action={firstTaskAction(inputValue, workspaceId ?? null, initialDraft)?.kind}
+          voice={
+            voiceInput.isConfigured ? { state: voiceInput.state, toggle: handleVoiceClick } : null
+          }
+          voiceError={voiceError}
+          onStartTask={handleConfidencePromptSubmit}
+          onCancelTask={cancelFirstTask}
+          onExplore={() => {
+            exitRef.current = { kind: "explore" };
+            onboarding.exitOnboarding();
+          }}
+          onPersonalize={() => {
+            exitRef.current = { kind: "cancel" };
+            firstDraftRef.current = inputValue;
+            setInputValue("");
+            onboarding.personalizeFirst();
+          }}
+        />
+      ) : (
+        <div
+          className={`onboarding-content ${isCompactRecapStep ? "onboarding-content-compact" : ""}`}
+        >
+          {/* Orb */}
+          <AwakeningOrb
+            state={getOrbState()}
+            audioLevel={voiceInput.state === "recording" ? voiceInput.audioLevel : 0}
+          />
+
+          {/* Text */}
+          {onboarding.currentText &&
+            onboarding.state !== "dormant" &&
+            onboarding.state !== "recap" && (
+              <TypewriterText
+                text={onboarding.currentText}
+                speed={40}
+                onComplete={onboarding.onTextComplete}
+                showCursor={
+                  onboarding.state !== "ask_name" &&
+                  onboarding.state !== "ask_assistant_traits" &&
+                  onboarding.state !== "ask_user_profile" &&
+                  onboarding.state !== "ask_taste" &&
+                  onboarding.state !== "ask_time_drains" &&
+                  onboarding.state !== "ask_priorities" &&
+                  onboarding.state !== "ask_tools" &&
+                  onboarding.state !== "ask_response_style" &&
+                  onboarding.state !== "ask_additional_guidance" &&
+                  onboarding.state !== "ask_voice" &&
+                  onboarding.state !== "ask_work_style" &&
+                  onboarding.state !== "ask_memory_trust" &&
+                  onboarding.state !== "llm_setup" &&
+                  onboarding.state !== "llm_api_key" &&
+                  onboarding.state !== "final_try"
+                }
+              />
+            )}
+
+          {/* Product positioning cue (intro only) */}
+          {showCapabilityPillarsOnce && renderCapabilityPillars()}
+
+          {/* Name input */}
+          {onboarding.showInput && onboarding.state === "ask_name" && renderNameInput()}
+
+          {onboarding.state === "ask_assistant_traits" && renderAssistantTraitStep()}
+
+          {onboarding.state === "ask_user_profile" && renderUserProfileStep()}
+
+          {onboarding.state === "ask_taste" && renderTasteStep()}
+
+          {onboarding.state === "ask_time_drains" && renderTimeDrainsStep()}
+
+          {onboarding.state === "ask_priorities" && renderPrioritiesStep()}
+
+          {onboarding.state === "ask_tools" && renderToolsStep()}
+
+          {onboarding.state === "ask_response_style" && renderResponseStyleStep()}
+
+          {onboarding.state === "ask_additional_guidance" && renderAdditionalGuidanceStep()}
+
+          {/* Voice suggestion */}
+          {onboarding.showVoiceOptions && onboarding.state === "ask_voice" && renderVoiceOptions()}
+
+          {/* Work style buttons */}
+          {onboarding.showInput &&
+            onboarding.state === "ask_work_style" &&
+            renderWorkStyleButtons()}
+
+          {/* Style implications with countdown */}
+          {onboarding.showStyleImplications && renderStyleImplications()}
+
+          {/* Memory trust toggle */}
+          {onboarding.state === "ask_memory_trust" && renderMemoryTrustStep()}
+
+          {/* Import from Hermes Agent / OpenClaw, before provider setup */}
+          {onboarding.state === "import_offer" && (
+            <OnboardingImportStep
+              workspaceId={workspaceId}
+              onFinish={(imported) => void onboarding.finishImportOffer(imported)}
+            />
+          )}
+
+          {/* Provider selection */}
+          {onboarding.showProviders && renderProviders()}
+
+          {/* API key input */}
+          {onboarding.showApiInput && renderApiKeyInput()}
+
+          {/* Personalized recap */}
+          {onboarding.state === "recap" && renderPersonalizedRecap()}
+
+          {/* Final confidence moment */}
+          {onboarding.state === "final_try" && renderFinalTryPrompt()}
+
+          {/* Testing indicator */}
+          {onboarding.state === "llm_testing" && (
+            <div className="onboarding-test-result">
+              <svg
+                className="onboarding-spinner"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10" />
+              </svg>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

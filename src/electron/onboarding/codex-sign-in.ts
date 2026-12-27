@@ -18,21 +18,26 @@ export function parseCodexSignIn(output: string): CodexSignIn {
   return "none";
 }
 
+/**
+ * Where npm and other installers put programs. An app opened from the Dock or a launcher doesn't
+ * get the PATH of the person's terminal.
+ */
+export function programDirs(home: string): string[] {
+  return process.platform === "win32"
+    ? []
+    : [".npm-global/bin", ".volta/bin", ".bun/bin"].map((dir) => path.join(home, dir));
+}
+
 export async function checkCodexSignIn(
   options: { env?: NodeJS.ProcessEnv; homedir?: string } = {},
 ): Promise<CodexSignIn> {
   const source = options.env ?? process.env;
   const home = options.homedir ?? os.homedir();
-  // An app opened from the Dock or a launcher doesn't get the PATH of the person's terminal.
-  const npmDirs =
-    process.platform === "win32"
-      ? []
-      : [".npm-global/bin", ".volta/bin", ".bun/bin"].map((dir) => path.join(home, dir));
   const launcher = locateProgram("codex", {
     env: source,
     homedir: home,
     excludedRoots: await knownWorkspaceRoots(),
-    extraDirs: npmDirs,
+    extraDirs: programDirs(home),
   });
   if (!launcher) return "none";
   const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });

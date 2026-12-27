@@ -29,11 +29,11 @@ irm https://coworkosapp.com/install.ps1 | iex
 
 The installers fetch the latest release from GitHub, verify its checksum, and open the app. No Git checkout or compiler is needed. If you would rather download the DMG or EXE in a browser, follow [macOS Installation](macos-installation.md) or [Windows Installation](windows-installation.md) for the one-time security prompt. For the terminal interface see the [CLI guide](cli.md); to build from source see the [development guide](development.md).
 
-First launch opens **What would you like to get done?** Choose a suggestion or
-write your own request, then choose **Start task**. CoWork reuses configured model
-access or opens model setup when needed. **Personalize first** opens optional
-guided setup; **Explore CoWork** opens the app so you can follow the manual steps
-below. See [First-result onboarding](first-result-onboarding.md).
+First launch opens one page, **Welcome to CoWork**. Connect an AI: accounts already
+signed in on your computer are listed, and **Add more agents** has the rest. If you
+use Claude Code or Codex, **Find my projects** brings in the folders you work in.
+Write a first task if you like, then choose **Start**. Everything on the page is
+optional, and **Personalize first** opens a longer guided setup. See [First-result onboarding](first-result-onboarding.md).
 
 ### Step 2: Connect and test one model
 
@@ -70,7 +70,7 @@ If you need to configure a route manually, choose the path that fits your setup:
 1. **Sign in with ChatGPT** if CoWork supports the account route you want to use. Browser sign-in avoids copying an API key, but model eligibility, limits, and charges remain governed by OpenAI and your account plan.
 2. **Use local Ollama** if CoWork detects a model already running on your computer. On an Apple Silicon Mac, configure [MLX-LM](mlx-lm.md) immediately afterward in Settings for a local inference route. Model inference stays on that machine; connected tools and integrations can still send data to services you explicitly configure.
 3. **Use an API key** for Claude, OpenAI API, Gemini, OpenRouter, Groq, xAI, DeepSeek, Kimi, NanoGPT, Bedrock, or another supported or compatible route. Provider pricing and free allowances can change, so confirm current terms with the provider.
-4. **Explore without AI** if you only want to look around. AI tasks stay gated until one route is connected and tested.
+4. **Start without AI** if you only want to look around. AI tasks stay gated until one route is connected and tested.
 
 The optional **Personalize first** flow keeps your answers in the renderer while you are moving through guided setup. CoWork writes the profile, provider choice, memory preference, and related settings when you confirm the final recap. The recap is a fixed review frame with a scrollable body, so long work-context notes do not push the final action off screen. Starting directly with a task preserves existing identity, voice, memory, and workspace preferences.
 

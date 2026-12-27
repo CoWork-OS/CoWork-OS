@@ -2,10 +2,9 @@
 
 ## First-result Onboarding and Contextual Connections
 
-First launch opens an editable task with starter suggestions. **Start task**
-reuses configured model access or opens the existing model setup; **Personalize
-first** keeps guided setup optional, and **Explore CoWork** enters without
-starting work. Explicit references to supported apps can open connection setup
+First launch is one page: connect an AI, bring in the projects you already work on
+with Claude Code or Codex, and write a first task. Every part is optional, and
+**Personalize first** opens a longer guided setup. Explicit references to supported apps can open connection setup
 before a new task or local follow-up is submitted. Existing connector controls
 handle sign-in, cancellation restores the request, and continuation preserves the
 workspace and attachments. Connections retain normal task permissions and

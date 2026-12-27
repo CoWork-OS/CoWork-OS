@@ -1,3 +1,4 @@
+import { SIDEBAR_WORKSPACE_SETTINGS_KEY } from "../utils/sidebar-shown-projects";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
 import {
@@ -826,8 +827,6 @@ export interface SidebarWorkspaceSettings {
   taskSections?: SidebarSectionsState["taskSections"];
   collapsedSectionIds?: string[];
 }
-
-const SIDEBAR_WORKSPACE_SETTINGS_KEY = "cowork.sidebar.workspace-settings.v1";
 
 const EMPTY_SIDEBAR_WORKSPACE_SETTINGS: SidebarWorkspaceSettings = {
   visibleWorkspaceIds: [],

@@ -1918,6 +1918,10 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     };
     expect(await seen({}, { startsInOwnFolder: true })).toBeUndefined();
     expect(await seen({ startsInOwnFolder: true }, {})).toBe(true);
+    // A tool can't shorten the wait or date the session back either.
+    await seen({}, { ownTempFilesSince: 1, answerWithinMs: 1 });
+    expect((evaluate.mock.lastCall as Any[])[2]).not.toMatchObject({ ownTempFilesSince: 1 });
+    expect((evaluate.mock.lastCall as Any[])[2].answerWithinMs).toBeUndefined();
   });
 
   it("offers no Always allow where a kept answer would never be used", async () => {

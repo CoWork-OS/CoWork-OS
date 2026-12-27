@@ -69,12 +69,23 @@ The access menu keeps its choices. With Claude Code selected they mean:
 | --- | --- | --- |
 | **Ask for approval** | Its asking mode (`manual`) | You, for every change, command and web request. This is stricter than CoWork's own agent, which may edit workspace files without asking |
 | **Approve for me** | Its own auto mode (`auto`) | Claude Code. It edits files in the workspace and sends other actions to Anthropic's safety check, which allows or blocks them. If auto mode isn't available to you, you are asked instead |
-| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask. Deleting the session's own files in its temporary folder does not |
+| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask, for [15 minutes](#full-access-while-you-are-away). Deleting the session's own files in its temporary folder does not |
 | A custom profile | By its approval setting and reviewer, as above | Profiles that are read-only, turn off commands or the network, or have folder or site rules are refused, because a program outside the sandbox can't be held to them |
 
 In every choice, the places and commands in the last rows of the next table stay refused. CoWork never uses Claude Code's own bypass mode, and turns it off, because it would skip that check too.
 
 You can change the choice during a session. It applies from your next message.
+
+### Full access while you are away
+
+In **Full access**, a request that nobody answers within 15 minutes counts as a no. The card says so. Claude Code is told that you are away, goes on with everything that doesn't need that step, and says at the end what it left out. The step itself is never done without your yes. In the other choices a request waits up to 24 hours. A question that Claude Code asks you also waits.
+
+These deletions are not asked about in Full access:
+
+- Files and folders under `/tmp` or the system's temporary folder, given by their full path, when everything in them was made since the session began. A folder with a Git repository still asks.
+- Python's cache folders: `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`.
+
+A path may start with a variable that the same command sets once. Deleting anything else still asks, and so do `sudo`, merging a pull request, discarding Git changes and similar steps.
 
 ### What Ask for approval asks, allows and refuses
 
@@ -164,6 +175,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Plan limits, timing and back-off | `src/electron/agent/claude-code/__tests__/usage-limits.test.ts` |
 | What each access choice allows | `src/electron/agent/claude-code/__tests__/access.test.ts` |
 | Full access answers by CoWork's rules | `src/electron/agent/__tests__/daemon-approval.test.ts`, `src/electron/agent/runtime/__tests__/PermissionEngine.test.ts` |
+| Silence in Full access, and deletions that don't ask | `src/electron/agent/__tests__/daemon-input-request.test.ts`, `src/electron/agent/runtime/__tests__/scratch-deletes.test.ts` |
 | What it is doing, shown while it works | `src/electron/agent/claude-code/__tests__/progress.test.ts`, `src/renderer/utils/__tests__/task-event-append.test.ts` |
 | No route through acpx | `src/electron/agent/__tests__/AcpxRuntimeRunner.test.ts` |
 | Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |

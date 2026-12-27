@@ -4,7 +4,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PermissionEngine } from "../PermissionEngine";
-import { guardOwnScratchDeletes, withoutOwnScratchDeletes } from "../scratch-deletes";
+import {
+  guardOwnScratchDeletes,
+  withoutHarmlessDeletes,
+  withoutOwnScratchDeletes,
+} from "../scratch-deletes";
 
 describe("deleting the session's own temporary files", () => {
   let root: string;
@@ -127,5 +131,85 @@ describe("deleting the session's own temporary files", () => {
   it("leaves other commands as they are", () => {
     expect(guardOwnScratchDeletes("rm -rf /etc", { path: root, isTemp: true })).toBeNull();
     expect(guardOwnScratchDeletes("ls film", { path: root, isTemp: true })).toBeNull();
+  });
+});
+
+describe("deletes that need no consent in Full access", () => {
+  let temp: string;
+  const since = Date.now() - 60_000;
+  const asks = (command: string, from = since) =>
+    /\brm\b/.test(withoutHarmlessDeletes(command.replaceAll("TEMP", temp), from));
+
+  beforeEach(() => {
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), "harmless-"));
+    fs.mkdirSync(path.join(temp, "new/sub"), { recursive: true });
+    fs.writeFileSync(path.join(temp, "new/sub/a.png"), "x");
+    fs.mkdirSync(path.join(temp, "mixed"));
+    fs.writeFileSync(path.join(temp, "mixed/old.jpg"), "x");
+    fs.utimesSync(path.join(temp, "mixed/old.jpg"), 1, 1);
+    fs.mkdirSync(path.join(temp, "repo/.git"), { recursive: true });
+    fs.symlinkSync(os.homedir(), path.join(temp, "home"));
+  });
+  afterEach(() => fs.rmSync(temp, { recursive: true, force: true }));
+
+  it
+    .skipIf(process.platform === "win32")
+    .each([
+      "rm -rf TEMP/new",
+      "cd /anywhere; rm -f TEMP/new/sub/a.png && ls",
+      "DIR=TEMP; make; rm -rf $DIR/new ${DIR}/not-there",
+      'rm -rf "TEMP/new"',
+      "rm -rf TEMP/home",
+      "rm -rf film/scripts/__pycache__",
+      "N=film/one; for s in a b; do echo $s; done; rm -rf $N/scripts/__pycache__ .pytest_cache",
+    ])("is not asked about: %s", (command) => expect(asks(command)).toBe(false));
+
+  it.each([
+    "rm -rf TEMP/mixed",
+    "rm -rf TEMP/repo",
+    "rm -rf TEMP/repo/.git",
+    "rm -rf TEMP/home/docs",
+    "rm -rf TEMP/new/../mixed",
+    "rm -rf TEMP/new/*",
+    "rm -rf TEMP/new TEMP/mixed",
+    "rm -rf TEMP/new film",
+    "rm -rf film",
+    "rm -rf /tmp",
+    "rm -rf /tmp/",
+    "rm -rf /etc/x",
+    "rm -rf $DIR/new",
+    "rm -rf $DIR/__pycache__/..",
+    "rm -rf $DIR/new; DIR=TEMP",
+    "DIR=TEMP; DIR=/etc; rm -rf $DIR/new",
+    "DIR=TEMP; read DIR; rm -rf $DIR/new",
+    "false && DIR=TEMP; rm -rf $DIR/new",
+    "if false; then\nT=TEMP\nfi; rm -rf $DIR/new",
+    "DIR=TEMP; rm -rf '$DIR/new'",
+    "mv film TEMP/new/film; rm -rf TEMP/new",
+    "alias x=y; rm -rf TEMP/new",
+    "sudo rm -rf TEMP/new",
+    "xargs rm -rf TEMP/new",
+    "bash <<'EOF'\nrm -rf TEMP/new\nEOF",
+  ])("is still asked about: %s", (command) => expect(asks(command)).toBe(true));
+
+  it("asks about files from before the session", () => {
+    expect(asks("rm -rf TEMP/new", Date.now() + 60_000)).toBe(true);
+  });
+
+  it("leaves the rest of the command to the rules", () => {
+    const kinds = (command: string, ownTempFilesSince?: number) =>
+      PermissionEngine.explicitConsentKinds({
+        workspace: { path: temp, permissions: {} } as never,
+        toolName: "run_command",
+        approvalType: "run_command",
+        command,
+        mode: "default",
+        rules: [],
+        ownTempFilesSince,
+      });
+    expect(kinds("rm -rf a/__pycache__")).toContain("dangerous_shell");
+    expect(kinds("rm -rf a/__pycache__", since)).not.toContain("dangerous_shell");
+    expect(kinds("rm -rf a/__pycache__; git reset --hard", since)).toContain("dangerous_shell");
+    expect(kinds("rm -rf a/__pycache__; rm -rf a", since)).toContain("dangerous_shell");
   });
 });

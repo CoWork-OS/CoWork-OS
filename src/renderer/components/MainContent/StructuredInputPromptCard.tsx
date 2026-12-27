@@ -583,6 +583,11 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
               {activeQuestion.preview?.purpose && (
                 <p className="input-request-approval-purpose">“{activeQuestion.preview.purpose}”</p>
               )}
+              {activeQuestion.preview?.unanswered && (
+                <p className="input-request-approval-purpose">
+                  {activeQuestion.preview.unanswered}
+                </p>
+              )}
               {parts.coverage && (
                 <p className="input-request-approval-coverage">{parts.coverage}</p>
               )}

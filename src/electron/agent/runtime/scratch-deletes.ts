@@ -9,9 +9,15 @@
  * from elsewhere. All other rules still read the rest of the command.
  */
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { maskShellDataArguments, plainRelativeDeletes } from "../../../shared/shell-network";
+import {
+  literalDeletes,
+  maskShellDataArguments,
+  plainRelativeDeletes,
+} from "../../../shared/shell-network";
 import type { Workspace } from "../../../shared/types";
+import { isPathStrictlyInside } from "../../utils/path-containment";
 
 const MAX_ENTRIES = 20_000;
 
@@ -101,4 +107,55 @@ export function guardOwnScratchDeletes(command: string, workspace: SessionFolder
   }
   const quoted = `'${root.replace(/'/g, `'\\''`)}/'`;
   return `unset CDPATH; case "$(pwd -P)/" in ${quoted}*) ;; *) echo "Not run: this deletes files by a relative path, but the shell is outside this session's folder. Use absolute paths." >&2; exit 1 ;; esac\n${command}`;
+}
+
+/** Whether everything at a path was made since then, in a temporary folder of this computer. */
+function isOwnTempFile(target: string, since: number): boolean {
+  const parts = target.split("/").slice(1);
+  // CoWork keeps the folders of all sessions in its own one. A repository may hold unsaved work.
+  if (parts.some((part) => !part || part.startsWith(".") || part === "cowork-os-temp")) {
+    return false;
+  }
+  try {
+    const roots = ["/tmp", os.tmpdir()].map((root) => fs.realpathSync(root));
+    // The nearest folder that exists: a link in the path may lead out of the temporary folder.
+    let folder = path.dirname(target);
+    while (!fs.existsSync(folder)) folder = path.dirname(folder);
+    const rest = path.relative(folder, target);
+    const real = path.join(fs.realpathSync(folder), rest);
+    if (!roots.some((root) => isPathStrictlyInside(root, real))) return false;
+    const madeHere = (entry: string) => {
+      const { birthtimeMs, mtimeMs } = fs.lstatSync(entry);
+      return Math.min(birthtimeMs, mtimeMs) >= since;
+    };
+    const found = fs.lstatSync(real, { throwIfNoEntry: false });
+    if (!found) return true;
+    if (!madeHere(real)) return false;
+    if (!found.isDirectory()) return true;
+    const entries = readFolder(real)?.paths;
+    return Boolean(
+      entries?.every((entry) => !/\/\.git(?:\/|$)/.test(entry) && madeHere(path.join(real, entry))),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The command with each `rm` blanked out that needs no consent in Full access, for the consent
+ * check only: files in a temporary folder that were made since the session began, and Python's
+ * cache folders. The paths have to be written out, so they mean the same wherever the command
+ * runs. Everything else in the person's folders still asks.
+ */
+export function withoutHarmlessDeletes(command: string, since: number): string {
+  if (process.platform === "win32") return command;
+  const found = literalDeletes(command);
+  let result = command;
+  for (const { start, end, caches, targets } of found?.deletes ?? []) {
+    const harmless =
+      caches || (!found?.movesFiles && targets.every((target) => isOwnTempFile(target, since)));
+    if (harmless)
+      result = `${result.slice(0, start)}${"x".repeat(end - start)}${result.slice(end)}`;
+  }
+  return result;
 }

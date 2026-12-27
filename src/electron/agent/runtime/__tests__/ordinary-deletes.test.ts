@@ -73,6 +73,11 @@ describe.skipIf(process.platform === "win32")("deletes in Full access", () => {
     // Text that no shell reads.
     "python3 - <<'E'\ncommand = 'sudo rm -rf \"my files\"'\nopen('a.ts','w').write(command)\nE",
     "cat > $T/runner.test.ts <<'E'\npermission({ command: \"sudo rm -rf /\" })\nE\nnpx vitest run",
+    "cat > a.mjs <<'E'\ntype('sudo rm -rf ~')\nE\nnpx oxfmt a.mjs",
+    "python3 - <<'E' 2>&1 | tail -3\nprint('sudo rm -rf ~')\nE",
+    "cd WORK; rm -rf dist",
+    "cd /tmp/a &&\n  ls && rm -rf *",
+    "cd /tmp/a || exit 1\nls; rm -rf *",
     "git checkout origin/main -- src/a.ts src/b.ts",
     "git restore src/a.ts",
   ])("does not ask: %s", (command) => expect(asks(command)).toBe(false));
@@ -143,6 +148,27 @@ describe.skipIf(process.platform === "win32")("deletes in Full access", () => {
     "python3 - <<'E'\nimport subprocess\nsubprocess.run('rm -rf ~', shell=True)\nE",
     "python3 - <<E\n$(rm -rf ~)\nE",
     "cat <<'E' | bash\nrm -rf ~\nE",
+    // Text that the same command runs.
+    "cat > a.py <<'E'\nimport os\nos.system('rm -rf ~')\nE\npython3 a.py",
+    "cat > x.md <<'E'\nsudo rm -rf ~\nE\nbash x.md",
+    "cat > x.md <<'E' && bash x.md\nrm -rf ~\nE",
+    "cat > x.md <<'E'\nrm -rf ~\nE\nsh < x.md",
+    "cat > x.md <<'E'\nrm -rf ~\nE\ncat x.md | sh",
+    "cat > x.md <<'E'\nrm -rf ~\nE\nchmod +x x.md; ./x.md",
+    "python3 - <<'E' | sh\nprint('rm -rf ~')\nE",
+    "python3 - <<'E' > x.sh\nprint('rm -rf ~')\nE\nsh x.sh",
+    "python3 - <<'E'\nopen('x.sh', 'w').write('rm -rf ~')\nE\nbash x.sh",
+    // Where the shell may be.
+    "cd ..; rm -rf project",
+    "cd ../..; rm -rf app",
+    "cd .. && rm -rf other",
+    "pushd ~; rm -rf work",
+    "rm -rf .ssh",
+    "rm -rf .config",
+    "cd /tmp/a && ls; rm -rf *",
+    "cd /tmp/a && ls\nrm -rf *",
+    "rm -rf [a-z]*",
+    "rm -rf [!.]*",
     "git reset --hard",
     "git clean -fd",
     "git checkout -- .",
@@ -155,6 +181,13 @@ describe.skipIf(process.platform === "win32")("deletes in Full access", () => {
     "gh pr merge 1",
     "npm publish",
   ])("still asks: %s", (command) => expect(asks(command)).toBe(true));
+
+  it("asks about a command that is too long to judge, without holding up the app", () => {
+    const started = Date.now();
+    expect(asks(`${"cd a; ".repeat(3_000)}${"rm -rf b/c; ".repeat(500)}`)).toBe(true);
+    expect(asks("rm 'a ".repeat(5_000))).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
 
   it("asks about every delete elsewhere than in Full access", () => {
     const kinds = PermissionEngine.explicitConsentKinds({

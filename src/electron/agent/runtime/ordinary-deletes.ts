@@ -18,6 +18,13 @@ const MAX_VALUES = 32;
 /** How many entries of a folder are looked at for repositories. */
 const MAX_CHILDREN = 5_000;
 
+/** Beyond these a command is not judged, so it asks: judging it would hold up the app. */
+const MAX_DELETES = 100;
+const MAX_FOLDER_CHANGES = 100;
+const MAX_WORK = 2_000_000;
+
+/** Settings and keys, when the shell may still be in the home folder. */
+const HOME_SETTINGS = /^\.(?:ssh|gnupg|aws|azure|kube|docker|config|local|claude|codex)$/i;
 const HOME_FOLDERS =
   /^(?:applications|desktop|documents|downloads|library|movies|music|pictures|public|sites|videos)$/i;
 /** Places in the home folder that programs fill again by themselves. */
@@ -91,7 +98,7 @@ function readVariables(command: string): Map<string, string[]> {
     return /[`*?{\\\s]|\$\(/.test(inner) ? "" : inner;
   };
   const assignment =
-    /(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^)]*\)|[^\s;&|()])*)/g;
+    /(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^)]{0,500}\)|[^\s;&|()])*)/g;
   for (const [, name, value] of command.matchAll(assignment)) add(name, plain(value));
   for (const [, name, list] of command.matchAll(/\bfor\s+(\w+)\s+in\s+([^;\n]*)/g)) {
     for (const value of list.trim().split(/\s+/).slice(0, MAX_VALUES)) add(name, plain(value));
@@ -215,10 +222,18 @@ const CACHE_FOLDER = /(?:^|\/)(?:__pycache__|\.(?:pytest|mypy|ruff)_cache)\/?$/;
 /** Text that a wildcard could make mean everything there: `*`, `.*`, `**`. */
 const ANYTHING = /^[.*?]*[*?][.*?]*$/;
 
+interface Folder {
+  path: string;
+  /** The shell is there for certain when the delete runs. */
+  certain: boolean;
+  /** The command names it in full, so it is not taken from where the session works. */
+  written: boolean;
+}
+
 function isOrdinaryTarget(
   given: string,
   recursive: boolean,
-  folder: { path: string; certain: boolean } | null,
+  folder: Folder | null,
   workspace: string,
 ): boolean {
   if (!given || /[`{}]|\$/.test(given)) return false;
@@ -231,23 +246,28 @@ function isOrdinaryTarget(
   const last = parts.at(-1) ?? "";
   // A wildcard in the middle could lead anywhere below; judge the folder in front of it.
   const wildcard = parts.findIndex((part) => /[*?[]/.test(part));
-  const all = wildcard >= 0 && (wildcard < parts.length - 1 || ANYTHING.test(last));
+  const all =
+    wildcard >= 0 &&
+    (wildcard < parts.length - 1 || ANYTHING.test(last.replace(/\[[^\]]*\]/g, "?")));
   if (all) {
     whole = true;
     parts.length = wildcard;
   }
   if (!target.startsWith("/")) {
-    if (folder && (folder.certain || (!all && parts.length > 0))) {
-      parts.unshift(...folder.path.split("/").filter(Boolean));
-    } else {
-      // Where the shell is can't be told. A named place below it is fine, all of it is not.
+    if (!folder?.certain) {
+      // The shell may be elsewhere. A named place below it is fine, all of it is not.
       const up = parts.findLastIndex((part) => part === "..") + 1;
       const named = parts.slice(up);
       if (parts.slice(0, up).some((part) => part !== "..") || isKeptPart(named)) return false;
       if (named.length === 0) return false;
-      if (!whole) return true;
-      return named.length > (up > 0 ? 1 : 0) && !(named.length === 1 && HOME_FOLDERS.test(last));
+      if (whole && named.length === 1) {
+        if (HOME_FOLDERS.test(last) || HOME_SETTINGS.test(last)) return false;
+        const above = folder && !folder.written && !partsBelow(workspace, folder.path);
+        if (up > 0 || above) return false;
+      }
+      if (!folder) return true;
     }
+    parts.unshift(...folder.path.split("/").filter(Boolean));
   }
   const full = path.posix.normalize(`/${parts.join("/")}`);
   return (
@@ -255,15 +275,22 @@ function isOrdinaryTarget(
   );
 }
 
-/** Where the last `cd` before a place leads. `certain` when the command stops if that fails. */
+const FOLDER_CHANGE = /(?:^|[;&|\n({]|\b(?:do|then|else))[ \t]*(?:cd|pushd)(?=[ \t])/g;
+
+/**
+ * Where the shell is at a place in the command: where the last `cd` before it leads, else where
+ * the session works. Null when that can't be told.
+ */
 function folderAt(
   command: string,
   index: number,
   variables: Map<string, string[]>,
-): { path: string; certain: boolean } | null {
+  workspace: string,
+): Folder | null {
   const before = command.slice(0, index);
-  let current: { path: string; certain: boolean } | null = null;
-  for (const match of before.matchAll(/(?:^|[;&|\n({]|\b(?:do|then|else))[ \t]*cd(?=[ \t])/g)) {
+  const stopsOnError = /(?:^|[;\n])\s*set -\w*e/.test(before);
+  let current: Folder | null = { path: workspace, certain: false, written: false };
+  for (const match of before.matchAll(FOLDER_CHANGE)) {
     const end = match.index + match[0].length;
     const words = readWords(command, end);
     const targets = words?.length === 1 ? expand(words[0], variables) : null;
@@ -273,15 +300,19 @@ function folderAt(
       current = null;
       continue;
     }
-    const target = targets[0].replace(/^~(?=\/|$)/, os.homedir());
-    const next = /^[^;&|\n]*(.*)/s.exec(after)?.[1] ?? "";
+    // After a failed `cd` nothing more runs only while `&&` joins every step up to the delete.
     const certain =
-      /^(?:&&|\|\|\s*(?:exit|return)\b)/.test(next) || /(?:^|[;\n])\s*set -\w*e/.test(before);
-    if (target.startsWith("/")) current = { path: path.posix.normalize(target), certain };
-    else if (current) {
+      stopsOnError ||
+      /^[^;&|\n]*\|\|\s*(?:exit|return)\b/.test(after) ||
+      !/[;&|\n]/.test(after.replace(/&&\s*/g, " "));
+    const target: string = targets[0].replace(/^~(?=\/|$)/, os.homedir());
+    if (target.startsWith("/")) {
+      current = { path: path.posix.normalize(target), certain, written: true };
+    } else if (current) {
       current = {
         path: path.posix.join(current.path, target),
         certain: certain && current.certain,
+        written: current.written,
       };
     }
   }
@@ -296,15 +327,32 @@ const PYTHON_READS =
   /(?:^|[;&|])[ \t]*(?:[\w./+-]*\/)?python(?:3(?:\.\d+)?)?(?:[ \t]+-[A-Za-z]+)*(?:[ \t]+-)?[ \t]*$/;
 /** `cat > a.ts` and the like: source code or prose by its name, never a shell script. */
 const WRITES_SOURCE =
-  /(?:^|[;&|])[ \t]*(?:cat[ \t]*>>?|tee(?:[ \t]+-a)?)[ \t]*["']?[^\s"';&|<>]+\.(?:[cm]?[jt]sx?|py|json|md|txt|css|scss|html|svg|xml|ya?ml|toml|csv|glsl|metal|c|cc|cpp|h|hpp|m|mm|swift|rs|go|java|kt)["']?[ \t]*$/;
+  /(?:^|[;&|])[ \t]*(?:cat[ \t]*>>?|tee(?:[ \t]+-a)?)[ \t]*["']?([^\s"';&|<>]+\.(?:[cm]?[jt]sx?|py|json|md|txt|css|scss|html|svg|xml|ya?ml|toml|csv|glsl|metal|c|cc|cpp|h|hpp|m|mm|swift|rs|go|java|kt))["']?[ \t]*$/;
+
+const PIPES_INTO_SHELL =
+  /\|[ \t]*(?:sudo[ \t]+|env[ \t]+|ssh[ \t][^|;\n]*)?(?:[\w./-]*\/)?(?:(?:ba|z|da|k|a|fi)?sh|xargs|ssh)\b/;
+const RUNS_FILES =
+  /(?:^|[\s;&|(])(?:[\w./-]*\/)?(?:(?:ba|z|da|k|a|fi)?sh|source|\.|python[\d.]*|node|bun|deno|tsx|ruby|perl|php|env|exec|xargs|ssh|chmod)(?=[ \t<])/;
+
+/** Whether the commands beside a heredoc may run a file of this name. */
+function mayRun(commands: string, file: string): boolean {
+  const name = file.split("/").pop() ?? "";
+  if (!name) return false;
+  return commands.split(/[;&|\n]+/).some((piece) => {
+    if (!piece.includes(name)) return false;
+    const [first = ""] = piece.trim().split(/\s/, 1);
+    return first.replace(/["']/g, "").endsWith(name) || RUNS_FILES.test(piece);
+  });
+}
 
 /**
  * Blanks out quoted heredocs that no shell reads: source code that is only written to a file,
  * which the program could also do with its own tool for writing files, and Python programs that
- * can't start another program.
+ * can't start another program. What the command itself may run afterwards stays.
  */
 function withoutProgramText(command: string): string {
   const lines = command.split("\n");
+  const found: Array<{ reader: string; rest: string; from: number; end: number }> = [];
   for (let index = 0; index < lines.length; index += 1) {
     const operator = /<<(-?)[ \t]*(['"])([A-Za-z_]\w*)\2/.exec(lines[index]);
     if (!operator) continue;
@@ -313,15 +361,33 @@ function withoutProgramText(command: string): string {
     );
     if (end < 0) break;
     const reader = lines[index].slice(0, operator.index);
-    const isText =
-      (WRITES_SOURCE.test(reader) &&
-        !/\|/.test(lines[index].slice(operator.index + operator[0].length))) ||
-      (PYTHON_READS.test(reader) &&
-        !PYTHON_STARTS_PROGRAMS.test(lines.slice(index + 1, end).join("\n")));
-    if (isText) {
-      for (let at = index + 1; at < end; at += 1) lines[at] = "x".repeat(lines[at].length);
-    }
+    const rest = lines[index].slice(operator.index + operator[0].length);
+    found.push({ reader, rest, from: index + 1, end });
     index = end;
+  }
+  // The commands themselves, without what the heredocs hold.
+  const commands = lines
+    .filter((_, at) => !found.some(({ from, end }) => at >= from && at <= end))
+    .map((line) => line.replace(/<<-?[ \t]*(['"])\w+\1/, " ; "))
+    .join("\n");
+  if (PIPES_INTO_SHELL.test(commands)) return command;
+  for (const { reader, rest, from, end } of found) {
+    const body = lines.slice(from, end).join("\n");
+    const written = WRITES_SOURCE.exec(reader)?.[1];
+    let isText: boolean;
+    if (written) {
+      const harmless = written.endsWith(".py") && !PYTHON_STARTS_PROGRAMS.test(body);
+      isText = harmless || !mayRun(commands, written);
+    } else {
+      const output = /(?<![\d&])>>?[ \t]*["']?([^\s"';&|]+)/.exec(rest)?.[1];
+      const scripts = body.match(/[\w.+-]+\.(?:sh|bash|zsh|command)\b/g) ?? [];
+      isText =
+        PYTHON_READS.test(reader) &&
+        !PYTHON_STARTS_PROGRAMS.test(body) &&
+        ![...(output ? [output] : []), ...new Set(scripts)].some((file) => mayRun(commands, file));
+    }
+    if (!isText) continue;
+    for (let at = from; at < end; at += 1) lines[at] = "x".repeat(lines[at].length);
   }
   return lines.join("\n");
 }
@@ -334,9 +400,17 @@ export function withoutOrdinaryDeletes(command: string, workspace: string): stri
   // Paths and quotes are read another way there.
   if (process.platform === "win32") return command;
   const text = withoutProgramText(command);
-  const root = workspace ? path.resolve(workspace) : "/";
+  const found = [...text.matchAll(RM)];
+  if (
+    found.length > MAX_DELETES ||
+    found.length * text.length > MAX_WORK ||
+    (text.match(FOLDER_CHANGE)?.length ?? 0) > MAX_FOLDER_CHANGES
+  ) {
+    return text;
+  }
+  const root = path.resolve(workspace || "/");
   let result = text;
-  for (const match of text.matchAll(RM)) {
+  for (const match of found) {
     const end = match.index + match[0].length;
     const words = readWords(text, end);
     if (!words) continue;
@@ -359,7 +433,7 @@ export function withoutOrdinaryDeletes(command: string, workspace: string): stri
       }
     }
     if (!known || targets.length === 0) continue;
-    const folder = folderAt(text, match.index, variables);
+    const folder = folderAt(text, match.index, variables, root);
     if (!targets.every((target) => isOrdinaryTarget(target, recursive, folder, root))) continue;
     result = `${result.slice(0, match.index)}${"x".repeat(end - match.index)}${result.slice(end)}`;
   }

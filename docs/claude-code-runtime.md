@@ -71,7 +71,7 @@ The access menu keeps its choices. With Claude Code selected they mean:
 | --- | --- | --- |
 | **Ask for approval** | Its asking mode (`manual`) | You, for every change, command and web request. This is stricter than CoWork's own agent, which may edit workspace files without asking |
 | **Approve for me** | Its own auto mode (`auto`) | Claude Code. It edits files in the workspace and sends other actions to Anthropic's safety check, which allows or blocks them. If auto mode isn't available to you, you are asked instead |
-| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as a command that deletes files, still ask, for [15 minutes](#full-access-while-you-are-away). Deleting the session's own files in its temporary folder does not |
+| **Full access** | Its asking mode, answered by CoWork | Nobody. CoWork's permission rules answer: a deny rule still refuses, and the few things that need consent in every profile, such as merging a pull request, still ask, for [15 minutes](#full-access-while-you-are-away). [Everyday deletes](#deletes-in-full-access) do not |
 | A custom profile | By its approval setting and reviewer, as above | Profiles that are read-only, turn off commands or the network, or have folder or site rules are refused, because a program outside the sandbox can't be held to them |
 
 In every choice, the places and commands in the last rows of the next table stay refused. CoWork never uses Claude Code's own bypass mode, and turns it off, because it would skip that check too.
@@ -82,12 +82,18 @@ You can change the choice during a session. It applies from your next message.
 
 In **Full access**, a request that nobody answers within 15 minutes counts as a no. The card says so. Claude Code is told that you are away, goes on with everything that doesn't need that step, and says at the end what it left out. The step itself is never done without your yes. In the other choices a request waits up to 24 hours. A question that Claude Code asks you also waits.
 
-These deletions are not asked about in Full access:
+### Deletes in Full access
 
-- Files and folders under `/tmp` or the system's temporary folder, given by their full path, when everything in them was made since the session began. A folder with a Git repository still asks.
-- Python's cache folders: `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`.
+In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. There is no undo for these. It still asks before `rm` on:
 
-A path may start with a variable that the same command sets once. Deleting anything else still asks, and so do `sudo`, merging a pull request, discarding Git changes and similar steps.
+- the home folder, a folder in it, or a folder directly in Documents, Downloads and the like
+- the session's own folder as a whole, or a folder above it
+- a Git repository, a folder that holds repositories, and anything in `.git` or `.cowork`
+- settings and keys in the home folder, such as `~/.zshrc` and `~/.ssh`, and `~/Library`
+- places outside the home folder, the session's folder, the temporary folders and the folders on other disks
+- a place that the command doesn't tell for certain, such as `$DIR/*` when `DIR` may be empty
+
+Text that a command only writes to a source file, or that a Python program holds, is not read as a command, unless the same command goes on to run it. `sudo`, merging a pull request, discarding all Git changes, force-pushing, publishing and similar steps still ask. To be asked about every delete, choose **Ask for approval**.
 
 ### What Ask for approval asks, allows and refuses
 
@@ -177,7 +183,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Plan limits, timing and back-off | `src/electron/agent/claude-code/__tests__/usage-limits.test.ts` |
 | What each access choice allows | `src/electron/agent/claude-code/__tests__/access.test.ts` |
 | Full access answers by CoWork's rules | `src/electron/agent/__tests__/daemon-approval.test.ts`, `src/electron/agent/runtime/__tests__/PermissionEngine.test.ts` |
-| Silence in Full access, and deletions that don't ask | `src/electron/agent/__tests__/daemon-input-request.test.ts`, `src/electron/agent/runtime/__tests__/scratch-deletes.test.ts` |
+| Silence in Full access, and deletions that don't ask | `src/electron/agent/__tests__/daemon-input-request.test.ts`, `src/electron/agent/runtime/__tests__/ordinary-deletes.test.ts` |
 | What it is doing, shown while it works | `src/electron/agent/claude-code/__tests__/progress.test.ts`, `src/renderer/utils/__tests__/task-event-append.test.ts` |
 | No route through acpx | `src/electron/agent/__tests__/AcpxRuntimeRunner.test.ts` |
 | Settings and message box | `src/renderer/components/__tests__/claude-code-ui.test.ts` |

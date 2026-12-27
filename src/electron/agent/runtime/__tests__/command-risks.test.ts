@@ -29,6 +29,8 @@ describe("isDiskFormatCommand", () => {
     "npm run\nformat E:",
     "format /dev/disk2",
     'format "$DRIVE"',
+    'cmd /v /c "set D=E:&format !D! /q"',
+    "format.com \\\n E:",
     "format \\\\?\\Volume{1}",
   ])("still finds the disk program: %s", (command) => {
     expect(isDiskFormatCommand(command)).toBe(true);
@@ -72,6 +74,9 @@ describe("describeCommandRisks", () => {
     "cat a | dd of=/dev/disk0",
     'sh -c "dd of=/dev/disk0"',
     "{dd,if=a,of=/dev/disk0}",
+    "{sudo,dd,if=a,of=/dev/disk0}",
+    "cat a | (dd) >/dev/disk0",
+    "cat a | ( dd ) 1<>/dev/disk0",
     "dd $ARGS",
     'dd "if=a" of=b',
     "last x; reboot",

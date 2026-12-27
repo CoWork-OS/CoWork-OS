@@ -186,6 +186,8 @@ describe("deletes that need no consent in Full access", () => {
     "if false; then\nT=TEMP\nfi; rm -rf $DIR/new",
     "DIR=TEMP; rm -rf '$DIR/new'",
     "mv film TEMP/new/film; rm -rf TEMP/new",
+    "python3 - <<'E'\nshutil.move('film', 'TEMP/kept')\nE\nrm -rf TEMP/kept",
+    "python3 -c \"os.rename('film', 'TEMP/kept')\"; rm -rf TEMP/kept",
     "alias x=y; rm -rf TEMP/new",
     "sudo rm -rf TEMP/new",
     "xargs rm -rf TEMP/new",

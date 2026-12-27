@@ -607,13 +607,17 @@ const DD_READ_OPERAND =
 // `"$@"` and `"${list[@]}"` expand to several words even inside quotes.
 const MULTI_WORD_EXPANSION = /\$\{?@|\[@\]/;
 
+// The output of a whole group goes to a file: `(dd if=a) >b`, `{ dd if=a; } >b`, `done >b`.
+const GROUP_OUTPUT =
+  /(?:[)}]|\b(?:done|fi|esac))\s*(?:\d*<?>|&>)(?!&[12]|>?\s*\/dev\/null(?![\w./-]))/;
+
 /**
  * The `dd` word of each `dd` that writes no file: no `of=`, no output redirected to a file, and
  * nothing in its arguments that could turn into either. Such a `dd` only prints what it reads,
  * as `cat` does.
  */
 function readOnlyDdSpans(command: string): Array<[number, number]> {
-  if (!/\bdd\b/.test(command)) return [];
+  if (!/\bdd\b/.test(command) || GROUP_OUTPUT.test(command)) return [];
   // `skip=$((offset + 6))` is always one number. Same length, so offsets still fit.
   const text = command.replace(/\$\(\([\w\s+*/%$-]*\)\)/g, (match) => "0".repeat(match.length));
   const tokens = tokenizeShell(text);
@@ -926,7 +930,11 @@ export function literalDeletes(command: string): {
       ? [{ start: words[0].start, end: words[0].end, caches, targets }]
       : [];
   });
-  const movesFiles = /\b(?:mv|ln|mount\w*|hdiutil|rsync)\b/.test(text);
+  // Read in scripts too, so in the whole command and not only in what the shell runs.
+  const movesFiles =
+    /\b(?:mv|ln|mount\w*|hdiutil|rsync|ditto|shutil|\w*(?:move|rename|replace|link)\w*)\b/i.test(
+      command,
+    );
   return deletes.length > 0 ? { deletes, movesFiles } : null;
 }
 
@@ -1052,9 +1060,9 @@ function runsListedCommand(command: string, names: Set<string>, fallback: RegExp
 /**
  * `dd` and `reboot` where they can be the program. In code `dd` is often a variable, as in
  * `dd=sqrt(x)`, `2*dd*y` or `f(dd, 1)`, and what follows it there can't follow the program's name;
- * `{dd,of=x}` is a list the shell expands to a command. `last reboot` prints when it started.
+ * `{dd,of=x}` is a list the shell expands to a command, and `(dd) >x` writes. `last reboot` prints when it started.
  */
-export const DD_PROGRAM = String.raw`dd\b(?![=*:/\[\]-]|\s*[=+)]|\.(?!exe\b)|(?<!\{dd)\s*,)`;
+export const DD_PROGRAM = String.raw`dd\b(?![=*:/\[\]-]|\s*[=+]|\s*\)(?!\s*\d*[<>])|\.(?!exe\b)|(?<!\{[^\s{}]*)\s*,)`;
 export const REBOOT_PROGRAM = String.raw`(?<!\blast[ \t])reboot\b`;
 
 /** Match sensitive command words in executable text, including shell command substitutions. */

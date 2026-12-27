@@ -43,7 +43,7 @@ const DANGEROUS_COMMAND_RULES: ReadonlyArray<{ pattern: RegExp; reason: string }
 // words ("the format is"), while the program needs a drive, a path, a switch or a variable.
 const DISK_FORMAT_RULE = {
   pattern:
-    /(?<!-|\b(?:npm|pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?)\bformat(?:\.com|\.exe)?(?=\s*$|\s+["']?(?:[a-z]:|\\\\|[/$%]))/i,
+    /(?<!-|\b(?:npm|pnpm|yarn|bun)[ \t]+(?:run[ \t]+)?)\bformat(?:\.com|\.exe)?(?=\s*$|\s+["']?(?:[a-z]:|[/$%!\\]))/i,
   reason: ERASES_DISK,
 };
 

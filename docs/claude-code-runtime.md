@@ -93,7 +93,7 @@ In Full access Claude Code deletes files and folders with `rm`, and puts back fi
 - places outside the home folder, the session's folder, the temporary folders and the folders on other disks
 - a place that the command doesn't tell for certain, such as `$DIR/*` when `DIR` may be empty
 
-Text that a command only writes to a source file, or that a Python program holds, is not read as a command. `sudo`, merging a pull request, discarding all Git changes, force-pushing, publishing and similar steps still ask. To be asked about every delete, choose **Ask for approval**.
+Text that a command only writes to a source file, or that a Python program holds, is not read as a command, unless the same command goes on to run it. `sudo`, merging a pull request, discarding all Git changes, force-pushing, publishing and similar steps still ask. To be asked about every delete, choose **Ask for approval**.
 
 ### What Ask for approval asks, allows and refuses
 

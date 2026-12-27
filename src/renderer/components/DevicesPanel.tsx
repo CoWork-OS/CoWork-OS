@@ -1250,7 +1250,6 @@ export function DevicesPanel({
                               fill="none"
                               stroke="currentColor"
                               strokeWidth="2"
-                              className="check-icon"
                             >
                               <path d="M20 6L9 17l-5-5" />
                             </svg>
@@ -1280,7 +1279,6 @@ export function DevicesPanel({
                                   fill="none"
                                   stroke="currentColor"
                                   strokeWidth="2"
-                                  className="check-icon"
                                 >
                                   <path d="M20 6L9 17l-5-5" />
                                 </svg>
@@ -1314,7 +1312,6 @@ export function DevicesPanel({
                                 fill="none"
                                 stroke="currentColor"
                                 strokeWidth="2"
-                                className="check-icon"
                               >
                                 <path d="M20 6L9 17l-5-5" />
                               </svg>

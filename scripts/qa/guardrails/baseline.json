@@ -383,7 +383,7 @@
     "src/renderer/components/FileHub.tsx": 1,
     "src/renderer/components/MCPSettings.tsx": 2,
     "src/renderer/components/MainContent/inbound-agent-message.css": 1,
-    "src/renderer/components/MainContent/main-content.css": 15,
+    "src/renderer/components/MainContent/main-content.css": 12,
     "src/renderer/components/PluginStore.tsx": 1,
     "src/renderer/components/RoutineSettingsPanel.tsx": 1,
     "src/renderer/components/add-tools.css": 3,

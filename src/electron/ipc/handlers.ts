@@ -11793,7 +11793,7 @@ export async function setupIpcHandlers(
     },
     getCronService: () => {
       // oxlint-disable-next-line typescript/no-require-imports
-      const { getCronService } = require("../cron");
+      const { getCronService } = require("../cron") as typeof import("../cron");
       return getCronService();
     },
     onSkillsInstalled: async () => {
@@ -12619,7 +12619,7 @@ function setupMCPHandlers(): void {
  */
 function setupCronHandlers(): void {
   // oxlint-disable-next-line typescript/no-require-imports
-  const { getCronService } = require("../cron");
+  const { getCronService } = require("../cron") as typeof import("../cron");
 
   // Get service status
   ipcMain.handle(IPC_CHANNELS.CRON_GET_STATUS, async () => {
@@ -12781,7 +12781,7 @@ function setupNotificationHandlers(): void {
     try {
       // Import lazily to avoid a startup dependency cycle with tray initialization.
       // oxlint-disable-next-line typescript/no-require-imports
-      const { trayManager } = require("../tray");
+      const { trayManager } = require("../tray") as typeof import("../tray");
       return trayManager.getSettings() as Pick<
         TraySettings,
         "showNotifications" | "notificationSound"
@@ -14681,7 +14681,7 @@ function setupLocalAIHandlers(): void {
     "/opt/homebrew/lib/python3.11/bin",
     "/opt/homebrew/lib/python3.12/bin",
     "/usr/local/bin",
-    `${process.env.HOME}/.local/bin`,
+    path.join(os.homedir(), ".local", "bin"),
   ].join(":");
   const hfEnv = {
     ...process.env,

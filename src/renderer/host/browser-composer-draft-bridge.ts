@@ -12,7 +12,7 @@ const STORAGE_SCHEMA_VERSION = 1;
 const MAX_STORED_DRAFTS = 64;
 const MAX_STORAGE_CHARACTERS = 2 * 1024 * 1024;
 
-export interface BrowserComposerDraftOwner extends ComposerDraftGetRequest {}
+export type BrowserComposerDraftOwner = ComposerDraftGetRequest;
 
 export interface BrowserComposerDraftStorage {
   getItem(key: string): string | null;

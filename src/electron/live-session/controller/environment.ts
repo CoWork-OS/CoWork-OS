@@ -9,6 +9,7 @@ import type { AgentDaemon } from "../../agent/daemon";
 import type { LLMMessage, LLMTool, LLMToolResult } from "../../agent/llm/types";
 import type { WorkspaceRepository } from "../../database/repository-facades";
 import type { LiveModelRef } from "../../../shared/live-session";
+import type { LLMProviderType } from "../../../shared/types";
 import { LiveBudget } from "../live-budget";
 import type { LivePriceRow } from "../live-pricing";
 import { LiveWatchClient } from "../live-watch";
@@ -72,8 +73,9 @@ async function loadCredentials(): Promise<LiveCredentials> {
 
 function priceModel(providerType: string, modelId: string): LivePriceRow | undefined {
   try {
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { getModelPricing } = require("../../agent/llm/pricing");
+    const { getModelPricing } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agent/llm/pricing") as typeof import("../../agent/llm/pricing");
     return chatPriceRow({ providerType, modelId }, getModelPricing(modelId, providerType));
   } catch {
     return undefined;
@@ -82,15 +84,22 @@ function priceModel(providerType: string, modelId: string): LivePriceRow | undef
 
 function resolveChatModel(ref: LiveModelRef | undefined): LiveChatModel | undefined {
   try {
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { LLMProviderFactory } = require("../../agent/llm/provider-factory");
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { getProviderImageCaps } = require("../../agent/llm/image-utils");
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { getModelPricing } = require("../../agent/llm/pricing");
+    const { LLMProviderFactory } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agent/llm/provider-factory") as typeof import("../../agent/llm/provider-factory");
+    const { getProviderImageCaps } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agent/llm/image-utils") as typeof import("../../agent/llm/image-utils");
+    const { getModelPricing } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agent/llm/pricing") as typeof import("../../agent/llm/pricing");
     const selection = LLMProviderFactory.resolveTaskModelSelection(
       ref
-        ? { providerType: ref.providerType, modelKey: ref.modelKey, modelPinned: true }
+        ? {
+            providerType: ref.providerType as LLMProviderType,
+            modelKey: ref.modelKey,
+            modelPinned: true,
+          }
         : undefined,
       { allowProviderOverride: true, allowModelOverride: true },
     );
@@ -226,8 +235,10 @@ function voiceServices(): LiveWiringServices["voice"] {
   return {
     available: () => {
       try {
-        // oxlint-disable-next-line typescript/no-require-imports
-        const voice = require("../../voice/VoiceService").getVoiceService();
+        const { getVoiceService } =
+          // oxlint-disable-next-line typescript/no-require-imports
+          require("../../voice/VoiceService") as typeof import("../../voice/VoiceService");
+        const voice = getVoiceService();
         return {
           stt: voice.isTranscriptionAvailable(),
           tts: Boolean(voice.getSettings()?.enabled),
@@ -263,8 +274,9 @@ export function createLiveControllerEnv(deps: {
     randomId: () => randomUUID(),
 
     permissions: () => {
-      // oxlint-disable-next-line typescript/no-require-imports
-      const permissions = require("../../computer-use/computer-use-permissions");
+      const permissions =
+        // oxlint-disable-next-line typescript/no-require-imports
+        require("../../computer-use/computer-use-permissions") as typeof import("../../computer-use/computer-use-permissions");
       let microphone = "unknown";
       try {
         microphone = String(electron().systemPreferences?.getMediaAccessStatus?.("microphone"));
@@ -330,26 +342,30 @@ export function createLiveControllerEnv(deps: {
 
     computer: {
       acquire: (taskId) => {
-        // oxlint-disable-next-line typescript/no-require-imports
-        const { ComputerUseSessionManager } = require("../../computer-use/session-manager");
+        const { ComputerUseSessionManager } =
+          // oxlint-disable-next-line typescript/no-require-imports
+          require("../../computer-use/session-manager") as typeof import("../../computer-use/session-manager");
         ComputerUseSessionManager.getInstance().acquire(taskId, deps.daemon, { background: true });
       },
       release: (taskId, reason) => {
-        // oxlint-disable-next-line typescript/no-require-imports
-        const { ComputerUseSessionManager } = require("../../computer-use/session-manager");
+        const { ComputerUseSessionManager } =
+          // oxlint-disable-next-line typescript/no-require-imports
+          require("../../computer-use/session-manager") as typeof import("../../computer-use/session-manager");
         ComputerUseSessionManager.getInstance().endSessionIfOwner(taskId, reason);
       },
     },
 
     view: {
       publishFrame: (taskId, jpeg, label) => {
-        // oxlint-disable-next-line typescript/no-require-imports
-        const { ComputerViewService } = require("../../computer-use/computer-view-service");
+        const { ComputerViewService } =
+          // oxlint-disable-next-line typescript/no-require-imports
+          require("../../computer-use/computer-view-service") as typeof import("../../computer-use/computer-view-service");
         ComputerViewService.getInstance().publishFrame(taskId, "this_computer", jpeg, label);
       },
       release: (taskId) => {
-        // oxlint-disable-next-line typescript/no-require-imports
-        const { ComputerViewService } = require("../../computer-use/computer-view-service");
+        const { ComputerViewService } =
+          // oxlint-disable-next-line typescript/no-require-imports
+          require("../../computer-use/computer-view-service") as typeof import("../../computer-use/computer-view-service");
         const view = ComputerViewService.getInstance();
         view.setLiveWindow(taskId, null);
         view.noteReleased(taskId, "this_computer");
@@ -363,10 +379,12 @@ export function createLiveControllerEnv(deps: {
     },
 
     taskAgentConfig: () => {
-      // oxlint-disable-next-line typescript/no-require-imports
-      const { PermissionSettingsManager } = require("../../security/permission-settings-manager");
-      // oxlint-disable-next-line typescript/no-require-imports
-      const { taskAgentConfigForCreation } = require("../../../shared/security/task-entrypoint");
+      const { PermissionSettingsManager } =
+        // oxlint-disable-next-line typescript/no-require-imports
+        require("../../security/permission-settings-manager") as typeof import("../../security/permission-settings-manager");
+      const { taskAgentConfigForCreation } =
+        // oxlint-disable-next-line typescript/no-require-imports
+        require("../../../shared/security/task-entrypoint") as typeof import("../../../shared/security/task-entrypoint");
       return taskAgentConfigForCreation(undefined, PermissionSettingsManager.loadSettings());
     },
 

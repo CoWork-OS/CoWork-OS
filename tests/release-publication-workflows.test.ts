@@ -99,6 +99,23 @@ describe("registry publication workflow contracts", () => {
     for (const step of job.steps) expect(step["continue-on-error"]).toBeUndefined();
   });
 
+  it("prepares what each release step needs before that step runs", () => {
+    const steps = release.jobs.release.steps;
+    const at = (pattern: RegExp, from = 0) => {
+      const index = steps.findIndex((step, i) => i >= from && pattern.test(step.run || ""));
+      expect(index, String(pattern)).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const tests = at(/^\s*npm test/m);
+    expect(at(/node_modules\/electron\/install\.js/)).toBeLessThan(tests);
+    // The installed-package check needs the browser application that the build leaves in dist/.
+    expect(at(/release-smoke-install\.mjs/)).toBeGreaterThan(at(/^\s*npm run build\s*$/m));
+    const packaging = steps[at(/run_electron_builder\.mjs --mac/)].run || "";
+    const runtime = packaging.indexOf("npm run numbat:build");
+    expect(runtime).toBeGreaterThanOrEqual(0);
+    expect(runtime).toBeLessThan(packaging.indexOf("run_electron_builder.mjs --mac"));
+  });
+
   it("recovers from maintained workflow code and never rebuilds historical packages", () => {
     const job = recovery.jobs.recover;
     expect(job.if).toBe("github.ref == 'refs/heads/main'");

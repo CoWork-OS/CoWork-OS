@@ -16,6 +16,7 @@ import { MacOSSandbox } from "./macos-sandbox";
 import { DockerSandbox } from "./docker-sandbox";
 import { SpaceSandbox } from "./space-sandbox";
 import { spawn, type ChildProcess } from "child_process";
+import * as os from "os";
 import { createSecureTempFile } from "./security-utils";
 import { BoundedOutputBuffer } from "./bounded-output";
 import { releaseHeldOutput } from "./release-held-output";
@@ -244,7 +245,7 @@ export class NoSandbox implements ISandbox {
     }
     Object.assign(env, auditShellEnvironment());
     env.PATH ||= process.env.PATH || "/usr/local/bin:/usr/bin:/bin";
-    env.HOME ||= process.env.HOME;
+    env.HOME ||= process.env.HOME || os.homedir();
     env.TMPDIR ||= process.env.TMPDIR;
     return env;
   }

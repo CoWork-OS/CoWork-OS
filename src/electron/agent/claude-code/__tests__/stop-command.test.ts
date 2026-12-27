@@ -78,4 +78,13 @@ describe.skipIf(process.platform === "win32")("stopping one command", () => {
     await gone(mine.pid!);
     expect(() => process.kill(later.pid!, 0)).not.toThrow();
   });
+
+  it("ends a group whose start Linux reports two seconds early", async () => {
+    const groups = new BackgroundGroups();
+    Object.assign(groups, { startedAt: Date.now() + 2_000 });
+    const mine = run("sleep 46; true", true);
+    await groups.remember(process.pid);
+    await groups.end();
+    await gone(mine.pid!);
+  });
 });

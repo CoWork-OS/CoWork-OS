@@ -182,6 +182,7 @@ import { importProcessEnvToSettings, migrateEnvToSettings } from "./utils/env-mi
 import { TEMP_WORKSPACE_ID, IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
 import type { Task, TaskStatus } from "../shared/types";
 import { isAutomatedTaskLike } from "../shared/automated-task-detection";
+import { hasAnyLlmCredentials } from "../shared/llm-credentials";
 import { shouldUseNativeWindowFrame } from "../shared/native-window-frame";
 import { GuardrailManager } from "./guardrails/guardrail-manager";
 import { AppearanceManager } from "./settings/appearance-manager";
@@ -2802,23 +2803,7 @@ if (isMacSafeStorageMigrationWorker) {
       if (HEADLESS) {
         try {
           const llmSettings = LLMProviderFactory.loadSettings();
-          const hasAnyLlmCreds = !!(
-            llmSettings?.anthropic?.apiKey ||
-            llmSettings?.openai?.apiKey ||
-            llmSettings?.openai?.accessToken ||
-            llmSettings?.gemini?.apiKey ||
-            llmSettings?.openrouter?.apiKey ||
-            llmSettings?.groq?.apiKey ||
-            llmSettings?.xai?.apiKey ||
-            llmSettings?.kimi?.apiKey ||
-            llmSettings?.azure?.apiKey ||
-            llmSettings?.bedrock?.accessKeyId ||
-            llmSettings?.bedrock?.profile ||
-            Object.values(llmSettings?.customProviders || {}).some(
-              (provider) =>
-                typeof provider?.apiKey === "string" && provider.apiKey.trim().length > 0,
-            )
-          );
+          const hasAnyLlmCreds = hasAnyLlmCredentials(llmSettings);
           if (!hasAnyLlmCreds) {
             logger.warn(
               "No LLM credentials configured. In headless mode, set COWORK_IMPORT_ENV_SETTINGS=1 and an LLM key (e.g. OPENAI_API_KEY or ANTHROPIC_API_KEY), then restart.",

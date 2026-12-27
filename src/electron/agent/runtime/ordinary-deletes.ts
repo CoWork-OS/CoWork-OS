@@ -336,7 +336,7 @@ const RUNS_FILES =
 
 /** Whether the commands beside a heredoc may run a file of this name. */
 function mayRun(commands: string, file: string): boolean {
-  const name = file.split("/").pop() ?? "";
+  const name = path.posix.basename(file);
   if (!name) return false;
   return commands.split(/[;&|\n]+/).some((piece) => {
     if (!piece.includes(name)) return false;

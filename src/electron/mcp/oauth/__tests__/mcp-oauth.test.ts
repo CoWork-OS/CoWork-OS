@@ -4,7 +4,7 @@ import * as https from "node:https";
 import type { AddressInfo } from "node:net";
 import * as net from "node:net";
 import type { TLSSocket } from "node:tls";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MCPAuthConfig } from "../../types";
 import {
   activeLoopbackPorts,
@@ -548,5 +548,41 @@ describe("MCP OAuth", () => {
       issuer: `${base}/as`,
       resource: `${base}/mcp`,
     });
+  });
+
+  it("settles a cancelled sign-in only once its port is free, however long closing takes", async () => {
+    const port = await freePort();
+    const close = net.Server.prototype.close;
+    const slowClose = vi.spyOn(net.Server.prototype, "close").mockImplementation(function (
+      this: net.Server,
+      done,
+    ) {
+      setTimeout(() => close.call(this, done), 100);
+      return this;
+    });
+    try {
+      const opened = deferred();
+      const controller = new AbortController();
+      const pending = authorizeWithPkce(
+        {
+          type: "bearer",
+          clientId: "client-1",
+          tokenUrl: "https://idp.invalid/token",
+          oauth: {
+            grant: "authorization_code",
+            authorizationUrl: "https://idp.invalid/authorize",
+            redirectUri: `http://127.0.0.1:${port}/oauth/callback`,
+          },
+        },
+        { signal: controller.signal, openUrl: () => opened.resolve() },
+      );
+      await opened.promise;
+      expect(activeLoopbackPorts()).toContain(port);
+      controller.abort();
+      await expect(pending).rejects.toSatisfy(isMcpSignInCancelled);
+      expect(activeLoopbackPorts()).not.toContain(port);
+    } finally {
+      slowClose.mockRestore();
+    }
   });
 });

@@ -6,6 +6,7 @@ import {
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
+import * as os from "os";
 import * as path from "path";
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { getUserDataDir } from "../../utils/user-data-dir";
@@ -608,7 +609,7 @@ export class ShellSessionManager {
         detached: process.platform !== "win32",
         env: applyNonInteractiveEnvDefaults({
           ...process.env,
-          HOME: process.env.HOME || "",
+          HOME: process.env.HOME || os.homedir(),
           SHELL: shell,
           PS1: isTerminalTab ? "\\w % " : "",
           PS2: isTerminalTab ? "> " : "",

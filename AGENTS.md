@@ -71,6 +71,9 @@ For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills pr
 the whole suite. For changes to tool policy, approvals, sandboxing, IPC or credentials, also run
 `npm run qa:security:harness` (advisory; see `docs/security/security-harness.md`).
 
+A `fix:` pull request needs a test that fails without the fix; `npm run qa:fix-has-test` checks it.
+If a lint message names a guardrail, see `docs/guardrails.md`.
+
 ## Code conventions
 
 These are not checked mechanically. Follow them in new and changed code.

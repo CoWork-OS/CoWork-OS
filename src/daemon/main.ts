@@ -20,6 +20,7 @@ import os from "node:os";
 import { DatabaseManager } from "../electron/database/schema";
 import { SecureSettingsRepository } from "../electron/database/SecureSettingsRepository";
 import { matchesRunEvent, taskRunSummaryFields } from "../shared/run-outcome-presentation";
+import { hasAnyLlmCredentials } from "../shared/llm-credentials";
 import { formatCronChannelMessage } from "../electron/cron/task-result";
 import { PulseService } from "../electron/telemetry/pulse-service";
 import { AgentDaemon } from "../electron/agent/daemon";
@@ -379,19 +380,7 @@ async function main(): Promise<void> {
   if (HEADLESS) {
     try {
       const llmSettings = LLMProviderFactory.loadSettings();
-      const hasAnyLlmCreds = !!(
-        llmSettings?.anthropic?.apiKey ||
-        llmSettings?.openai?.apiKey ||
-        llmSettings?.openai?.accessToken ||
-        llmSettings?.gemini?.apiKey ||
-        llmSettings?.openrouter?.apiKey ||
-        llmSettings?.groq?.apiKey ||
-        llmSettings?.xai?.apiKey ||
-        llmSettings?.kimi?.apiKey ||
-        llmSettings?.azure?.apiKey ||
-        llmSettings?.bedrock?.accessKeyId ||
-        llmSettings?.bedrock?.profile
-      );
+      const hasAnyLlmCreds = hasAnyLlmCredentials(llmSettings);
       if (!hasAnyLlmCreds) {
         console.warn(
           "[Daemon] No LLM credentials configured. In headless mode, set COWORK_IMPORT_ENV_SETTINGS=1 and an LLM key (e.g. OPENAI_API_KEY or ANTHROPIC_API_KEY), then restart.",

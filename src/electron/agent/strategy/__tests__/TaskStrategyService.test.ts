@@ -704,4 +704,11 @@ describe("TaskStrategyService applyToAgentConfig", () => {
     expect(decorated).toContain("debug_contract:");
     expect(decorated).toContain("cowork-debug");
   });
+
+  it.each(["advice", "planning"])(
+    "offers diagrams for %s, which needs no other action",
+    (intent) => {
+      expect(TaskStrategyService.getRelevantToolSet(intent).has("create_diagram")).toBe(true);
+    },
+  );
 });

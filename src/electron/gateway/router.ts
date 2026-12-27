@@ -19,10 +19,6 @@ import { ApprovalRepository } from "../database/repository-facades";
 
 import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import {
-  GEMINI_DEFAULT_MODEL,
-  OPENROUTER_DEFAULT_MODEL_ID,
-} from "../../shared/llm-provider-catalog";
-import {
   TaskEventReplayRepository,
   TaskRepository,
   WorkspaceRepository,
@@ -3684,7 +3680,7 @@ export class MessageRouter {
     const normalized = value
       .trim()
       .toLowerCase()
-      .replace(/[\\s\\-_]/g, "");
+      .replace(/[\s\-_]/g, "");
     if (!normalized) return undefined;
 
     if (
@@ -5018,7 +5014,7 @@ export class MessageRouter {
 
     if (args.length > 0) {
       const token = (args[0] || "").trim().toLowerCase();
-      if (/^\\d+$/.test(token)) {
+      if (/^\d+$/.test(token)) {
         const n = Math.max(5, Math.min(200, parseInt(token, 10)));
         sinceMs = undefined;
         maxMessages = n;
@@ -5091,7 +5087,7 @@ export class MessageRouter {
       "",
       "Messages (chronological):",
       rendered.transcript,
-    ].join("\\n");
+    ].join("\n");
 
     const synthetic: IncomingMessage = { ...message, text: prompt };
     await this.startIsolatedOneShotTask(
@@ -5149,7 +5145,7 @@ export class MessageRouter {
 
     if (args.length > 0) {
       const token = (args[0] || "").trim().toLowerCase();
-      if (/^\\d+$/.test(token)) {
+      if (/^\d+$/.test(token)) {
         const n = Math.max(10, Math.min(250, parseInt(token, 10)));
         sinceMs = undefined;
         maxMessages = n;
@@ -5221,7 +5217,7 @@ export class MessageRouter {
       "",
       "Messages (chronological):",
       rendered.transcript,
-    ].join("\\n");
+    ].join("\n");
 
     const synthetic: IncomingMessage = { ...message, text: prompt };
     await this.startIsolatedOneShotTask(
@@ -6337,17 +6333,6 @@ export class MessageRouter {
 
     // Get models based on current provider
     switch (providerType) {
-      case "anthropic":
-      case "bedrock":
-        models = status.models;
-        break;
-
-      case "openai": {
-        currentModel = status.currentModel;
-        models = status.models;
-        break;
-      }
-
       case "azure": {
         const deployments = (settings.azure?.deployments || []).filter(Boolean);
         currentModel = settings.azure?.deployment || deployments[0] || "deployment-name";
@@ -6361,38 +6346,9 @@ export class MessageRouter {
         break;
       }
 
-      case "gemini": {
-        currentModel = settings.gemini?.model || GEMINI_DEFAULT_MODEL;
-        const cachedGemini = LLMProviderFactory.getCachedModels("gemini");
-        if (cachedGemini && cachedGemini.length > 0) {
-          models = cachedGemini;
-        } else {
-          models = [
-            { key: GEMINI_DEFAULT_MODEL, displayName: "Gemini 2.5 Flash" },
-            { key: "gemini-1.5-pro", displayName: "Gemini 1.5 Pro" },
-            { key: "gemini-1.5-flash", displayName: "Gemini 1.5 Flash" },
-          ];
-        }
+      case "openrouter":
+        models = status.models.slice(0, 10); // Limit to 10 for readability
         break;
-      }
-
-      case "openrouter": {
-        currentModel = settings.openrouter?.model || OPENROUTER_DEFAULT_MODEL_ID;
-        const cachedOpenRouter = LLMProviderFactory.getCachedModels("openrouter");
-        if (cachedOpenRouter && cachedOpenRouter.length > 0) {
-          models = cachedOpenRouter.slice(0, 10); // Limit to 10 for readability
-        } else {
-          models = [
-            {
-              key: OPENROUTER_DEFAULT_MODEL_ID,
-              displayName: "Claude Sonnet 4.6",
-            },
-            { key: "openai/gpt-4o", displayName: "GPT-4o" },
-            { key: "google/gemini-pro", displayName: "Gemini Pro" },
-          ];
-        }
-        break;
-      }
 
       case "ollama": {
         // Ollama handled separately below
@@ -6496,49 +6452,9 @@ export class MessageRouter {
 
     // Get models based on current provider
     switch (providerType) {
-      case "anthropic":
-      case "bedrock":
-        models = status.models;
+      case "openrouter":
+        models = status.models.slice(0, 10); // Limit to 10 for readability
         break;
-
-      case "openai": {
-        currentModel = status.currentModel;
-        models = status.models;
-        break;
-      }
-
-      case "gemini": {
-        currentModel = settings.gemini?.model || GEMINI_DEFAULT_MODEL;
-        const cachedGemini = LLMProviderFactory.getCachedModels("gemini");
-        if (cachedGemini && cachedGemini.length > 0) {
-          models = cachedGemini;
-        } else {
-          models = [
-            { key: GEMINI_DEFAULT_MODEL, displayName: "Gemini 2.5 Flash" },
-            { key: "gemini-1.5-pro", displayName: "Gemini 1.5 Pro" },
-            { key: "gemini-1.5-flash", displayName: "Gemini 1.5 Flash" },
-          ];
-        }
-        break;
-      }
-
-      case "openrouter": {
-        currentModel = settings.openrouter?.model || OPENROUTER_DEFAULT_MODEL_ID;
-        const cachedOpenRouter = LLMProviderFactory.getCachedModels("openrouter");
-        if (cachedOpenRouter && cachedOpenRouter.length > 0) {
-          models = cachedOpenRouter.slice(0, 10);
-        } else {
-          models = [
-            {
-              key: OPENROUTER_DEFAULT_MODEL_ID,
-              displayName: "Claude Sonnet 4.6",
-            },
-            { key: "openai/gpt-4o", displayName: "GPT-4o" },
-            { key: "google/gemini-pro", displayName: "Gemini Pro" },
-          ];
-        }
-        break;
-      }
 
       case "ollama":
         // Handled separately

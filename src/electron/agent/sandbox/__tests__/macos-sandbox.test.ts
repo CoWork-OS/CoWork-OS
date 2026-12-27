@@ -635,4 +635,20 @@ describe("MacOSSandbox", () => {
     expect(fs.existsSync(sourcePath)).toBe(false);
     sandbox.cleanup();
   });
+
+  it("lets the developer-tools shims in /usr/bin run", async () => {
+    const sandbox = new MacOSSandbox(makeWorkspace());
+    try {
+      const result = sandbox.execute("clang --version", [], { cwd: "/tmp/cowork workspace" });
+      const [, args, options] = spawnMock.mock.calls[0];
+      // They keep a cache outside TMPDIR unless told otherwise, where the sandbox can't write.
+      expect(options.env.xcrun_db).toBe(path.join(options.env.TMPDIR, "xcrun_db"));
+      expect(fs.readFileSync(args[1], "utf8")).toContain(
+        '(literal "/Library/Preferences/com.apple.dt.Xcode.plist")',
+      );
+      await result;
+    } finally {
+      sandbox.cleanup();
+    }
+  });
 });

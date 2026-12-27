@@ -25,9 +25,8 @@ type MontyTransformRunInput = {
   limits?: MontyResourceLimits;
 };
 
-type MontyListTransformsInput = {
-  // reserved for future options
-};
+/** Reserved for future options. */
+type MontyListTransformsInput = Record<string, never>;
 
 type MontyTransformFileInput = {
   transform: string;

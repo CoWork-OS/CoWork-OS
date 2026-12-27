@@ -25,6 +25,17 @@ export function saveClaudeCodeNewSession(
   return next;
 }
 
+/** The same, but fails when the choice was not kept, for a task that is started from what is kept. */
+export async function keepClaudeCodeNewSession(
+  current: ClaudeCodeState,
+  change: Partial<ClaudeCodeNewSession>,
+): Promise<ClaudeCodeState> {
+  const next = { ...current, newSession: { ...current.newSession, ...change } };
+  await window.electronAPI.setClaudeCodeNewSession!(next.newSession);
+  announceClaudeCodeState(next);
+  return next;
+}
+
 /** The runtime's state as the main process last saw it. Null in the browser app. */
 export function useClaudeCodeState(): ClaudeCodeState | null {
   const [state, setState] = useState<ClaudeCodeState | null>(null);

@@ -117,12 +117,15 @@ import { DisclaimerModal } from "./components/DisclaimerModal";
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../shared/onboarding";
 import {
   FIRST_TASK_WORKSPACE_CHANGED,
-  firstTaskRoute,
   FirstTaskSubmission,
   type FirstTaskCommand,
   type FirstTaskDraft,
   type OnboardingExit,
 } from "./components/Onboarding/first-task-submission";
+import {
+  firstTaskAgentConfig,
+  readFirstTaskAccess,
+} from "./components/Onboarding/first-task-access";
 import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
@@ -7337,16 +7340,17 @@ export function App() {
     void firstTask.dispatch(command, {
       currentWorkspace: () => currentWorkspaceRef.current,
       temporaryWorkspace: () => window.electronAPI.getTempWorkspace({ createNew: true }),
-      route: async () => firstTaskRoute(await window.electronAPI.getLLMConfigStatus()),
-      create: (workspace, isSubmissionCurrent, route) => {
+      route: async () => (await readFirstTaskAccess()).route,
+      create: async (workspace, isSubmissionCurrent, route) => {
         const prompt = command.prompt.trim();
+        const access = await firstTaskAgentConfig(route);
         return handleCreateTask(
           prompt.slice(0, 80),
           prompt,
           {
             generateTitle: true,
             ...ONBOARDING_FIRST_TASK_OPTIONS,
-            agentConfig: { ...ONBOARDING_FIRST_TASK_OPTIONS.agentConfig, ...route },
+            agentConfig: { ...ONBOARDING_FIRST_TASK_OPTIONS.agentConfig, ...access },
             submissionId: command.submissionId,
             isSubmissionCurrent,
           },

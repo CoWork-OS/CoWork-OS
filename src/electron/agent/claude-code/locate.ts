@@ -21,6 +21,8 @@ export interface LocateOptions {
   platform?: NodeJS.Platform;
   /** Folders a `claude` is never taken from. */
   excludedRoots?: readonly string[];
+  /** Folders to look in after PATH and the usual ones. */
+  extraDirs?: readonly string[];
 }
 
 let workspaceRoots: () => Promise<string[]> = async () => [];
@@ -67,6 +69,11 @@ function isExcluded(file: string, roots: readonly string[]): boolean {
 }
 
 export function locateClaude(options: LocateOptions = {}): ClaudeLauncher | null {
+  return locateProgram("claude", options);
+}
+
+/** Finds a program the person installed, under the rules above. */
+export function locateProgram(name: string, options: LocateOptions = {}): ClaudeLauncher | null {
   const env = options.env ?? process.env;
   const homedir = options.homedir ?? os.homedir();
   const platform = options.platform ?? process.platform;
@@ -82,25 +89,26 @@ export function locateClaude(options: LocateOptions = {}): ClaudeLauncher | null
       .filter((dir) => dir && path.isAbsolute(dir)),
     path.join(homedir, ".local", "bin"),
     ...(windows ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]),
+    ...(options.extraDirs ?? []),
   ];
   const usable = (file: string) =>
     isExecutableFile(file, platform) && !isExcluded(file, roots) ? file : null;
 
   for (const dir of dirs) {
     if (!windows) {
-      const file = usable(path.join(dir, "claude"));
+      const file = usable(path.join(dir, name));
       if (file) return { command: file, prefixArgs: [], binDir: dir };
       continue;
     }
     // One folder at a time, so a shim in an excluded folder cannot shadow a good install.
     const launcher = resolveWindowsLauncher(
-      { command: "claude", prefixArgs: [], label: "claude" },
+      { command: name, prefixArgs: [], label: name },
       {
-        findOnPath: (name, exts) => {
-          const searched = name === "claude" ? [dir] : dirs;
+        findOnPath: (wanted, exts) => {
+          const searched = wanted === name ? [dir] : dirs;
           for (const folder of searched) {
             for (const ext of exts) {
-              const file = usable(path.join(folder, `${name}${ext}`));
+              const file = usable(path.join(folder, `${wanted}${ext}`));
               if (file) return file;
             }
           }

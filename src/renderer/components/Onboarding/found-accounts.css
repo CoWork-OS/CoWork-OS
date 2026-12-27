@@ -1,0 +1,114 @@
+/* Follows the first screen's own palette, which is light text on dark unless .theme-light is set. */
+.found-accounts,
+.found-accounts-checking {
+  --found-text: rgba(255, 248, 245, 0.92);
+  --found-muted: rgba(255, 248, 245, 0.66);
+  --found-line: rgba(255, 248, 245, 0.14);
+  width: 100%;
+  max-width: 720px;
+  text-align: left;
+  color: var(--found-text);
+}
+
+.theme-light .found-accounts,
+.theme-light .found-accounts-checking {
+  --found-text: var(--color-text-primary);
+  --found-muted: var(--color-text-secondary);
+  --found-line: var(--color-border);
+}
+
+.found-accounts {
+  margin: 4px 0 18px;
+}
+
+.found-accounts-checking {
+  margin: 4px 0 18px;
+  font-size: 0.85rem;
+  color: var(--found-muted);
+}
+
+.found-accounts h2 {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--found-muted);
+}
+
+.found-accounts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.found-accounts > ul > li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--found-line);
+}
+
+.found-accounts-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.found-accounts-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.found-accounts-text strong {
+  font-weight: 600;
+}
+
+.found-accounts-text span {
+  font-size: 0.82rem;
+  color: var(--found-muted);
+}
+
+.found-accounts-ready {
+  font-size: 0.85rem;
+}
+
+/* Only the mark is green: green text is too pale to read in the light theme. */
+.found-accounts-ready span {
+  color: var(--color-success);
+}
+
+.found-accounts-notice {
+  margin: 8px 0 4px 30px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.found-accounts-notice ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 16px;
+  list-style: disc;
+  color: var(--found-muted);
+}
+
+.found-accounts-notice label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.found-accounts-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.found-accounts-error {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--color-error);
+}

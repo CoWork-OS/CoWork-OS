@@ -26,7 +26,7 @@ Anthropic's sales team answers questions about a specific setup; the legal page 
 
 1. Install Claude Code from Anthropic. CoWork never downloads, bundles, changes or updates it. Version 2.1.358 or newer is required, because that is the version the safety settings below were tested with.
 2. In your own terminal, run `claude auth login`. CoWork has no sign-in screen for it.
-3. Open **Settings > AI & Models > Claude Code**, read the notice, accept it and choose **Turn on**.
+3. Open **Settings > AI & Models > Claude Code**, read the notice, accept it and choose **Turn on**. On the first start, the opening screen offers the same when Claude Code is already signed in; see [Accounts found on this computer](first-result-onboarding.md#accounts-found-on-this-computer).
 4. In a new session, open the model menu and pick **Claude Code**. The access menu (the shield) decides how much Claude Code may do without asking; see [Permissions](#permissions). CoWork never switches it for you.
 5. In the same menu, choose the model (Fable 5.2, Opus 5.6, Sonnet 5.6 or Haiku 5.5) and how much it reasons. **Default** follows your own Claude Code settings. With a cloud provider set in the environment, CoWork passes only the family name and your provider setup decides the version. You can change both during a session under the message box; the change applies from your next message. A new session starts with what you picked last, also after a restart, until you pick another model.
 
@@ -41,6 +41,8 @@ No other model provider is needed. CoWork never moves a session out of Claude Co
 | The conversation it shows you | The output of the session it started |
 | The conversation's id, kept in the session's log so a follow-up can continue it | The same output |
 | Plan limits | See [Plan limits](#plan-limits) |
+
+Before you turn it on, CoWork asks only the first two, when the opening screen or the Claude Code settings are shown. It starts no session.
 
 CoWork never reads your tokens, the Keychain, `~/.claude.json` or `~/.claude/.credentials.json`, and never calls Anthropic for this feature. Claude Code does that itself.
 

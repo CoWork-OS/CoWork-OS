@@ -9,6 +9,13 @@ import type {
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "./access-profiles";
 import type { InteractionModeSelection } from "./interaction-mode";
 
+export const ONBOARDING_IPC_CHANNELS = {
+  CHECK_CODEX_SIGN_IN: "onboarding:checkCodexSignIn",
+} as const;
+
+/** How the person's own Codex says it is signed in; "none" also when it isn't installed. */
+export type CodexSignIn = "chatgpt" | "other" | "none";
+
 /** The concrete task a new user can run without typing (docs/getting-started.md). */
 export const ONBOARDING_FIRST_TASK_PROMPT =
   "Create a small spreadsheet with six columns and four example rows for a project tracker. Save it in this workspace.";

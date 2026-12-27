@@ -135,6 +135,10 @@ window.electronAPI = {
       currentModel: "fixture-model",
     };
   },
+  // No AI subscription is signed in on this pretend computer.
+  getClaudeCodeState: async () => null,
+  checkClaudeCode: async () => null,
+  checkCodexSignIn: async () => "none",
   getOllamaModels: async () => [],
   getOpenAICompatibleModels: async () => [],
   getVoiceSettings: async () => ({}),

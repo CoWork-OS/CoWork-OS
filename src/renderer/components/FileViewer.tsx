@@ -197,7 +197,7 @@ const formatDuration = (seconds: number): string => {
 };
 
 const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|heic|tiff?)$/i;
-const VIDEO_PATH_RE = /\.(mp4|webm)$/i;
+const VIDEO_PATH_RE = /\.(mp4|mov|webm)$/i;
 
 interface JsonNodeProps {
   value: unknown;

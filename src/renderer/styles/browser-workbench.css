@@ -369,6 +369,7 @@
 .browser-workbench-tab-menu button {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
   height: 28px;
   padding: 0 10px;

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The agent's messages stand out from its steps in the session feed. The steps between two messages are one small grey line close under the message they belong to, and it says what was done, such as "Edited 2 files, ran 19 commands", instead of the last raw command. In Claude Code sessions a single command shows what it is for; click it for the command and its output.
 - The desktop app opens sooner when it was installed with npm or built from source. Its startup code now loads from one file instead of about 1,800, which matters most where antivirus software checks every file.
 - Hiding the left sidebar now leaves a useful icon strip instead of only the page icons. It starts a new session and shows a colored icon for each project and for each pinned, waiting, running, unread and recent session, with a dot when one needs you, is running or has a new result. The AI provider a session already uses picks an icon that fits its title. Click a session to open it, or a project to list its sessions. Project folders have the same colors in the full sidebar, and the app remembers whether the sidebar was hidden. See [Getting Started](docs/getting-started.md#sidebar-left).
 - Videos in the chat are shown as the picture itself, with rounded corners and a play button. The controls appear over its lower edge when the pointer is on it, in place of a boxed card with a file header.

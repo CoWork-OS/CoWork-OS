@@ -5,6 +5,8 @@
 interface Command {
   command: string;
   cwd: string;
+  /** What Claude Code said the command is for. */
+  description?: string;
 }
 
 export class CommandOutputs {
@@ -12,9 +14,9 @@ export class CommandOutputs {
 
   constructor(private readonly emit: (payload: Record<string, unknown>) => void) {}
 
-  start(id: string, command: string, cwd: string): void {
+  start(id: string, command: string, cwd: string, description?: string): void {
     if (this.running.has(id)) return;
-    this.running.set(id, { command, cwd });
+    this.running.set(id, { command, cwd, description });
     this.send(id, { type: "start", output: `$ ${command}\n` });
   }
 
@@ -50,6 +52,7 @@ export class CommandOutputs {
     this.emit({
       command: entry.command,
       cwd: entry.cwd,
+      ...(entry.description ? { description: entry.description } : {}),
       commandId: id,
       // Claude Code gives its commands no input, and Windows can't tell them apart to stop one.
       acceptsInput: false,

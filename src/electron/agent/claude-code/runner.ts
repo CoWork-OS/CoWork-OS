@@ -714,7 +714,14 @@ export class ClaudeCodeRunner {
     let received = 0;
     const calls = new Map<
       string,
-      { tool: string; name?: string; path?: string; isNew?: boolean; input: Message }
+      {
+        tool: string;
+        name?: string;
+        description?: string;
+        path?: string;
+        isNew?: boolean;
+        input: Message;
+      }
     >();
     const changedPaths = new Set<string>();
     const commands = new CommandOutputs((payload) => {
@@ -760,7 +767,7 @@ export class ClaudeCodeRunner {
     const startCommand = (id: string) => {
       const call = calls.get(id);
       if (call?.tool !== "run_command" || !options.allowedCalls.has(id)) return;
-      commands.start(id, text(call.input.command), cwd);
+      commands.start(id, text(call.input.command), cwd, call.description);
     };
     options.onAllowed(startCommand);
 
@@ -812,6 +819,10 @@ export class ClaudeCodeRunner {
           calls.set(text(block.id), {
             ...shown,
             name: text(input.description).trim() || text(input.command),
+            description: redactForHistory(
+              text(input.description).split(/\s+/).join(" ").trim(),
+              200,
+            ),
             ...(file ? { path: file, isNew: name === "Write" && !options.files.exists(file) } : {}),
           });
           emitEvent("tool_call", {
@@ -850,10 +861,10 @@ export class ClaudeCodeRunner {
             options.commandOutputs.add(file);
             waitedFor.outputFile = file;
           }
-          commands.start(id, text(call.input.command), cwd);
+          commands.start(id, text(call.input.command), cwd, call.description);
         } else if (call.tool === "run_command") {
           // It ran, so it is shown, even if its permission was never seen here.
-          if (success) commands.start(id, text(call.input.command), cwd);
+          if (success) commands.start(id, text(call.input.command), cwd, call.description);
           commands.finish(id, output, success);
         }
         const image = Array.isArray(block.content)

@@ -7,8 +7,8 @@ import {
   buildVideoPreviewTranscodeArgs,
   canPlayVideoAsIs,
   prepareVideoPreviewCopy,
-  type VideoPreviewCommand,
 } from "../video-preview-transcode";
+import type { PreviewCommand } from "../preview-command";
 
 const probe = (...streams: Array<Record<string, string>>) => JSON.stringify({ streams });
 const h264 = { codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" };
@@ -62,7 +62,7 @@ describe("prepareVideoPreviewCopy", () => {
 
   /** Stands in for the programs: `probed` is ffprobe's answer, null when it isn't installed. */
   const programs =
-    (probed: string | null, { ffmpeg = true } = {}): VideoPreviewCommand =>
+    (probed: string | null, { ffmpeg = true } = {}): PreviewCommand =>
     async (command, args) => {
       commands.push(path.basename(command));
       if (command === "ffprobe") {
@@ -79,7 +79,7 @@ describe("prepareVideoPreviewCopy", () => {
   const prepare = (
     file: string,
     size: number,
-    run: VideoPreviewCommand,
+    run: PreviewCommand,
     platform: NodeJS.Platform = "darwin",
   ) => prepareVideoPreviewCopy(file, { size, mtimeMs: 1 }, { run, platform, cacheDir });
 
@@ -106,6 +106,18 @@ describe("prepareVideoPreviewCopy", () => {
     const hevc = probe({ ...h264, codec_name: "hevc" });
     expect(await prepare("/w/b.mov", GB, programs(hevc))).toBeNull();
     expect(commands).toEqual(["ffprobe", "ffprobe"]);
+  });
+
+  it("always copies a container the player cannot open, keeping a picture it can show", async () => {
+    let args: string[] = [];
+    const base = programs(probe(h264));
+    const run: PreviewCommand = (command, given, timeout) => {
+      args = given;
+      return base(command, given, timeout);
+    };
+    expect(await prepare("/w/clip.mkv", GB, run)).not.toBeNull();
+    expect(args[args.indexOf("-c:v") + 1]).toBe("copy");
+    expect(await prepare("/w/clip.m4v", GB, programs(probe(h264)))).toBeNull();
   });
 
   it("uses the converter of macOS for a MOV when ffmpeg is not installed", async () => {

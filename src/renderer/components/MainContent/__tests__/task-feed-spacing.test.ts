@@ -32,7 +32,7 @@ describe("getTaskFeedRowSpacing", () => {
       blockRow("block-2"),
     ];
     const spacing = getTaskFeedRowSpacing(rows, new Map([["receipt", {}]]));
-    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 8, 0, 8, 8, 0]);
+    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 2, 0, 16, 2, 0]);
   });
 
   it("keeps agent rows with the steps and gives images less room than a card", () => {
@@ -66,7 +66,7 @@ describe("getFeedTailSpacing", () => {
     const empty = eventRow(event("empty", "assistant_message", { message: "" }));
     expect(getFeedTailSpacing([], new Map(), "reply")).toBe(0);
     expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "step")).toBe(0);
-    expect(getFeedTailSpacing([blockRow("block-1"), empty], new Map(), "reply")).toBe(8);
+    expect(getFeedTailSpacing([blockRow("block-1"), empty], new Map(), "reply")).toBe(16);
     expect(getFeedTailSpacing([question], new Map(), "reply")).toBe(16);
     expect(getFeedTailSpacing([question], new Map(), "line")).toBe(8);
     expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "line")).toBe(0);

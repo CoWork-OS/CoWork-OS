@@ -15,6 +15,10 @@ import {
   type SecondOpinionStatus,
   type SecondOpinionView,
 } from "../../../shared/second-opinion";
+import {
+  CLAUDE_CODE_RUNTIME_CONFIG,
+  withClaudeCodeOptions,
+} from "../../../shared/claude-code-runtime";
 import type { AgentConfig, Task, TaskEvent, Workspace } from "../../../shared/types";
 import { getReadOnlyExecutionToolRestrictions } from "../runtime/worker-role-registry";
 import { effectiveEventType } from "../watchdog/watchdog-progress-judge";
@@ -31,7 +35,11 @@ export interface SecondOpinionHost {
   findReviews(taskId: string): Task[];
   createReview(source: Task, params: { title: string; agentConfig: AgentConfig }): Task;
   saveConfig(taskId: string, agentConfig: AgentConfig): void;
-  sendRequest(taskId: string, message: string): Promise<unknown>;
+  sendRequest(
+    taskId: string,
+    message: string,
+    options: { fromMainWindow: boolean },
+  ): Promise<unknown>;
   stop(taskId: string): Promise<void>;
   carryUntrustedSources(fromTaskId: string, toTaskId: string): void;
   /** Whether the session's agent is at work right now, in this run of the app. */
@@ -82,7 +90,10 @@ export class SecondOpinionService {
     return { files: changes.files.map((file) => file.path), leftOut: changes.leftOut };
   }
 
-  async start(input: SecondOpinionStartInput): Promise<SecondOpinionView> {
+  async start(
+    input: SecondOpinionStartInput,
+    { fromMainWindow }: { fromMainWindow: boolean },
+  ): Promise<SecondOpinionView> {
     const { task, workspace, events, reply } = this.source(input.taskId, input.eventId);
     this.assertNoneRunning(task.id);
     const changes = await collectChanges(events, reply.id, workspace);
@@ -120,7 +131,7 @@ export class SecondOpinionService {
     });
     this.starting.add(review.id);
     void this.host
-      .sendRequest(review.id, message)
+      .sendRequest(review.id, message, { fromMainWindow })
       .catch((error) => this.host.onStartFailed(review.id, error))
       .finally(() => this.starting.delete(review.id));
     return this.view(this.host.getTask(review.id) ?? review);
@@ -338,6 +349,7 @@ export function reviewerConfig(
   source: AgentConfig | undefined,
   secondOpinion: SecondOpinionConfig,
 ): AgentConfig {
+  const { reviewer } = secondOpinion;
   return {
     ...(source?.accessProfileId ? { accessProfileId: source.accessProfileId } : {}),
     ...(source?.accessCeilingProfileId
@@ -365,9 +377,13 @@ export function reviewerConfig(
     worktreeMode: "local",
     allowedTools: REVIEWER_TOOLS,
     toolRestrictions: getReadOnlyExecutionToolRestrictions(),
-    providerType: secondOpinion.reviewer.providerType,
-    modelKey: secondOpinion.reviewer.modelKey,
-    modelPinned: true,
+    ...(reviewer.runtime
+      ? {
+          externalRuntime: withClaudeCodeOptions(CLAUDE_CODE_RUNTIME_CONFIG, {
+            model: reviewer.modelKey,
+          }),
+        }
+      : { providerType: reviewer.providerType, modelKey: reviewer.modelKey, modelPinned: true }),
     secondOpinion,
   };
 }

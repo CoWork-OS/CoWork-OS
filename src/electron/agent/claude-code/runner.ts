@@ -44,6 +44,7 @@ import { ClaudeCodeError, claudeCodeErrors } from "./errors";
 import { knownWorkspaceRoots, locateClaude } from "./locate";
 import {
   checkHardLimits,
+  CLAUDE_CODE_REVIEW_TOOLS,
   CLAUDE_CODE_TOOLS,
   credentialStoreDenyRules,
   decidePermission,
@@ -154,6 +155,8 @@ export function buildClaudeArgs(input: {
   autoSettingsPath?: string;
   resume?: string;
   options?: ClaudeCodeOptions;
+  /** Only reads: a second opinion. */
+  review?: boolean;
   /** Bedrock and the like name models their own way; Claude Code translates only the family. */
   cloud?: boolean;
 }): string[] {
@@ -179,12 +182,12 @@ export function buildClaudeArgs(input: {
     input.mcpConfigPath,
     "--permission-prompt-tool",
     `mcp__${APPROVAL_SERVER_NAME}__${APPROVAL_TOOL_NAME}`,
-    "--append-system-prompt",
-    WINDOW_NOTE,
+    // It is about files the person opens, and a second opinion makes none.
+    ...(input.review ? [] : ["--append-system-prompt", WINDOW_NOTE]),
     "--disable-slash-commands",
     "--no-chrome",
     "--tools",
-    CLAUDE_CODE_TOOLS.join(","),
+    (input.review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS).join(","),
     "--settings",
     input.autoSettingsPath ?? JSON.stringify(buildClaudeSettings()),
     ...(model ? ["--model", input.cloud ? model : CLAUDE_CODE_MODEL_IDS[model]] : []),
@@ -206,7 +209,7 @@ const isExpectedMode = (mode: unknown, auto: boolean): boolean =>
   mode === "default" || mode === "manual" || (auto && mode === "auto");
 
 /** Why this start is unsafe, or null when every check CoWork relies on is in place. */
-export function findUnsafeStart(init: Message, auto = false): string | null {
+export function findUnsafeStart(init: Message, auto = false, review = false): string | null {
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
   const ours = servers.find((server) => server.name === APPROVAL_SERVER_NAME);
   if (ours?.status !== "connected") return "the approval connection is missing";
@@ -214,7 +217,7 @@ export function findUnsafeStart(init: Message, auto = false): string | null {
   if (!isExpectedMode(init.permissionMode, auto)) {
     return "the permission mode is different";
   }
-  const allowed = new Set<string>(CLAUDE_CODE_TOOLS);
+  const allowed = new Set<string>(review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS);
   if (!Array.isArray(init.tools) || init.tools.some((tool) => !allowed.has(String(tool)))) {
     return "unexpected tools are available";
   }
@@ -318,6 +321,8 @@ export interface ClaudeCodeRunnerInput {
   /** What the task's access allows now. Throws when it no longer allows this runtime at all. */
   getAccess: () => ClaudeCodeAccess;
   delegated: boolean;
+  /** A second opinion: started with reading tools only, and held to them like a delegated run. */
+  review?: boolean;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
   /** In Full access the answer may come from CoWork's own rules, without a card. */
   ask: (
@@ -354,9 +359,10 @@ function userMessage(
   images: readonly LLMImageContent[],
   workspace: Workspace,
   uuid: string,
+  review?: boolean,
 ): string {
   const content = [
-    { type: "text", text: neutralizeMentions(prompt, workspace) },
+    { type: "text", text: neutralizeMentions(prompt, workspace, review) },
     ...images.map((image) => ({
       type: "image",
       source: { type: "base64", media_type: image.mimeType, data: image.data },
@@ -421,7 +427,7 @@ export class ClaudeCodeRunner {
    */
   addMessage(prompt: string, images: readonly LLMImageContent[], onRead: OnMessageRead): boolean {
     const uuid = randomUUID();
-    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid);
+    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid, this.input.review);
     return this.active?.addMessage?.(line, uuid, onRead) ?? false;
   }
 
@@ -535,10 +541,12 @@ export class ClaudeCodeRunner {
       allowedCalls.add(id);
       onAllowed(id);
     };
+    const review = this.input.review === true;
+    const readsOnly = this.input.delegated || review;
     // A brief from another agent keeps its own, narrower rules in every profile.
     const currentAccess = (): ClaudeCodeAccess => {
       const access = this.input.getAccess();
-      return this.input.delegated ? "ask" : access;
+      return readsOnly ? "ask" : access;
     };
     const auto = currentAccess() === "auto";
     let hookSeen = false;
@@ -563,7 +571,7 @@ export class ClaudeCodeRunner {
         const access = currentAccess();
         const decision = await decidePermission(tool, input, {
           workspace: this.input.getWorkspace(),
-          delegated: this.input.delegated,
+          delegated: readsOnly,
           unattended: access === "full",
           commandOutputs,
           signal,
@@ -610,6 +618,7 @@ export class ClaudeCodeRunner {
         buildClaudeArgs({
           mcpConfigPath,
           autoSettingsPath,
+          review,
           resume,
           options: this.input.getOptions?.(),
           cloud: usesCloudProvider(env),
@@ -634,6 +643,7 @@ export class ClaudeCodeRunner {
           onAllowed = callback;
         },
         auto,
+        review,
         checksMissing: () => auto && !hookSeen,
         promptId,
         hasOpenRequest: () => openRequests > 0,
@@ -642,10 +652,11 @@ export class ClaudeCodeRunner {
         },
       });
       // Stays open for messages the person adds; readStream closes it when the turn is done.
-      child.stdin.write(userMessage(prompt, images, workspace, promptId));
+      child.stdin.write(userMessage(prompt, images, workspace, promptId, review));
       const outcome = await reading;
       const { result } = outcome;
-      if (!outcome.missingSession && !active.abort.signal.aborted) {
+      // Files that appear meanwhile are the reviewed session's work.
+      if (!review && !outcome.missingSession && !active.abort.signal.aborted) {
         const made = await files.finish(result.assistantText).catch((error: unknown) => {
           log.warn("Could not look for the files this turn made:", error);
           return [];
@@ -676,6 +687,7 @@ export class ClaudeCodeRunner {
       allowedCalls: ReadonlySet<string>;
       onAllowed: (callback: (id: string) => void) => void;
       auto: boolean;
+      review: boolean;
       /** The hook reports before the first model call, so it is in place or the turn ends. */
       checksMissing: () => boolean;
       /** The id of the message that started the turn. */
@@ -759,7 +771,7 @@ export class ClaudeCodeRunner {
     };
 
     const onInit = (message: Message) => {
-      const problem = findUnsafeStart(message, options.auto);
+      const problem = findUnsafeStart(message, options.auto, options.review);
       if (problem) return fail(claudeCodeErrors.unsafeStart(problem));
       if (started) return;
       started = true;

@@ -271,6 +271,7 @@ import {
   withClaudeCodeOptions,
   type ClaudeCodeOptions,
 } from "../../shared/claude-code-runtime";
+import { isClaudeCodeReview } from "../../shared/second-opinion";
 import { assertClaudeCodeMode } from "./claude-code/admission";
 import { claudeCodeErrors } from "./claude-code/errors";
 import { ClaudeCodeSettingsManager } from "./claude-code/settings";
@@ -5501,6 +5502,12 @@ export class AgentDaemon extends EventEmitter {
       throw new Error("Open one of the project's tasks to branch from it.");
     }
     if (sourceTask.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
+    // Outside a review, Claude Code takes no read-only session, so the fork could never answer.
+    if (!params.sideChat && isClaudeCodeReview(sourceTask)) {
+      throw new Error(
+        "A second opinion from Claude Code can't be forked. Ask it more here, or open a side chat.",
+      );
+    }
     const sourceEvents = this.getTaskEventsForReplay(sourceTask.id);
     const explicitPrompt =
       typeof params.prompt === "string" && params.prompt.trim().length > 0
@@ -5645,8 +5652,11 @@ export class AgentDaemon extends EventEmitter {
       saveConfig: (taskId, agentConfig) => this.taskRepo.update(taskId, { agentConfig }),
       isWorking: (taskId) => this.getExecutorForTask(taskId)?.isRunning === true,
       // CoWork wrote this request and it quotes the session, so it isn't marked as typed.
-      sendRequest: (taskId, message) =>
-        this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" }),
+      sendRequest: (taskId, message, { fromMainWindow }) => {
+        // The person pressed Ask in the app's own window, which is what a Claude Code turn needs.
+        if (fromMainWindow) claudeCodeTurnPermits.permitMessage(taskId, message);
+        return this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" });
+      },
       stop: (taskId) => this.cancelTask(taskId),
       carryUntrustedSources: (from, to) => this.carryUntrustedSources(from, to),
       sendToSession: (taskId, message, { messageId, fromMainWindow }) => {

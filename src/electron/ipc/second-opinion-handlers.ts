@@ -5,7 +5,7 @@
  */
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
-import { LLM_PROVIDER_TYPES } from "../../shared/types";
+import { CLAUDE_CODE_MODELS, LLM_PROVIDER_TYPES } from "../../shared/types";
 import {
   SECOND_OPINION_IPC_CHANNELS,
   SECOND_OPINION_QUESTION_MAX,
@@ -16,24 +16,34 @@ import { validateInput } from "../utils/validation";
 import { isMainWindowSender } from "./claude-code-handlers";
 
 const eventIdSchema = z.string().trim().min(1).max(200);
+const labelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\p{Cc}]+$/u);
 const previewSchema = z.object({ taskId: z.string().uuid(), eventId: eventIdSchema }).strict();
 const startSchema = z
   .object({
     taskId: z.string().uuid(),
     eventId: eventIdSchema,
     question: z.string().trim().max(SECOND_OPINION_QUESTION_MAX).optional(),
-    reviewer: z
-      .object({
-        label: z
-          .string()
-          .trim()
-          .min(1)
-          .max(80)
-          .regex(/^[^\p{Cc}]+$/u),
-        providerType: z.enum(LLM_PROVIDER_TYPES),
-        modelKey: z.string().trim().min(1).max(200),
-      })
-      .strict(),
+    reviewer: z.union([
+      z
+        .object({
+          label: labelSchema,
+          providerType: z.enum(LLM_PROVIDER_TYPES),
+          modelKey: z.string().trim().min(1).max(200),
+        })
+        .strict(),
+      z
+        .object({
+          label: labelSchema,
+          runtime: z.literal("claude-code"),
+          modelKey: z.enum(CLAUDE_CODE_MODELS),
+        })
+        .strict(),
+    ]),
   })
   .strict();
 const listSchema = z.object({ taskId: z.string().uuid() }).strict();
@@ -77,7 +87,7 @@ export function setupSecondOpinionHandlers(deps: {
   handle(SECOND_OPINION_IPC_CHANNELS.START, RATE_LIMIT_CONFIGS.expensive, async (raw, event) => {
     const input = validateInput(startSchema, raw, "second opinion");
     await deps.authorizeTask(event, input.taskId);
-    return deps.service().start(input);
+    return deps.service().start(input, { fromMainWindow: true });
   });
   handle(SECOND_OPINION_IPC_CHANNELS.LIST, RATE_LIMIT_CONFIGS.frequent, async (raw, event) => {
     const input = validateInput(listSchema, raw, "second opinion list");

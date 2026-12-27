@@ -91,7 +91,7 @@ You can change the choice during a session. It applies from your next message.
 
 Only **Ask for approval** shows these cards. There is no "Always allow" here. A card that is dismissed, fails or belongs to a stopped session counts as no. Your own allow rules in Claude Code do not skip the cards, and hooks from your settings do not run. In auto mode both apply, as in your terminal, but neither can lift what CoWork refuses.
 
-Claude Code loads a file named as `@file` without asking. CoWork leaves such a mention alone only when it points into the workspace. Any other one is turned into plain text.
+Claude Code loads a file named as `@file` without asking. CoWork leaves such a mention alone only when it points into the workspace. Any other one is turned into plain text. In a second opinion every mention of a file becomes plain text, because it comes from the quoted reply and files and not from you.
 
 **There is no CoWork sandbox.** Native sessions run commands in a sandbox; here an approved command runs with your own rights. Read each command before you allow it.
 
@@ -105,7 +105,7 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
 | `--strict-mcp-config`, `--mcp-config <file>` | Only the approval connection, no other MCP servers. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
-| `--tools <list>` | Only the ten tools CoWork has a decision for |
+| `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read |
 | `--append-system-prompt <note>` | Says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
 | `--disable-slash-commands`, `--no-chrome` | No skills or browser control that would act another way |
 | `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores. In auto mode this is a private file, removed after the turn, with a hook that sends each action to CoWork first instead of the asking rule |
@@ -115,11 +115,13 @@ Settings that your organization manages for Claude Code still apply.
 
 ## Who can start it
 
-Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions. A message from another agent can't use it either.
+Only you, in the desktop window. CoWork refuses it for scheduled tasks, bots, message channels, the browser app, remote and headless callers, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions, except a second opinion. A message from another agent can't use it either.
 
 If the app closes during a turn, the session waits as interrupted. **Resume** continues the same conversation and doesn't repeat your message. Nothing starts again until you press it. If the session's temporary folder has gone, it is made again, empty, and both you and Claude Code are told.
 
 One exception starts from an agent: in a session that you started, an agent may propose handing a brief to Claude Code. You see the whole brief and approve it once. That run may only read in the workspace; it can't change files, run commands or use the network.
+
+You can also ask Claude Code for a [second opinion](second-opinion.md) on a reply of another model. That run starts with `Read`, `Glob` and `Grep` only, may read in the workspace, and never asks for more.
 
 CoWork used to run Claude Code through the acpx adapter. That route is gone for Claude Code. See [ACP / acpx](acp-acpx-integration.md) for the other agents.
 

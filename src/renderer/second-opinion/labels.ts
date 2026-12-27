@@ -1,3 +1,4 @@
+import type { ReviewerGroup } from "./reviewers";
 import {
   SECOND_OPINION_VERDICT_LABELS,
   type SecondOpinionPreview,
@@ -33,9 +34,15 @@ export function reviewFacts(review: SecondOpinionView): string {
 }
 
 /** What leaves the session, and for whom, before the person sends it. */
-export function sendsWhat(preview: SecondOpinionPreview, provider: string): string {
+export function sendsWhat(
+  preview: SecondOpinionPreview,
+  group: Pick<ReviewerGroup, "type" | "name">,
+): string {
   const files = preview.files.length;
-  return `Sends this reply${files > 0 ? ` and ${count(files, "changed file")}` : ""} to ${provider}. It can read the rest of this folder, but change nothing.`;
+  const own = group.type === "claude-code";
+  const to = own ? "Anthropic, through your own Claude Code" : group.name;
+  const usage = own ? " It counts against your Claude usage." : "";
+  return `Sends this reply${files > 0 ? ` and ${count(files, "changed file")}` : ""} to ${to}. It can read the rest of this folder, but change nothing.${usage}`;
 }
 
 export function leavesOut(preview: SecondOpinionPreview): string | null {

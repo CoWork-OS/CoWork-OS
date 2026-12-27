@@ -11,6 +11,10 @@ Ask another connected model what it thinks of one reply in a session, without ch
 
 One review runs at a time for each session. You can go on working meanwhile, and you can stop the review.
 
+### Your own Claude Code as the reviewer
+
+With [Claude Code turned on](claude-code-runtime.md), its models are in the reviewer list too, so a session in another model can get its view. It starts with reading tools only and gets no access to the web, to commands or to changing files; CoWork checks each read. The content goes to Anthropic through your own sign-in and counts against your Claude usage. It doesn't get the conversation, only what is listed below. It is refused when the session's access profile has folder or site rules, or when an administrator limits commands or the network, because a program outside CoWork's sandbox can't be held to those. You can ask it more or open a side chat about its answer, but such a review can't be forked.
+
 ## Read the answer
 
 The answer opens beside the session: a verdict (**Agrees**, **Would change**, **Disagrees** or **Can't tell**), one sentence, and up to six points, each with the file and line it is about. **Not sure** marks a point that the reviewer did not confirm. An answer in another form is shown as it was written.

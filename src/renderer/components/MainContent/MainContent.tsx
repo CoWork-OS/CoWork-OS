@@ -7584,7 +7584,7 @@ function MainContentComponent({
       }
     } catch (error) {
       console.error("Failed to fork task session from header:", error);
-      setHeaderActionError("Could not fork this task. Please try again.");
+      setHeaderActionError(ipcErrorMessage(error) || "Could not fork this task. Please try again.");
     }
   }, [
     closeTaskHeaderMenu,
@@ -7629,7 +7629,9 @@ function MainContentComponent({
           onSelectTask?.(forkedTask.id);
         }
       } catch (error) {
-        void error;
+        setHeaderActionError(
+          ipcErrorMessage(error) || "Could not fork this task. Please try again.",
+        );
       }
     },
     [onSelectTask, onTasksChanged, remoteSession, task, workspace?.permissions.write],

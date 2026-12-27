@@ -561,7 +561,7 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
-import { resolveClaudeCodeAccess } from "./claude-code/access";
+import { resolveClaudeCodeTaskAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
@@ -4517,7 +4517,7 @@ export class TaskExecutor {
     const runtime = this.getAcpxExternalRuntimeConfig();
     if (!runtime) throw new Error("Missing ACP runtime configuration.");
     if (runtime.agent === "claude") {
-      resolveClaudeCodeAccess(this.workspace.permissions, loadPolicies().runtime);
+      resolveClaudeCodeTaskAccess(this.task, this.workspace.permissions, loadPolicies().runtime);
     } else {
       assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
     }

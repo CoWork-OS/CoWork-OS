@@ -158,8 +158,45 @@ These are not checked mechanically. Follow them in new and changed code.
   in `src/shared/`, not in main-process modules.
 - Styles are plain CSS: a stylesheet imported by its component, plus the theme in
   `src/renderer/styles/`; no CSS modules. Take colors from the custom properties in
-  `src/renderer/styles/index.css` (for example `--color-bg-primary`). UI text is plain English in
-  JSX; there is no translation layer.
+  `src/renderer/styles/index.css` (for example `--color-bg-primary`).
+- New renderer localization goes in the flat domain shards under
+  `src/renderer/i18n/locales/en/<shard>.ts` and
+  `src/renderer/i18n/locales/es-ES/<shard>.ts` (assigned by `catalogShardForKey` in
+  `src/renderer/i18n/catalog.ts`: `core`, `conversation`, `automation`, `settings-core`,
+  `settings-integrations`). Each shard is a TypeScript module whose default export is a single
+  flat object literal of strings with `as const`
+  (`export default { "area.key": "Text", … } as const;`): dots are part of the literal key,
+  and there are no nested objects, arrays, functions, imports or logic in the catalog.
+  Ordered lists store one key per line under a numeric suffix (`"…greeting.0"`,
+  `"…greeting.1"`, …) and are read back in order. Dynamic text is a template with named
+  parameters (`"Hello, {name}"`); both languages use the same parameter names and may place
+  them in any order, and the API inserts values literally. Conditional copy (singular,
+  plural or empty variants) lives under separate flat keys, and the API or the consumer
+  picks the key. Rich text keeps its sentence in the catalog with `{param}` markers while
+  the component interleaves the React elements (for example `<code>`) itself; the catalog
+  is never interpreted as HTML. Read copy through the common translation API:
+  `useTranslation()` from `src/renderer/i18n/useTranslation.ts` in React (typed keys,
+  `t("area.key")`, `t("area.key", { name })`), or `translate(language, key, params?)` from
+  `src/renderer/i18n/catalog.ts` outside React. Pass the language explicitly and resolve it
+  when emitting an async notice, not at module load. `en` is the source catalog: `CatalogKey`
+  and the per-key parameter contract (`CatalogParams` in `src/renderer/i18n/catalog.ts`) are
+  derived from it, so TypeScript rejects an unknown key or a wrong parameter at the call
+  site. The catalog test re-checks at runtime, parsing each module with the TypeScript
+  compiler API, that it exports only one flat object literal of string-literal keys and
+  values with unique keys and no expressions, and re-checks key and parameter parity, NFC
+  and the exact visible output of the entries that used to be functions. Only the search-term
+  lists for Appearance, command actions and keyboard shortcuts may differ in length across
+  languages. Every visible entry must be present in both catalogs.
+- The React API subscribes through `src/renderer/i18n/useLanguage.ts`. Language state,
+  selection, persistence, and restoration stay in `src/renderer/i18n/index.ts`.
+- Migrate older bilingual modules by area and remove the old definition once all its consumers
+  move to the catalogs. Navigation, search and conversation copy
+  (batches 1 and 2) also live in the central catalogs. Keep selection of variants and mappings
+  from stable identifiers in the consumer or its existing helpers.
+- Check key and parameter parity between both catalogs, verbatim English, NFC Unicode and
+  `lang` on translated regions (not the document, while the interface is mixed-language). Only
+  translate user-facing text: user data, identifiers, command arguments, protocol values and
+  messages sent to the agent keep their original form.
 - Sidebar notices (tips, feature discovery, setup nudges) go in `SIDEBAR_NOTICES` in
   `src/renderer/components/sidebar/SidebarNotices.tsx` (see `docs/sidebar-notices.md`). Don't add
   other sidebar banners.

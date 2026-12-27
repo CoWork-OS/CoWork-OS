@@ -5,10 +5,39 @@ import { gzipSync } from "node:zlib";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+// Deterministic flat-catalog shards under src/renderer/i18n/locales/<lang>/<shard>.ts.
+// Keep in sync with CATALOG_SHARDS in src/renderer/i18n/catalog.ts.
+const I18N_CATALOG_SHARDS = [
+  "core",
+  "conversation",
+  "automation",
+  "settings-core",
+  "settings-integrations",
+];
+
+// Emit each language+shard module in its own chunk so full catalogs (1-17) stay well below 500 kB.
+const i18nShardGroups = ["en", "es-ES"].flatMap((language) =>
+  I18N_CATALOG_SHARDS.map((shard) => ({
+    name: `i18n-${language}-${shard}`,
+    test: new RegExp(
+      `[/\\\\]src[/\\\\]renderer[/\\\\]i18n[/\\\\]locales[/\\\\]${language}[/\\\\]${shard}\\.ts$`,
+    ),
+    priority: 30,
+  })),
+);
+
 // React is shared by every surface and changes independently of application code.
 // Keep one runtime and let it stay cached when optional application chunks change.
 export const rendererCodeSplitting = {
   groups: [
+    ...i18nShardGroups,
+    // Keep top-level i18n runtime and domain adapters out of the renderer/web entry chunks
+    // without pulling legacy src/renderer/i18n/settings/* files into one bundle.
+    {
+      name: "i18n-runtime",
+      test: /[/\\]src[/\\]renderer[/\\]i18n[/\\](?!locales[/\\]|settings[/\\])[^/\\]+\.tsx?$/,
+      priority: 25,
+    },
     {
       name: "react-runtime",
       test: /[/\\]node_modules[/\\](?:react|react-dom|scheduler)[/\\]/,

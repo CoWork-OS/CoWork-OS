@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a>
+  <strong>English</strong> &middot; <a href="i18n/README.zh-CN.md">简体中文</a> &middot; <a href="i18n/README.es-ES.md">Español (España)</a>
 </p>
 
 CoWork OS is a free, open-source alternative to Claude Cowork: an AI agent desktop app for macOS and Windows that does real work for you on your own computer, with files, documents, the browser, your inbox and scheduled jobs. Claude now runs Pro and Max tasks in Anthropic's cloud; CoWork OS runs them on your machine with the model you choose. Bring your own API key for OpenAI, Anthropic, Gemini, OpenRouter and other providers, or run local models through Ollama, and message it from WhatsApp, Telegram or Slack, which also makes it a desktop alternative to OpenClaw. Every action is visible as it happens, and with the default **Ask for approval** profile the agent works freely inside your workspace but stops and asks before anything that leaves it: sending, network access, credentials, exports, or files outside the workspace. Your workspace, memory, skills and history stay on your machine. Model providers may charge for usage and receive the data needed for the tasks you run. [What you own](docs/what-you-own.md)

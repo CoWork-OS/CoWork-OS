@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="../README.md">English</a> &middot; <strong>简体中文</strong>
+  <a href="../README.md">English</a> &middot; <strong>简体中文</strong> &middot; <a href="README.es-ES.md">Español (España)</a>
 </p>
 
 CoWork OS 是一款免费、开源的 macOS 和 Windows 桌面应用，帮你完成真正的工作：处理文件和文档、操作浏览器、整理邮件、运行定时任务。每一步都实时显示在任务时间线上。在默认的 **Ask for approval**（需要批准）访问配置下，智能体可以在你的工作区内自由工作，但凡是越出工作区的操作，比如发送消息、访问网络、使用凭据、导出数据或读写工作区以外的文件，都会先停下来等你确认。模型由你选择；你的工作区、记忆、技能和历史记录都保存在你自己的电脑上。模型服务商可能收取费用，并会收到你所运行任务需要的数据。[哪些东西归你](../docs/what-you-own.md)

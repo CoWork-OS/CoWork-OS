@@ -70,6 +70,7 @@ import type {
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
+import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
@@ -4600,6 +4601,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STATUS, data),
   stopGpuJob: (data: { taskId: string; jobId: string }) =>
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
+  checkCodexSignIn: () => ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.CHECK_CODEX_SIGN_IN),
   // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
@@ -8804,6 +8806,8 @@ export interface ElectronAPI {
   sendSecondOpinion: (
     data: import("../shared/second-opinion").SecondOpinionSendInput,
   ) => Promise<void>;
+  /** Desktop only: whether the person's own Codex is signed in. No account details. */
+  checkCodexSignIn?: () => Promise<import("../shared/onboarding").CodexSignIn>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;

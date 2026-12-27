@@ -129,7 +129,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   });
 
   // Answers at once, with what is known, so the composer opens with the last choice. It asks for
-  // a check itself when the runtime is on; while it is off, nothing of Claude Code is started.
+  // a check itself when the runtime is on; while it is off, only the first screen and Settings do.
   handle(CLAUDE_CODE_IPC_CHANNELS.GET_STATE, RATE_LIMIT_CONFIGS.frequent, state);
 
   handle(CLAUDE_CODE_IPC_CHANNELS.SET_NEW_SESSION, RATE_LIMIT_CONFIGS.frequent, (raw) => {

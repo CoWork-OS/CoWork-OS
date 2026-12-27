@@ -711,6 +711,7 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
@@ -11684,6 +11685,8 @@ export async function setupIpcHandlers(
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
     sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
   });
+
+  setupOnboardingHandlers({ getMainWindow: computerUseMainWindow });
 
   setupSecondOpinionHandlers({
     getMainWindow: computerUseMainWindow,

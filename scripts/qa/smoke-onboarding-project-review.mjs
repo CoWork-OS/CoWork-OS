@@ -16,7 +16,9 @@ const { outputFiles } = await build({
   format: "esm",
   platform: "browser",
   jsx: "automatic",
-  define: { "process.env.NODE_ENV": '"production"' },
+  // Vite resolves import.meta.glob (the provider logos); esbuild doesn't, so they stay empty here.
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "noGlob" },
+  banner: { js: "const noGlob = () => ({});" },
   outfile: "fixture.js",
 });
 const origin = "http://127.0.0.1:8189";

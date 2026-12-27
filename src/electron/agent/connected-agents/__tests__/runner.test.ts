@@ -1,0 +1,527 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Workspace } from "../../../../shared/types";
+import { NobodyAnswered } from "../../claude-code/permission";
+import { checkAgent } from "../check";
+import { closeAgentConnections, closeTaskConnection } from "../connection";
+import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
+import type { SavedAgent } from "../settings";
+
+const FAKE = path.join(__dirname, "fake-agent.mjs");
+const say = (text: string, more = {}) => ({
+  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text }, ...more },
+});
+const tool = (sessionUpdate: string, more: object) => ({
+  update: { sessionUpdate, toolCallId: "c1", ...more },
+});
+const OPTIONS = [
+  { optionId: "always", name: "Always", kind: "allow_always" },
+  { optionId: "once", name: "Once", kind: "allow_once" },
+  { optionId: "no", name: "No", kind: "reject_once" },
+];
+const permission = (toolCall: object, options: object[] = OPTIONS) => ({
+  request: {
+    method: "session/request_permission",
+    params: { toolCall: { toolCallId: "c1", ...toolCall }, options },
+  },
+});
+const model = (currentValue: string) => ({
+  id: "model",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue,
+  options: ["small", "big"].map((value) => ({ value, name: value })),
+});
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A busy machine needs more than the usual second to start the program. */
+const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
+
+describe.skipIf(process.platform === "win32")("running an added agent", () => {
+  let base: string;
+  let root: string;
+  let env: NodeJS.ProcessEnv;
+  let agent: SavedAgent;
+  let stored: SavedAgent | undefined;
+  let events: Array<{ type: string; payload: Record<string, unknown> }>;
+  let ask: ReturnType<typeof vi.fn<ConnectedAgentRunnerInput["ask"]>>;
+  let assertAccess: ReturnType<typeof vi.fn<() => void>>;
+  let saved: string | undefined;
+  let choices: Record<string, string>;
+  let earlier: string;
+
+  const plan = (more: object) => {
+    env.FAKE_AGENT = JSON.stringify(more);
+  };
+  const received = (): Array<Record<string, Any>> =>
+    fs
+      .readFileSync(path.join(base, "log.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  const calls = (method: string) => received().filter((entry) => entry.method === method);
+  const starts = () => received().filter((entry) => entry.start);
+  const answers = () => received().flatMap((entry) => (entry.answer ? [entry.answer.outcome] : []));
+  const said = (type: string) =>
+    events.filter((event) => event.type === type).map((event) => event.payload);
+  const notes = () => said("progress_update").map((payload) => String(payload.message));
+
+  const create = (more: Partial<ConnectedAgentRunnerInput> = {}) =>
+    new ConnectedAgentRunner({
+      taskId: "t1",
+      getWorkspace: () =>
+        ({
+          id: "ws",
+          path: root,
+          permissions: {
+            read: true,
+            write: true,
+            delete: true,
+            shell: true,
+            network: true,
+            unrestrictedFileAccess: true,
+            accessSandboxMode: "danger-full-access",
+          },
+        }) as Workspace,
+      getAgent: () => stored,
+      assertAccess,
+      getChoices: () => choices,
+      emitEvent: (type, payload) => events.push({ type, payload }),
+      ask,
+      loadSessionId: () => saved,
+      saveSessionId: (_agent, id) => {
+        saved = id;
+      },
+      earlierConversation: () => earlier,
+      env,
+      locate: { homedir: base },
+      ...more,
+    });
+  const run = (prompt: string, runner = create(), first = false) => {
+    runner.admitTurn(first);
+    return runner.prompt(prompt);
+  };
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-runner-")));
+    root = path.join(base, "workspace");
+    const bin = path.join(base, "bin");
+    fs.mkdirSync(root);
+    fs.mkdirSync(bin);
+    const script = `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`;
+    fs.writeFileSync(path.join(bin, "opencode"), script, { mode: 0o755 });
+    env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      FAKE_LOG: path.join(base, "log.jsonl"),
+      COWORK_SECRET: "x",
+    };
+    agent = {
+      id: "a1",
+      program: "opencode",
+      name: "OpenCode",
+      enabled: true,
+      variables: { MY_KEY: "secret-value" },
+      status: { state: "ready", signIn: [] },
+      options: [],
+      choices: {},
+    };
+    stored = agent;
+    events = [];
+    ask = vi.fn(async () => true);
+    assertAccess = vi.fn();
+    saved = undefined;
+    choices = {};
+    earlier = "";
+  });
+  afterEach(async () => {
+    await closeTaskConnection("t1");
+    await closeAgentConnections("a1");
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it("starts the program without CoWork's variables and offers it nothing of its own", async () => {
+    plan({
+      turns: [[say("Hel"), say("lo."), { request: { method: "fs/read_text_file", params: {} } }]],
+    });
+    const result = await run("Fix $(touch pwned) it", undefined, true);
+    expect(result).toMatchObject({ assistantText: "Hello.", stopReason: "end_turn" });
+    expect(said("assistant_message")).toEqual([{ message: "Hello." }]);
+    const [start] = starts();
+    expect(start.start).toEqual(["acp"]);
+    expect(start.cwd).toBe(root);
+    expect(start.env).toMatchObject({ MY_KEY: "secret-value" });
+    expect(start.env).not.toHaveProperty("COWORK_SECRET");
+    expect(calls("initialize")[0].params.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+    });
+    expect(calls("session/new")[0].params).toEqual({ cwd: root, mcpServers: [] });
+    expect(calls("session/prompt")[0].params.prompt).toEqual([
+      { type: "text", text: "Fix $(touch pwned) it" },
+    ]);
+    expect(received().find((entry) => entry.answer)?.answer.error.code).toBe(-32601);
+    expect(saved).toBe("session-1");
+  });
+
+  it("runs only a turn that was let through, once", async () => {
+    plan({});
+    const runner = create();
+    await expect(runner.prompt("Hi")).rejects.toThrow("only for a task or message you send");
+    await run("Hi", runner);
+    await expect(runner.prompt("Again")).rejects.toThrow("only for a task or message you send");
+    expect(calls("session/prompt")).toHaveLength(1);
+  });
+
+  it("refuses to start without Full access, or when the agent is off or removed", async () => {
+    plan({});
+    assertAccess.mockImplementation(() => {
+      throw new Error("not full access");
+    });
+    await expect(run("Hi")).rejects.toThrow("not full access");
+    assertAccess.mockReset();
+    stored = { ...agent, enabled: false };
+    await expect(run("Hi")).rejects.toThrow("OpenCode is turned off");
+    stored = undefined;
+    await expect(run("Hi")).rejects.toThrow("no longer in Settings");
+    expect(fs.existsSync(env.FAKE_LOG!)).toBe(false);
+  });
+
+  it("never runs a program that lies in the workspace", async () => {
+    plan({});
+    fs.renameSync(path.join(base, "bin"), path.join(root, "bin"));
+    env.PATH = `${path.join(root, "bin")}:/usr/bin:/bin`;
+    await expect(run("Hi")).rejects.toThrow("can't find the program");
+  });
+
+  it("keeps the program for the next message and resumes the conversation after that", async () => {
+    plan({ sessionCapabilities: { resume: {} } });
+    await run("One");
+    await run("Two");
+    expect(starts()).toHaveLength(1);
+    await closeTaskConnection("t1");
+    earlier = "User: One";
+    await run("Three");
+    expect(starts()).toHaveLength(2);
+    expect(calls("session/new")).toHaveLength(1);
+    expect(calls("session/resume")[0].params.sessionId).toBe("session-1");
+    expect(calls("session/prompt")[2].params.prompt[0].text).toBe("Three");
+  });
+
+  it("does not repeat what an agent plays back when it loads a conversation", async () => {
+    plan({ load: true, turns: [[say("New")]] });
+    saved = "session-0";
+    await run("Go on");
+    expect(calls("session/load")[0].params.sessionId).toBe("session-0");
+    expect(said("assistant_message")).toEqual([{ message: "New" }]);
+  });
+
+  it("tells a new conversation what was said, when the old one is gone", async () => {
+    plan({ lost: true, sessionCapabilities: { resume: {} } });
+    saved = "session-0";
+    earlier = "User: Hello\n\nAssistant: Hi";
+    await run("Go on");
+    const [{ params }] = calls("session/prompt");
+    expect(params.prompt[0].text).toContain("Assistant: Hi");
+    expect(params.prompt[0].text).toContain("Go on");
+    expect(notes().join()).toContain("no longer has the earlier conversation");
+    expect(saved).toBe("session-1");
+  });
+
+  it("asks for each command and answers only for this once", async () => {
+    const command = { kind: "execute", title: "npm test", rawInput: { command: "npm test" } };
+    plan({
+      turns: [
+        [
+          // As OpenCode reports it: first without the command.
+          tool("tool_call", { kind: "execute", title: "bash", rawInput: { cwd: root } }),
+          tool("tool_call_update", { ...command, status: "in_progress" }),
+          permission(command),
+          tool("tool_call_update", { status: "in_progress" }),
+          tool("tool_call_update", {
+            status: "completed",
+            rawOutput: { output: "ok", metadata: { exit: 0 } },
+          }),
+          say("Done"),
+        ],
+      ],
+    });
+    await run("Test it");
+    expect(ask.mock.calls[0][0]).toMatchObject({
+      type: "run_command",
+      details: { command: "npm test", cwd: root },
+    });
+    expect(answers()).toEqual([{ outcome: "selected", optionId: "once" }]);
+    expect(said("tool_call")).toEqual([
+      { tool: "run_command", input: { command: "npm test", cwd: root }, toolUseId: "c1" },
+    ]);
+    expect(said("command_output").map(({ type }) => type)).toEqual(["start", "stdout", "end"]);
+    expect(said("tool_result")[0]).toMatchObject({ success: true, result: { output: "ok" } });
+  });
+
+  it("refuses without asking what may never happen, and says so", async () => {
+    plan({
+      turns: [
+        [
+          permission({ kind: "execute", rawInput: { command: "sudo rm -rf /" } }),
+          permission({
+            kind: "read",
+            locations: [{ path: path.join(os.homedir(), ".ssh/id_rsa") }],
+          }),
+          // A file tool that calls its operation a command is still held to the path.
+          permission({
+            kind: "edit",
+            rawInput: { command: "create", path: path.join(os.homedir(), ".ssh/config") },
+          }),
+        ],
+      ],
+    });
+    await run("Go");
+    expect(ask).not.toHaveBeenCalled();
+    expect(answers()).toEqual([
+      { outcome: "selected", optionId: "no" },
+      { outcome: "selected", optionId: "no" },
+      { outcome: "selected", optionId: "no" },
+    ]);
+    expect(notes().filter((note) => note.startsWith("CoWork refused"))).toHaveLength(3);
+  });
+
+  it("sends an action it can't recognize to the person, and never picks always", async () => {
+    plan({
+      turns: [
+        [
+          permission({ title: "Send an invoice", rawInput: { to: "a@b.c" } }),
+          permission({ title: "Send an invoice" }, [OPTIONS[0], OPTIONS[2]]),
+        ],
+      ],
+    });
+    await run("Go");
+    expect(ask.mock.calls[0][0]).toMatchObject({ unrecognized: true, type: "external_service" });
+    expect(answers()).toEqual([
+      { outcome: "selected", optionId: "once" },
+      { outcome: "cancelled" },
+    ]);
+    expect(notes().join()).toContain("no way to allow Send an invoice just once");
+  });
+
+  it("counts silence and a loss of access as no", async () => {
+    const step = permission({ kind: "execute", rawInput: { command: "ls" } });
+    plan({ turns: [[step, step]] });
+    ask.mockRejectedValueOnce(new NobodyAnswered()).mockImplementationOnce(async () => {
+      assertAccess.mockImplementation(() => {
+        throw new Error("narrowed");
+      });
+      return true;
+    });
+    await run("Go");
+    expect(answers()).toEqual([
+      { outcome: "selected", optionId: "no" },
+      { outcome: "selected", optionId: "no" },
+    ]);
+  });
+
+  it("reports new and changed files", async () => {
+    const file = path.join(root, "a.txt");
+    const diff = { type: "diff", path: file, newText: "hi" };
+    plan({
+      turns: [
+        [
+          tool("tool_call", { kind: "edit", status: "pending", rawInput: {} }),
+          tool("tool_call_update", {
+            status: "in_progress",
+            rawInput: { filePath: file, content: "hi" },
+          }),
+          permission({ content: [{ ...diff, oldText: "" }] }),
+          { write: { path: file, text: "hi" } },
+          tool("tool_call_update", { status: "completed", content: [diff] }),
+          say("Made a.txt"),
+        ],
+      ],
+    });
+    const result = await run("Write it");
+    expect(ask.mock.calls[0][0]).toMatchObject({
+      type: "workspace_write",
+      description: "OpenCode wants to write a.txt.",
+      details: { approvalPreview: { text: `${file}\n\nhi` } },
+    });
+    expect(said("tool_call")).toEqual([
+      { tool: "write_file", input: { path: file, content: "hi" }, toolUseId: "c1" },
+    ]);
+    expect(said("file_created")).toEqual([{ path: "a.txt" }]);
+    expect(result.changedPaths).toEqual([file]);
+  });
+
+  it("recognizes its folder when the agent names it by its real path", async () => {
+    const file = path.join(root, "a.txt");
+    const link = path.join(base, "link");
+    fs.symlinkSync(root, link);
+    root = link;
+    plan({
+      turns: [
+        [
+          permission({ kind: "edit", locations: [{ path: file }] }),
+          { write: { path: file, text: "hi" } },
+          tool("tool_call", { kind: "edit", status: "completed", locations: [{ path: file }] }),
+        ],
+      ],
+    });
+    const result = await run("Write it");
+    expect(ask.mock.calls[0][0]).toMatchObject({
+      type: "workspace_write",
+      description: "OpenCode wants to change a.txt.",
+    });
+    expect(result.changedPaths).toEqual([path.join(link, "a.txt")]);
+  });
+
+  it("uses the chosen model, and goes back to the agent's own when the choice is dropped", async () => {
+    plan({ configOptions: [model("small")] });
+    choices = { model: "big" };
+    await run("One");
+    await run("Two");
+    choices = {};
+    await run("Three");
+    expect(calls("session/set_config_option").map(({ params }) => params.value)).toEqual([
+      "big",
+      "small",
+    ]);
+    choices = { model: "gone" };
+    await run("Four");
+    expect(notes().join()).toContain("no longer offers Model: gone");
+  });
+
+  it("leaves the agent's own mode alone", async () => {
+    plan({
+      configOptions: [
+        { ...model("ask"), id: "mode", category: "mode" },
+        { ...model("ask"), id: "approval", category: "_approval" },
+      ],
+    });
+    choices = { mode: "big", approval: "big" };
+    await run("One");
+    expect(calls("session/set_config_option")).toEqual([]);
+  });
+
+  it("sets a model of the older kind", async () => {
+    const availableModels = [{ modelId: "m1", name: "One" }, { modelId: "m2" }];
+    plan({ models: { availableModels, currentModelId: "m1" } });
+    choices = { model: "m2" };
+    await run("One");
+    expect(calls("session/set_model")[0].params).toEqual({ sessionId: "session-1", modelId: "m2" });
+  });
+
+  it("ends a stopped turn politely and keeps the conversation", async () => {
+    plan({ turns: [[say("Working"), { hang: true }], [say("Back")]] });
+    const runner = create();
+    const running = run("Go", runner);
+    await soon(() => expect(said("llm_streaming").length).toBeGreaterThan(0));
+    await runner.cancel();
+    expect(await running).toMatchObject({ assistantText: "Working", stopReason: "cancelled" });
+    expect(calls("session/cancel")).toHaveLength(1);
+    expect((await run("Again", runner)).assistantText).toBe("Back");
+    expect(starts()).toHaveLength(1);
+  });
+
+  it("ends a program that ignores Stop or falls silent", async () => {
+    plan({ turns: [[say("Working"), { deaf: true }]] });
+    const runner = create({ timeouts: { cancelMs: 50 } });
+    const running = run("Go", runner);
+    await soon(() => expect(said("llm_streaming").length).toBeGreaterThan(0));
+    await runner.cancel();
+    expect((await running).stopReason).toBe("cancelled");
+    await soon(() => expect(alive(starts()[0].pid)).toBe(false));
+    const silent = create({ timeouts: { idleMs: 300 } });
+    await expect(run("Go", silent)).rejects.toThrow("stopped responding");
+  });
+
+  it("stops everything of an agent that is turned off", async () => {
+    plan({ turns: [[say("Working"), { hang: true }]] });
+    const running = run("Go");
+    const refused = expect(running).rejects.toThrow("OpenCode is turned off");
+    await soon(() => expect(said("llm_streaming").length).toBeGreaterThan(0));
+    stored = { ...agent, enabled: false };
+    await closeAgentConnections("a1");
+    await refused;
+    expect(alive(starts()[0].pid)).toBe(false);
+  });
+
+  it("explains a crash, a missing sign-in and a program that can't start", async () => {
+    plan({ turns: [[say("Working"), { exit: 1 }]] });
+    await expect(run("Go")).rejects.toThrow("stopped before it finished");
+    plan({ needsSignIn: true });
+    saved = undefined;
+    await expect(run("Go")).rejects.toThrow(/isn't signed in.*code ABCD/);
+    plan({ crash: "bad config token=sk-ant-REDACTED" });
+    const failure = await run("Go").catch((error: Error) => error.message);
+    expect(failure).toContain("bad config");
+    expect(failure).not.toContain("sk-ant-api03");
+    plan({ protocolVersion: 2 });
+    await expect(run("Go")).rejects.toThrow("another version of the Agent Client Protocol");
+  });
+
+  it("skips lines that are not messages", async () => {
+    plan({ turns: [[{ raw: "warning: hello\n[1]\n" }, say("Fine")]] });
+    expect((await run("Go")).assistantText).toBe("Fine");
+  });
+
+  describe("the check", () => {
+    const check = (signInWith?: string) =>
+      checkAgent(agent, { env, locate: { homedir: base }, signInWith });
+
+    it("reads the version and models in an empty folder, sends nothing and cleans up", async () => {
+      plan({
+        configOptions: [model("small"), { ...model("a"), id: "mode", category: "mode" }],
+        sessionCapabilities: { close: {}, delete: {} },
+      });
+      const { status, options } = await check();
+      expect(status).toMatchObject({ state: "ready", version: "9.8.7" });
+      expect(options?.map(({ id, current }) => [id, current])).toEqual([["model", "small"]]);
+      expect(calls("session/prompt")).toEqual([]);
+      expect(calls("session/close")).toHaveLength(1);
+      expect(calls("session/delete")).toHaveLength(1);
+      const [start] = starts();
+      expect(start.cwd).not.toBe(root);
+      expect(fs.existsSync(start.cwd)).toBe(false);
+      expect(alive(start.pid)).toBe(false);
+    });
+
+    it("offers the agent's ways to sign in, and signs in only where it does that itself", async () => {
+      plan({
+        needsSignIn: true,
+        authMethods: [
+          { id: "browser", name: "Log in" },
+          { id: "setup", name: "Set up", type: "terminal", args: ["--setup"] },
+          { id: "opencode-login", name: "Login with opencode" },
+        ],
+      });
+      const { status, options } = await check();
+      expect(status).toMatchObject({
+        state: "sign_in",
+        message: "Authentication required: code ABCD",
+        signIn: [
+          { id: "browser", name: "Log in" },
+          { id: "setup", command: "opencode --setup" },
+          { id: "opencode-login", command: "opencode auth login" },
+        ],
+      });
+      expect(options).toBeUndefined();
+      expect((await check("browser")).status.state).toBe("ready");
+      expect((await check("setup")).status.state).toBe("failed");
+      expect(calls("authenticate").map(({ params }) => params.methodId)).toEqual(["browser"]);
+    });
+
+    it("says when the program is not there", async () => {
+      env.PATH = "/usr/bin:/bin";
+      expect((await check()).status.state).toBe("not_installed");
+    });
+  });
+});

@@ -711,7 +711,13 @@ import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
-import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  getConnectedAgentRuntime,
+  isPersonalRuntime,
+  personalRuntimeName,
+} from "../../shared/connected-agents";
+import { connectedAgentRuntime } from "../agent/connected-agents/settings";
+import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -1705,8 +1711,8 @@ export async function setupIpcHandlers(
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
       if (!task || !classifyRunOutcome(task).canAdvance) return null;
-      // A Claude Code session is never sent to another provider.
-      if (isClaudeCodeRuntime(task.agentConfig)) return null;
+      // A session in Claude Code or another agent is never sent to another provider.
+      if (isPersonalRuntime(task.agentConfig)) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -4807,6 +4813,14 @@ export async function setupIpcHandlers(
             : {}),
         }
       : undefined;
+    const connectedAgent = getConnectedAgentRuntime(normalizedAgentConfig);
+    if (normalizedAgentConfig && connectedAgent) {
+      // The name and the offered choices come from the saved agent, not from the window.
+      normalizedAgentConfig.externalRuntime = connectedAgentRuntime(
+        connectedAgent.agentId,
+        connectedAgent.options,
+      );
+    }
 
     const mentionedAgentRoleIds = validated.agentMentions?.length
       ? resolveSelectedAgentRoleIds(
@@ -4844,7 +4858,7 @@ export async function setupIpcHandlers(
     // A reply may be lost after the durable insert. The original owner alone starts side effects.
     if (!submission.created) return submission.task;
     const task = submission.task;
-    // The Claude Code runtime starts only for a person at this app's own window.
+    // Claude Code and other added agents start only for a person at this app's own window.
     if (isMainWindowSender(event, computerUseMainWindow()))
       claudeCodeTurnPermits.permitTask(task.id);
 
@@ -4852,7 +4866,7 @@ export async function setupIpcHandlers(
       generateTitle &&
       !normalizedAgentConfig?.botConversation &&
       // Writing a title would send the prompt to another provider.
-      !isClaudeCodeRuntime(normalizedAgentConfig)
+      !isPersonalRuntime(normalizedAgentConfig)
     ) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
     }
@@ -6329,12 +6343,14 @@ export async function setupIpcHandlers(
     checkRateLimit,
     authorize: async (event, taskId) => {
       await authorizeTaskForEvent(event, taskId, "contribute");
-      // A waiting Claude Code message carries its owner's permission to start a turn.
-      if (
-        !isLocalOwner(event) &&
-        isClaudeCodeRuntime((await taskRepo.findById(taskId))?.agentConfig)
-      ) {
-        throw new Error("Only the owner can change a message that is waiting for Claude Code.");
+      // A message waiting for the owner's own agent carries their permission to start a turn.
+      const config = isLocalOwner(event)
+        ? undefined
+        : (await taskRepo.findById(taskId))?.agentConfig;
+      if (isPersonalRuntime(config)) {
+        throw new Error(
+          `Only the owner can change a message that is waiting for ${personalRuntimeName(config)}.`,
+        );
       }
     },
     edit: (input) => agentDaemon.editQueuedTaskInput(input),
@@ -11581,6 +11597,14 @@ export async function setupIpcHandlers(
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
     sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
+  });
+
+  // Settings > AI & Models > Agents: other agents the person installed, as runtimes.
+  setupConnectedAgentHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    setTaskAgent: (taskId, agentId, choices) =>
+      agentDaemon.setConnectedAgent(taskId, agentId, choices),
   });
 
   setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });

@@ -351,7 +351,7 @@ import { artifactReviewKind } from "./artifact-review/inspect";
 import { readExportFigures } from "./artifact-review/figures";
 import { ArtifactReviewSession } from "./artifact-review/session";
 import type { LLMResponse } from "./llm/types";
-import { normalizeExternalRuntimeAgent } from "../../shared/types";
+import { normalizeExternalRuntimeAgent, type ExternalRuntimeConfig } from "../../shared/types";
 import {
   assertOutputBudgetAvailable,
   outputBudgetDiagnostics,
@@ -568,7 +568,16 @@ import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-co
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
+import { resolveInWorkspace } from "./claude-code/turn-files";
+import { admitConnectedAgentTurn } from "./connected-agents/admission";
+import type { ConnectedAgentRunner } from "./connected-agents/runner";
+import { createConnectedAgentTaskRunner } from "./connected-agents/task-runner";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  getConnectedAgentRuntime,
+  isPersonalRuntime,
+  personalRuntimeName,
+} from "../../shared/connected-agents";
 import {
   classifyAcpPromptResult,
   safeAcpStopReason,
@@ -4469,20 +4478,27 @@ export class TaskExecutor {
     if (!externalRuntime) return null;
     return {
       runtime: externalRuntime.kind,
-      runtimeAgent: externalRuntime.agent,
+      runtimeAgent:
+        externalRuntime.kind === "agent"
+          ? personalRuntimeName(this.task.agentConfig)
+          : externalRuntime.agent,
     };
   }
 
-  private getAcpxExternalRuntimeConfig(): AgentConfig["externalRuntime"] | null {
+  private getAcpxExternalRuntimeConfig(): ExternalRuntimeConfig | null {
     const runtime = this.task?.agentConfig?.externalRuntime;
     return runtime?.kind === "acpx" ? runtime : null;
   }
 
+  /** Whether an outside program does this task's work, however CoWork reaches it. */
   private isAcpxExternalRuntimeTask(): boolean {
-    return this.getAcpxExternalRuntimeConfig() !== null;
+    return (
+      this.getAcpxExternalRuntimeConfig() !== null || isPersonalRuntime(this.task?.agentConfig)
+    );
   }
 
   private getAcpxRuntimeAgentDisplayName(): string {
+    if (isPersonalRuntime(this.task.agentConfig)) return personalRuntimeName(this.task.agentConfig);
     const runtime = this.getAcpxExternalRuntimeConfig();
     return runtime ? getAcpxAgentDisplayName(runtime.agent) : "External agent";
   }
@@ -4490,15 +4506,16 @@ export class TaskExecutor {
   /** How the selected runtime is reached, for labels: "Codex CLI via ACP", "Claude Code". */
   private getExternalRuntimeLabel(): string {
     const name = this.getAcpxRuntimeAgentDisplayName();
-    return isClaudeCodeRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
+    return isPersonalRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
   }
 
-  /** Claude Code runs only turns a person started here; every other runtime needs no permit. */
+  /** A person's own program runs only turns they started here; acpx agents need no permit. */
   private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
-    if (!isClaudeCodeRuntime(this.task.agentConfig)) return;
-    admitClaudeCodeTurn(this.task, turn);
+    if (!isPersonalRuntime(this.task.agentConfig)) return;
+    if (isClaudeCodeRuntime(this.task.agentConfig)) admitClaudeCodeTurn(this.task, turn);
+    else admitConnectedAgentTurn(this.task, turn);
     const runner = this.getAcpxRuntimeRunner();
-    if ("admitTurn" in runner) runner.admitTurn();
+    if ("admitTurn" in runner) runner.admitTurn(turn.kind === "initial");
   }
 
   private async promptExternalRuntime(
@@ -4507,11 +4524,29 @@ export class TaskExecutor {
   ): Promise<AcpxPromptResult> {
     const runner = this.getAcpxRuntimeRunner(); // Rechecks scope after the asynchronous setup.
     return "admitTurn" in runner
-      ? runner.prompt(prompt, await loadClaudeImages(images))
+      ? runner.prompt(prompt, await loadClaudeImages(images, this.getExternalRuntimeLabel()))
       : runner.prompt(prompt);
   }
 
-  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
+  /** The runner of an agent the person added; it checks the access itself, on every turn. */
+  private getConnectedAgentRunner(agentId: string): ConnectedAgentRunner {
+    const scope = JSON.stringify([this.workspace.id, this.workspace.path, agentId]);
+    if (this.acpxRuntimeRunner && this.acpxRuntimeScope !== scope) {
+      throw new Error("The agent or workspace of this session changed. Start a new session.");
+    }
+    this.acpxRuntimeScope = scope;
+    this.acpxRuntimeRunner ??= createConnectedAgentTaskRunner({
+      daemon: this.daemon,
+      getTask: () => this.task,
+      getWorkspace: () => this.workspace,
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
+    return this.acpxRuntimeRunner as ConnectedAgentRunner;
+  }
+
+  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner {
+    const connected = getConnectedAgentRuntime(this.task.agentConfig);
+    if (connected) return this.getConnectedAgentRunner(connected.agentId);
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
     const runtime = this.getAcpxExternalRuntimeConfig();
@@ -4564,7 +4599,10 @@ export class TaskExecutor {
   ): Promise<void> {
     this.assertProviderTurnOpen();
     const target = this.getAcpxExternalRuntimeConfig()?.agent;
-    if (!target || normalizeExternalRuntimeAgent(target) !== target) {
+    if (
+      !getConnectedAgentRuntime(this.task.agentConfig) &&
+      (!target || normalizeExternalRuntimeAgent(target) !== target)
+    ) {
       throw new Error("Missing or unsupported ACP agent.");
     }
     if (this.task.agentConfig?.interactionMode?.mode === "chat") {
@@ -4794,7 +4832,7 @@ export class TaskExecutor {
       ...(outcome.kind !== "completed" ? { reason: outcome.reason } : {}),
     });
 
-    const completionName = isClaudeCodeRuntime(this.task.agentConfig) ? "Claude Code" : "acpx";
+    const completionName = isPersonalRuntime(this.task.agentConfig) ? runtimeLabel : "acpx";
     const completionLabel =
       phase === "initial"
         ? `${completionName} runtime completed`
@@ -4843,7 +4881,7 @@ export class TaskExecutor {
     const root = path.resolve(this.workspace.path);
     const verified: string[] = [];
     for (const candidate of paths) {
-      const resolved = path.resolve(root, candidate);
+      const resolved = resolveInWorkspace(root, candidate);
       const relative = path.relative(root, resolved);
       if (!relative || relativePathEscapes(relative)) continue;
       const access = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "read");
@@ -4913,8 +4951,8 @@ export class TaskExecutor {
   private async closeAcpxRuntimeSession(reason: string): Promise<void> {
     if (!this.isAcpxExternalRuntimeTask() || !this.acpxRuntimeRunner) return;
     this.emitEvent("log", {
-      message: isClaudeCodeRuntime(this.task.agentConfig)
-        ? `Claude Code turn closed after ${reason}.`
+      message: isPersonalRuntime(this.task.agentConfig)
+        ? `${this.getExternalRuntimeLabel()} turn closed after ${reason}.`
         : `Closing acpx session after ${reason}.`,
     });
     await this.acpxRuntimeRunner.closeSession();
@@ -7877,7 +7915,8 @@ ${transcript}
   private readonly logTag: string;
   private agentPolicyConfig: AgentPolicyConfig | null = null;
   private agentPolicyFilePath: string | null = null;
-  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | null = null;
+  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner | null =
+    null;
   private acpxRuntimeScope?: string;
   private lastRoutingState: LLMRoutingRuntimeState | null = null;
   private cachedLlmSettings: ReturnType<typeof LLMProviderFactory.loadSettings> | null = null;
@@ -34583,10 +34622,10 @@ ${this.formatGoalStatusMessage()}`;
 
   /**
    * A command cannot start in a folder that is gone, so a session without a folder of its own
-   * gets an empty one again. The Claude Code runner does this itself.
+   * gets an empty one again. The runner of a person's own program does this itself.
    */
   private restoreLostTemporaryFolder(): void {
-    if (!this.workspace?.isTemp || isClaudeCodeRuntime(this.task.agentConfig)) return;
+    if (!this.workspace?.isTemp || isPersonalRuntime(this.task.agentConfig)) return;
     if (!recreateMissingTempWorkspaceDirectorySync(this.workspace.path)) return;
     this.emitEvent("progress_update", {
       phase: "workspace",
@@ -43843,7 +43882,7 @@ Return ONLY a JSON object:
     >,
   ): Promise<void> {
     try {
-      if (isClaudeCodeRuntime(this.task.agentConfig)) {
+      if (isPersonalRuntime(this.task.agentConfig)) {
         await this.runSelectedAcpx("follow_up", () => this.continueClaudeCodeTurn());
         return;
       }
@@ -45291,9 +45330,9 @@ Return ONLY a JSON object:
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
     const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
-    const inClaudeCode = isClaudeCodeRuntime(this.task.agentConfig);
-    this.provider = inClaudeCode
-      ? createNoProvider(selection.providerType)
+    const inOwnProgram = isPersonalRuntime(this.task.agentConfig);
+    this.provider = inOwnProgram
+      ? createNoProvider(selection.providerType, personalRuntimeName(this.task.agentConfig))
       : LLMProviderFactory.createProvider({
           type: selection.providerType,
           model: selection.modelId,
@@ -45304,7 +45343,7 @@ Return ONLY a JSON object:
       model: selection.modelId,
       ...(modelOptions ? { modelOptions } : {}),
       // Without a key the client is never rebuilt from settings.
-      key: inClaudeCode
+      key: inOwnProgram
         ? undefined
         : readProviderConnectionKey(selection.providerType, selection.modelId),
     };
@@ -45739,7 +45778,7 @@ Return ONLY a JSON object:
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
       const acceptsQueued =
-        isClaudeCodeRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+        isPersonalRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
       if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
@@ -49320,7 +49359,7 @@ Return ONLY a JSON object:
     }
   }
 
-  /** Stop one command that Claude Code runs in this task. */
+  /** Stop one command that the outside program runs in this task. */
   async stopRuntimeCommand(commandId: string, force?: boolean): Promise<boolean> {
     const runner = this.acpxRuntimeRunner;
     return runner && "stopCommand" in runner ? runner.stopCommand(commandId, force) : false;

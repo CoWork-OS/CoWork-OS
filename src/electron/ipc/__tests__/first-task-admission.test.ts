@@ -205,6 +205,7 @@ describe("first task IPC owner", () => {
       { ...claude, agent: "codex" },
       { ...claude, permissionMode: "approve-all" },
       { ...claude, ttlSeconds: 60 },
+      { kind: "agent", agentId: randomUUID() },
     ]) {
       expect(() => admit({ externalRuntime })).toThrow("access settings");
     }

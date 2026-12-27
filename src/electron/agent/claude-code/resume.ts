@@ -1,7 +1,8 @@
 /** Continuing a turn that ended because the app closed. Only a person's Resume starts it. */
 
-export const HELD_AFTER_RESTART_MESSAGE =
-  "The app closed while Claude Code was working. Resume to continue from where it stopped.";
+export const heldAfterRestartMessage = (name: string): string =>
+  `The app closed while ${name} was working. Resume to continue from where it stopped.`;
+export const HELD_AFTER_RESTART_MESSAGE = heldAfterRestartMessage("Claude Code");
 
 export const CONTINUE_AFTER_RESTART_PROMPT =
   "CoWork was closed while you were working, which cut you off. Continue from where you left off. " +

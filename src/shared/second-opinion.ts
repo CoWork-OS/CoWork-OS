@@ -3,6 +3,7 @@
  * changed, and says what it would do differently (docs/second-opinion.md). It can only read.
  * Shared types, IPC channels, and the reading and writing of the reviewer's answer.
  */
+import { isClaudeCodeRuntime } from "./claude-code-runtime";
 import type { ClaudeCodeModel, LLMProviderType, Task } from "./types";
 
 export const SECOND_OPINION_IPC_CHANNELS = {
@@ -138,7 +139,7 @@ export function isClaudeCodeReview(
     Boolean(task.branchFromTaskId) &&
     !task.parentTaskId &&
     config?.readOnlyExecution === true &&
-    config.externalRuntime?.agent === "claude" &&
+    isClaudeCodeRuntime(config) &&
     config.secondOpinion?.reviewer.runtime === "claude-code"
   );
 }

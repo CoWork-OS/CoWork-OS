@@ -86,7 +86,7 @@ function pathRefusal(target: string, reason: string): PermissionDecision {
 }
 
 /** The first credential store a search starting at `root` would walk into. */
-function credentialStoreUnder(root: string): string | undefined {
+export function credentialStoreUnder(root: string): string | undefined {
   const home = os.homedir();
   return HOME_CREDENTIAL_STORE_PATHS.map((relative) => path.join(home, relative)).find(
     (store) => isPathInside(root, store) && fs.existsSync(store),
@@ -98,7 +98,7 @@ function credentialStoreUnder(root: string): string | undefined {
  * spaces included). The same absolute path goes back in the answer, so what was judged is what
  * is used. Null when it can't be told where the path leads.
  */
-function absoluteTarget(raw: string, base: string): string | null {
+export function absoluteTarget(raw: string, base: string): string | null {
   const value = raw.trim();
   if (!value) return null;
   if (/^~(?:[\\/]|$)/.test(value)) return path.join(os.homedir(), value.slice(1));

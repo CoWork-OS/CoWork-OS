@@ -132,6 +132,9 @@ These are not checked mechanically. Follow them in new and changed code.
   `src/shared/anthropic-subscription-token.ts`.
 - Claude Code runs only through `src/electron/agent/claude-code/`. Never read its credentials, add a
   sign-in for it, or start it without `admitClaudeCodeTurn`.
+- Agents the person added run only through `src/electron/agent/connected-agents/`. Never take a
+  command for one from the renderer, answer it with an "always allow", or start it without
+  `admitConnectedAgentTurn` and the Full access check.
 
 ## IPC and the renderer
 

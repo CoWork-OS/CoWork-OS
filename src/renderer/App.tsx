@@ -21,6 +21,7 @@ import {
 } from "./host/browser-host-folders";
 import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/BrowserFolderPicker";
 import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
+import { isPersonalRuntime } from "../shared/connected-agents";
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import {
   memo,
@@ -1417,7 +1418,7 @@ const SelectedTaskWorkspaceView = memo(
     }, [onCloseSideChat]);
     const secondOpinions = useSecondOpinions(
       task,
-      task?.agentConfig?.externalRuntime?.agent === "claude"
+      isClaudeCodeRuntime(task?.agentConfig)
         ? { provider: "anthropic", model: "" }
         : { provider: selectedProvider, model: selectedModel },
       {
@@ -7162,8 +7163,8 @@ export function App() {
       options?.integrationMentions && options.integrationMentions.length > 0
         ? options.integrationMentions
         : undefined;
-    // The person's own Claude Code picks its model itself and needs no CoWork provider.
-    const runsClaudeCode = isClaudeCodeRuntime(explicitAgentConfig);
+    // The person's own Claude Code or other agent picks its model itself and needs no provider.
+    const runsClaudeCode = isPersonalRuntime(explicitAgentConfig);
     const trimmedSessionModelOverride =
       options?.submissionId || runsClaudeCode ? "" : sessionModelOverride.trim();
     const hasSelectedModelInCurrentProvider = availableModels.some(

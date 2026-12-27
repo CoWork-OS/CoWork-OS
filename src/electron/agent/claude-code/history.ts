@@ -1,5 +1,5 @@
 /** What a task's saved events say about its Claude Code conversation. */
-import type { TaskEvent } from "../../../shared/types";
+import type { Task, TaskEvent } from "../../../shared/types";
 import { isClaudeSessionId } from "./runner";
 
 /** The conversation id is Claude Code's own; CoWork keeps it in the task's history. */
@@ -8,14 +8,16 @@ export const SESSION_FIELD = "claudeCodeSession";
 /** Marks the point where a session that ran on one of CoWork's own models moved to Claude Code. */
 export const ENTERED_CLAUDE_CODE_FIELD = "enteredClaudeCode";
 
-/** The events after the last move to Claude Code; all of them for a session that began there. */
-export function eventsSinceEntry(events: readonly TaskEvent[]): {
+/** The events after the last move to the program; all of them for a session that began there. */
+export function eventsSinceEntry(
+  events: readonly TaskEvent[],
+  field = ENTERED_CLAUDE_CODE_FIELD,
+): {
   entered: boolean;
   events: readonly TaskEvent[];
 } {
   const index = events.findLastIndex(
-    (event) =>
-      (event.payload as Record<string, unknown> | undefined)?.[ENTERED_CLAUDE_CODE_FIELD] === true,
+    (event) => (event.payload as Record<string, unknown> | undefined)?.[field] === true,
   );
   return { entered: index >= 0, events: events.slice(index + 1) };
 }
@@ -32,6 +34,10 @@ export function findSavedSession(events: readonly TaskEvent[], cwd: string): str
   }
   return newest?.id;
 }
+
+/** The task's first message as the person wrote it. */
+export const firstPromptOf = (task: Task | undefined): string | undefined =>
+  task?.rawPrompt || task?.userPrompt || task?.prompt;
 
 /** The end of a long conversation matters most, so the start is what gets left out. */
 const MAX_HISTORY = 40_000;

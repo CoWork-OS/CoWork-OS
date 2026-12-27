@@ -20,6 +20,7 @@ import {
   earlierConversation,
   eventsSinceEntry,
   findSavedSession,
+  firstPromptOf,
   forkedConversation,
   SESSION_EVENT_TYPE,
   SESSION_FIELD,
@@ -32,9 +33,6 @@ type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
       "getTask" | "getTaskEvents" | "getPendingInputRequests" | "respondToInputRequest"
     >
   >;
-
-const firstPromptOf = (task: Task | undefined): string | undefined =>
-  task?.rawPrompt || task?.userPrompt || task?.prompt;
 
 export function createClaudeCodeTaskRunner(input: {
   daemon: TaskDaemon;
@@ -79,7 +77,10 @@ export function createClaudeCodeTaskRunner(input: {
     taskId,
     getWorkspace: input.getWorkspace,
     onReady: input.onReady,
-    getOptions: () => input.getTask().agentConfig?.externalRuntime,
+    getOptions: () => {
+      const runtime = input.getTask().agentConfig?.externalRuntime;
+      return runtime?.kind === "acpx" ? runtime : undefined;
+    },
     delegated: Boolean(input.getTask().parentTaskId),
     review,
     emitEvent: input.emitEvent,
@@ -156,13 +157,14 @@ const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", 
 /** Pictures the person attached. Anything else is refused instead of silently left out. */
 export async function loadClaudeImages(
   images: readonly ImageAttachment[] | undefined,
+  name = "Claude Code",
 ): Promise<LLMImageContent[]> {
   const loaded: LLMImageContent[] = [];
   for (const image of images ?? []) {
     if (!IMAGE_TYPES.includes(image.mimeType)) {
       throw new ClaudeCodeError(
         "startup",
-        "Claude Code can take PNG, JPEG, GIF and WebP pictures only. Remove the other attachment, or save it in the workspace and mention it.",
+        `${name} can take PNG, JPEG, GIF and WebP pictures only. Remove the other attachment, or save it in the workspace and mention it.`,
       );
     }
     if (image.data) {

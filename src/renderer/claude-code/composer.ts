@@ -42,9 +42,14 @@ export function describeClaudeCodeAccess(profile: AccessProfileDefinition): stri
  * Why the session being written can't start in Claude Code. The main process refuses all of these
  * again; saying it here keeps the draft and explains the fix. Nothing is changed for the person.
  */
-export function describeClaudeCodeDraftProblem(draft: {
-  /** The chosen access profile. */
-  access: AccessProfileDefinition;
+export function describeClaudeCodeDraftProblem(
+  draft: { access: AccessProfileDefinition } & AgentDraft,
+): string | null {
+  if (!claudeCodeAccessOf(draft.access)) return CLAUDE_CODE_ACCESS_MESSAGE;
+  return describeUnsupportedDraft("Claude Code", draft);
+}
+
+interface AgentDraft {
   mode?: InteractionModeSelection;
   collaborative?: boolean;
   autonomous?: boolean;
@@ -53,8 +58,10 @@ export function describeClaudeCodeDraftProblem(draft: {
   mentions?: boolean;
   /** The message starts with a CoWork command that runs a task of its own. */
   command?: boolean;
-}): string | null {
-  if (!claudeCodeAccessOf(draft.access)) return CLAUDE_CODE_ACCESS_MESSAGE;
+}
+
+/** What Claude Code and other agents the person installed can't run, whatever the access. */
+export function describeUnsupportedDraft(name: string, draft: AgentDraft): string | null {
   const cannot =
     draft.mode?.mode === "chat"
       ? "a chat-only session"
@@ -67,11 +74,10 @@ export function describeClaudeCodeDraftProblem(draft: {
             : draft.temporary
               ? "a temporary session, because it keeps its own transcript"
               : null;
-  if (cannot) return `Claude Code can't run ${cannot}. Change that, or pick another model.`;
-  if (draft.command)
-    return "Claude Code can't run CoWork commands. Pick another model for this one.";
+  if (cannot) return `${name} can't run ${cannot}. Change that, or pick another model.`;
+  if (draft.command) return `${name} can't run CoWork commands. Pick another model for this one.`;
   if (draft.mentions) {
-    return "Claude Code can't use CoWork's agents or integrations. Remove the @mention, or pick another model.";
+    return `${name} can't use CoWork's agents or integrations. Remove the @mention, or pick another model.`;
   }
   return null;
 }

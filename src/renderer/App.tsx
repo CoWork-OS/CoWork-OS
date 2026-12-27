@@ -1,5 +1,7 @@
 import { DEFAULT_TYPOGRAPHY, normalizeTypography } from "../shared/typography";
 import { applyTypography } from "./utils/typography";
+import { useTranslation } from "./i18n/useTranslation";
+import { translate } from "./i18n/catalog";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
 import {
@@ -77,6 +79,10 @@ import {
 } from "./components/CommandMenu/keyboard-shortcuts";
 import { nextAttentionSessionId, sessionIdAtPosition } from "./utils/session-navigation";
 import { isLiveSessionRecord } from "./utils/live-session-record";
+import {
+  buildSidebarDestinationUnavailableToast,
+  type SidebarDestinationToastTarget,
+} from "./utils/sidebar-destination-toast";
 import { DEFAULT_RUNNING_SEND_MODE, isRunningSendMode } from "./utils/running-send";
 import { windowCaptureAttachments, type WindowCaptureRequest } from "./utils/window-capture";
 import {
@@ -300,10 +306,7 @@ import {
   isStaleTaskRunEvent,
   projectTaskRunEvent,
 } from "./utils/task-run-update";
-import {
-  getFirstRunReadiness,
-  getFirstRunReadinessActionLabel,
-} from "../shared/first-run-readiness";
+import { getFirstRunReadiness } from "../shared/first-run-readiness";
 import {
   noteRendererTaskEventQueued,
   noteRendererTaskEventReceived,
@@ -470,6 +473,11 @@ import {
 import { useBrowserSettings } from "./hooks/useBrowserSettings";
 import { SecondOpinionActionsContext, SecondOpinionReviewsContext } from "./second-opinion/context";
 import { useSecondOpinions } from "./second-opinion/use-second-opinions";
+import { getLanguage, prepareLanguageRestore } from "./i18n";
+import { appShellCopy } from "./i18n/app-shell";
+import { remoteWrapUpNotice, taskActionErrorNotice } from "./i18n/conversation";
+import { sidebarDestinationLabel } from "./i18n/sidebar-rail";
+
 const BrowserWorkbenchView = lazy(() =>
   import("./components/BrowserWorkbenchView").then((module) => ({
     default: module.BrowserWorkbenchView,
@@ -1336,6 +1344,8 @@ const SelectedTaskWorkspaceView = memo(
     onCloseTerminalTabs,
     onModelChange,
   }: SelectedTaskWorkspaceViewProps) {
+    const { language: interfaceLanguage, t } = useTranslation();
+
     const canUseInteractiveBrowser = hasHostCapability("browser.interactive");
     const [spreadsheetArtifact, setSpreadsheetArtifact] = useState<{
       kind: ActiveArtifactKind;
@@ -1664,8 +1674,8 @@ const SelectedTaskWorkspaceView = memo(
       [onSendMessage],
     );
     const artifactFollowUpHold = activeInputRequest
-      ? "Answer the pending question in the conversation."
-      : getFollowUpHold(task);
+      ? t("appShell.workbench.answerPendingQuestion")
+      : getFollowUpHold(task, interfaceLanguage);
     const sendArtifactFullscreenMessage = useCallback(
       async (message: string, images?: ImageAttachment[]) => {
         if (artifactFollowUpHold) return false;
@@ -2158,10 +2168,10 @@ const SelectedTaskWorkspaceView = memo(
               )}
             </Suspense>
             {spreadsheetArtifact.mode === "fullscreen" && artifactFollowUpHold && (
-              <div className="artifact-follow-up-hold" role="status">
+              <div className="artifact-follow-up-hold" role="status" lang={interfaceLanguage}>
                 <span>{artifactFollowUpHold}</span>
                 <button type="button" onClick={showSpreadsheetSidebar}>
-                  Back to conversation
+                  {t("appShell.workbench.backToConversation")}
                 </button>
               </div>
             )}
@@ -2316,7 +2326,12 @@ const SelectedTaskWorkspaceView = memo(
                   className="spreadsheet-sidebar-resize-handle"
                   role="separator"
                   orientation="vertical"
-                  aria-label={sideChat ? "Resize side conversation" : "Resize second opinion"}
+                  aria-label={
+                    sideChat
+                      ? t("appShell.resize.sideConversation")
+                      : t("appShell.resize.secondOpinion")
+                  }
+                  lang={interfaceLanguage}
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
                   aria-valuenow={Math.round(spreadsheetSidebarWidth)}
@@ -2373,7 +2388,8 @@ const SelectedTaskWorkspaceView = memo(
                   className="spreadsheet-sidebar-resize-handle"
                   role="separator"
                   orientation="vertical"
-                  aria-label="Resize workbench sidebar"
+                  aria-label={t("appShell.resize.workbenchSidebar")}
+                  lang={interfaceLanguage}
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
                   aria-valuenow={Math.round(spreadsheetSidebarWidth)}
@@ -4307,8 +4323,11 @@ export function App() {
 
   // Load appearance settings on mount
   useEffect(() => {
+    const restoreLanguage = prepareLanguageRestore();
+    let active = true;
     const loadAppearanceSettings = async () => {
       if (!window.electronAPI?.getAppearanceSettings) {
+        restoreLanguage(undefined);
         setDisclaimerAccepted(true);
         setOnboardingCompleted(true);
         setOnboardingCompletedAt(undefined);
@@ -4316,6 +4335,8 @@ export function App() {
       }
       try {
         const settings = await window.electronAPI.getAppearanceSettings();
+        if (!active) return;
+        restoreLanguage(settings?.language);
         if (!settings) {
           setDisclaimerAccepted(true);
           setOnboardingCompleted(true);
@@ -4349,6 +4370,8 @@ export function App() {
         setOnboardingCompleted(firstTask.draft ? false : (settings.onboardingCompleted ?? false));
         setOnboardingCompletedAt(settings.onboardingCompletedAt);
       } catch (error) {
+        if (!active) return;
+        restoreLanguage(undefined);
         console.error("Failed to load appearance settings:", error);
         setDisclaimerAccepted(false);
         setOnboardingCompleted(false);
@@ -4356,6 +4379,9 @@ export function App() {
       }
     };
     loadAppearanceSettings();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Check for migration status and show one-time notification if needed
@@ -4740,41 +4766,49 @@ export function App() {
       const disposition = approvalResponseDisposition(response);
       if (disposition !== "resolved") {
         restoreApprovalForReview();
+        const language = getLanguage();
         addToast({
           type: disposition === "stale" ? "warning" : "error",
           title:
             disposition === "stale"
-              ? "Approval needs a fresh review"
+              ? translate(language, "conversation.notices.approvalFreshReviewTitle")
               : disposition === "in_progress"
-                ? "Approval is still processing"
-                : "Approval action was not confirmed",
+                ? translate(language, "conversation.notices.approvalProcessingTitle")
+                : translate(language, "conversation.notices.approvalUnconfirmedTitle"),
           message:
             disposition === "stale"
-              ? "This approval changed or expired. It remains visible; refresh the task to review the current request before deciding."
+              ? translate(language, "conversation.notices.approvalStaleMessage")
               : disposition === "in_progress"
-                ? "The approval is still being processed. Keep it open and check again shortly."
-                : "The approval response was not confirmed. The request remains open so you can review it again.",
+                ? translate(language, "conversation.notices.approvalProcessingMessage")
+                : translate(language, "conversation.notices.approvalUnconfirmedMessage"),
+          language,
+          messageLanguage: language,
         });
         return;
       }
     } catch (error) {
       console.error("Failed to respond to approval:", error);
+      const language = getLanguage();
       if (error instanceof StaleBrowserDecisionError) {
         restoreApprovalForReview(error.currentApproval);
         addToast({
           type: "warning",
-          title: "Approval needs a fresh review",
+          title: translate(language, "conversation.notices.approvalFreshReviewTitle"),
           message: error.currentApproval
-            ? "The request changed while you were deciding. The updated request is open for review; decide again only after reviewing it."
-            : "The request changed or expired. It remains visible so you can refresh and review its current state.",
+            ? translate(language, "conversation.notices.approvalChangedMessage")
+            : translate(language, "conversation.notices.approvalChangedExpiredMessage"),
+          language,
+          messageLanguage: language,
         });
         return;
       }
       restoreApprovalForReview();
       addToast({
         type: "error",
-        title: "Approval action failed",
-        message: "Could not send your approval decision. Please try again.",
+        title: translate(language, "conversation.notices.approvalFailedTitle"),
+        message: translate(language, "conversation.notices.approvalDecisionNotSent"),
+        language,
+        messageLanguage: language,
       });
       return;
     }
@@ -4830,10 +4864,13 @@ export function App() {
         }
       } catch (error) {
         console.error("Failed to respond to input request:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Input response failed",
-          message: "Could not submit your response. Please try again.",
+          title: translate(language, "conversation.notices.inputResponseFailedTitle"),
+          message: translate(language, "conversation.notices.inputResponseFailedMessage"),
+          language,
+          messageLanguage: language,
         });
       }
     },
@@ -4874,10 +4911,13 @@ export function App() {
       }
     })();
 
+    const language = getLanguage();
     addToast({
       type: "info",
-      title: "Session auto-approve enabled",
-      message: "Approvals will be accepted automatically for the rest of this app session.",
+      title: translate(language, "conversation.notices.sessionAutoApproveTitle"),
+      message: translate(language, "conversation.notices.sessionAutoApproveMessage"),
+      language,
+      messageLanguage: language,
       durationMs: 7000,
     });
   };
@@ -5686,20 +5726,27 @@ export function App() {
         }
       } else if (event.type === "error") {
         const task = tasksRef.current.find((t) => t.id === event.taskId);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Task Failed",
-          message: task?.title || "Task encountered an error",
+          title: translate(language, "conversation.notices.taskFailedTitle"),
+          message: task?.title || translate(language, "conversation.notices.taskEncounteredError"),
+          language,
+          messageLanguage: task?.title ? undefined : language,
           taskId: event.taskId,
         });
       } else if (event.type === "follow_up_failed") {
         const task = tasksRef.current.find((t) => t.id === event.taskId);
-        const fallbackMessage = task?.title || "A follow-up message failed";
+        const language = getLanguage();
+        const fallbackMessage =
+          task?.title || translate(language, "conversation.notices.followUpFailedMessage");
         const reason = String(event.payload?.userMessage || event.payload?.error || "").trim();
         addToast({
           type: "error",
-          title: "Follow-up Failed",
+          title: translate(language, "conversation.notices.followUpFailedTitle"),
           message: reason ? `${fallbackMessage}: ${reason}` : fallbackMessage,
+          language,
+          messageLanguage: task?.title || reason ? undefined : language,
           taskId: event.taskId,
         });
       }
@@ -6298,7 +6345,11 @@ export function App() {
               },
             });
             timelinePage = result?.payload as TaskTimelinePageResult;
-            if (!timelinePage?.events) throw new Error("Remote timeline page was unavailable.");
+            if (!timelinePage?.events) {
+              throw new Error(
+                translate(getLanguage(), "conversation.notices.remoteTimelinePageUnavailable"),
+              );
+            }
           } else {
             timelinePage = await window.electronAPI.getTaskTimelinePage({
               taskId,
@@ -6385,7 +6436,7 @@ export function App() {
           error:
             error instanceof Error && error.message.trim()
               ? error.message
-              : "Failed to load earlier history.",
+              : translate(getLanguage(), "conversation.notices.loadEarlierHistoryFailed"),
         }));
       } finally {
         timelineHistoryLoadInFlightRef.current = false;
@@ -6944,6 +6995,8 @@ export function App() {
 
   const handleSelectWorkspace = useCallback(
     async (workspace: Workspace) => {
+      const language = getLanguage();
+
       if (workspace.id !== currentWorkspaceRef.current?.id && !canLeaveWorkbench()) return;
       if (selectedTaskId && !remoteTaskView && window.electronAPI?.updateTaskWorkspace) {
         try {
@@ -6960,11 +7013,14 @@ export function App() {
           console.error("Failed to update task workspace:", error);
           addToast({
             type: "error",
-            title: "Workspace Error",
+            title: translate(language, "taskStart.workspaceSwitch.workspaceError"),
+            language,
+            // error.message comes from the main process and stays verbatim.
+            messageLanguage: error instanceof Error ? undefined : language,
             message:
               error instanceof Error
                 ? error.message
-                : "Could not apply the workspace to this chat.",
+                : translate(language, "taskStart.workspaceSwitch.couldNotApplyWorkspace"),
           });
           return;
         }
@@ -6982,8 +7038,10 @@ export function App() {
         } catch {
           addToast({
             type: "error",
-            title: "Couldn't move the draft",
-            message: "Your draft is still in this workspace. Try choosing the folder again.",
+            title: translate(language, "taskStart.workspaceSwitch.couldNotMoveDraft"),
+            language,
+            messageLanguage: language,
+            message: translate(language, "taskStart.workspaceSwitch.draftStillHere"),
           });
           return;
         }
@@ -7132,6 +7190,8 @@ export function App() {
     images?: ImageAttachment[],
     workspaceOverride?: Workspace,
   ): Promise<boolean> => {
+    const language = getLanguage();
+
     const effectiveWorkspace = workspaceOverride ?? currentWorkspace;
     const valid = options?.isSubmissionCurrent ?? (() => true);
     if (!effectiveWorkspace || !valid()) return false;
@@ -7149,8 +7209,11 @@ export function App() {
     if (multitaskCommand?.isMultitask && !multitaskCommand.valid) {
       addToast({
         type: "error",
-        title: "Multitask request needed",
-        message: multitaskCommand.error || "Add a request after /multitask.",
+        title: translate(language, "taskStart.createFlow.multitaskRequestNeeded"),
+        language,
+        messageLanguage: language,
+        // The shared /multitask parser's only error text is this same fixed string.
+        message: translate(language, "taskStart.createFlow.addRequestAfterMultitask"),
       });
       return false;
     }
@@ -7171,8 +7234,10 @@ export function App() {
     if (requestedAutonomous && requestedCollaborative) {
       addToast({
         type: "info",
-        title: "Collaborative mode selected",
-        message: "Autonomous mode is disabled when collaborative mode is enabled.",
+        title: translate(language, "taskStart.createFlow.collaborativeModeSelected"),
+        language,
+        messageLanguage: language,
+        message: translate(language, "taskStart.createFlow.collaborativeDisablesAutonomous"),
       });
     }
 
@@ -7272,12 +7337,15 @@ export function App() {
         if (!readiness.modelReady) {
           addToast({
             type: "error",
-            title: "Set up AI first",
-            message:
-              readiness.blockingReason ||
-              "Connect ChatGPT, local Ollama, or an API key before running AI tasks.",
+            title: translate(language, "taskStart.createFlow.setUpAiFirst"),
+            language,
+            messageLanguage: language,
+            // readiness.blockingReason is the fixed string from shared/first-run-readiness.ts.
+            message: readiness.blockingReason
+              ? translate(language, "taskStart.createFlow.firstRunBlockingReason")
+              : translate(language, "taskStart.createFlow.setUpAiFirstHint"),
             action: {
-              label: getFirstRunReadinessActionLabel(readiness),
+              label: translate(language, "taskStart.createFlow.setUpAiAction"),
               callback: () => {
                 setSettingsTab("llm");
                 setCurrentView("settings");
@@ -7349,14 +7417,18 @@ export function App() {
       if (!valid()) return false;
       console.error("Failed to create task:", error);
       // Check if it's an API key error and prompt user to configure settings
-      const errorMessage = error instanceof Error ? error.message : "Failed to create task";
+      const messageLanguage = error instanceof Error ? undefined : language;
+      const errorMessage =
+        error instanceof Error ? error.message : translate(language, "taskStart.createError");
       if (errorMessage.includes("API key") || errorMessage.includes("credentials")) {
         addToast({
           type: "error",
-          title: "Configuration Required",
+          title: translate(language, "taskStart.configurationRequired"),
+          language,
+          messageLanguage,
           message: errorMessage,
           action: {
-            label: "Open Settings",
+            label: translate(language, "taskStart.openSettings"),
             callback: () => {
               setSettingsTab("llm");
               setCurrentView("settings");
@@ -7364,7 +7436,13 @@ export function App() {
           },
         });
       } else {
-        addToast({ type: "error", title: "Task Error", message: errorMessage });
+        addToast({
+          type: "error",
+          title: translate(language, "taskStart.taskError"),
+          language,
+          messageLanguage,
+          message: errorMessage,
+        });
       }
       return false;
     }
@@ -7464,8 +7542,18 @@ export function App() {
       );
     } catch (error) {
       console.error("Failed to send sidechat message:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to send side message";
-      addToast({ type: "error", title: "Side Chat Error", message: errorMessage });
+      const language = getLanguage();
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : translate(language, "conversation.notices.sideChatSendFailed");
+      addToast({
+        type: "error",
+        title: translate(language, "conversation.notices.sideChatTitle"),
+        message: errorMessage,
+        language,
+        messageLanguage: error instanceof Error ? undefined : language,
+      });
       setSideChat((prev) => (prev?.task?.id === sideTaskId ? { ...prev, sending: false } : prev));
       throw error;
     }
@@ -7599,8 +7687,18 @@ export function App() {
       } catch (error) {
         if (sideChatRequestSeqRef.current !== requestSeq) return;
         console.error("Failed to open sidechat:", error);
-        const errorMessage = error instanceof Error ? error.message : "Failed to open side chat";
-        addToast({ type: "error", title: "Side Chat Error", message: errorMessage });
+        const language = getLanguage();
+        const errorMessage =
+          error instanceof Error
+            ? error.message
+            : translate(language, "conversation.notices.sideChatOpenFailed");
+        addToast({
+          type: "error",
+          title: translate(language, "conversation.notices.sideChatTitle"),
+          message: errorMessage,
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
+        });
         setSideChat(null);
       }
     },
@@ -7667,6 +7765,9 @@ export function App() {
     () => scopeEventsToTask(projectionSource, selectedTask?.id),
     [projectionSource, selectedTask?.id],
   );
+  // Declared before the projection memos below so a language switch re-projects the
+  // user-facing labels instead of keeping the previous language in a memorized projection.
+  const { language: interfaceLanguage, t: translateUi } = useTranslation();
   const sharedTaskEventUi = useMemo(
     () =>
       measureRendererPerf("App.sharedTaskEventUi", rendererPerfLoggingEnabled, () =>
@@ -7680,11 +7781,13 @@ export function App() {
           // task fall out of the feed as new events arrived; capTaskEvents already bounds the
           // input, and the full projection measured ~1ms slower on a 1,200-event task.
           liveWindowSize: MAX_TIMELINE_HISTORY_EVENTS,
+          language: interfaceLanguage,
         }),
       ),
     [
       currentWorkspace?.id,
       currentWorkspace?.path,
+      interfaceLanguage,
       projectedTaskEvents,
       rendererPerfLoggingEnabled,
       selectedTask,
@@ -7713,11 +7816,13 @@ export function App() {
         workspace: currentWorkspace,
         verboseSteps: false,
         isReplayMode: true,
+        language: interfaceLanguage,
       }),
     );
   }, [
     currentWorkspace?.id,
     currentWorkspace?.path,
+    interfaceLanguage,
     replayControls.isReplayMode,
     replayControls.replayEvents,
     rendererPerfLoggingEnabled,
@@ -7843,12 +7948,14 @@ export function App() {
             },
           };
           if (fallbackEvents.length >= TASK_TIMELINE_MAX_PAGE_LIMIT) {
+            const language = getLanguage();
             addToast({
               id: `remote-history-limited:${remote.deviceId}:${taskId}`,
               type: "warning",
-              title: "Earlier remote history unavailable",
-              message:
-                "This device uses an older history API. The newest 600 events are shown; earlier events require updating that device.",
+              title: translate(language, "conversation.notices.remoteHistoryLimitedTitle"),
+              message: translate(language, "conversation.notices.remoteHistoryLimitedMessage"),
+              language,
+              messageLanguage: language,
             });
           }
         }
@@ -7877,10 +7984,13 @@ export function App() {
         setRightSidebarCollapsed(true);
       } catch (error) {
         console.error("Failed to open remote task view:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Remote task unavailable",
-          message: "Could not load the remote task history for this device.",
+          title: translate(language, "conversation.notices.remoteTaskUnavailableTitle"),
+          message: translate(language, "conversation.notices.remoteTaskUnavailableMessage"),
+          language,
+          messageLanguage: language,
         });
       }
     },
@@ -7987,8 +8097,7 @@ export function App() {
       return true;
     } catch (error: unknown) {
       console.error("Failed to send message:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to send message";
-      addToast({ type: "error", title: "Error", message: errorMessage });
+      addToast(taskActionErrorNotice(error, "sendFailed", getLanguage()));
       return false;
     }
   };
@@ -8027,19 +8136,14 @@ export function App() {
       }
     } catch (error: unknown) {
       console.error("Failed to cancel task:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to cancel task";
-      addToast({ type: "error", title: "Error", message: errorMessage });
+      addToast(taskActionErrorNotice(error, "cancelFailed", getLanguage()));
     }
   };
 
   const handleWrapUpTask = async () => {
     if (!selectedTaskId) return;
     if (remoteTaskView) {
-      addToast({
-        type: "info",
-        title: "Remote session view",
-        message: "Wrap up from the remote device directly is not available yet.",
-      });
+      addToast(remoteWrapUpNotice(getLanguage()));
       return;
     }
 
@@ -8052,8 +8156,7 @@ export function App() {
       }
     } catch (error: unknown) {
       console.error("Failed to wrap up task:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to wrap up task";
-      addToast({ type: "error", title: "Error", message: errorMessage });
+      addToast(taskActionErrorNotice(error, "wrapUpFailed", getLanguage()));
     }
   };
 
@@ -8079,6 +8182,8 @@ export function App() {
     attachments: PendingAttachment[] = [],
     taskOptions?: { accessProfileId?: AccessProfileId } & BuildCheckoutOptions,
   ): Promise<boolean> => {
+    const language = getLanguage();
+
     let workspace = currentWorkspace;
     if (!workspace) {
       try {
@@ -8086,7 +8191,13 @@ export function App() {
         setCurrentWorkspace(workspace);
       } catch (error) {
         console.error("Failed to get workspace for idea:", error);
-        addToast({ type: "error", title: "Error", message: "Could not create session" });
+        addToast({
+          type: "error",
+          title: translate(language, "taskStart.createFlow.errorTitle"),
+          language,
+          messageLanguage: language,
+          message: translate(language, "taskStart.createFlow.couldNotCreateSession"),
+        });
         return false;
       }
     }
@@ -8101,13 +8212,24 @@ export function App() {
         if (prepared.extractionWarnings.length > 0) {
           addToast({
             type: "warning",
-            title: "Some attachments could not be read",
-            message: `${prepared.extractionWarnings.join(", ")} were attached, but their content may be incomplete.`,
+            title: translate(language, "taskStart.createFlow.someAttachmentsUnreadable"),
+            language,
+            messageLanguage: language,
+            // extractionWarnings holds file names (user data), kept verbatim.
+            message: translate(language, "taskStart.createFlow.attachmentsPartial", {
+              names: prepared.extractionWarnings.join(", "),
+            }),
           });
         }
       } catch (error) {
         console.error("Failed to attach files:", error);
-        addToast({ type: "error", title: "Error", message: "Could not attach files" });
+        addToast({
+          type: "error",
+          title: translate(language, "taskStart.createFlow.errorTitle"),
+          language,
+          messageLanguage: language,
+          message: translate(language, "taskStart.createFlow.couldNotAttachFiles"),
+        });
         return false;
       }
     }
@@ -8275,11 +8397,16 @@ export function App() {
         }
       } catch (error) {
         console.error("Failed to set the conversation model:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Model not changed",
+          title: translate(language, "conversation.notices.modelNotChangedTitle"),
           message:
-            error instanceof Error ? error.message : "Could not change this conversation's model.",
+            error instanceof Error
+              ? error.message
+              : translate(language, "conversation.notices.modelNotChangedMessage"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
       }
       return;
@@ -8534,10 +8661,16 @@ export function App() {
         await loadBotConversations();
       } catch (error) {
         console.error("Failed to create bot conversation:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not start conversation",
-          message: error instanceof Error ? error.message : "Please try again.",
+          title: translate(language, "conversation.notices.startConversationFailedTitle"),
+          message:
+            error instanceof Error
+              ? error.message
+              : translate(language, "conversation.notices.tryAgain"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
       }
     },
@@ -8572,10 +8705,13 @@ export function App() {
       const workspaceId = currentWorkspace?.id;
       if (openingBotRef.current) return;
       if (!workspaceId) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not open bot",
-          message: "Select a workspace first, then open the bot again.",
+          title: translate(language, "conversation.notices.openBotFailedTitle"),
+          message: translate(language, "conversation.notices.openBotSelectWorkspace"),
+          language,
+          messageLanguage: language,
         });
         return;
       }
@@ -8616,7 +8752,7 @@ export function App() {
           selectedTaskHasRecoveryBranch || !selectedBotTask ? latestBotTask : selectedBotTask;
         if (botTask) botTask = await continueBotConversationInWorkspace(botTask, workspaceId);
         if (botTask && !matchesBotConversation(botTask, workspaceId, bot.id)) {
-          throw new Error("Restart CoWork OS to load the updated bot transcript service.");
+          throw new Error(translate(getLanguage(), "conversation.notices.restartBotTranscript"));
         }
         clearRemoteTaskView();
         if (botTask) {
@@ -8644,13 +8780,16 @@ export function App() {
         await loadBotConversations();
       } catch (error) {
         console.error("Failed to open bot transcript:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not open bot",
+          title: translate(language, "conversation.notices.openBotFailedTitle"),
           message:
             error instanceof Error
               ? error.message
-              : "Please try again. Your bot transcript has not been changed.",
+              : translate(language, "conversation.notices.openBotTranscriptUnchanged"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
       } finally {
         openingBotRef.current = false;
@@ -8671,18 +8810,24 @@ export function App() {
     async (task: Task) => {
       const workspaceId = currentWorkspace?.id;
       if (!workspaceId) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Select a workspace first",
-          message: "Bot recovery needs an active workspace so the replacement stays local.",
+          title: translate(language, "conversation.notices.selectWorkspaceTitle"),
+          message: translate(language, "conversation.notices.botRecoveryNeedsWorkspace"),
+          language,
+          messageLanguage: language,
         });
         return;
       }
       if (!window.electronAPI?.reopenBotConversation) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Restart CoWork OS to recover this bot",
-          message: "The recovery control is not available in this running app instance yet.",
+          title: translate(language, "conversation.notices.restartToRecoverTitle"),
+          message: translate(language, "conversation.notices.recoveryUnavailable"),
+          language,
+          messageLanguage: language,
         });
         return;
       }
@@ -8707,20 +8852,25 @@ export function App() {
         void selectTaskAfterDraftFlush(reopened.id);
         setCurrentView("main");
         await loadBotConversations();
+        const language = getLanguage();
         addToast({
           type: "success",
-          title: "Bot conversation reopened",
-          message:
-            "The old transcript was preserved and a fresh workspace-local conversation is ready.",
+          title: translate(language, "conversation.notices.botReopenedTitle"),
+          message: translate(language, "conversation.notices.botReopenedMessage"),
+          language,
+          messageLanguage: language,
         });
       } catch (error) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not recover bot conversation",
+          title: translate(language, "conversation.notices.recoverBotFailedTitle"),
           message:
             error instanceof Error
               ? error.message.replace(/^BOT_[A-Z_]+:\s*/, "")
-              : "The old transcript was preserved. Try again or repair the bot team.",
+              : translate(language, "conversation.notices.recoverBotFailedMessage"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
       }
     },
@@ -8775,13 +8925,15 @@ export function App() {
         })) as Task | null;
         if (!forked?.id) return false;
         void refreshTaskLists();
+        const language = getLanguage();
         addToastRef.current({
           type: "success",
-          title: "Running in the background",
+          title: translate(language, "conversation.notices.runningInBackgroundTitle"),
           message: forked.title,
+          language,
           taskId: forked.id,
           action: {
-            label: "Open",
+            label: translate(language, "conversation.notices.openAction"),
             callback: () => handleSelectTaskFromShell(forked.id),
             dismissOnClick: true,
           },
@@ -8794,14 +8946,14 @@ export function App() {
     },
     [handleSelectTaskFromShell, refreshTaskLists],
   );
-  const notifySidebarDestinationUnavailable = useCallback((label: string) => {
-    addToastRef.current({
-      id: "sidebar-destination-unavailable",
-      type: "info",
-      title: `${label} is unavailable`,
-      message: `${label} requires a host service that is unavailable in this session.`,
-    });
-  }, []);
+  const notifySidebarDestinationUnavailable = useCallback(
+    (target: SidebarDestinationToastTarget) => {
+      // Resolved with the active language at emit time, so the toast shows the same
+      // localized destination name as SidebarRail ("Ajustes", not "Settings").
+      addToastRef.current(buildSidebarDestinationUnavailableToast(target, getLanguage()));
+    },
+    [],
+  );
 
   const handleSidebarNavigate = useCallback(
     (id: SidebarDestinationId) => {
@@ -8809,7 +8961,7 @@ export function App() {
       const available = isSidebarDestinationAvailable(destination);
       // Agents still shows the bot roster when the host cannot open the hub.
       if (!available && destination.panel !== "bots") {
-        notifySidebarDestinationUnavailable(destination.label);
+        notifySidebarDestinationUnavailable(destination);
         return;
       }
       setSidebarPanelTab(destination.panel === "bots" ? "bots" : "sessions");
@@ -8878,7 +9030,7 @@ export function App() {
 
   const handleSidebarRailOpenSettings = useCallback(() => {
     if (!hasHostMethod("getLLMSettings") || !hasHostMethod("getLLMConfigStatus")) {
-      notifySidebarDestinationUnavailable("Settings");
+      notifySidebarDestinationUnavailable("settings");
       return;
     }
     setCurrentView("settings");
@@ -9034,10 +9186,11 @@ export function App() {
   openTaskByIdRef.current = openTaskById;
 
   const reportMissingSearchMessage = useCallback(() => {
+    const language = getLanguage();
     addToastRef.current({
       type: "info",
-      title: "Opened the conversation",
-      message: "The exact message location is unavailable for this search result.",
+      title: translate(language, "commandMenu.messageSearch.openedConversation"),
+      message: translate(language, "commandMenu.messageSearch.exactLocationUnavailable"),
     });
   }, []);
   const onTranscriptSearchJumpResult = useCallback(
@@ -9060,10 +9213,11 @@ export function App() {
       const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
       if (!isCurrent()) return;
       if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
+        const language = getLanguage();
         addToast({
           type: "info",
-          title: "Conversation unavailable",
-          message: "This conversation is no longer available in this workspace.",
+          title: translate(language, "commandMenu.messageSearch.conversationUnavailable"),
+          message: translate(language, "commandMenu.messageSearch.conversationUnavailableMessage"),
         });
         return;
       }
@@ -9103,10 +9257,11 @@ export function App() {
       if (!context) reportMissingSearchMessage();
     } catch {
       if (isCurrent()) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not open conversation",
-          message: "Try opening the search result again.",
+          title: translate(language, "commandMenu.messageSearch.couldNotOpen"),
+          message: translate(language, "commandMenu.messageSearch.couldNotOpenMessage"),
         });
       }
     }
@@ -9122,10 +9277,15 @@ export function App() {
       if (!task) throw new Error("The source task is no longer available.");
       await openTaskById(taskId, task);
     } catch (error) {
+      const language = getLanguage();
       addToast({
         type: "error",
-        title: "Could not open source task",
-        message: ipcErrorMessage(error) || "The source task is unavailable.",
+        title: translate(language, "conversation.notices.openSourceTaskFailedTitle"),
+        message:
+          ipcErrorMessage(error) ||
+          translate(language, "conversation.notices.openSourceTaskUnavailableMessage"),
+        language,
+        messageLanguage: ipcErrorMessage(error) ? undefined : language,
       });
     }
   };
@@ -9140,7 +9300,7 @@ export function App() {
     } else if (selectedTaskId && shouldUseFreshTempWorkspaceForNewSession(destination)) {
       destination = await window.electronAPI.getTempWorkspace({ createNew: true });
     }
-    if (!destination) throw new Error("Choose a workspace for the new task.");
+    if (!destination) throw new Error(translate(getLanguage(), "taskStart.chooseWorkspace"));
     await composerDraft.flush();
     await prepareArtifactDraft(destination.id, file.metadata.artifactId);
     if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
@@ -9157,6 +9317,7 @@ export function App() {
 
   // Command menu (Cmd/Ctrl+K): actions, loaded sessions, Settings sections and message text.
   const sessionCommands = useSyncExternalStore(subscribeSessionCommands, getSessionCommands);
+  const appShell = appShellCopy[interfaceLanguage];
   const meetingRecorder = useMeetingRecorder();
   const meetingRecorderState = meetingRecorder.available
     ? (meetingRecorder.status?.state ?? "idle")
@@ -9166,22 +9327,25 @@ export function App() {
     return [
       {
         id: "new-session",
-        title: "New session",
-        keywords: ["new task", "create", "start", "chat"],
+        title: translateUi("sessionEntry.newSession"),
+        language: interfaceLanguage,
+        keywords: translateUi("sessionEntry.searchKeywords"),
         shortcut: isMac ? "⌘N" : undefined,
         action: { type: "new-session" },
       },
       {
         id: "open-settings",
-        title: "Open Settings",
-        keywords: ["preferences", "options", "configure"],
+        title: translateUi("commandMenu.actions.openSettings"),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.openSettingsKeywords"),
         shortcut: isMac ? "⌘," : undefined,
         action: { type: "open-settings" },
       },
       ...currentWorkspaceApps.map((app) => ({
         id: `open-personal-app-${app.id}`,
-        title: `Open ${app.definition.name}`,
-        keywords: ["my apps", "personal app"],
+        title: translateUi("commandMenu.actions.openApp", { appName: app.definition.name }),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.openAppKeywords"),
         action: { type: "open-personal-app" as const, appId: app.id },
       })),
       ...SIDEBAR_DESTINATIONS.filter(
@@ -9190,29 +9354,35 @@ export function App() {
           isSidebarDestinationAvailable(destination),
       ).map((destination) => ({
         id: `go-${destination.id}`,
-        title: `Go to ${destination.label}`,
-        keywords: ["open", "show", "navigate"],
+        title: translateUi("commandMenu.actions.goTo", {
+          destinationName: sidebarDestinationLabel(destination, interfaceLanguage),
+        }),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.goToKeywords"),
         action: { type: "navigate" as const, destination: destination.id },
       })),
       {
         id: "next-attention-session",
-        title: "Next session that needs you",
-        keywords: ["unread", "attention", "waiting", "approval", "question", "finished"],
+        title: translateUi("commandMenu.actions.nextAttention"),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.nextAttentionKeywords"),
         shortcut: isMac ? "⌘⇧U" : "Ctrl+Shift+U",
         action: { type: "next-attention-session" },
       },
       {
         id: "mark-all-read",
-        title: "Mark all sessions as read",
-        keywords: ["clear", "unread", "dots", "seen"],
+        title: translateUi("commandMenu.actions.markAllRead"),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.markAllReadKeywords"),
         action: { type: "mark-all-read" },
       },
       ...(meetingRecorderState === "idle"
         ? [
             {
               id: "meeting-recorder-start",
-              title: "Record a meeting",
-              keywords: ["meeting", "record", "transcript", "notes", "call", "audio"],
+              title: translateUi("commandMenu.actions.recordMeeting"),
+              language: interfaceLanguage,
+              keywords: translateUi("commandMenu.actions.recordMeetingKeywords"),
               action: { type: "meeting-recorder" as const, command: "start" as const },
             },
           ]
@@ -9220,16 +9390,18 @@ export function App() {
           ? [
               {
                 id: "meeting-recorder-stop",
-                title: "Stop recording the meeting and save it",
-                keywords: ["meeting", "record", "stop", "save"],
+                title: translateUi("commandMenu.actions.stopRecordingMeeting"),
+                language: interfaceLanguage,
+                keywords: translateUi("commandMenu.actions.stopRecordingKeywords"),
                 action: { type: "meeting-recorder" as const, command: "stop" as const },
               },
             ]
           : []),
       {
         id: "show-shortcuts",
-        title: "Keyboard shortcuts",
-        keywords: ["keys", "hotkeys", "help"],
+        title: translateUi("commandMenu.actions.keyboardShortcuts"),
+        language: interfaceLanguage,
+        keywords: translateUi("commandMenu.actions.keyboardShortcutsKeywords"),
         shortcut: isMac ? "⌘/" : "Ctrl+/",
         action: { type: "show-shortcuts" },
       },
@@ -9246,16 +9418,21 @@ export function App() {
     ];
   }, [
     currentView,
+    interfaceLanguage,
     meetingRecorderState,
     currentWorkspaceApps,
     selectedTaskId,
     sessionCommands,
+    translateUi,
     sidebarDestinationContext,
   ]);
   const keyboardShortcuts = useMemo(
     () =>
-      buildKeyboardShortcuts(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
-    [],
+      buildKeyboardShortcuts(
+        typeof navigator !== "undefined" && /Mac/i.test(navigator.platform),
+        interfaceLanguage,
+      ),
+    [interfaceLanguage],
   );
   const commandMenuTasks = useMemo(
     () => tasks.filter((task) => !task.parentTaskId && shouldShowTaskInSidebarSessions(task)),
@@ -9284,8 +9461,8 @@ export function App() {
       type: "info",
       title:
         attentionWaitingIdsRef.current.length > 0
-          ? "No other session needs you"
-          : "No sessions need you",
+          ? translate(getLanguage(), "commandMenu.actions.noOtherSessionNeedsYou")
+          : translate(getLanguage(), "commandMenu.actions.noSessionsNeedYou"),
       durationMs: 2500,
     });
   }, [openTaskById]);
@@ -9310,7 +9487,10 @@ export function App() {
           .catch((error: unknown) =>
             addToastRef.current({
               type: "error",
-              title: error instanceof Error ? error.message : "The meeting recorder failed.",
+              title:
+                error instanceof Error
+                  ? error.message
+                  : translate(getLanguage(), "commandMenu.messageSearch.meetingRecorderFailed"),
               durationMs: 5000,
             }),
           );
@@ -9404,13 +9584,16 @@ export function App() {
           workspaceId,
         );
       } catch (error) {
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not open bot conversation",
+          title: translate(language, "conversation.notices.openBotConversationFailedTitle"),
           message:
             error instanceof Error
               ? error.message.replace(/^BOT_[A-Z_]+:\s*/, "")
-              : "The old transcript was preserved. Try again or reopen the bot team.",
+              : translate(language, "conversation.notices.openBotConversationFailedMessage"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
         return;
       }
@@ -9493,10 +9676,16 @@ export function App() {
         setCurrentView("main");
       } catch (error) {
         console.error("Failed to open bot deeplink:", error);
+        const language = getLanguage();
         addToast({
           type: "error",
-          title: "Could not open bot conversation",
-          message: error instanceof Error ? error.message : "Please try again.",
+          title: translate(language, "conversation.notices.openBotConversationFailedTitle"),
+          message:
+            error instanceof Error
+              ? error.message
+              : translate(language, "conversation.notices.tryAgain"),
+          language,
+          messageLanguage: error instanceof Error ? undefined : language,
         });
       }
     },
@@ -9860,8 +10049,9 @@ export function App() {
             className="title-bar-btn title-bar-history-btn"
             onClick={handleNavigateBack}
             disabled={!canNavigateBack}
-            title="Back"
-            aria-label="Back"
+            title={translateUi("appShell.titleBar.back")}
+            aria-label={translateUi("appShell.titleBar.back")}
+            lang={interfaceLanguage}
           >
             <ArrowLeft size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -9870,8 +10060,9 @@ export function App() {
             className="title-bar-btn title-bar-history-btn"
             onClick={() => handleNavigateHistory(1)}
             disabled={!navigationAvailability.canGoForward}
-            title="Forward"
-            aria-label="Forward"
+            title={translateUi("appShell.titleBar.forward")}
+            aria-label={translateUi("appShell.titleBar.forward")}
+            lang={interfaceLanguage}
           >
             <ArrowRight size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
@@ -9884,8 +10075,17 @@ export function App() {
               setLeftSidebarCollapsed(!leftSidebarCollapsed);
             }}
             hidden={!SIDEBAR_SHELL_VIEWS.has(currentView)}
-            title={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-            aria-label={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+            title={
+              leftSidebarCollapsed
+                ? translateUi("appShell.titleBar.showSidebar")
+                : translateUi("appShell.titleBar.hideSidebar")
+            }
+            aria-label={
+              leftSidebarCollapsed
+                ? translateUi("appShell.titleBar.showSidebar")
+                : translateUi("appShell.titleBar.hideSidebar")
+            }
+            lang={interfaceLanguage}
           >
             <svg
               aria-hidden="true"
@@ -9929,8 +10129,9 @@ export function App() {
             <button
               type="button"
               className="title-bar-btn title-bar-search"
-              title="Search sessions, messages, files and commands"
-              aria-label="Search and commands"
+              lang={interfaceLanguage}
+              title={translateUi("commandMenu.searchButton.title")}
+              aria-label={translateUi("commandMenu.searchButton.ariaLabel")}
               aria-haspopup="dialog"
               aria-keyshortcuts={macShortcuts ? "Meta+k" : "Control+k"}
               onClick={() => {
@@ -9940,7 +10141,7 @@ export function App() {
               }}
             >
               <MagnifyingGlassIcon size={16} aria-hidden="true" />
-              <span>Search CoWork</span>
+              <span>{translateUi("commandMenu.searchButton.label")}</span>
               <kbd>{macShortcuts ? "⌘K" : "Ctrl K"}</kbd>
             </button>
           )}
@@ -9957,10 +10158,11 @@ export function App() {
               type="button"
               className="title-bar-btn title-bar-browser-signout"
               onClick={() => window.dispatchEvent(new Event("cowork-browser-sign-out"))}
-              title="Sign out of this browser"
-              aria-label="Sign out of this browser"
+              title={translateUi("appShell.titleBar.signOutBrowser")}
+              aria-label={translateUi("appShell.titleBar.signOutBrowser")}
+              lang={interfaceLanguage}
             >
-              Sign out
+              {translateUi("appShell.titleBar.signOut")}
             </button>
           )}
           {/* Browser, terminal, theme and density sit behind one "More" button;
@@ -9971,7 +10173,7 @@ export function App() {
                 ? [
                     {
                       id: "browser",
-                      label: "Open browser",
+                      label: translateUi("appShell.titleBar.openBrowser"),
                       icon: <Globe />,
                       onSelect: () =>
                         setBrowserWorkbenchRequest({
@@ -9987,7 +10189,7 @@ export function App() {
                 ? [
                     {
                       id: "terminal",
-                      label: "Terminal",
+                      label: translateUi("appShell.titleBar.terminal"),
                       icon: <SquareTerminal />,
                       active: terminalTabsOpen,
                       onSelect: () => setTerminalTabsOpen((open) => !open),
@@ -9998,8 +10200,8 @@ export function App() {
                 id: "theme",
                 label:
                   getEffectiveTheme(themeMode) === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode",
+                    ? translateUi("appShell.titleBar.switchToLightMode")
+                    : translateUi("appShell.titleBar.switchToDarkMode"),
                 icon: getEffectiveTheme(themeMode) === "dark" ? <Sun /> : <Moon />,
                 onSelect: () =>
                   handleThemeChange(getEffectiveTheme(themeMode) === "dark" ? "light" : "dark"),
@@ -10010,7 +10212,7 @@ export function App() {
                 ? [
                     {
                       id: "density",
-                      label: "Switch to Focused mode",
+                      label: translateUi("appShell.titleBar.switchToFocusedMode"),
                       icon: <PanelTop />,
                       onSelect: () => handleUiDensityChange("focused"),
                     },
@@ -10026,8 +10228,17 @@ export function App() {
                 type="button"
                 className="title-bar-btn title-bar-panel-toggle"
                 onClick={handleRightSidebarToggle}
-                title={effectiveRightCollapsed ? "Show panel" : "Hide panel"}
-                aria-label={effectiveRightCollapsed ? "Show panel" : "Hide panel"}
+                title={
+                  effectiveRightCollapsed
+                    ? translateUi("appShell.titleBar.showPanel")
+                    : translateUi("appShell.titleBar.hidePanel")
+                }
+                aria-label={
+                  effectiveRightCollapsed
+                    ? translateUi("appShell.titleBar.showPanel")
+                    : translateUi("appShell.titleBar.hidePanel")
+                }
+                lang={interfaceLanguage}
               >
                 <svg
                   aria-hidden="true"
@@ -10047,7 +10258,8 @@ export function App() {
                 {effectiveRightCollapsed && unseenOutputCount > 0 && (
                   <span
                     className="title-bar-output-badge"
-                    aria-label={`${unseenOutputCount} new outputs`}
+                    aria-label={appShell.titleBar.newOutputs(unseenOutputCount)}
+                    lang={interfaceLanguage}
                   >
                     {unseenOutputCount > 9 ? "9+" : unseenOutputCount}
                   </span>
@@ -10057,12 +10269,12 @@ export function App() {
         </div>
         {/* Windows custom window controls (minimize, maximize, close) */}
         {isWindows && !isBrowserHost && (
-          <div className="win-controls">
+          <div className="win-controls" lang={interfaceLanguage}>
             <button
               type="button"
               className="win-control-btn"
               onClick={() => window.electronAPI.windowMinimize()}
-              aria-label="Minimize"
+              aria-label={translateUi("appShell.titleBar.minimize")}
             >
               <svg viewBox="0 0 10 10" aria-hidden="true">
                 <line x1="0" y1="5" x2="10" y2="5" />
@@ -10072,7 +10284,7 @@ export function App() {
               type="button"
               className="win-control-btn"
               onClick={() => window.electronAPI.windowMaximize()}
-              aria-label="Maximize"
+              aria-label={translateUi("appShell.titleBar.maximize")}
             >
               <svg viewBox="0 0 10 10" aria-hidden="true">
                 <rect x="0.5" y="0.5" width="9" height="9" />
@@ -10082,7 +10294,7 @@ export function App() {
               type="button"
               className="win-control-btn win-close"
               onClick={() => window.electronAPI.windowClose()}
-              aria-label="Close"
+              aria-label={translateUi("appShell.titleBar.close")}
             >
               <svg viewBox="0 0 10 10" aria-hidden="true">
                 <line x1="0" y1="0" x2="10" y2="10" />
@@ -10095,10 +10307,10 @@ export function App() {
       {SIDEBAR_SHELL_VIEWS.has(currentView) && (
         <>
           {isBrowserHost && !browserProviderReady && currentView !== "git" && (
-            <section className="browser-provider-notice" role="status">
+            <section className="browser-provider-notice" role="status" lang={interfaceLanguage}>
               <div>
-                <strong>No model provider is configured on this host.</strong>
-                <span>Connect a provider before starting tasks from this browser.</span>
+                <strong>{translateUi("appShell.providerNotice.noProvider")}</strong>
+                <span>{translateUi("appShell.providerNotice.connectProvider")}</span>
               </div>
               <button
                 type="button"
@@ -10107,7 +10319,7 @@ export function App() {
                   setCurrentView("settings");
                 }}
               >
-                Open AI &amp; Models
+                {translateUi("appShell.providerNotice.openAiModels")}
               </button>
             </section>
           )}

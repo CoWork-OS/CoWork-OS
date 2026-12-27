@@ -1,7 +1,10 @@
 import { messageMenuRef } from "./message-menu-source";
 import { generatedPlanStepLabel } from "../../../shared/generated-plan-steps";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
+import { localizeOutcomeFollowUp, localizeOutcomeLabel } from "../../utils/localized-status";
 import React from "react";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
@@ -15,7 +18,6 @@ import { isVerificationStepDescription } from "../../../shared/plan-utils";
 import { formatProviderErrorForDisplay } from "../../../shared/provider-error-format";
 import {
   buildSpawnInstructionsPreview,
-  formatSpawnRecapLine,
   formatSpawnedAgentLabel,
 } from "../../../shared/subagent-presentation";
 import { parseCodeBlockRunMessage } from "../../../shared/terminal-output-text";
@@ -23,6 +25,8 @@ import { formatTimelineActivityLabel } from "../../../shared/timeline-v2";
 import { sanitizeToolCallTextFromAssistant } from "../../../shared/tool-call-text-sanitizer";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { DEFAULT_QUIRKS } from "../../../shared/types";
+import type { SupportedLanguage } from "../../i18n";
+import { conversationFlowCopy } from "../../i18n/conversation-flow";
 import type { AgentContext } from "../../hooks/useAgentContext";
 import { getAgentMessageReceipt } from "../../utils/agent-message-receipt";
 import { getMessage } from "../../utils/agentMessages";
@@ -125,6 +129,7 @@ export function ClickableFilePath({
   className?: string;
   onOpenViewer?: (path: string) => void;
 }) {
+  const { t } = useTranslation();
   const { openFileActionMenu, menu: fileActionMenu } = useFileActionMenu({
     workspacePath,
     onOpenInPanel: workspacePath ? onOpenViewer : undefined,
@@ -165,11 +170,11 @@ export function ClickableFilePath({
         className={`clickable-file-path ${className}`}
         role="link"
         tabIndex={0}
-        aria-label={`Open ${fileName}`}
+        aria-label={t("conversationFlow.timeline.openFileName", { fileName })}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         onContextMenu={handleContextMenu}
-        title={`${path}\n\nClick to open • Right-click for more options`}
+        title={t("conversationFlow.timeline.clickToOpenTitle", { path })}
       >
         {fileName}
       </span>
@@ -181,9 +186,16 @@ export function ClickableFilePath({
 /**
  * Truncate long text for display, with expand option handled via CSS
  */
-export function truncateForDisplay(text: string, maxLength: number = 2000): string {
+export function truncateForDisplay(
+  text: string,
+  maxLength: number = 2000,
+  language: SupportedLanguage = "en",
+): string {
   if (!text || text.length <= maxLength) return text;
-  return text.slice(0, maxLength) + "\n\n... [content truncated for display]";
+  return (
+    text.slice(0, maxLength) +
+    `\n\n... ${translate(language, "conversationFlow.timeline.contentTruncated")}`
+  );
 }
 
 export function coerceStepFailureText(value: unknown): string {
@@ -206,30 +218,43 @@ export function unwrapTaskFailureText(reason: string): string {
     .trim();
 }
 
-export function formatCompletionGuardFailureTitle(reason: string): string | null {
+export function formatCompletionGuardFailureTitle(
+  reason: string,
+  language: SupportedLanguage = "en",
+): string | null {
   const unwrapped = unwrapTaskFailureText(reason);
   if (/^Task missing verification evidence\b/i.test(unwrapped))
-    return "Verification evidence missing";
-  if (/^Task missing direct answer\b/i.test(unwrapped)) return "Direct answer missing";
-  if (/^Task missing artifact evidence\b/i.test(unwrapped)) return "Output artifact missing";
-  if (/^Task missing execution evidence\b/i.test(unwrapped)) return "Execution evidence missing";
+    return translate(language, "conversationFlow.timeline.verificationEvidenceMissing");
+  if (/^Task missing direct answer\b/i.test(unwrapped))
+    return translate(language, "conversationFlow.timeline.directAnswerMissing");
+  if (/^Task missing artifact evidence\b/i.test(unwrapped))
+    return translate(language, "conversationFlow.timeline.outputArtifactMissing");
+  if (/^Task missing execution evidence\b/i.test(unwrapped))
+    return translate(language, "conversationFlow.timeline.executionEvidenceMissing");
   if (/^Task missing required tool evidence\b/i.test(unwrapped))
-    return "Required tool evidence missing";
+    return translate(language, "conversationFlow.timeline.requiredToolEvidenceMissing");
   return null;
 }
 
-export function formatTimelineErrorTitleForDisplay(message: string): string {
-  return formatCompletionGuardFailureTitle(message) || message;
+export function formatTimelineErrorTitleForDisplay(
+  message: string,
+  language: SupportedLanguage = "en",
+): string {
+  return formatCompletionGuardFailureTitle(message, language) || message;
 }
 
-export function formatStepFailedTitleForDisplay(payload: Payload): string {
+export function formatStepFailedTitleForDisplay(
+  payload: Payload,
+  language: SupportedLanguage = "en",
+): string {
+  const t = conversationFlowCopy[language].timeline;
   const step = payload?.step && typeof payload.step === "object" ? payload.step : {};
   const description = coerceStepFailureText((step as Payload).description);
   const reason =
     coerceStepFailureText(payload?.reason) ||
     coerceStepFailureText((step as Payload).error) ||
     coerceStepFailureText(payload?.error);
-  const guardTitle = formatCompletionGuardFailureTitle(reason || description);
+  const guardTitle = formatCompletionGuardFailureTitle(reason || description, language);
   if (guardTitle) return guardTitle;
 
   if (
@@ -238,42 +263,50 @@ export function formatStepFailedTitleForDisplay(payload: Payload): string {
     normalizeStepFailureTextForComparison(description) ===
       normalizeStepFailureTextForComparison(reason)
   ) {
-    return "Step failed";
+    return translate(language, "conversationFlow.timeline.stepFailed");
   }
 
-  return `Step failed: ${condenseStepText(description || reason || "Unknown step")}`;
+  return translate(language, "conversationFlow.timeline.stepFailedColon", {
+    text: condenseStepText(description || reason || t.unknownStep),
+  });
 }
 
-export function formatStepContractEscalatedMessage(reason: string): string {
+export function formatStepContractEscalatedMessage(
+  reason: string,
+  language: SupportedLanguage = "en",
+): string {
   const r = reason.trim().toLowerCase();
   switch (r) {
     case "end_turn_before_required_mutation":
-      return "Still working on this step — waiting for the first file write";
+      return translate(language, "conversationFlow.timeline.stillWorkingFirstWrite");
     case "loop_warning_threshold_reached":
-      return "Trying a different approach";
+      return translate(language, "conversationFlow.timeline.tryingDifferentApproach");
     case "mutation_starvation_guard":
-      return "Waiting for file activity to begin";
+      return translate(language, "conversationFlow.timeline.waitingFileActivity");
     case "first_write_checkpoint_no_attempt":
-      return "Nudging agent to begin writing";
+      return translate(language, "conversationFlow.timeline.nudgingAgent");
     case "first_write_checkpoint_failed":
-      return "Retrying the file write";
+      return translate(language, "conversationFlow.timeline.retryingFileWrite");
     default:
-      return "Adjusting approach";
+      return translate(language, "conversationFlow.timeline.adjustingApproach");
   }
 }
 
-export function getSummaryStageLabel(stage: string): string | null {
+export function getSummaryStageLabel(
+  stage: string,
+  language: SupportedLanguage = "en",
+): string | null {
   switch (stage.trim().toUpperCase()) {
     case "DISCOVER":
-      return "Planning the approach";
+      return translate(language, "conversationFlow.timeline.stageDiscover");
     case "BUILD":
-      return "Working on your request";
+      return translate(language, "conversationFlow.timeline.stageBuild");
     case "VERIFY":
-      return "Checking results";
+      return translate(language, "conversationFlow.timeline.stageVerify");
     case "FIX":
-      return "Applying fixes";
+      return translate(language, "conversationFlow.timeline.stageFix");
     case "DELIVER":
-      return "Preparing final response";
+      return translate(language, "conversationFlow.timeline.stageDeliver");
     default:
       return null;
   }
@@ -369,11 +402,14 @@ function formatCompactionDuration(value: number): string {
   return `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}s`;
 }
 
-function renderCompactionDetails(event: TaskEvent): React.ReactNode {
+function renderCompactionDetails(
+  event: TaskEvent,
+  language: SupportedLanguage = "en",
+): React.ReactNode {
   const details = getCompactionDetailsPayload(event);
   const effectiveType = getEffectiveTaskEventType(event);
   const isFailure = effectiveType === "context_compaction_failed";
-  const summary = details.summary ? truncateForDisplay(details.summary, 6000) : "";
+  const summary = details.summary ? truncateForDisplay(details.summary, 6000, language) : "";
   const messageCount = details.summarizedMessages ?? details.removedMessages;
   const hasStats =
     details.tokensBefore !== undefined ||
@@ -386,55 +422,107 @@ function renderCompactionDetails(event: TaskEvent): React.ReactNode {
 
   return (
     <div className={`event-details context-summary${isFailure ? " event-details-failure" : ""}`}>
-      {details.reason ? <div>Reason: {details.reason}</div> : null}
-      {details.trigger ? <div>Trigger: {details.trigger}</div> : null}
-      {details.phase ? <div>Phase: {details.phase}</div> : null}
+      {details.reason ? (
+        <div>
+          {translate(language, "conversationFlow.timeline.reasonColon")}
+          {details.reason}
+        </div>
+      ) : null}
+      {details.trigger ? (
+        <div>
+          {translate(language, "conversationFlow.timeline.triggerColon")}
+          {details.trigger}
+        </div>
+      ) : null}
+      {details.phase ? (
+        <div>
+          {translate(language, "conversationFlow.timeline.phaseColon")}
+          {details.phase}
+        </div>
+      ) : null}
       {hasStats ? (
         <div className="context-summary-stats">
           {details.tokensBefore !== undefined && details.tokensAfter !== undefined ? (
             <div>
-              Context: {formatCompactionTokenCount(details.tokensBefore)} →{" "}
-              {formatCompactionTokenCount(details.tokensAfter)}
+              {translate(language, "conversationFlow.timeline.contextRange", {
+                before: formatCompactionTokenCount(details.tokensBefore),
+                after: formatCompactionTokenCount(details.tokensAfter),
+              })}
             </div>
           ) : details.tokensBefore !== undefined ? (
-            <div>Context before: {formatCompactionTokenCount(details.tokensBefore)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.contextBefore", {
+                count: formatCompactionTokenCount(details.tokensBefore),
+              })}
+            </div>
           ) : details.tokensAfter !== undefined ? (
-            <div>Context after: {formatCompactionTokenCount(details.tokensAfter)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.contextAfter", {
+                count: formatCompactionTokenCount(details.tokensAfter),
+              })}
+            </div>
           ) : null}
           {messageCount !== undefined ? (
-            <div>Messages summarized: {Math.max(0, Math.round(messageCount))}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.messagesSummarized", {
+                count: Math.max(0, Math.round(messageCount)),
+              })}
+            </div>
           ) : null}
           {details.inputMessageCount !== undefined ||
           details.replacementMessageCount !== undefined ? (
             <div>
-              Messages: {details.inputMessageCount ?? "—"} →{" "}
-              {details.replacementMessageCount ?? "—"}
+              {translate(language, "conversationFlow.timeline.messagesRange", {
+                input: String(details.inputMessageCount ?? "—"),
+                replacement: String(details.replacementMessageCount ?? "—"),
+              })}
             </div>
           ) : null}
           {details.contextRatio !== undefined ? (
-            <div>Context usage: {formatCompactionRatio(details.contextRatio)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.contextUsage", {
+                ratio: formatCompactionRatio(details.contextRatio),
+              })}
+            </div>
           ) : null}
           {details.thresholdRatio !== undefined ? (
-            <div>Automatic threshold: {formatCompactionRatio(details.thresholdRatio)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.automaticThreshold", {
+                ratio: formatCompactionRatio(details.thresholdRatio),
+              })}
+            </div>
           ) : null}
           {details.targetRatio !== undefined ? (
-            <div>Compaction target: {formatCompactionRatio(details.targetRatio)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.compactionTarget", {
+                ratio: formatCompactionRatio(details.targetRatio),
+              })}
+            </div>
           ) : null}
           {details.durationMs !== undefined ? (
-            <div>Duration: {formatCompactionDuration(details.durationMs)}</div>
+            <div>
+              {translate(language, "conversationFlow.timeline.durationColon", {
+                text: formatCompactionDuration(details.durationMs),
+              })}
+            </div>
           ) : null}
         </div>
       ) : null}
-      {details.fallbackUsed ? <div>Fallback summary used</div> : null}
+      {details.fallbackUsed ? (
+        <div>{translate(language, "conversationFlow.timeline.fallbackSummaryUsed")}</div>
+      ) : null}
       {summary ? (
         <>
-          <div className="context-summary-header">Summary</div>
+          <div className="context-summary-header">
+            {translate(language, "conversationFlow.timeline.summaryHeader")}
+          </div>
           <div className="context-summary-body">{summary}</div>
         </>
       ) : null}
       {isFailure ? (
         <div className="event-details-failure">
-          {details.error || "Context compaction did not complete."}
+          {details.error ||
+            translate(language, "conversationFlow.timeline.compactionDidNotComplete")}
         </div>
       ) : null}
     </div>
@@ -523,9 +611,9 @@ function isDispatchFailureEvent(event: TaskEvent): boolean {
   return readPayloadText(payload, "phase") === "dispatch";
 }
 
-function getAgentRecipientLabel(event: TaskEvent): string {
+function getAgentRecipientLabel(event: TaskEvent, fallback = "the agent"): string {
   const payload = (event.payload || {}) as Record<string, unknown>;
-  return readPayloadText(payload, "recipientLabel") || "the agent";
+  return readPayloadText(payload, "recipientLabel") || fallback;
 }
 
 /** Append ": detail" only when there is a detail worth showing. */
@@ -539,61 +627,94 @@ function withRecapDetail(lead: string, detail: string): string {
  * the brief, result, error, or message body behind the row. Returns null for
  * every other event type, and for rows where it would only repeat the headline.
  */
-export function getAgentLifecycleRecapLine(event: TaskEvent): string | null {
+export function getAgentLifecycleRecapLine(
+  event: TaskEvent,
+  language: SupportedLanguage = "en",
+): string | null {
   const effectiveType = getEffectiveTaskEventType(event);
   if (!AGENT_LIFECYCLE_EVENT_TYPES.has(effectiveType)) return null;
   const payload = (event.payload || {}) as Record<string, unknown>;
 
   if (SPAWN_RECAP_EVENT_TYPES.has(effectiveType)) {
-    const label = getSpawnAgentLabel(event);
-    const instructions = getSpawnInstructions(event);
-    if (label === "an agent" && !instructions) return null;
-    return formatSpawnRecapLine({
-      label,
-      instructions,
-      pending: effectiveType === "agent_spawn_requested",
-    });
+    const fallback = translate(language, "conversationFlow.timeline.anAgent");
+    const label = getSpawnAgentLabel(event, fallback);
+    const instructions = getSpawnInstructions(event).replace(/\s+/g, " ").trim();
+    if (label === fallback && !instructions) return null;
+    const pending = effectiveType === "agent_spawn_requested";
+    if (pending) {
+      return instructions
+        ? translate(language, "conversationFlow.timeline.spawnRecap.creatingWithInstructions", {
+            label,
+            instructions,
+          })
+        : translate(language, "conversationFlow.timeline.spawnRecap.creating", { label });
+    }
+    return instructions
+      ? translate(language, "conversationFlow.timeline.spawnRecap.createdWithInstructions", {
+          label,
+          instructions,
+        })
+      : translate(language, "conversationFlow.timeline.spawnRecap.created", { label });
   }
 
   if (effectiveType === "agent_failed") {
-    const label = getSpawnAgentLabel(event, "the agent");
+    const label = getSpawnAgentLabel(
+      event,
+      translate(language, "conversationFlow.timeline.theAgentFallback"),
+    );
     const error = readPayloadText(payload, "error");
-    if (label === "the agent" && !error) return null;
-    const lead = isDispatchFailureEvent(event) ? `Could not create ${label}` : `${label} failed`;
+    if (label === translate(language, "conversationFlow.timeline.theAgentFallback") && !error)
+      return null;
+    const lead = isDispatchFailureEvent(event)
+      ? translate(language, "conversationFlow.timeline.couldNotCreateLabel", { label })
+      : translate(language, "conversationFlow.timeline.labelFailed", { label });
     return withRecapDetail(lead, error);
   }
 
   if (effectiveType === "agent_completed") {
-    const label = getSpawnAgentLabel(event, "the agent");
+    const label = getSpawnAgentLabel(
+      event,
+      translate(language, "conversationFlow.timeline.theAgentFallback"),
+    );
     const summary = readPayloadText(payload, "resultSummary");
-    if (label === "the agent" && !summary) return null;
-    return withRecapDetail(`${label} finished`, summary);
+    if (label === translate(language, "conversationFlow.timeline.theAgentFallback") && !summary)
+      return null;
+    return withRecapDetail(
+      translate(language, "conversationFlow.timeline.labelFinished", { label }),
+      summary,
+    );
   }
 
-  const recipient = getAgentRecipientLabel(event);
+  const recipient = getAgentRecipientLabel(
+    event,
+    translate(language, "conversationFlow.timeline.theAgentFallback"),
+  );
   const message = approvalReplyDisplayText(readPayloadText(payload, "message"));
   const error = readPayloadText(payload, "error");
 
   if (effectiveType === "agent_message") {
     const failed = readPayloadText(payload, "status") === "failed";
-    if (recipient === "the agent" && !message && !error) return null;
+    if (
+      recipient === translate(language, "conversationFlow.timeline.theAgentFallback") &&
+      !message &&
+      !error
+    )
+      return null;
     return withRecapDetail(
-      failed ? `Couldn't message ${recipient}` : `Messaged ${recipient}`,
+      failed
+        ? translate(language, "conversationFlow.timeline.couldntMessageRecipient", { recipient })
+        : translate(language, "conversationFlow.timeline.messagedRecipient", { recipient }),
       failed ? error || message : message,
     );
   }
 
-  if (recipient === "the agent" && !message) return null;
+  if (recipient === translate(language, "conversationFlow.timeline.theAgentFallback") && !message)
+    return null;
   const lead =
     effectiveType === "agent_follow_up_started"
-      ? `Started follow-up for ${recipient}`
-      : `Queued follow-up for ${recipient}`;
+      ? translate(language, "conversationFlow.timeline.startedFollowUpFor", { recipient })
+      : translate(language, "conversationFlow.timeline.queuedFollowUpFor", { recipient });
   return withRecapDetail(lead, message);
-}
-
-/** "1 line", "3 lines", "-1 line". */
-function countLines(count: number): string {
-  return `${count} line${Math.abs(count) === 1 ? "" : "s"}`;
 }
 
 export function renderEventTitle(
@@ -605,8 +726,11 @@ export function renderEventTitle(
     summaryMode?: boolean;
     /** The answered approval this outcome row belongs to, so the row can name it. */
     approvalReceipt?: ApprovalReceipt;
+    language?: SupportedLanguage;
   },
 ): React.ReactNode {
+  const language = options?.language ?? "en";
+  const t = conversationFlowCopy[language].timeline;
   const summaryMode = options?.summaryMode === true;
   // Build message context for personalized messages
   const msgCtx = agentCtx
@@ -652,7 +776,7 @@ export function renderEventTitle(
       return rawStage.trim();
     }
 
-    return "Getting started...";
+    return translate(language, "conversationFlow.timeline.gettingStartedEllipsis");
   };
 
   if (event.type === "timeline_group_started" || event.type === "timeline_group_finished") {
@@ -660,8 +784,8 @@ export function renderEventTitle(
       typeof event.payload?.stage === "string" ? event.payload.stage.trim().toUpperCase() : "";
     const groupLabel =
       (typeof event.payload?.groupLabel === "string" && event.payload.groupLabel.trim()) || "";
-    const label = groupLabel || stage || "Group";
-    const summaryStageLabel = stage ? getSummaryStageLabel(stage) : null;
+    const label = groupLabel || stage || translate(language, "conversationFlow.timeline.group");
+    const summaryStageLabel = stage ? getSummaryStageLabel(stage, language) : null;
     const isSubStage = Boolean(groupLabel && groupLabel.toUpperCase() !== stage);
     if (summaryMode) {
       // Prefer sub-stage label (e.g. "Preparing workspace") over generic stage label (e.g. "Applying fixes")
@@ -670,11 +794,15 @@ export function renderEventTitle(
     }
 
     if (isSubStage) {
-      return event.type === "timeline_group_finished" ? `${groupLabel} complete` : groupLabel;
+      return event.type === "timeline_group_finished"
+        ? translate(language, "conversationFlow.timeline.groupComplete", { label: groupLabel })
+        : groupLabel;
     }
     if (summaryStageLabel) {
       return event.type === "timeline_group_finished"
-        ? `${summaryStageLabel} complete`
+        ? translate(language, "conversationFlow.timeline.groupComplete", {
+            label: summaryStageLabel,
+          })
         : summaryStageLabel;
     }
 
@@ -683,9 +811,11 @@ export function renderEventTitle(
         ? Math.max(1, Math.floor(event.payload.maxParallel))
         : null;
     const base =
-      event.type === "timeline_group_started" ? `Starting ${label}` : `Completed ${label}`;
+      event.type === "timeline_group_started"
+        ? translate(language, "conversationFlow.timeline.startingGroup", { label })
+        : translate(language, "conversationFlow.timeline.completedGroup", { label });
     return !summaryMode && maxParallel && event.type === "timeline_group_started"
-      ? `${base} (${maxParallel} parallel)`
+      ? `${base}${translate(language, "conversationFlow.timeline.parallelSuffix", { count: maxParallel })}`
       : base;
   }
 
@@ -693,8 +823,8 @@ export function renderEventTitle(
     const refs = Array.isArray(event.payload?.evidenceRefs) ? event.payload.evidenceRefs : [];
     const count = refs.length;
     return count > 0
-      ? `Attached ${count} evidence link${count === 1 ? "" : "s"}`
-      : "Attached evidence";
+      ? t.attachedEvidenceCount(count)
+      : translate(language, "conversationFlow.timeline.attachedEvidence");
   }
 
   if (effectiveType === "artifact_created") {
@@ -705,28 +835,33 @@ export function renderEventTitle(
         : path;
     return path ? (
       <span>
-        Created:{" "}
+        {translate(language, "conversationFlow.timeline.createdColon")}{" "}
         <ClickableFilePath path={path} workspacePath={workspacePath} onOpenViewer={onOpenViewer} />
         {label && label !== path && <span className="event-title-meta"> ({label})</span>}
       </span>
     ) : (
-      "Created a file"
+      translate(language, "conversationFlow.timeline.createdAFile")
     );
   }
 
   if (event.type === "timeline_error") {
     const message = getTimelineErrorText(event);
-    if (isLongOsascriptCommandText(message)) return "Command failed: osascript";
-    return message ? formatTimelineErrorTitleForDisplay(message) : getMessage("error", msgCtx);
+    if (isLongOsascriptCommandText(message))
+      return translate(language, "conversationFlow.timeline.commandFailedOsascript");
+    return message
+      ? formatTimelineErrorTitleForDisplay(message, language)
+      : getMessage("error", msgCtx);
   }
 
   if (event.type === "timeline_step_updated" && effectiveType === "progress_update") {
     const rawMsg =
-      typeof event.payload?.message === "string" ? event.payload.message : "Progress update";
+      typeof event.payload?.message === "string"
+        ? event.payload.message
+        : translate(language, "conversationFlow.timeline.progressUpdateFallback");
     if (rawMsg === "Thinking...") {
       return (
-        <span className="thinking-title">
-          Thinking
+        <span className="thinking-title" lang={language}>
+          {translate(language, "conversationFlow.timeline.thinking")}
           <span className="thinking-ellipsis">
             <span>.</span>
             <span>.</span>
@@ -743,33 +878,36 @@ export function renderEventTitle(
     // brief, result, error, or message body live in the muted recap line
     // underneath (see getAgentLifecycleRecapLine).
     case "agent_spawn_requested":
-      return "Creating an agent";
+      return translate(language, "conversationFlow.timeline.creatingAgent");
     case "agent_spawned":
-      return "Created an agent";
+      return translate(language, "conversationFlow.timeline.createdAgent");
     case "agent_message":
       return String(event.payload?.status || "") === "failed"
-        ? "Couldn't message an agent"
-        : "Messaged an agent";
+        ? translate(language, "conversationFlow.timeline.couldntMessageAgent")
+        : translate(language, "conversationFlow.timeline.messagedAgent");
     case "agent_follow_up_scheduled":
-      return "Queued a follow-up";
+      return translate(language, "conversationFlow.timeline.queuedFollowUp");
     case "agent_follow_up_started":
-      return "Started a follow-up";
+      return translate(language, "conversationFlow.timeline.startedFollowUp");
     case "agent_interrupt_requested":
-      return "Interruption requested";
+      return translate(language, "conversationFlow.timeline.interruptionRequested");
     case "agent_interrupt_confirmed": {
       const inFlight = Array.isArray(event.payload?.inFlight) ? event.payload.inFlight : [];
       const unverified = inFlight.filter(
         (call: unknown) => (call as { outcome?: unknown } | null)?.outcome === "unknown",
       ).length;
-      if (unverified === 0) return "Interruption confirmed";
+      if (unverified === 0)
+        return translate(language, "conversationFlow.timeline.interruptionConfirmed");
       return unverified === 1
-        ? "Stopped. 1 call was in flight; its result was not verified"
-        : `Stopped. ${unverified} calls were in flight; their results were not verified`;
+        ? translate(language, "conversationFlow.timeline.stoppedOneInFlight")
+        : translate(language, "conversationFlow.timeline.stoppedNInFlight", { count: unverified });
     }
     case "agent_completed":
-      return "Closed an agent";
+      return translate(language, "conversationFlow.timeline.closedAgent");
     case "agent_failed":
-      return isDispatchFailureEvent(event) ? "Failed to create an agent" : "An agent failed";
+      return isDispatchFailureEvent(event)
+        ? translate(language, "conversationFlow.timeline.failedToCreateAgent")
+        : translate(language, "conversationFlow.timeline.agentFailed");
     case "task_created":
       return getMessage("taskStart", msgCtx);
     case "task_completed": {
@@ -786,21 +924,22 @@ export function renderEventTitle(
       const codeBlockRun = parseCodeBlockRunMessage(followUpMessage);
       if (codeBlockRun) {
         const command = codeBlockRun.command.split("\n")[0];
-        return command.includes("`")
-          ? `Follow-up: terminal output of ${command}`
-          : `Follow-up: terminal output of \`${command}\``;
+        return t.followUpTerminalOutput(command, command.includes("`"));
       }
       return followUpMessage
-        ? `Follow-up: ${approvalReplyDisplayText(followUpMessage)}`
-        : "Follow-up received";
+        ? translate(language, "conversationFlow.timeline.followUpColon", {
+            text: approvalReplyDisplayText(followUpMessage),
+          })
+        : translate(language, "conversationFlow.timeline.followUpReceived");
     }
     case "plan_created":
       return getMessage("planCreated", msgCtx);
     case "step_started":
       return (
         formatTimelineActivityLabel(
-          sanitizeToolCallTextFromAssistant(getStepStartedDetail()).text || "Getting started...",
-        ) || "Getting started"
+          sanitizeToolCallTextFromAssistant(getStepStartedDetail()).text ||
+            translate(language, "conversationFlow.timeline.gettingStartedEllipsis"),
+        ) || translate(language, "conversationFlow.timeline.gettingStarted")
       );
     case "step_completed":
       return getMessage(
@@ -819,9 +958,9 @@ export function renderEventTitle(
           event.payload.step?.description || event.payload.reason || event.payload.error || "",
         )
       ) {
-        return "Command failed: osascript";
+        return translate(language, "conversationFlow.timeline.commandFailedOsascript");
       }
-      return formatStepFailedTitleForDisplay(event.payload);
+      return formatStepFailedTitleForDisplay(event.payload, language);
     case "task_interrupted":
       return runStopLabel(event);
     case "task_resumed": {
@@ -829,31 +968,32 @@ export function renderEventTitle(
       return stoppedForMs >= 1000 ? `Resumed after ${formatDuration(stoppedForMs)}` : "Resumed";
     }
     case "continuation_decision":
-      return "Deciding next steps";
+      return translate(language, "conversationFlow.timeline.continuationDecision");
     case "auto_continuation_started":
-      return "Continuing";
+      return translate(language, "conversationFlow.timeline.continuing");
     case "auto_continuation_blocked":
-      return "Paused before continuing";
+      return translate(language, "conversationFlow.timeline.pausedBeforeContinuing");
     case "context_compaction_started":
-      return "Context automatically compacting";
+      return translate(language, "conversationFlow.timeline.contextCompacting");
     case "context_compaction_completed":
-      return "Context automatically compacted";
+      return translate(language, "conversationFlow.timeline.contextCompacted");
     case "context_summarized":
-      return "Context automatically compacted";
+      return translate(language, "conversationFlow.timeline.contextCompacted");
     case "context_compaction_failed":
-      return "Context compaction failed";
+      return translate(language, "conversationFlow.timeline.contextCompactionFailed");
     case "step_contract_escalated":
       return typeof event.payload?.reason === "string"
-        ? formatStepContractEscalatedMessage(event.payload.reason)
-        : "Adjusting approach";
+        ? formatStepContractEscalatedMessage(event.payload.reason, language)
+        : translate(language, "conversationFlow.timeline.adjustingApproach");
     case "no_progress_circuit_breaker":
-      return "Paused to avoid getting stuck";
+      return translate(language, "conversationFlow.timeline.pausedToAvoidStuck");
     case "tool_call": {
       const tcTool = event.payload.tool;
       const tcInput = event.payload.input;
       return friendlyToolCallTitle(
         typeof tcTool === "string" ? tcTool : undefined,
         tcInput && typeof tcInput === "object" ? (tcInput as Record<string, unknown>) : undefined,
+        language,
       );
     }
     case "tool_result": {
@@ -871,22 +1011,20 @@ export function renderEventTitle(
           const second = 1000;
 
           if (ms >= day && ms % day === 0) {
-            const days = ms / day;
-            return `Every ${days} day${days === 1 ? "" : "s"}`;
+            return t.scheduleEveryDays(ms / day);
           }
           if (ms >= hour && ms % hour === 0) {
-            const hours = ms / hour;
-            return `Every ${hours} hour${hours === 1 ? "" : "s"}`;
+            return t.scheduleEveryHours(ms / hour);
           }
           if (ms >= minute && ms % minute === 0) {
-            const minutes = ms / minute;
-            return `Every ${minutes} minute${minutes === 1 ? "" : "s"}`;
+            return t.scheduleEveryMinutes(ms / minute);
           }
           if (ms >= second && ms % second === 0) {
-            const seconds = ms / second;
-            return `Every ${seconds} second${seconds === 1 ? "" : "s"}`;
+            return t.scheduleEverySeconds(ms / second);
           }
-          return `Every ${Math.round(ms / 1000)}s`;
+          return translate(language, "conversationFlow.timeline.scheduleEveryMs", {
+            seconds: Math.round(ms / 1000),
+          });
         };
 
         const describeScheduleShort = (schedule: Payload): string | null => {
@@ -898,34 +1036,46 @@ export function renderEventTitle(
             return `Cron: ${schedule.expr}`;
           }
           if (schedule.kind === "at" && typeof schedule.atMs === "number") {
-            return `Once at ${new Date(schedule.atMs).toLocaleString()}`;
+            return translate(language, "conversationFlow.timeline.onceAt", {
+              date: new Date(schedule.atMs).toLocaleString(),
+            });
           }
           return null;
         };
 
         // Error-first title for schedule failures.
         if (!success && result?.error) {
-          const errorMsg = typeof result.error === "string" ? result.error : "Unknown error";
+          const errorMsg =
+            typeof result.error === "string"
+              ? result.error
+              : translate(language, "conversationFlow.timeline.unknownError");
           const clipped = errorMsg.slice(0, 80) + (errorMsg.length > 80 ? "..." : "");
-          return `schedule_task issue: ${clipped}`;
+          return translate(language, "conversationFlow.timeline.scheduleTaskIssue", { clipped });
         }
 
         // "create"/"update" responses include { success, job }.
         const job = result?.job;
         if (job && typeof job === "object") {
-          const jobName = String((job as Payload).name || "").trim() || "Scheduled task";
+          const jobName =
+            String((job as Payload).name || "").trim() ||
+            translate(language, "conversationFlow.timeline.scheduledTaskFallback");
           const scheduleDesc = describeScheduleShort(payloadRecord(payloadRecord(job).schedule));
           const nextRunAtMs = payloadRecord(payloadRecord(job).state).nextRunAtMs;
           const next =
             typeof nextRunAtMs === "number" ? new Date(nextRunAtMs).toLocaleString() : null;
-          const parts = [scheduleDesc, next ? `Next: ${next}` : null].filter(Boolean) as string[];
+          const parts = [
+            scheduleDesc,
+            next
+              ? translate(language, "conversationFlow.timeline.nextColon", { date: next })
+              : null,
+          ].filter(Boolean) as string[];
           return parts.length > 0 ? `${jobName} → ${parts.join(" • ")}` : jobName;
         }
 
         // "list" returns an array of jobs.
         if (Array.isArray(result)) {
           const n = result.length;
-          return `schedule_task ${status} → ${n} task${n === 1 ? "" : "s"}`;
+          return t.scheduleTaskCount(status, n);
         }
       }
 
@@ -933,6 +1083,7 @@ export function renderEventTitle(
         typeof event.payload.tool === "string" ? event.payload.tool : undefined,
         result && typeof result === "object" ? (result as Record<string, unknown>) : undefined,
         success,
+        language,
       );
     }
     case "assistant_message":
@@ -943,19 +1094,22 @@ export function renderEventTitle(
       const fcp = event.payload;
       let fcSuffix = "";
       if (fcp.type === "directory") {
-        fcSuffix = " (directory)";
+        fcSuffix = translate(language, "conversationFlow.timeline.directorySuffix");
       } else if (fcp.type === "screenshot") {
-        fcSuffix = " (screenshot)";
+        fcSuffix = translate(language, "conversationFlow.timeline.screenshotSuffix");
       } else if (fcp.copiedFrom) {
-        fcSuffix = " (copy)";
+        fcSuffix = translate(language, "conversationFlow.timeline.copySuffix");
       } else if (fcp.lineCount && fcp.size) {
-        fcSuffix = ` (${countLines(fcp.lineCount)}, ${formatFileSize(fcp.size)})`;
+        fcSuffix = translate(language, "conversationFlow.timeline.linesAndSizeSuffix", {
+          lines: fcp.lineCount,
+          size: formatFileSize(fcp.size),
+        });
       } else if (fcp.size) {
         fcSuffix = ` (${formatFileSize(fcp.size)})`;
       }
       return (
         <span>
-          Created:{" "}
+          {translate(language, "conversationFlow.timeline.createdColon")}{" "}
           <ClickableFilePath
             path={fcp.path}
             workspacePath={workspacePath}
@@ -976,16 +1130,20 @@ export function renderEventTitle(
         const netStr =
           fmp.netLines != null
             ? fmp.netLines > 0
-              ? `, +${countLines(fmp.netLines)}`
+              ? translate(language, "conversationFlow.timeline.netLinesPositive", {
+                  count: fmp.netLines,
+                })
               : fmp.netLines < 0
-                ? `, ${countLines(fmp.netLines)}`
+                ? translate(language, "conversationFlow.timeline.netLinesNegative", {
+                    count: fmp.netLines,
+                  })
                 : ""
             : "";
-        fmSuffix = ` (${fmp.replacements} edit${fmp.replacements > 1 ? "s" : ""}${netStr})`;
+        fmSuffix = t.editsSuffix(fmp.replacements, netStr);
       }
       return (
         <span>
-          Updated:{" "}
+          {translate(language, "conversationFlow.timeline.updatedColon")}{" "}
           <ClickableFilePath
             path={fmPath}
             workspacePath={workspacePath}
@@ -996,14 +1154,21 @@ export function renderEventTitle(
       );
     }
     case "file_deleted":
-      return `Removed: ${event.payload.path}`;
+      return translate(language, "conversationFlow.timeline.removedColon", {
+        path: event.payload.path,
+      });
     case "annotation_addressed": {
       const aap = event.payload || {};
       const anchor =
-        typeof aap.anchor === "string" && aap.anchor ? aap.anchor : "the place you pointed to";
+        typeof aap.anchor === "string" && aap.anchor
+          ? aap.anchor
+          : translate(language, "conversationFlow.timeline.annotationAnchorFallback");
       return (
         <span>
-          {aap.changed ? "Changed" : "Addressed"} <span className="event-title-meta">{anchor}</span>
+          {aap.changed
+            ? translate(language, "conversationFlow.timeline.changedWord")
+            : translate(language, "conversationFlow.timeline.addressedWord")}{" "}
+          <span className="event-title-meta">{anchor}</span>
           {typeof aap.annotationId === "string" && typeof aap.undoToken === "string" ? (
             <AnnotationUndoButton annotationId={aap.annotationId} undoToken={aap.undoToken} />
           ) : null}
@@ -1015,11 +1180,11 @@ export function renderEventTitle(
       const count = undoneFiles.length;
       return (
         <span>
-          Undid this turn's changes to{" "}
+          {translate(language, "conversationFlow.timeline.undidTurnChanges")}{" "}
           <span className="event-title-meta">
             {count === 1 && typeof undoneFiles[0] === "string"
               ? undoneFiles[0]
-              : `${count} ${count === 1 ? "file" : "files"}`}
+              : t.fileFilesCount(count)}
           </span>
         </span>
       );
@@ -1028,20 +1193,24 @@ export function renderEventTitle(
       const anchor =
         typeof event.payload?.anchor === "string" && event.payload.anchor
           ? event.payload.anchor
-          : "the file";
+          : translate(language, "conversationFlow.timeline.theFileFallback");
       return (
         <span>
-          Undid the change to <span className="event-title-meta">{anchor}</span>
+          {translate(language, "conversationFlow.timeline.undidChangeTo")}{" "}
+          <span className="event-title-meta">{anchor}</span>
         </span>
       );
     }
     case "artifact_created": {
       const acp = event.payload || {};
       const acPath = typeof acp.path === "string" ? acp.path : "";
-      const acType = typeof acp.type === "string" ? acp.type : "artifact";
+      const acType =
+        typeof acp.type === "string"
+          ? acp.type
+          : translate(language, "conversationFlow.timeline.artifactFallback");
       return acPath ? (
         <span>
-          Created:{" "}
+          {translate(language, "conversationFlow.timeline.createdColon")}{" "}
           <ClickableFilePath
             path={acPath}
             workspacePath={workspacePath}
@@ -1050,14 +1219,18 @@ export function renderEventTitle(
           <span className="event-title-meta"> ({acType})</span>
         </span>
       ) : (
-        `Created ${acType}`
+        translate(language, "conversationFlow.timeline.createdArtifact", { type: acType })
       );
     }
     case "diagram_created": {
-      const title = typeof event.payload?.title === "string" ? event.payload.title : "Diagram";
+      const title =
+        typeof event.payload?.title === "string"
+          ? event.payload.title
+          : translate(language, "conversationFlow.timeline.diagramFallback");
       return (
         <span>
-          Diagram: <span className="event-title-meta">{title}</span>
+          {translate(language, "conversationFlow.timeline.diagramColon")}{" "}
+          <span className="event-title-meta">{title}</span>
         </span>
       );
     }
@@ -1066,7 +1239,7 @@ export function renderEventTitle(
     case "approval_requested": {
       const approval = getApprovalPayload(event);
       if (isRunCommandApproval(approval)) {
-        return "Running command:";
+        return translate(language, "conversationFlow.timeline.runningCommandColon");
       }
       const description = getApprovalDescription(approval);
       return description
@@ -1077,7 +1250,9 @@ export function renderEventTitle(
     case "approval_denied": {
       const receipt = options?.approvalReceipt;
       if (!receipt) {
-        return effectiveType === "approval_granted" ? "Approval granted" : "Approval denied";
+        return effectiveType === "approval_granted"
+          ? translate(language, "conversationFlow.timeline.approvalGranted")
+          : translate(language, "conversationFlow.timeline.approvalDenied");
       }
       // A node, not a string: string titles are parsed as markdown and a command is not.
       return (
@@ -1088,50 +1263,73 @@ export function renderEventTitle(
       );
     }
     case "pact_business_discovered":
-      return `Found ${String(event.payload?.displayName ?? "business")}'s agent${event.payload?.supported === false ? " (not supported)" : ""}`;
+      return t.foundBusinessAgent(
+        String(
+          event.payload?.displayName ??
+            translate(language, "conversationFlow.timeline.businessFallback"),
+        ),
+        event.payload?.supported === false,
+      );
     case "pact_authorization_requested":
-      return `Waiting for sign-in with ${String(event.payload?.businessName ?? "the business")}`;
+      return translate(language, "conversationFlow.timeline.waitingForSignIn", {
+        business: String(event.payload?.businessName ?? t.theBusinessFallback),
+      });
     case "pact_authorization_resolved":
-      return `Business sign-in ${String(event.payload?.state ?? "finished")}`;
+      return translate(language, "conversationFlow.timeline.businessSignInState", {
+        state: String(event.payload?.state ?? t.finishedFallback),
+      });
     case "pact_message_sent":
       return event.payload?.outcome === "replied"
-        ? "Message sent to the business"
-        : `Message to the business: ${String(event.payload?.outcome ?? "sent").replace(/_/g, " ")}`;
+        ? translate(language, "conversationFlow.timeline.messageSentToBusiness")
+        : translate(language, "conversationFlow.timeline.messageToBusiness", {
+            outcome: String(event.payload?.outcome ?? t.sentFallback).replace(/_/g, " "),
+          });
     case "pact_step_up_required":
-      return "The business asked for more permissions";
+      return translate(language, "conversationFlow.timeline.businessAskedPermissions");
     case "pact_outcome_unknown":
-      return "Business request outcome unknown";
+      return translate(language, "conversationFlow.timeline.businessOutcomeUnknown");
     case "pact_operation_blocked":
-      return `Business request not sent: ${String(event.payload?.message ?? event.payload?.reason ?? "blocked")}`;
+      return translate(language, "conversationFlow.timeline.businessRequestNotSent", {
+        reason: String(event.payload?.message ?? event.payload?.reason ?? t.blockedFallback),
+      });
     case "pact_receipt_verified":
-      return "Verified business receipt";
+      return translate(language, "conversationFlow.timeline.verifiedBusinessReceipt");
     case "pact_evidence_issue":
-      return `Business evidence needs review: ${String(event.payload?.issue ?? event.payload?.reason ?? event.payload?.verification ?? "issue").replace(/_/g, " ")}`;
+      return translate(language, "conversationFlow.timeline.businessEvidenceNeedsReview", {
+        issue: String(
+          event.payload?.issue ??
+            event.payload?.reason ??
+            event.payload?.verification ??
+            t.issueFallback,
+        ).replace(/_/g, " "),
+      });
     // Question and approval cards; "structured input" is the internal name.
     case "input_request_created":
-      return "Asked for your input";
+      return translate(language, "conversationFlow.timeline.askedForYourInput");
     case "input_request_resolved":
-      return "You answered";
+      return translate(language, "conversationFlow.timeline.youAnswered");
     case "input_request_dismissed":
-      return "You dismissed the question";
+      return translate(language, "conversationFlow.timeline.youDismissed");
     case "log": {
       const logMsg = event.payload?.message;
-      return typeof logMsg === "string" ? humanizeTimelineMessage(logMsg) : "Log";
+      return typeof logMsg === "string"
+        ? humanizeTimelineMessage(logMsg)
+        : translate(language, "conversationFlow.timeline.logFallback");
     }
     case "verification_started":
       return getMessage("verifying", msgCtx);
     case "verification_passed":
-      return `${getMessage("verifyPassed", msgCtx)} (attempt ${event.payload.attempt})`;
+      return `${getMessage("verifyPassed", msgCtx)}${translate(language, "conversationFlow.timeline.attemptSuffix", { attempt: event.payload.attempt })}`;
     case "verification_failed": {
       const attempt = event.payload?.attempt;
       const maxAttempts = event.payload?.maxAttempts;
       if (typeof attempt === "number" && typeof maxAttempts === "number") {
-        return `${getMessage("verifyFailed", msgCtx)} (attempt ${attempt}/${maxAttempts})`;
+        return `${getMessage("verifyFailed", msgCtx)}${translate(language, "conversationFlow.timeline.attemptOfSuffix", { attempt, max: maxAttempts })}`;
       }
       return getMessage("verifyFailed", msgCtx);
     }
     case "verification_pending_user_action":
-      return "Verification requires user action";
+      return translate(language, "conversationFlow.timeline.verificationRequiresUserAction");
     case "retry_started":
       return getMessage("retrying", msgCtx, String(event.payload.attempt));
     default: {
@@ -1160,8 +1358,11 @@ export function renderEventDetails(
       sessions: CommandOutputSession[],
       options?: { defaultOpen?: boolean },
     ) => React.ReactNode;
+    language?: SupportedLanguage;
   },
 ) {
+  const language = options?.language ?? "en";
+
   const workspacePath = options?.workspacePath;
   const onOpenViewer = options?.onOpenViewer;
   const onForkTaskSession = options?.onForkTaskSession;
@@ -1189,9 +1390,10 @@ export function renderEventDetails(
       <button
         type="button"
         className="timeline-agent-open-button"
+        lang={language}
         onClick={() => options?.onOpenAgent?.(linkedAgentTaskId)}
       >
-        Open agent
+        {translate(language, "conversationFlow.timeline.openAgent")}
       </button>
     ) : null;
   const effectiveType = getEffectiveTaskEventType(event);
@@ -1202,7 +1404,7 @@ export function renderEventDetails(
     effectiveType === "context_compaction_failed" ||
     effectiveType === "context_summarized"
   ) {
-    return renderCompactionDetails(event);
+    return renderCompactionDetails(event, language);
   }
 
   if (
@@ -1229,7 +1431,12 @@ export function renderEventDetails(
         {briefBody ? (
           <div className="agent-spawn-brief">
             <div className="agent-spawn-brief-label">
-              {getSpawnAgentLabel(event, isSpawnEvent ? undefined : "The agent")}
+              {getSpawnAgentLabel(
+                event,
+                isSpawnEvent
+                  ? undefined
+                  : translate(language, "conversationFlow.timeline.theAgentCapitalized"),
+              )}
             </div>
             <div className="agent-spawn-brief-instructions">{briefBody}</div>
           </div>
@@ -1251,9 +1458,11 @@ export function renderEventDetails(
     const sender =
       event.payload?.senderType === "agent"
         ? typeof event.payload?.senderLabel === "string"
-          ? `Agent ${event.payload.senderLabel}`
-          : "Agent"
-        : "You";
+          ? translate(language, "conversationFlow.timeline.senderAgentNamed", {
+              label: event.payload.senderLabel,
+            })
+          : translate(language, "conversationFlow.timeline.senderAgent")
+        : translate(language, "conversationFlow.timeline.senderYou");
     return (
       <div
         className="event-details agent-message-event-details"
@@ -1263,13 +1472,20 @@ export function renderEventDetails(
         data-target-task-id={targetTaskId || undefined}
       >
         <div>
-          {sender} → {event.payload?.recipientLabel || "agent"}
+          {sender} →{" "}
+          {event.payload?.recipientLabel ||
+            translate(language, "conversationFlow.timeline.recipientAgentFallback")}
         </div>
         {message ? <div className="agent-message-preview">{message}</div> : null}
         <div className={`agent-message-delivery agent-message-delivery-${status}`}>
           {receipt.label}
           {receipt.messageId ? (
-            <span className="agent-message-receipt-id" title={`Message ID ${receipt.messageId}`}>
+            <span
+              className="agent-message-receipt-id"
+              title={translate(language, "conversationFlow.messageIdTitle", {
+                id: receipt.messageId,
+              })}
+            >
               {` · ${receipt.shortMessageId}`}
             </span>
           ) : null}
@@ -1292,14 +1508,28 @@ export function renderEventDetails(
       typeof event.payload?.maxParallel === "number" && Number.isFinite(event.payload.maxParallel)
         ? Math.max(1, Math.floor(event.payload.maxParallel))
         : undefined;
-    const phaseLabel = stage ? getSummaryStageLabel(stage) || stage : null;
+    const phaseLabel = stage ? getSummaryStageLabel(stage, language) || stage : null;
     const isSubStage = groupLabel && groupLabel.toUpperCase() !== stage;
     return (
       <div className="event-details">
-        {phaseLabel ? <div>Phase: {phaseLabel}</div> : null}
-        {isSubStage ? <div>Step: {groupLabel}</div> : null}
+        {phaseLabel ? (
+          <div>
+            {translate(language, "conversationFlow.timeline.phaseColon")}
+            {phaseLabel}
+          </div>
+        ) : null}
+        {isSubStage ? (
+          <div>
+            {translate(language, "conversationFlow.timeline.stepColon")}
+            {groupLabel}
+          </div>
+        ) : null}
         {typeof maxParallel === "number" && maxParallel > 1 ? (
-          <div>{maxParallel} tasks in parallel</div>
+          <div>
+            {translate(language, "conversationFlow.timeline.tasksInParallel", {
+              count: maxParallel,
+            })}
+          </div>
         ) : null}
       </div>
     );
@@ -1310,7 +1540,9 @@ export function renderEventDetails(
     if (!refs.length) return null;
     return (
       <div className="event-details evidence-event-details">
-        <div className="evidence-event-details-title">Evidence</div>
+        <div className="evidence-event-details-title" lang={language}>
+          {translate(language, "conversationFlow.timeline.evidenceTitle")}
+        </div>
         <div className="evidence-event-details-scroll">
           <ul className="evidence-event-details-list">
             {refs.map((entry: Payload, index: number) => {
@@ -1402,8 +1634,8 @@ export function renderEventDetails(
         <div className="event-details completion-output-card">
           <TaskNotice tone={outcome.kind === "failed" ? "danger" : "warning"}>
             <NoticeMessage
-              title={outcome.label}
-              detail={describeOutcomeFollowUp(snapshot, outcome)}
+              title={localizeOutcomeLabel(language, outcome.label)}
+              detail={localizeOutcomeFollowUp(language, describeOutcomeFollowUp(snapshot, outcome))}
             >
               {pendingChecklist.length > 0 && (
                 <ul className="notice-list">
@@ -1425,7 +1657,9 @@ export function renderEventDetails(
       if (isEventWaitMessage(followUpMessage)) return null;
       return (
         <div className="event-details follow-up-completed-details">
-          <div className="follow-up-completed-title">Follow-up received</div>
+          <div className="follow-up-completed-title" lang={language}>
+            {translate(language, "conversationFlow.timeline.followUpReceived")}
+          </div>
           {followUpMessage && (
             <div className="markdown-content">
               <DeferredMarkdown withBreaks components={markdownComponents}>
@@ -1492,7 +1726,7 @@ export function renderEventDetails(
         }
         return (
           <div className="event-details event-details-scrollable">
-            <pre>{truncateForDisplay(JSON.stringify(tcInput, null, 2))}</pre>
+            <pre>{truncateForDisplay(JSON.stringify(tcInput, null, 2), 2000, language)}</pre>
           </div>
         );
       }
@@ -1509,10 +1743,14 @@ export function renderEventDetails(
               <span className="code-preview-language">{tcExt}</span>
             </div>
             <pre className="code-preview-content">
-              <code>{truncateForDisplay(tcPreview, 1500)}</code>
+              <code>{truncateForDisplay(tcPreview, 1500, language)}</code>
             </pre>
             {tcLines.length > 20 && (
-              <div className="code-preview-truncated">... {tcLines.length - 20} more lines</div>
+              <div className="code-preview-truncated">
+                {translate(language, "conversationFlow.timeline.moreLines", {
+                  count: tcLines.length - 20,
+                })}
+              </div>
             )}
           </div>
         );
@@ -1522,11 +1760,17 @@ export function renderEventDetails(
       if (tcToolName === "edit_file" && tcInput?.file_path) {
         const oldDiffPreview =
           typeof tcInput.old_string === "string"
-            ? normalizeCodeBlockTextForDisplay(truncateForDisplay(tcInput.old_string, 500), "diff")
+            ? normalizeCodeBlockTextForDisplay(
+                truncateForDisplay(tcInput.old_string, 500, language),
+                "diff",
+              )
             : "";
         const newDiffPreview =
           typeof tcInput.new_string === "string"
-            ? normalizeCodeBlockTextForDisplay(truncateForDisplay(tcInput.new_string, 500), "diff")
+            ? normalizeCodeBlockTextForDisplay(
+                truncateForDisplay(tcInput.new_string, 500, language),
+                "diff",
+              )
             : "";
         return (
           <div className="event-details event-details-scrollable event-details-code-preview">
@@ -1558,14 +1802,16 @@ export function renderEventDetails(
       // Default: formatted JSON
       return (
         <div className="event-details event-details-scrollable">
-          <pre>{truncateForDisplay(JSON.stringify(tcInput, null, 2))}</pre>
+          <pre>{truncateForDisplay(JSON.stringify(tcInput, null, 2), 2000, language)}</pre>
         </div>
       );
     }
     case "tool_result":
       return (
         <div className="event-details event-details-scrollable">
-          <pre>{truncateForDisplay(JSON.stringify(event.payload.result, null, 2))}</pre>
+          <pre>
+            {truncateForDisplay(JSON.stringify(event.payload.result, null, 2), 2000, language)}
+          </pre>
         </div>
       );
     case "assistant_message": {
@@ -1623,7 +1869,7 @@ export function renderEventDetails(
         event.payload?.reason ||
         event.payload?.step?.error ||
         event.payload?.error ||
-        "Step failed.";
+        `${translate(language, "conversationFlow.timeline.stepFailed")}.`;
       const displayReason = formatProviderErrorForDisplay(String(rawReason), {
         task: taskForEvent,
       });
@@ -1644,7 +1890,9 @@ export function renderEventDetails(
         : [];
       return (
         <div className="event-details">
-          <div style={{ fontWeight: 600, marginBottom: 6 }}>Verification pending user action</div>
+          <div style={{ fontWeight: 600, marginBottom: 6 }} lang={language}>
+            {translate(language, "conversationFlow.timeline.verificationPendingUserAction")}
+          </div>
           {typeof event.payload?.message === "string" &&
             event.payload.message.trim().length > 0 && (
               <div style={{ marginBottom: checklist.length > 0 ? 6 : 0 }}>
@@ -1680,21 +1928,36 @@ export function renderEventDetails(
         const commandPreview = buildApprovalCommandPreview(command);
         return (
           <div className="event-details">
-            <div style={{ marginBottom: 6, fontWeight: 600 }}>Running command:</div>
-            <div className="session-approval-code-scroll" role="region" aria-label="Command">
+            <div style={{ marginBottom: 6, fontWeight: 600 }} lang={language}>
+              {translate(language, "conversationFlow.timeline.runningCommandColon")}
+            </div>
+            <div
+              className="session-approval-code-scroll"
+              role="region"
+              aria-label={translate(language, "conversationFlow.timeline.commandAria")}
+            >
               <code className="session-approval-code session-approval-code--multiline">
                 {commandPreview.text}
               </code>
             </div>
             {commandPreview.truncated ? (
-              <div className="session-approval-preview-note">
-                Preview condensed for readability. Approval still applies to the full command.
+              <div className="session-approval-preview-note" lang={language}>
+                {translate(language, "conversationFlow.timeline.previewCondensed")}
               </div>
             ) : null}
             {(cwd || timeoutLabel) && (
               <div style={{ marginTop: 8 }}>
-                {cwd && <div>CWD: {cwd}</div>}
-                {timeoutLabel && <div>Timeout: {timeoutLabel}</div>}
+                {cwd && (
+                  <div>
+                    {translate(language, "conversationFlow.timeline.cwdColon")} {cwd}
+                  </div>
+                )}
+                {timeoutLabel && (
+                  <div>
+                    {translate(language, "conversationFlow.timeline.timeoutColon")}
+                    {timeoutLabel}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1707,7 +1970,9 @@ export function renderEventDetails(
             <div style={{ marginBottom: approval.details ? 8 : 0 }}>{description}</div>
           ) : null}
           {Boolean(approval.details) && (
-            <pre>{truncateForDisplay(JSON.stringify(approval.details, null, 2), 4000)}</pre>
+            <pre>
+              {truncateForDisplay(JSON.stringify(approval.details, null, 2), 4000, language)}
+            </pre>
           )}
         </div>
       );
@@ -1721,11 +1986,29 @@ export function renderEventDetails(
       if (actions.length === 0 && scopes.length === 0 && !event.payload?.reason) return null;
       return (
         <div className="event-details">
-          {actions.length > 0 && <div>{`Business actions: ${actions.map(String).join(", ")}`}</div>}
-          {scopes.length > 0 && <div>{`Permissions used: ${scopes.map(String).join(", ")}`}</div>}
-          {event.payload?.reason && <div>{`Note: ${String(event.payload.reason)}`}</div>}
-          <div className="pact-evidence-note">
-            A signed receipt proves what the business reported, not that it settled.
+          {actions.length > 0 && (
+            <div>
+              {translate(language, "conversationFlow.timeline.businessActions", {
+                list: actions.map(String).join(", "),
+              })}
+            </div>
+          )}
+          {scopes.length > 0 && (
+            <div>
+              {translate(language, "conversationFlow.timeline.permissionsUsed", {
+                list: scopes.map(String).join(", "),
+              })}
+            </div>
+          )}
+          {event.payload?.reason && (
+            <div>
+              {translate(language, "conversationFlow.timeline.noteColon", {
+                text: String(event.payload.reason),
+              })}
+            </div>
+          )}
+          <div className="pact-evidence-note" lang={language}>
+            {translate(language, "conversationFlow.timeline.pactEvidenceNote")}
           </div>
         </div>
       );
@@ -1752,11 +2035,16 @@ export function renderEventDetails(
       if (questions.length === 0) return null;
       return (
         <div className="event-details event-details-scrollable">
-          <div style={{ marginBottom: 8, fontWeight: 600 }}>Pending structured prompt</div>
+          <div style={{ marginBottom: 8, fontWeight: 600 }} lang={language}>
+            {translate(language, "conversationFlow.timeline.pendingStructuredPrompt")}
+          </div>
           <ol style={{ margin: 0, paddingLeft: 18 }}>
             {questions.map((question, idx) => (
               <li key={`${idx}-${question?.question || "q"}`}>
-                <div>{question?.question || "Question"}</div>
+                <div>
+                  {question?.question ||
+                    translate(language, "conversationFlow.timeline.questionFallback")}
+                </div>
                 {Array.isArray(question?.options) && question.options.length > 0 && (
                   <div style={{ color: "var(--color-text-muted)", fontSize: 12 }}>
                     {question.options
@@ -1786,7 +2074,9 @@ export function renderEventDetails(
         if (summaryMode && fcIsScreenshot) {
           return (
             <div className="event-details">
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Screenshot output</div>
+              <div style={{ fontWeight: 600, marginBottom: 4 }} lang={language}>
+                {translate(language, "conversationFlow.timeline.screenshotOutput")}
+              </div>
               <ClickableFilePath
                 path={fcPath}
                 workspacePath={workspacePath}
@@ -1810,7 +2100,11 @@ export function renderEventDetails(
         return (
           <div className="event-details event-details-file-preview">
             <React.Suspense
-              fallback={<div className="model-card model-card-line">Loading 3D viewer…</div>}
+              fallback={
+                <div className="model-card model-card-line" lang={language}>
+                  {translate(language, "conversationFlow.timeline.loading3DViewer")}
+                </div>
+              }
             >
               <LazyModelCard path={fcPath} workspacePath={workspacePath} />
             </React.Suspense>
@@ -1876,7 +2170,10 @@ export function renderEventDetails(
               <span className="code-preview-language">{fcPayload.language || "text"}</span>
               {fcPayload.previewTruncated && (
                 <span className="code-preview-truncated">
-                  showing first {previewLineCount} of {fcPayload.lineCount} lines
+                  {translate(language, "conversationFlow.timeline.showingFirstLines", {
+                    shown: previewLineCount,
+                    total: fcPayload.lineCount,
+                  })}
                 </span>
               )}
             </div>
@@ -1911,7 +2208,7 @@ export function renderEventDetails(
       if (fcPayload?.copiedFrom) {
         return (
           <div className="event-details">
-            Copied from:{" "}
+            {translate(language, "conversationFlow.timeline.copiedFromColon")}{" "}
             <ClickableFilePath
               path={fcPayload.copiedFrom}
               workspacePath={workspacePath}
@@ -1938,7 +2235,9 @@ export function renderEventDetails(
         if (summaryMode && fmIsScreenshot) {
           return (
             <div className="event-details">
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Screenshot output</div>
+              <div style={{ fontWeight: 600, marginBottom: 4 }} lang={language}>
+                {translate(language, "conversationFlow.timeline.screenshotOutput")}
+              </div>
               <ClickableFilePath
                 path={fmPath}
                 workspacePath={workspacePath}
@@ -2040,7 +2339,9 @@ export function renderEventDetails(
               <div className="code-preview-header">
                 <span className="code-preview-language">jsonl</span>
                 {event.payload?.previewTruncated ? (
-                  <span className="code-preview-truncated">preview truncated</span>
+                  <span className="code-preview-truncated">
+                    {translate(language, "conversationFlow.timeline.previewTruncated")}
+                  </span>
                 ) : null}
               </div>
               <JsonlPreview
@@ -2118,7 +2419,7 @@ export function renderEventDetails(
 
         return (
           <div className="event-details">
-            Saved artifact:{" "}
+            {translate(language, "conversationFlow.timeline.savedArtifactColon")}{" "}
             <ClickableFilePath
               path={artifactPath}
               workspacePath={workspacePath}

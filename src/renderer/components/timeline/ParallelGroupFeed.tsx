@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import { AlertTriangle, Check, Circle, Loader2 } from "lucide-react";
 import { isToolBatchLabel } from "../../../shared/timeline-v2";
 import type { TimelineEventStatus } from "../../../shared/types";
+import type { Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { isBrowserToolName } from "../../utils/timeline-tool-labels";
 import { StepFeed } from "./StepFeed";
 import type { TimelineIndicatorSpec } from "./timeline-indicators";
@@ -20,26 +22,29 @@ interface ParallelGroupFeedProps {
   replay?: boolean;
 }
 
-function buildIndicatorForStatus(status: TimelineEventStatus): TimelineIndicatorSpec {
+function buildIndicatorForStatus(
+  status: TimelineEventStatus,
+  t: Translator,
+): TimelineIndicatorSpec {
   if (status === "cancelled") {
     return {
       icon: AlertTriangle,
       tone: "error",
-      label: "Parallel group cancelled",
+      label: t("conversationFlow.parallelGroup.cancelled"),
     };
   }
   if (status === "failed" || status === "blocked") {
     return {
       icon: AlertTriangle,
       tone: "error",
-      label: "Parallel group failed",
+      label: t("conversationFlow.parallelGroup.failed"),
     };
   }
   if (status === "completed" || status === "skipped") {
     return {
       icon: Check,
       tone: "success",
-      label: "Parallel group completed",
+      label: t("conversationFlow.parallelGroup.completed"),
     };
   }
   if (status === "in_progress" || status === "pending") {
@@ -47,13 +52,13 @@ function buildIndicatorForStatus(status: TimelineEventStatus): TimelineIndicator
       icon: Loader2,
       tone: "active",
       spin: true,
-      label: "Parallel group running",
+      label: t("conversationFlow.parallelGroup.running"),
     };
   }
   return {
     icon: Circle,
     tone: "neutral",
-    label: "Parallel group",
+    label: t("conversationFlow.parallelGroup.default"),
   };
 }
 
@@ -81,12 +86,13 @@ function isBrowserToolGroup(group: ParallelGroupProjection): boolean {
 }
 
 function ImageGenerationFramePreview() {
+  const { t } = useTranslation();
   return (
     <div
       className="parallel-group-feed-image-frame"
       role="status"
       aria-live="polite"
-      aria-label="Generating image"
+      aria-label={t("conversationFlow.parallelGroup.generatingImage")}
     >
       <span className="parallel-group-feed-image-frame-core" aria-hidden="true" />
       <span className="parallel-group-feed-image-frame-sheen" aria-hidden="true" />
@@ -94,10 +100,16 @@ function ImageGenerationFramePreview() {
   );
 }
 
-function buildParallelGroupTitle(group: ParallelGroupProjection, isActive: boolean): string {
+function buildParallelGroupTitle(
+  group: ParallelGroupProjection,
+  isActive: boolean,
+  t: Translator,
+): string {
   const count = group.lanes.length;
   if (isBrowserToolGroup(group)) {
-    return isActive ? "Using the browser" : "Used the browser";
+    return isActive
+      ? t("conversationFlow.parallelGroup.usingBrowser")
+      : t("conversationFlow.parallelGroup.usedBrowser");
   }
 
   const singleLaneTitle =
@@ -120,19 +132,37 @@ function buildParallelGroupTitle(group: ParallelGroupProjection, isActive: boole
   if (toolNames.length === 1) {
     const tool = toolNames[0];
     if (tool === "web_fetch" || tool === "http_request") {
-      return `${isActive ? "Fetching" : "Fetched"} ${count} page${count === 1 ? "" : "s"}`;
+      return isActive
+        ? count === 1
+          ? t("conversationFlow.parallelGroup.fetchingPages.one", { count })
+          : t("conversationFlow.parallelGroup.fetchingPages.many", { count })
+        : count === 1
+          ? t("conversationFlow.parallelGroup.fetchedPages.one", { count })
+          : t("conversationFlow.parallelGroup.fetchedPages.many", { count });
     }
     if (tool === "web_search") {
-      return `${isActive ? "Searching" : "Searched"} the web`;
+      return isActive
+        ? t("conversationFlow.parallelGroup.searchingWeb")
+        : t("conversationFlow.parallelGroup.searchedWeb");
     }
     if (tool === "read_file" || tool === "read_files") {
-      return `${isActive ? "Reading" : "Read"} ${count} file${count === 1 ? "" : "s"}`;
+      return isActive
+        ? count === 1
+          ? t("conversationFlow.parallelGroup.readingFiles.one", { count })
+          : t("conversationFlow.parallelGroup.readingFiles.many", { count })
+        : count === 1
+          ? t("conversationFlow.parallelGroup.readFiles.one", { count })
+          : t("conversationFlow.parallelGroup.readFiles.many", { count });
     }
   }
 
   return isActive
-    ? `Running ${count} task${count === 1 ? "" : "s"} in parallel`
-    : `Ran ${count} task${count === 1 ? "" : "s"} in parallel`;
+    ? count === 1
+      ? t("conversationFlow.parallelGroup.runningTasks.one", { count })
+      : t("conversationFlow.parallelGroup.runningTasks.many", { count })
+    : count === 1
+      ? t("conversationFlow.parallelGroup.completedTasks.one", { count })
+      : t("conversationFlow.parallelGroup.completedTasks.many", { count });
 }
 
 export function ParallelGroupFeed({
@@ -146,11 +176,15 @@ export function ParallelGroupFeed({
   replay = false,
 }: ParallelGroupFeedProps) {
   void _formatTime;
+  const { t } = useTranslation();
   const isActive =
     isActiveStatus(group.status) || group.lanes.some((lane) => isActiveStatus(lane.status));
   // Hooks run before the empty-group return: a group can gain lanes while it streams.
-  const indicator = useMemo(() => buildIndicatorForStatus(group.status), [group.status]);
-  const groupTitle = useMemo(() => buildParallelGroupTitle(group, isActive), [group, isActive]);
+  const indicator = useMemo(() => buildIndicatorForStatus(group.status, t), [group.status, t]);
+  const groupTitle = useMemo(
+    () => buildParallelGroupTitle(group, isActive, t),
+    [group, isActive, t],
+  );
 
   if (group.lanes.length === 0) {
     return null;

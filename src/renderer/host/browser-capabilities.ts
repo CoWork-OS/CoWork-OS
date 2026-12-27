@@ -1,4 +1,6 @@
+import { translate } from "../i18n/catalog";
 import type { HostCapabilityName } from "../../shared/host-api/contracts";
+import type { SupportedLanguage } from "../i18n";
 
 export const BROWSER_HOST_UNSUPPORTED_ACTION_EVENT = "cowork-browser-unsupported-action";
 
@@ -26,10 +28,14 @@ export function hasHostCapability(capability: HostCapabilityName): boolean {
   return window.coworkBrowserHostInfo?.capabilities?.[capability]?.available === true;
 }
 
-export function getHostCapabilityReason(capability: HostCapabilityName): string | undefined {
+export function getHostCapabilityReason(
+  capability: HostCapabilityName,
+  language: SupportedLanguage = "en",
+): string | undefined {
   if (typeof window === "undefined" || window.coworkBrowserHost !== true) return undefined;
   const status = window.coworkBrowserHostInfo?.capabilities?.[capability];
+  // status.reason comes from the host and is shown literally, in the host's own words.
   if (status?.available === false) return status.reason;
   if (status?.available === true) return undefined;
-  return "This workflow is not available in this browser session.";
+  return translate(language, "conversation.hostCapability.workflowUnavailableBrowser");
 }

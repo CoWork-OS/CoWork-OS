@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useOnboardingFlow, SCRIPT } from "../../hooks/useOnboardingFlow";
+import { useOnboardingFlow } from "../../hooks/useOnboardingFlow";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { AwakeningOrb } from "./AwakeningOrb";
 import { TypewriterText } from "./TypewriterText";
@@ -9,32 +9,28 @@ import { FoundAccounts } from "./FoundAccounts";
 import { OnboardingImportStep } from "./OnboardingImportStep";
 import { PROVIDER_KEY_SITES, PROVIDERS } from "./providers";
 import { Welcome } from "./Welcome";
+import { OnboardingLanguagePicker } from "./OnboardingLanguagePicker";
+import { assistantTraitsSummaryText, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { TasteEditor } from "../taste/TasteEditor";
 import { useTasteProfile } from "../../hooks/useTasteProfile";
 import { TASTE_MIN_REFERENCES } from "../../../shared/taste";
 import {
-  buildOnboardingWorkspaceSummary,
-  getPriorityTitles,
-  getResolvedResponseStyleLabel,
-  getTimeDrainTitles,
   ONBOARDING_ASSISTANT_TRAITS,
   ONBOARDING_FIRST_TASK_PROMPT,
   ONBOARDING_PRIORITIES,
   ONBOARDING_RESPONSE_STYLES,
   ONBOARDING_TIME_DRAINS,
+  uniqueOnboardingIds,
   type OnboardingAssistantTraitId,
   type OnboardingPriorityId,
   type OnboardingResponseStyleId,
   type OnboardingTimeDrainId,
 } from "../../../shared/onboarding";
+import { selectFinalTrySuggestion } from "./final-try-utils";
 import {
-  FINAL_TRY_HEADLINE,
-  FINAL_TRY_NEXT_STEP,
-  selectFinalTrySuggestion,
-} from "./final-try-utils";
-import {
-  FIRST_TASK_WORKSPACE_CHANGED,
   firstTaskAction,
+  matchFirstTaskMessageKey,
   type FirstTaskDraft,
   type OnboardingExit,
 } from "./first-task-submission";
@@ -71,13 +67,6 @@ interface OnboardingAmbientAudio {
   shimmerTimer: number;
   currentChordIndex: number;
 }
-
-const CAPABILITY_PILLARS = [
-  "Everything workspace",
-  "Real task execution",
-  "One harness across your models",
-  "Shared memory over time",
-];
 
 const AMBIENT_CHORDS: number[][] = [
   [57, 60, 64, 69], // Am add9
@@ -143,32 +132,51 @@ const clearOnboardingUiDraft = (): void => {
   }
 };
 
-// Use shared starter missions — pick a subset for the onboarding final step
-const FINAL_TRY_SUGGESTIONS = [
-  { title: "Make a project tracker", prompt: ONBOARDING_FIRST_TASK_PROMPT },
+// Use shared starter missions — pick a subset for the onboarding final step. Button titles
+// come from the catalog; the prompts are sent to the agent verbatim and stay in English.
+const FINAL_TRY_SUGGESTIONS: { id: string; titleKey: CatalogStringKey; prompt: string }[] = [
   {
-    title: "Create a project update",
+    id: "project-tracker",
+    titleKey: "onboarding.finalTry.suggestionTitles.projectTracker",
+    prompt: ONBOARDING_FIRST_TASK_PROMPT,
+  },
+  {
+    id: "project-update",
+    titleKey: "onboarding.finalTry.suggestionTitles.projectUpdate",
     prompt:
       "Create a project update from my Linear issues. Summarize progress, blockers, and next steps, and save the update as project-update.md in this workspace. Do not change any issues.",
   },
   {
-    title: "Triage my inbox",
+    id: "inbox-triage",
+    titleKey: "onboarding.finalTry.suggestionTitles.inboxTriage",
     prompt:
       "Triage my Gmail inbox. Summarize messages needing a reply, decisions, and follow-ups. Save the summary as inbox-summary.md in this workspace. Do not send, archive, or change any messages.",
   },
   {
-    title: "Make a useful first file",
+    id: "first-file",
+    titleKey: "onboarding.finalTry.suggestionTitles.firstFile",
     prompt:
       "Create a practical meeting preparation checklist with sections for objectives, source material, questions, and follow-ups. Save it as meeting-checklist.md in this workspace, then read the saved file to check it.",
   },
-  ...STARTER_MISSIONS.filter((mission) => mission.id === "decision-memo"),
+  ...STARTER_MISSIONS.filter((mission) => mission.id === "decision-memo").map((mission) => ({
+    id: mission.id,
+    titleKey: "onboarding.finalTry.suggestionTitles.decisionMemo" as CatalogStringKey,
+    prompt: mission.prompt,
+  })),
 ];
 
 export function Onboarding({ onComplete, workspaceId, initialDraft }: OnboardingProps) {
+  const { t, language } = useTranslation();
+  // First-task notices are stored as emitted text; known ones re-resolve in the current language.
+  const localizeNotice = (message: string | undefined): string | undefined => {
+    if (!message) return message;
+    const key = matchFirstTaskMessageKey(message);
+    return key ? t(key) : message;
+  };
   const draftNotice =
     initialDraft && initialDraft.workspaceId !== (workspaceId ?? null)
-      ? FIRST_TASK_WORKSPACE_CHANGED
-      : initialDraft?.message;
+      ? t("onboarding.firstTask.workspaceChanged")
+      : localizeNotice(initialDraft?.message);
   const firstDraftRef = useRef(initialDraft?.prompt ?? "");
   const exitRef = useRef<OnboardingExit>({ kind: "explore" });
   const handleFlowComplete = useCallback(
@@ -219,10 +227,10 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     },
     onError: (error) => {
       // Keep voice mode active and show a recoverable error instead of forcing keyboard mode.
-      setVoiceError(error || "Could not transcribe audio. Please try again.");
+      setVoiceError(error || t("onboarding.voice.transcribeError"));
     },
     onNotConfigured: () => {
-      setVoiceError("Voice transcription is not configured on this device.");
+      setVoiceError(t("onboarding.voice.notConfigured"));
       setInputMode("keyboard");
     },
     transcriptionMode: "local_preferred",
@@ -781,7 +789,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
 
     if (raw.includes("No handler registered for 'system:openSettings'")) {
-      return "Please restart the app once, then try opening settings again.";
+      return t("onboarding.voice.restartAppError");
     }
 
     return fallback;
@@ -797,9 +805,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     ).openSystemSettings;
 
     if (!maybeOpenSystemSettings) {
-      setVoiceError(
-        "Could not open System Settings automatically. Open Privacy & Security > Microphone.",
-      );
+      setVoiceError(t("onboarding.voice.openSettingsError"));
       return;
     }
 
@@ -807,20 +813,12 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       .then((result) => {
         if (!result?.success) {
           setVoiceError(
-            getOpenSettingsErrorMessage(
-              result?.error,
-              "Could not open System Settings automatically. Open Privacy & Security > Microphone.",
-            ),
+            getOpenSettingsErrorMessage(result?.error, t("onboarding.voice.openSettingsError")),
           );
         }
       })
       .catch((error) => {
-        setVoiceError(
-          getOpenSettingsErrorMessage(
-            error,
-            "Could not open System Settings automatically. Open Privacy & Security > Microphone.",
-          ),
-        );
+        setVoiceError(getOpenSettingsErrorMessage(error, t("onboarding.voice.openSettingsError")));
       });
   }, []);
 
@@ -828,15 +826,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     if (isMicrophonePermissionError) {
       return (
         <div className="onboarding-voice-help" role="note">
-          <p>In System Settings, enable microphone access for CoWork OS.</p>
-          <p>
-            If CoWork OS is not listed and you launched from `npm run dev`, enable Terminal/Electron
-            access instead.
-          </p>
-          <p>
-            Then return here and tap the mic again. If you just changed permission, restart the app
-            once.
-          </p>
+          {t("onboarding.voice.microphonePermissionHelp").map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
       );
     }
@@ -844,14 +836,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     if (isSpeechServiceUnavailableError) {
       return (
         <div className="onboarding-voice-help" role="note">
-          <p>Open Privacy & Security {">"} Microphone and ensure CoWork OS is enabled.</p>
-          <p>
-            If CoWork OS is not listed and you launched from `npm run dev`, enable Terminal/Electron
-            access instead.
-          </p>
-          <p>
-            If it is already enabled, check Keyboard {">"} Dictation and confirm Dictation is on.
-          </p>
+          {t("onboarding.voice.speechServiceHelp").map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
       );
     }
@@ -941,16 +928,21 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderAssistantTraitStep = () => (
     <div className="onboarding-step-panel">
       {renderSelectionCards(
-        ONBOARDING_ASSISTANT_TRAITS,
+        ONBOARDING_ASSISTANT_TRAITS.map((option) => ({
+          id: option.id,
+          title: t(`onboarding.options.assistantTraits.${option.id}.title`),
+          description: t(`onboarding.options.assistantTraits.${option.id}.description`),
+        })),
         onboarding.data.assistantTraits,
         toggleAssistantTrait,
       )}
       <div className="onboarding-actions">
         <button
           className="onboarding-btn onboarding-btn-primary"
+          lang={language}
           onClick={() => onboarding.submitAssistantTraits(onboarding.data.assistantTraits)}
         >
-          Continue
+          {t("onboarding.controls.continueStep")}
         </button>
       </div>
     </div>
@@ -959,19 +951,23 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderUserProfileStep = () => (
     <div className="onboarding-step-panel onboarding-form-panel">
       <div className="onboarding-form-group">
-        <label className="onboarding-form-label">Your name</label>
+        <label className="onboarding-form-label">
+          {t("onboarding.steps.userProfile.nameLabel")}
+        </label>
         <input
           className="onboarding-input"
-          placeholder="What should CoWork call you?"
+          placeholder={t("onboarding.steps.userProfile.namePlaceholder")}
           value={profileNameDraft}
           onChange={(e) => setProfileNameDraft(e.target.value)}
         />
       </div>
       <div className="onboarding-form-group">
-        <label className="onboarding-form-label">Work context (optional)</label>
+        <label className="onboarding-form-label">
+          {t("onboarding.steps.userProfile.contextLabel")}
+        </label>
         <textarea
           className="onboarding-textarea"
-          placeholder="Describe your work, current focus, or what usually needs help."
+          placeholder={t("onboarding.steps.userProfile.contextPlaceholder")}
           value={profileContextDraft}
           onChange={(e) => setProfileContextDraft(e.target.value)}
           rows={5}
@@ -980,10 +976,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       <div className="onboarding-actions">
         <button
           className="onboarding-btn onboarding-btn-primary"
+          lang={language}
           onClick={() => onboarding.submitUserProfile(profileNameDraft, profileContextDraft)}
           disabled={!profileNameDraft.trim()}
         >
-          Continue
+          {t("onboarding.controls.continueStep")}
         </button>
       </div>
     </div>
@@ -995,23 +992,35 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     const ready = refCount >= TASTE_MIN_REFERENCES;
     return (
       <div className="onboarding-step-panel onboarding-taste-panel">
-        {taste.available && !taste.loading && <TasteEditor taste={taste} variant="onboarding" />}
+        {taste.available && !taste.loading && (
+          <div lang={language} style={{ display: "contents" }}>
+            <TasteEditor taste={taste} variant="onboarding" />
+          </div>
+        )}
         <div className="onboarding-actions">
           <button
             className="onboarding-btn onboarding-btn-secondary"
+            lang={language}
             type="button"
             onClick={() => onboarding.submitTaste(true)}
           >
-            Skip for now
+            {t("onboarding.controls.skipForNow")}
           </button>
           <button
             className="onboarding-btn onboarding-btn-primary"
+            lang={language}
             type="button"
             onClick={() => onboarding.submitTaste(false)}
             disabled={!ready}
-            title={ready ? undefined : `Save ${TASTE_MIN_REFERENCES - refCount} more`}
+            title={
+              ready
+                ? undefined
+                : t("onboarding.controls.saveMoreReferences", {
+                    count: TASTE_MIN_REFERENCES - refCount,
+                  })
+            }
           >
-            Continue
+            {t("onboarding.controls.continueStep")}
           </button>
         </div>
       </div>
@@ -1022,13 +1031,23 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     const showOther = onboarding.data.timeDrains.includes("other");
     return (
       <div className="onboarding-step-panel">
-        {renderSelectionCards(ONBOARDING_TIME_DRAINS, onboarding.data.timeDrains, toggleTimeDrain)}
+        {renderSelectionCards(
+          ONBOARDING_TIME_DRAINS.map((option) => ({
+            id: option.id,
+            title: t(`onboarding.options.timeDrains.${option.id}.title`),
+            description: t(`onboarding.options.timeDrains.${option.id}.description`),
+          })),
+          onboarding.data.timeDrains,
+          toggleTimeDrain,
+        )}
         {showOther && (
           <div className="onboarding-form-group">
-            <label className="onboarding-form-label">Other time drain</label>
+            <label className="onboarding-form-label">
+              {t("onboarding.steps.timeDrains.otherLabel")}
+            </label>
             <input
               className="onboarding-input"
-              placeholder="Describe the extra drag on your time"
+              placeholder={t("onboarding.steps.timeDrains.otherPlaceholder")}
               value={timeDrainsOtherDraft}
               onChange={(e) => setTimeDrainsOtherDraft(e.target.value)}
             />
@@ -1037,6 +1056,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <div className="onboarding-actions">
           <button
             className="onboarding-btn onboarding-btn-primary"
+            lang={language}
             onClick={() =>
               onboarding.submitTimeDrains(onboarding.data.timeDrains, timeDrainsOtherDraft)
             }
@@ -1044,7 +1064,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               onboarding.data.timeDrains.length === 0 || (showOther && !timeDrainsOtherDraft.trim())
             }
           >
-            Continue
+            {t("onboarding.controls.continueStep")}
           </button>
         </div>
       </div>
@@ -1055,13 +1075,23 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     const showOther = onboarding.data.priorities.includes("other");
     return (
       <div className="onboarding-step-panel">
-        {renderSelectionCards(ONBOARDING_PRIORITIES, onboarding.data.priorities, togglePriority)}
+        {renderSelectionCards(
+          ONBOARDING_PRIORITIES.map((option) => ({
+            id: option.id,
+            title: t(`onboarding.options.priorities.${option.id}.title`),
+            description: t(`onboarding.options.priorities.${option.id}.description`),
+          })),
+          onboarding.data.priorities,
+          togglePriority,
+        )}
         {showOther && (
           <div className="onboarding-form-group">
-            <label className="onboarding-form-label">Other priority</label>
+            <label className="onboarding-form-label">
+              {t("onboarding.steps.priorities.otherLabel")}
+            </label>
             <input
               className="onboarding-input"
-              placeholder="Describe another way CoWork should help first"
+              placeholder={t("onboarding.steps.priorities.otherPlaceholder")}
               value={prioritiesOtherDraft}
               onChange={(e) => setPrioritiesOtherDraft(e.target.value)}
             />
@@ -1070,6 +1100,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <div className="onboarding-actions">
           <button
             className="onboarding-btn onboarding-btn-primary"
+            lang={language}
             onClick={() =>
               onboarding.submitPriorities(onboarding.data.priorities, prioritiesOtherDraft)
             }
@@ -1077,7 +1108,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               onboarding.data.priorities.length === 0 || (showOther && !prioritiesOtherDraft.trim())
             }
           >
-            Continue
+            {t("onboarding.controls.continueStep")}
           </button>
         </div>
       </div>
@@ -1087,10 +1118,10 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderToolsStep = () => (
     <div className="onboarding-step-panel onboarding-form-panel">
       <div className="onboarding-form-group">
-        <label className="onboarding-form-label">Core apps and tools</label>
+        <label className="onboarding-form-label">{t("onboarding.steps.tools.label")}</label>
         <textarea
           className="onboarding-textarea"
-          placeholder="Gmail, Notion, Google Calendar, GitHub, YouTube Studio..."
+          placeholder={t("onboarding.steps.tools.placeholder")}
           value={workflowToolsDraft}
           onChange={(e) => setWorkflowToolsDraft(e.target.value)}
           rows={4}
@@ -1099,19 +1130,21 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       <div className="onboarding-actions">
         <button
           className="onboarding-btn onboarding-btn-primary"
+          lang={language}
           onClick={() => onboarding.submitWorkflowTools(workflowToolsDraft)}
           disabled={!workflowToolsDraft.trim()}
         >
-          Continue
+          {t("onboarding.controls.continueStep")}
         </button>
         <button
           className="onboarding-btn onboarding-btn-secondary"
+          lang={language}
           onClick={() => {
             setWorkflowToolsDraft("");
             onboarding.submitWorkflowTools("");
           }}
         >
-          Skip
+          {t("onboarding.controls.skipStep")}
         </button>
       </div>
     </div>
@@ -1121,15 +1154,23 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
     const selected = onboarding.data.responseStyle || "depends";
     return (
       <div className="onboarding-step-panel">
-        {renderSelectionCards(ONBOARDING_RESPONSE_STYLES, [selected], (styleId) =>
-          selectResponseStyle(styleId),
+        {renderSelectionCards(
+          ONBOARDING_RESPONSE_STYLES.map((option) => ({
+            id: option.id,
+            title: t(`onboarding.options.responseStyles.${option.id}.title`),
+            description: t(`onboarding.options.responseStyles.${option.id}.description`),
+          })),
+          [selected],
+          (styleId) => selectResponseStyle(styleId),
         )}
         {selected === "custom" && (
           <div className="onboarding-form-group">
-            <label className="onboarding-form-label">Custom response style</label>
+            <label className="onboarding-form-label">
+              {t("onboarding.steps.responseStyle.customLabel")}
+            </label>
             <input
               className="onboarding-input"
-              placeholder="Describe how you want responses to feel"
+              placeholder={t("onboarding.steps.responseStyle.customPlaceholder")}
               value={responseStyleCustomDraft}
               onChange={(e) => setResponseStyleCustomDraft(e.target.value)}
             />
@@ -1138,10 +1179,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <div className="onboarding-actions">
           <button
             className="onboarding-btn onboarding-btn-primary"
+            lang={language}
             onClick={() => onboarding.submitResponseStyle(selected, responseStyleCustomDraft)}
             disabled={selected === "custom" && !responseStyleCustomDraft.trim()}
           >
-            Continue
+            {t("onboarding.controls.continueStep")}
           </button>
         </div>
       </div>
@@ -1151,10 +1193,12 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderAdditionalGuidanceStep = () => (
     <div className="onboarding-step-panel onboarding-form-panel">
       <div className="onboarding-form-group">
-        <label className="onboarding-form-label">Anything else to always keep in mind?</label>
+        <label className="onboarding-form-label">
+          {t("onboarding.steps.additionalGuidance.label")}
+        </label>
         <textarea
           className="onboarding-textarea"
-          placeholder="Share durable preferences, friction points, or hard rules. Leave blank to skip."
+          placeholder={t("onboarding.steps.additionalGuidance.placeholder")}
           value={additionalGuidanceDraft}
           onChange={(e) => setAdditionalGuidanceDraft(e.target.value)}
           rows={4}
@@ -1163,9 +1207,10 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       <div className="onboarding-actions">
         <button
           className="onboarding-btn onboarding-btn-primary"
+          lang={language}
           onClick={() => onboarding.submitAdditionalGuidance(additionalGuidanceDraft)}
         >
-          Continue
+          {t("onboarding.controls.continueStep")}
         </button>
       </div>
     </div>
@@ -1179,14 +1224,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         type="button"
         onClick={() => onboarding.submitWorkStyle("planner")}
       >
-        Structured planning
+        {t("onboarding.steps.workStyle.planner")}
       </button>
       <button
         className="onboarding-btn onboarding-btn-secondary"
         type="button"
         onClick={() => onboarding.submitWorkStyle("flexible")}
       >
-        Adaptive execution
+        {t("onboarding.steps.workStyle.flexible")}
       </button>
     </div>
   );
@@ -1198,14 +1243,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         type="button"
         onClick={() => onboarding.submitVoicePreference(true)}
       >
-        Enable voice replies
+        {t("onboarding.steps.voice.enable")}
       </button>
       <button
         className="onboarding-btn onboarding-btn-secondary"
         type="button"
         onClick={() => onboarding.submitVoicePreference(false)}
       >
-        Not now
+        {t("onboarding.steps.voice.notNow")}
       </button>
       <div
         style={{
@@ -1216,16 +1261,21 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           textAlign: "center",
         }}
       >
-        You can change this later in Settings {">"} Voice.
+        {t("onboarding.steps.voice.changeLater")}
       </div>
     </div>
   );
 
   const renderCapabilityPillars = () => (
-    <div className="onboarding-capability-strip" aria-label="Core capabilities">
-      <div className="onboarding-capability-label">How I work with you</div>
+    <div
+      className="onboarding-capability-strip"
+      aria-label={t("onboarding.steps.capabilities.ariaLabel")}
+    >
+      <div className="onboarding-capability-label">
+        {t("onboarding.steps.capabilities.heading")}
+      </div>
       <div className="onboarding-capability-pills">
-        {CAPABILITY_PILLARS.map((item) => (
+        {t("onboarding.steps.capabilities.pillars").map((item) => (
           <span key={item} className="onboarding-capability-pill">
             {item}
           </span>
@@ -1235,27 +1285,27 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         <button
           type="button"
           className="onboarding-btn-primary onboarding-intro-continue"
+          lang={language}
           onClick={onboarding.continueFromIntro}
         >
-          Continue
+          {t("onboarding.controls.continueStep")}
         </button>
       )}
     </div>
   );
 
+  const greetingLines = t("onboarding.script.greeting");
   const showCapabilityPillarsOnce =
     onboarding.state === "greeting" &&
-    onboarding.currentText === SCRIPT.greeting[SCRIPT.greeting.length - 1];
+    onboarding.currentText === greetingLines[greetingLines.length - 1];
 
   const renderMemoryTrustStep = () => (
     <div className="onboarding-memory-trust">
-      <p className="onboarding-memory-trust-copy">Choose what I remember:</p>
+      <p className="onboarding-memory-trust-copy">{t("onboarding.steps.memoryTrust.heading")}</p>
       <ul className="onboarding-memory-trust-list">
-        <li>Memory on keeps useful preferences and recurring context from our chats.</li>
-        <li>
-          Memory off means no memory storage at all until you re-enable it in Settings {">"} Memory.
-        </li>
-        <li>You can review, edit, or delete memory anytime in Settings {">"} Memory.</li>
+        <li>{t("onboarding.steps.memoryTrust.onDescription")}</li>
+        <li>{t("onboarding.steps.memoryTrust.offDescription")}</li>
+        <li>{t("onboarding.steps.memoryTrust.reviewDescription")}</li>
       </ul>
       <button
         className={`onboarding-memory-toggle ${onboarding.data.memoryEnabled ? "enabled" : ""}`}
@@ -1267,7 +1317,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           <span className="onboarding-memory-toggle-knob" />
         </span>
         <span className="onboarding-memory-toggle-label">
-          {onboarding.data.memoryEnabled ? "Memory on" : "Memory off"}
+          {onboarding.data.memoryEnabled
+            ? t("onboarding.steps.memoryTrust.onLabel")
+            : t("onboarding.steps.memoryTrust.offLabel")}
         </span>
       </button>
       <div className="onboarding-actions" style={{ marginTop: 20 }}>
@@ -1275,7 +1327,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           className="onboarding-btn onboarding-btn-primary"
           onClick={() => onboarding.submitMemoryTrust(onboarding.data.memoryEnabled)}
         >
-          {onboarding.data.memoryEnabled ? "Continue with memory on" : "Continue with memory off"}
+          {onboarding.data.memoryEnabled
+            ? t("onboarding.steps.memoryTrust.continueOn")
+            : t("onboarding.steps.memoryTrust.continueOff")}
         </button>
       </div>
     </div>
@@ -1285,8 +1339,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderStyleImplications = () => {
     const implications =
       onboarding.data.workStyle === "planner"
-        ? SCRIPT.style_implications_planner
-        : SCRIPT.style_implications_flexible;
+        ? t("onboarding.script.styleImplicationsPlanner")
+        : t("onboarding.script.styleImplicationsFlexible");
 
     return (
       <div className="onboarding-style-implications">
@@ -1302,10 +1356,12 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             className="onboarding-btn onboarding-btn-secondary onboarding-btn-sm"
             onClick={onboarding.changeWorkStyle}
           >
-            Change
+            {t("onboarding.steps.styleImplications.change")}
           </button>
           <span className="onboarding-countdown">
-            Continuing in {onboarding.styleCountdown}s...
+            {t("onboarding.steps.styleImplications.continuingIn", {
+              seconds: onboarding.styleCountdown,
+            })}
           </span>
         </div>
       </div>
@@ -1313,7 +1369,35 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   };
 
   const renderPersonalizedRecap = () => {
-    const workspaceSummary = buildOnboardingWorkspaceSummary(onboarding.data);
+    // Display-only localized titles; the summaries sent to the agent stay English in
+    // src/shared/onboarding.ts.
+    const assistantTraitLabels = uniqueOnboardingIds(onboarding.data.assistantTraits).map((id) =>
+      t(`onboarding.options.assistantTraits.${id}.title`),
+    );
+    const timeDrains = uniqueOnboardingIds(onboarding.data.timeDrains)
+      .filter((id) => id !== "other")
+      .map((id) => t(`onboarding.options.timeDrains.${id}.title`));
+    if (onboarding.data.timeDrains.includes("other") && onboarding.data.timeDrainsOther.trim()) {
+      timeDrains.push(onboarding.data.timeDrainsOther.trim());
+    }
+    const priorities = uniqueOnboardingIds(onboarding.data.priorities)
+      .filter((id) => id !== "other")
+      .map((id) => t(`onboarding.options.priorities.${id}.title`));
+    if (onboarding.data.priorities.includes("other") && onboarding.data.prioritiesOther.trim()) {
+      priorities.push(onboarding.data.prioritiesOther.trim());
+    }
+    const responseStyleLabel = (() => {
+      const style = onboarding.data.responseStyle;
+      if (style === "custom") {
+        return (
+          onboarding.data.responseStyleCustom.trim() || t("onboarding.recap.customStyleFallback")
+        );
+      }
+      if (style === "short" || style === "detailed" || style === "depends") {
+        return t(`onboarding.options.responseStyles.${style}.title`);
+      }
+      return t("onboarding.recap.notSetYet");
+    })();
     // Onboarding sets up an OpenAI-compatible route only for a detected LM Studio, which runs
     // on this computer; without this it read "openai-compatible · Gateway".
     const isLmStudio =
@@ -1328,31 +1412,33 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             getModelAccessDescriptor(onboarding.data.selectedProvider).name
       : onboarding.usesClaudeCode
         ? "Claude Code"
-        : "Not configured yet";
+        : t("onboarding.recap.notConfigured");
     const providerAccess = onboarding.data.selectedProvider
       ? onboarding.data.selectedProvider === "openai" && !onboarding.data.apiKey
-        ? "Account sign-in"
+        ? t("onboarding.recap.accountSignIn")
         : isLmStudio
-          ? "Local"
-          : getModelAccessDescriptor(onboarding.data.selectedProvider).label
+          ? t("onboarding.providers.accessLabels.local")
+          : t(
+              `onboarding.providers.accessLabels.${getModelAccessDescriptor(onboarding.data.selectedProvider).kind}`,
+            )
       : onboarding.usesClaudeCode
         ? "Its own sign-in"
-        : "Connect later";
+        : t("onboarding.recap.connectLater");
     const workStyleLabel =
       onboarding.data.workStyle === "planner"
-        ? "Structured planning"
+        ? t("onboarding.steps.workStyle.planner")
         : onboarding.data.workStyle === "flexible"
-          ? "Adaptive execution"
-          : "Not set yet";
-    const memoryLabel = onboarding.data.memoryEnabled ? "On" : "Off";
+          ? t("onboarding.steps.workStyle.flexible")
+          : t("onboarding.recap.notSetYet");
+    const memoryLabel = onboarding.data.memoryEnabled
+      ? t("onboarding.recap.memoryOn")
+      : t("onboarding.recap.memoryOff");
     const voiceLabel =
       onboarding.data.voiceEnabled === null
-        ? "Not set yet"
+        ? t("onboarding.recap.notSetYet")
         : onboarding.data.voiceEnabled
-          ? "Enabled"
-          : "Disabled";
-    const timeDrains = getTimeDrainTitles(onboarding.data);
-    const priorities = getPriorityTitles(onboarding.data);
+          ? t("onboarding.recap.voiceEnabled")
+          : t("onboarding.recap.voiceDisabled");
     const hasWorkContext = Boolean(
       onboarding.data.userContext.trim() || onboarding.data.workflowTools.trim(),
     );
@@ -1381,13 +1467,16 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       <div className="onboarding-recap">
         <div className="onboarding-recap-hero">
           <div className="onboarding-recap-header">
-            <span className="onboarding-recap-eyebrow">Ready to start</span>
-            <h2>Your AI super app is ready.</h2>
-            <p>Review the essentials, tune anything that feels off, then start working.</p>
+            <span className="onboarding-recap-eyebrow">{t("onboarding.recap.eyebrow")}</span>
+            <h2>{t("onboarding.recap.heading")}</h2>
+            <p>{t("onboarding.recap.description")}</p>
           </div>
           <div
             className="onboarding-recap-provider-badge"
-            aria-label={`Model access: ${providerName}, ${providerAccess}`}
+            aria-label={t("onboarding.recap.providerBadgeAriaLabel", {
+              name: providerName,
+              access: providerAccess,
+            })}
           >
             <span aria-hidden="true" />
             {providerName} · {providerAccess}
@@ -1395,76 +1484,90 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         </div>
 
         <div className="onboarding-recap-scroll" tabIndex={0}>
-          <div className="onboarding-recap-status-grid" aria-label="Setup status">
+          <div
+            className="onboarding-recap-status-grid"
+            aria-label={t("onboarding.recap.statusAriaLabel")}
+          >
             <div className="onboarding-recap-status-item">
-              <span>Assistant</span>
+              <span>{t("onboarding.recap.assistantLabel")}</span>
               <strong>{onboarding.data.assistantName || "CoWork"}</strong>
             </div>
             <div className="onboarding-recap-status-item">
-              <span>Memory</span>
+              <span>{t("onboarding.recap.memoryLabel")}</span>
               <strong>{memoryLabel}</strong>
             </div>
             <div className="onboarding-recap-status-item">
-              <span>Mode</span>
+              <span>{t("onboarding.recap.modeLabel")}</span>
               <strong>{workStyleLabel}</strong>
             </div>
           </div>
 
-          <div className="onboarding-recap-card-grid" aria-label="Onboarding setup recap">
+          <div
+            className="onboarding-recap-card-grid"
+            aria-label={t("onboarding.recap.cardGridAriaLabel")}
+          >
             <section className="onboarding-recap-card onboarding-recap-card-featured">
               <div className="onboarding-recap-card-copy">
-                <span className="onboarding-recap-row-label">Assistant</span>
+                <span className="onboarding-recap-row-label">
+                  {t("onboarding.recap.assistantLabel")}
+                </span>
                 <strong>{onboarding.data.assistantName || "CoWork"}</strong>
-                <p>{workspaceSummary.assistantStyle}</p>
+                <p>{assistantTraitsSummaryText(language, assistantTraitLabels)}</p>
               </div>
               <div className="onboarding-recap-edit-actions">
-                {renderEditButton("Name", "name")}
-                {renderEditButton("Traits", "assistant_traits")}
+                {renderEditButton(t("onboarding.recap.editName"), "name")}
+                {renderEditButton(t("onboarding.recap.editTraits"), "assistant_traits")}
               </div>
             </section>
 
             <section className="onboarding-recap-card">
               <div className="onboarding-recap-card-copy">
-                <span className="onboarding-recap-row-label">Model access</span>
+                <span className="onboarding-recap-row-label">
+                  {t("onboarding.recap.modelAccessLabel")}
+                </span>
                 <strong>{providerName}</strong>
                 <p>
                   {onboarding.data.selectedProvider
-                    ? `${providerAccess}. This route powers the same CoWork tools, memory, and workflows.`
+                    ? t("onboarding.recap.modelAccessDescription", { access: providerAccess })
                     : onboarding.usesClaudeCode
                       ? "New sessions run in your own Claude Code."
-                      : "Connect an account, API, gateway, cloud route, or local model later in Settings."}
+                      : t("onboarding.recap.modelAccessEmptyDescription")}
                 </p>
               </div>
               <div className="onboarding-recap-edit-actions">
-                {renderEditButton("Change", "model")}
+                {renderEditButton(t("onboarding.recap.editChange"), "model")}
               </div>
             </section>
 
             <section className="onboarding-recap-card">
               <div className="onboarding-recap-card-copy">
-                <span className="onboarding-recap-row-label">Memory</span>
+                <span className="onboarding-recap-row-label">
+                  {t("onboarding.recap.memoryLabel")}
+                </span>
                 <strong>{memoryLabel}</strong>
                 <p>
                   {onboarding.data.memoryEnabled
-                    ? "Preferences and context can carry across conversations."
-                    : "No memory will be stored until you turn it on."}
+                    ? t("onboarding.recap.memoryOnDescription")
+                    : t("onboarding.recap.memoryOffDescription")}
                 </p>
               </div>
               <div className="onboarding-recap-edit-actions">
-                {renderEditButton("Change", "memory")}
+                {renderEditButton(t("onboarding.recap.editChange"), "memory")}
               </div>
             </section>
 
             {hasWorkContext && (
               <section className="onboarding-recap-card">
                 <div className="onboarding-recap-card-copy">
-                  <span className="onboarding-recap-row-label">Work context</span>
-                  <strong>{onboarding.data.userName || "User"}</strong>
+                  <span className="onboarding-recap-row-label">
+                    {t("onboarding.recap.workContextLabel")}
+                  </span>
+                  <strong>{onboarding.data.userName || t("onboarding.recap.userFallback")}</strong>
                   <p>{onboarding.data.userContext || onboarding.data.workflowTools}</p>
                 </div>
                 <div className="onboarding-recap-edit-actions">
-                  {renderEditButton("Profile", "user_profile")}
-                  {renderEditButton("Tools", "tools")}
+                  {renderEditButton(t("onboarding.recap.editProfile"), "user_profile")}
+                  {renderEditButton(t("onboarding.recap.editTools"), "tools")}
                 </div>
               </section>
             )}
@@ -1472,17 +1575,21 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             {hasFocusMap && (
               <section className="onboarding-recap-card">
                 <div className="onboarding-recap-card-copy">
-                  <span className="onboarding-recap-row-label">Focus</span>
-                  <strong>{priorities.join(", ") || "Priorities"}</strong>
+                  <span className="onboarding-recap-row-label">
+                    {t("onboarding.recap.focusLabel")}
+                  </span>
+                  <strong>
+                    {priorities.join(", ") || t("onboarding.recap.prioritiesFallback")}
+                  </strong>
                   <p>
                     {timeDrains.length > 0
-                      ? `Time drains: ${timeDrains.join(", ")}`
-                      : "Priorities are ready."}
+                      ? t("onboarding.recap.timeDrainsSummary", { drains: timeDrains.join(", ") })
+                      : t("onboarding.recap.prioritiesReady")}
                   </p>
                 </div>
                 <div className="onboarding-recap-edit-actions">
-                  {renderEditButton("Drains", "time_drains")}
-                  {renderEditButton("Priorities", "priorities")}
+                  {renderEditButton(t("onboarding.recap.editDrains"), "time_drains")}
+                  {renderEditButton(t("onboarding.recap.editPriorities"), "priorities")}
                 </div>
               </section>
             )}
@@ -1490,16 +1597,18 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             {(hasResponseGuidance || hasOperatingMode) && (
               <section className="onboarding-recap-card">
                 <div className="onboarding-recap-card-copy">
-                  <span className="onboarding-recap-row-label">Working style</span>
-                  <strong>
-                    {hasResponseGuidance
-                      ? getResolvedResponseStyleLabel(onboarding.data)
-                      : workStyleLabel}
-                  </strong>
+                  <span className="onboarding-recap-row-label">
+                    {t("onboarding.recap.workingStyleLabel")}
+                  </span>
+                  <strong>{hasResponseGuidance ? responseStyleLabel : workStyleLabel}</strong>
                   <p>
                     {[
-                      hasOperatingMode ? `Work style: ${workStyleLabel}` : null,
-                      onboarding.data.voiceEnabled !== null ? `Voice: ${voiceLabel}` : null,
+                      hasOperatingMode
+                        ? t("onboarding.recap.workStyleSummary", { label: workStyleLabel })
+                        : null,
+                      onboarding.data.voiceEnabled !== null
+                        ? t("onboarding.recap.voiceSummary", { label: voiceLabel })
+                        : null,
                       onboarding.data.additionalGuidance.trim() || null,
                     ]
                       .filter(Boolean)
@@ -1507,8 +1616,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
                   </p>
                 </div>
                 <div className="onboarding-recap-edit-actions">
-                  {renderEditButton("Style", "response_style")}
-                  {renderEditButton("Voice", "voice")}
+                  {renderEditButton(t("onboarding.recap.editStyle"), "response_style")}
+                  {renderEditButton(t("onboarding.recap.editVoice"), "voice")}
                 </div>
               </section>
             )}
@@ -1517,14 +1626,19 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           {(!hasWorkContext || !hasFocusMap || !hasResponseGuidance || !hasOperatingMode) && (
             <div className="onboarding-recap-optional">
               <div>
-                <span className="onboarding-recap-row-label">Optional personalization</span>
-                <p>Add more context now, or start working and fill this in later.</p>
+                <span className="onboarding-recap-row-label">
+                  {t("onboarding.recap.optionalPersonalizationLabel")}
+                </span>
+                <p>{t("onboarding.recap.optionalPersonalizationDescription")}</p>
               </div>
               <div className="onboarding-recap-edit-actions">
-                {!hasWorkContext && renderEditButton("Add profile", "user_profile")}
-                {!hasFocusMap && renderEditButton("Add priorities", "priorities")}
-                {!hasResponseGuidance && renderEditButton("Set style", "response_style")}
-                {!hasOperatingMode && renderEditButton("Work mode", "style")}
+                {!hasWorkContext &&
+                  renderEditButton(t("onboarding.recap.editAddProfile"), "user_profile")}
+                {!hasFocusMap &&
+                  renderEditButton(t("onboarding.recap.editAddPriorities"), "priorities")}
+                {!hasResponseGuidance &&
+                  renderEditButton(t("onboarding.recap.editSetStyle"), "response_style")}
+                {!hasOperatingMode && renderEditButton(t("onboarding.recap.editWorkMode"), "style")}
               </div>
             </div>
           )}
@@ -1535,7 +1649,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             className="onboarding-btn onboarding-btn-primary"
             onClick={handleContinueFromRecap}
           >
-            Looks good
+            {t("onboarding.recap.looksGood")}
           </button>
         </div>
       </div>
@@ -1544,29 +1658,29 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
 
   const renderFinalTryPrompt = () => (
     <div className="onboarding-final-try">
-      <p className="onboarding-final-try-copy">{FINAL_TRY_HEADLINE}</p>
+      <p className="onboarding-final-try-copy">{t("onboarding.finalTry.headline")}</p>
       {draftNotice && <p role="alert">{draftNotice}</p>}
 
       <div className="onboarding-final-try-suggestions">
         {FINAL_TRY_SUGGESTIONS.map((mission) => (
           <button
-            key={mission.title}
+            key={mission.id}
             className="onboarding-final-try-suggestion"
             onClick={() => {
               selectFinalTrySuggestion(mission.prompt, setInputValue, () => setVoiceError(null));
             }}
           >
-            {mission.title}
+            {t(mission.titleKey)}
           </button>
         ))}
       </div>
 
       <div className="onboarding-final-try-input-row">
         <textarea
-          aria-label="Your first task"
+          aria-label={t("onboarding.finalTry.inputAriaLabel")}
           rows={3}
           className="onboarding-input onboarding-final-try-input"
-          placeholder="Describe a task for your workspace…"
+          placeholder={t("onboarding.finalTry.inputPlaceholder")}
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -1579,8 +1693,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             }`}
             onClick={handleVoiceClick}
             disabled={voiceInput.state === "processing"}
-            aria-label="Use voice input"
-            title="Use voice input"
+            aria-label={t("onboarding.finalTry.voiceInputLabel")}
+            title={t("onboarding.finalTry.voiceInputLabel")}
           >
             {voiceInput.state === "processing" ? (
               <svg
@@ -1626,8 +1740,8 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           disabled={!inputValue.trim()}
         >
           {firstTaskAction(inputValue, workspaceId ?? null, initialDraft)?.kind === "retry"
-            ? "Retry task"
-            : "Start task"}
+            ? t("onboarding.finalTry.retryTask")
+            : t("onboarding.finalTry.startTask")}
         </button>
         <button
           className="onboarding-btn onboarding-btn-secondary"
@@ -1636,11 +1750,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             onboarding.completeOnboarding();
           }}
         >
-          Explore CoWork
+          {t("onboarding.finalTry.exploreCoWork")}
         </button>
       </div>
 
-      <p className="onboarding-final-try-prompt">{FINAL_TRY_NEXT_STEP}</p>
+      <p className="onboarding-final-try-prompt">{t("onboarding.finalTry.nextStep")}</p>
     </div>
   );
 
@@ -1666,23 +1780,27 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         >
           <span className="onboarding-ai-primary-title">
             {signingIn === "openrouter"
-              ? "Waiting for OpenRouter..."
-              : "Continue with OpenRouter (free models, no key)"}
+              ? t("onboarding.providers.openRouterWaiting")
+              : t("onboarding.providers.openRouterContinue")}
           </span>
           <span className="onboarding-ai-primary-copy">
-            Sign in or create an account in your browser. No key to copy.
+            {t("onboarding.providers.openRouterCopy")}
           </span>
         </button>
-        <p className="onboarding-route-note">Free to start, switch models any time.</p>
+        <p className="onboarding-route-note">{t("onboarding.providers.routeNote")}</p>
 
-        <div className="onboarding-route-row" role="group" aria-label="Other sign-ins">
+        <div
+          className="onboarding-route-row"
+          role="group"
+          aria-label={t("onboarding.providers.otherSignInsAriaLabel")}
+        >
           <button
             type="button"
             className="onboarding-route-secondary"
             onClick={() => void onboarding.signInWithAccount("chatgpt")}
             disabled={signingIn !== null}
           >
-            {signingIn === "chatgpt" ? "Waiting for ChatGPT..." : "ChatGPT"}
+            {signingIn === "chatgpt" ? t("onboarding.providers.chatgptWaiting") : "ChatGPT"}
           </button>
           <button
             type="button"
@@ -1690,7 +1808,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             onClick={() => void onboarding.signInWithAccount("grok")}
             disabled={signingIn !== null}
           >
-            {signingIn === "grok" ? "Waiting for Grok..." : "Grok"}
+            {signingIn === "grok" ? t("onboarding.providers.grokWaiting") : "Grok"}
           </button>
           {onboarding.data.detectedOllamaModel && (
             <button
@@ -1698,9 +1816,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               className="onboarding-route-secondary"
               onClick={() => onboarding.acceptOllamaDetection()}
               disabled={signingIn !== null}
-              title={`Use ${onboarding.data.detectedOllamaModel} on this computer`}
+              title={t("onboarding.providers.useModelOnThisComputer", {
+                model: onboarding.data.detectedOllamaModel,
+              })}
             >
-              Local Ollama
+              {t("onboarding.providers.localOllama")}
             </button>
           )}
           {onboarding.data.detectedLmStudioModel && (
@@ -1709,9 +1829,11 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               className="onboarding-route-secondary"
               onClick={() => onboarding.acceptLmStudioDetection()}
               disabled={signingIn !== null}
-              title={`Use ${onboarding.data.detectedLmStudioModel} on this computer`}
+              title={t("onboarding.providers.useModelOnThisComputer", {
+                model: onboarding.data.detectedLmStudioModel,
+              })}
             >
-              Local LM Studio
+              {t("onboarding.providers.localLmStudio")}
             </button>
           )}
         </div>
@@ -1729,16 +1851,18 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             aria-expanded={showKeyRoutes}
             onClick={() => setShowKeyRoutes((open) => !open)}
           >
-            Use an API key
+            {t("onboarding.providers.useApiKey")}
           </button>
           <button type="button" className="onboarding-route-link" onClick={skipProvider}>
-            Explore without AI
+            {t("onboarding.providers.exploreWithoutAi")}
           </button>
         </div>
 
         {showKeyRoutes && (
           <>
-            <div className="onboarding-provider-heading">Provider APIs and gateways</div>
+            <div className="onboarding-provider-heading">
+              {t("onboarding.providers.keyRoutesHeading")}
+            </div>
             <div className="onboarding-provider-pills">
               {PROVIDERS.map((provider) => (
                 <button
@@ -1750,7 +1874,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
                 >
                   <span className="onboarding-provider-name">{provider.name}</span>
                   <span className="onboarding-provider-badge">
-                    {getModelAccessDescriptor(provider.id).label}
+                    {t(
+                      `onboarding.providers.accessLabels.${getModelAccessDescriptor(provider.id).kind}`,
+                    )}
                   </span>
                 </button>
               ))}
@@ -1765,23 +1891,24 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
   const renderApiKeyInput = () => {
     const provider = onboarding.data.selectedProvider;
     const keySite = provider ? PROVIDER_KEY_SITES[provider] : undefined;
+    const keyNote = provider === "zai" ? t("onboarding.providers.keyNotes.zai") : undefined;
 
     return (
       <div className={`onboarding-api-input-section ${onboarding.showApiInput ? "visible" : ""}`}>
         {keySite && (
           <p className="onboarding-api-hint">
-            Get your key from{" "}
+            {t("onboarding.providers.getKeyFrom")}{" "}
             <a href={keySite.url} target="_blank" rel="noopener noreferrer">
               {keySite.label}
             </a>
-            {keySite.note ? ` ${keySite.note}` : ""}
+            {keyNote ? ` ${keyNote}` : ""}
           </p>
         )}
         <div className="onboarding-input-container">
           <input
             type="password"
             className="onboarding-input"
-            placeholder="Paste your API key"
+            placeholder={t("onboarding.providers.pasteApiKey")}
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -1793,10 +1920,14 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               onClick={handleInputSubmit}
               disabled={!inputValue.trim()}
             >
-              Connect
+              {t("onboarding.providers.connect")}
             </button>
-            <button className="onboarding-btn onboarding-btn-secondary" onClick={skipProvider}>
-              Skip
+            <button
+              className="onboarding-btn onboarding-btn-secondary"
+              lang={language}
+              onClick={skipProvider}
+            >
+              {t("onboarding.controls.skipStep")}
             </button>
           </div>
         </div>
@@ -1814,7 +1945,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               <line x1="15" y1="9" x2="9" y2="15" />
               <line x1="9" y1="9" x2="15" y2="15" />
             </svg>
-            <span>{onboarding.testResult.error || "Connection failed"}</span>
+            <span>{onboarding.testResult.error || t("onboarding.script.connectionFailed")}</span>
           </div>
         )}
       </div>
@@ -1880,7 +2011,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               onClick={handleInputSubmit}
               style={{ marginTop: 16 }}
             >
-              That's my choice
+              {t("onboarding.steps.nameInput.voiceConfirm")}
             </button>
           )}
           {voiceError && (
@@ -1894,7 +2025,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               className="onboarding-btn onboarding-btn-secondary onboarding-btn-sm onboarding-voice-fix-btn"
               onClick={openMicrophoneSettings}
             >
-              Open Microphone Settings
+              {t("onboarding.voice.openMicrophoneSettings")}
             </button>
           )}
           {isSpeechServiceUnavailableError && (
@@ -1902,18 +2033,18 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               className="onboarding-btn onboarding-btn-secondary onboarding-btn-sm onboarding-voice-fix-btn"
               onClick={openMicrophoneSettings}
             >
-              Open Microphone Settings
+              {t("onboarding.voice.openMicrophoneSettings")}
             </button>
           )}
           <button className="onboarding-mode-toggle" onClick={() => setInputMode("keyboard")}>
-            Type instead
+            {t("onboarding.steps.nameInput.typeInstead")}
           </button>
         </>
       ) : (
         <>
           <input
             className="onboarding-input"
-            placeholder="Enter a name (or press Enter to skip)"
+            placeholder={t("onboarding.steps.nameInput.placeholder")}
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -1921,10 +2052,13 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           />
           <button
             className="onboarding-btn onboarding-btn-primary"
+            lang={language}
             onClick={handleInputSubmit}
             style={{ marginTop: 16 }}
           >
-            {inputValue.trim() ? "Continue" : "Skip"}
+            {inputValue.trim()
+              ? t("onboarding.controls.continueStep")
+              : t("onboarding.controls.skipStep")}
           </button>
           {voiceInput.isConfigured && (
             <button
@@ -1934,7 +2068,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
                 setInputMode("voice");
               }}
             >
-              Use voice
+              {t("onboarding.steps.nameInput.useVoice")}
             </button>
           )}
         </>
@@ -1947,6 +2081,7 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       className={`cinematic-onboarding ${isWelcome ? "welcome-page " : ""}onboarding-state-${onboarding.state} ${
         onboarding.state === "transitioning" ? "transitioning" : ""
       }`}
+      lang={language}
     >
       {/* Ambient background */}
       <div className="onboarding-ambient" />
@@ -1954,9 +2089,10 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
       {onboarding.canGoBack && (
         <button
           className="onboarding-back-btn"
+          lang={language}
           onClick={cancelFirstTask}
-          aria-label="Go back to previous onboarding step"
-          title="Back"
+          aria-label={t("onboarding.controls.backAriaLabel")}
+          title={t("onboarding.controls.back")}
         >
           <svg
             width="16"
@@ -1975,24 +2111,34 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
         {!isWelcome && (
           <button
             className="onboarding-skip-btn"
+            lang={language}
             onClick={() => {
               exitRef.current = { kind: "skip" };
               onboarding.exitOnboarding();
             }}
-            aria-label="Skip onboarding"
-            title="Skip onboarding"
+            aria-label={t("onboarding.controls.skip")}
+            title={t("onboarding.controls.skip")}
             type="button"
           >
-            Skip onboarding
+            {t("onboarding.controls.skip")}
           </button>
         )}
 
         <div className="onboarding-control-btn-wrap">
           <button
             className="onboarding-theme-btn"
+            lang={language}
             onClick={toggleThemeMode}
-            aria-label={themeMode === "light" ? "Switch to dark mode" : "Switch to light mode"}
-            title={themeMode === "light" ? "Switch to dark mode" : "Switch to light mode"}
+            aria-label={
+              themeMode === "light"
+                ? t("onboarding.controls.switchToDarkMode")
+                : t("onboarding.controls.switchToLightMode")
+            }
+            title={
+              themeMode === "light"
+                ? t("onboarding.controls.switchToDarkMode")
+                : t("onboarding.controls.switchToLightMode")
+            }
           >
             {themeMode === "light" ? (
               <svg
@@ -2027,7 +2173,9 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
             )}
           </button>
           {showControlHints && onboarding.state === "greeting" && (
-            <span className="onboarding-control-once-hint">Theme</span>
+            <span className="onboarding-control-once-hint" lang={language}>
+              {t("onboarding.controls.themeHint")}
+            </span>
           )}
         </div>
 
@@ -2035,9 +2183,18 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
           <div className="onboarding-control-btn-wrap">
             <button
               className={`onboarding-music-btn ${musicEnabled ? "active" : ""}`}
+              lang={language}
               onClick={toggleMusicEnabled}
-              aria-label={musicEnabled ? "Mute background music" : "Enable background music"}
-              title={musicEnabled ? "Mute background music" : "Enable background music"}
+              aria-label={
+                musicEnabled
+                  ? t("onboarding.controls.muteMusic")
+                  : t("onboarding.controls.enableMusic")
+              }
+              title={
+                musicEnabled
+                  ? t("onboarding.controls.muteMusic")
+                  : t("onboarding.controls.enableMusic")
+              }
             >
               {musicEnabled ? (
                 <svg
@@ -2068,10 +2225,13 @@ export function Onboarding({ onComplete, workspaceId, initialDraft }: Onboarding
               )}
             </button>
             {showControlHints && onboarding.state === "greeting" && (
-              <span className="onboarding-control-once-hint">Music</span>
+              <span className="onboarding-control-once-hint" lang={language}>
+                {t("onboarding.controls.musicHint")}
+              </span>
             )}
           </div>
         )}
+        <OnboardingLanguagePicker />
       </div>
 
       {/* Main content */}

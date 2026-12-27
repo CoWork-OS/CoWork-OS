@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Task, TaskEvent } from "../../../shared/types";
@@ -7,6 +8,7 @@ import {
   buildTaskDiagnostics,
   type DiagnosticsAppInfo,
 } from "../../utils/task-diagnostics";
+
 import { ModalDialog } from "../ModalDialog";
 import "../confirm-dialog.css";
 
@@ -18,6 +20,8 @@ interface TaskDiagnosticsDialogProps {
 
 /** What went wrong in a session, to copy or paste into a bug report. */
 export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnosticsDialogProps) {
+  const { language, t } = useTranslation();
+
   const titleId = useId();
   const [app, setApp] = useState<DiagnosticsAppInfo>({});
   const [status, setStatus] = useState("");
@@ -40,12 +44,12 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
 
   const report = useMemo(() => buildTaskDiagnostics(task, events, app), [app, events, task]);
 
-  const copy = async (): Promise<boolean> => {
+  const copyReport = async (): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(report);
       return true;
     } catch {
-      setStatus("Could not copy. Select the text and copy it instead.");
+      setStatus(t("conversationPanel.diagnostics.copyFailed"));
       return false;
     }
   };
@@ -58,14 +62,11 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
         aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 id={titleId} className="confirm-dialog-title">
-          Session diagnostics
+        <h2 id={titleId} className="confirm-dialog-title" lang={language}>
+          {t("conversationPanel.diagnostics.title")}
         </h2>
-        <p className="confirm-dialog-message">
-          The app version, model, settings and errors for this session. Your messages and files
-          aren't included, and folder names, emails and anything that looks like a key are masked.
-          Error text is shown as the model or tool wrote it and can quote parts of your work, so
-          read it before you share it.
+        <p className="confirm-dialog-message" lang={language}>
+          {t("conversationPanel.diagnostics.message")}
         </p>
         {canReport && (
           <p className="confirm-dialog-message">
@@ -73,42 +74,46 @@ export function TaskDiagnosticsDialog({ task, events, onClose }: TaskDiagnostics
             app version, system and status codes filled in. Paste the text there yourself.
           </p>
         )}
-        <pre className="task-diagnostics-report" tabIndex={0} aria-label="Diagnostics">
+        <pre
+          className="task-diagnostics-report"
+          tabIndex={0}
+          aria-label={t("conversationPanel.diagnostics.reportLabel")}
+        >
           {report}
         </pre>
         {status && (
-          <p className="task-diagnostics-status" role="status">
+          <p className="task-diagnostics-status" role="status" lang={language}>
             {status}
           </p>
         )}
-        <div className="confirm-dialog-actions">
+        <div className="confirm-dialog-actions" lang={language}>
           <button type="button" className="confirm-dialog-cancel" onClick={onClose}>
-            Close
+            {t("conversationPanel.diagnostics.close")}
           </button>
           <button
             type="button"
             className="confirm-dialog-cancel"
             onClick={async () => {
-              if (await copy()) setStatus("Copied.");
+              if (await copyReport()) setStatus(t("conversationPanel.diagnostics.copied"));
             }}
           >
-            Copy
+            {t("conversationPanel.diagnostics.copy")}
           </button>
           {canReport && (
             <button
               type="button"
               className="confirm-dialog-confirm"
               onClick={async () => {
-                if (!(await copy())) return;
+                if (!(await copyReport())) return;
                 setStatus(
                   "Copied, but not in the issue yet. Paste it under Diagnostics on the GitHub page that just opened, then submit.",
                 );
                 await window.electronAPI.openExternal(buildIssueReportUrl(task, app)).catch(() => {
-                  setStatus("Copied, but the browser did not open.");
+                  setStatus(t("conversationPanel.diagnostics.copiedNoBrowser"));
                 });
               }}
             >
-              Report an issue
+              {t("conversationPanel.diagnostics.reportIssue")}
             </button>
           )}
         </div>

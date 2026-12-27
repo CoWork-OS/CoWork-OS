@@ -1,4 +1,5 @@
 import { ToastNotification } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface ToastContainerProps {
   toasts: ToastNotification[];
@@ -22,7 +23,10 @@ function getToastIcon(type: ToastNotification["type"]): string {
 function renderToast(
   toast: ToastNotification,
   onDismiss: (id: string) => void,
-  onTaskClick?: (taskId: string) => void,
+  onTaskClick: ((taskId: string) => void) | undefined,
+  dismissLabel: string,
+  dismissAria: string,
+  language: string,
 ) {
   const actions =
     toast.actions && toast.actions.length > 0 ? toast.actions : toast.action ? [toast.action] : [];
@@ -36,13 +40,20 @@ function renderToast(
     >
       <div className={`toast-icon toast-icon-${toast.type}`}>{getToastIcon(toast.type)}</div>
       <div className="toast-content">
-        <div className="toast-title">{toast.title}</div>
-        {toast.message && <div className="toast-message">{toast.message}</div>}
+        <div className="toast-title" lang={toast.language}>
+          {toast.title}
+        </div>
+        {toast.message && (
+          <div className="toast-message" lang={toast.messageLanguage}>
+            {toast.message}
+          </div>
+        )}
         {actions.length > 0 && (
           <div className="toast-actions">
             {actions.map((action, index) => (
               <button
                 key={`${toast.id}-action-${index}`}
+                lang={toast.language}
                 className={`toast-action-btn toast-action-btn-${action.variant || "primary"}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -64,8 +75,9 @@ function renderToast(
           e.stopPropagation();
           onDismiss(toast.id);
         }}
-        title="Dismiss"
-        aria-label="Dismiss notification"
+        title={dismissLabel}
+        aria-label={dismissAria}
+        lang={language}
       >
         <svg
           width="14"
@@ -85,9 +97,14 @@ function renderToast(
 }
 
 export function ToastContainer({ toasts, onDismiss, onTaskClick }: ToastContainerProps) {
+  const { language, t } = useTranslation();
   if (toasts.length === 0) {
     return null;
   }
+  const dismissLabel = t("conversation.composer.dismiss");
+  const dismissAria = t("conversation.notices.dismissNotification");
+  const render = (toast: ToastNotification) =>
+    renderToast(toast, onDismiss, onTaskClick, dismissLabel, dismissAria, language);
 
   // Approval/shell authorization toasts stay centered; everything else goes top-right
   const approvalToasts = toasts.filter((t) => t.approvalId);
@@ -97,12 +114,12 @@ export function ToastContainer({ toasts, onDismiss, onTaskClick }: ToastContaine
     <>
       {regularToasts.length > 0 && (
         <div className="toast-container toast-container-top-right">
-          {regularToasts.map((toast) => renderToast(toast, onDismiss, onTaskClick))}
+          {regularToasts.map((toast) => render(toast))}
         </div>
       )}
       {approvalToasts.length > 0 && (
         <div className="toast-container toast-container-center">
-          {approvalToasts.map((toast) => renderToast(toast, onDismiss, onTaskClick))}
+          {approvalToasts.map((toast) => render(toast))}
         </div>
       )}
     </>

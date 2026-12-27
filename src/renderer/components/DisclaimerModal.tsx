@@ -1,41 +1,19 @@
 import { useState } from "react";
+import type { CatalogListPrefix, CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface DisclaimerModalProps {
   onAccept: (dontShowAgain: boolean) => void;
 }
 
-const SECTIONS = [
-  {
-    title: "How CoWork stays safe",
-    items: [
-      "Works only inside workspaces you select, plus a private starter workspace.",
-      "Asks before destructive or sensitive external actions.",
-      "Command tools follow the access profile chosen for each task.",
-      "Connected apps need their own setup and approval.",
-    ],
-  },
-  {
-    title: "What it can do when allowed",
-    items: [
-      "Run commands the selected access profile permits.",
-      "Read, write, and delete files in allowed workspace paths.",
-      "Use the network, browser automation, skills, plugins, and services you enable.",
-      "Send and receive messages on channels like WhatsApp, Telegram, Slack, or email.",
-    ],
-  },
-  {
-    title: "Recommended",
-    items: [
-      "Start with restrictive workspace permissions.",
-      "Limit agent capabilities in Settings → Guardrails.",
-      "Use pairing codes and allowlists for messaging channels.",
-      "Read each approval request before allowing it.",
-      "Keep sensitive files outside your workspace.",
-    ],
-  },
+const SECTIONS: ReadonlyArray<{ titleKey: CatalogStringKey; itemsKey: CatalogListPrefix }> = [
+  { titleKey: "disclaimer.safetyTitle", itemsKey: "disclaimer.safetyItems" },
+  { titleKey: "disclaimer.capabilitiesTitle", itemsKey: "disclaimer.capabilitiesItems" },
+  { titleKey: "disclaimer.recommendedTitle", itemsKey: "disclaimer.recommendedItems" },
 ];
 
 export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
+  const { t, language } = useTranslation();
   const [dontShowAgain, setDontShowAgain] = useState(true);
   const [declined, setDeclined] = useState(false);
 
@@ -46,6 +24,7 @@ export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
       aria-modal="true"
       aria-labelledby="disclaimer-title"
       aria-describedby="disclaimer-intro"
+      lang={language}
     >
       <div className="disclaimer-card">
         <div className="disclaimer-header">
@@ -57,27 +36,27 @@ export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
                 strokeWidth="1.6"
                 strokeLinejoin="round"
               />
+
               <path d="M10 8V11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
               <circle cx="10" cy="14" r="0.9" fill="currentColor" />
             </svg>
           </span>
-          <span className="disclaimer-name">CoWork OS · Security notice</span>
+          <span className="disclaimer-name">{t("disclaimer.name")}</span>
         </div>
 
         <h2 id="disclaimer-title" className="disclaimer-title">
-          Before you start
+          {t("disclaimer.title")}
         </h2>
         <p id="disclaimer-intro" className="disclaimer-intro">
-          CoWork can take real actions on your computer and accounts, so it works within explicit
-          workspace boundaries and asks for approval.
+          {t("disclaimer.intro")}
         </p>
 
         <div className="disclaimer-body">
           {SECTIONS.map((section) => (
-            <section key={section.title} className="disclaimer-section">
-              <h3>{section.title}</h3>
+            <section key={section.titleKey} className="disclaimer-section">
+              <h3>{t(section.titleKey)}</h3>
               <ul>
-                {section.items.map((item) => (
+                {t(section.itemsKey).map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
@@ -87,7 +66,7 @@ export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
 
         {declined && (
           <div className="disclaimer-exit-message" role="status">
-            You need to accept to use CoWork OS. Close the app if you disagree.
+            {t("disclaimer.declinedMessage")}
           </div>
         )}
 
@@ -98,18 +77,19 @@ export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
               checked={dontShowAgain}
               onChange={(event) => setDontShowAgain(event.target.checked)}
             />
-            <span>Don't show this again</span>
+
+            <span>{t("disclaimer.dontShowAgain")}</span>
           </label>
           <div className="disclaimer-actions">
             <button type="button" className="disclaimer-decline" onClick={() => setDeclined(true)}>
-              Decline
+              {t("disclaimer.decline")}
             </button>
             <button
               type="button"
               className="disclaimer-accept"
               onClick={() => onAccept(dontShowAgain)}
             >
-              I understand the risks
+              {t("disclaimer.accept")}
             </button>
           </div>
         </div>

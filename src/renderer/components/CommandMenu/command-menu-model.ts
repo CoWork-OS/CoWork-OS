@@ -1,5 +1,8 @@
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
+import type { SupportedLanguage } from "../../i18n";
+import { getCatalog, translate, type CatalogStringKey } from "../../i18n/catalog";
+import { commandMenuCopy, type CommandMenuCopy } from "../../i18n/command-menu";
 
 /** What the menu searches. "all" shows a short list from every scope. */
 export type CommandMenuScope =
@@ -37,6 +40,7 @@ export type CommandMenuAction =
 export interface CommandMenuActionSpec {
   id: string;
   title: string;
+  language?: SupportedLanguage;
   /** Extra words that should find it, such as "create" for "New session". */
   keywords?: readonly string[];
   /** Shortcut shown on the right, such as "⌘N". */
@@ -77,6 +81,7 @@ export type CommandMenuItem =
       kind: "action";
       id: string;
       title: string;
+      language?: SupportedLanguage;
       subtitle?: string;
       shortcut?: string;
       action: CommandMenuAction;
@@ -197,6 +202,7 @@ export function buildActionItems(
         kind: "action" as const,
         id: `action:${spec.id}`,
         title: spec.title,
+        ...(spec.language ? { language: spec.language } : {}),
         shortcut: spec.shortcut,
         action: spec.action,
       },
@@ -246,6 +252,7 @@ export function buildSessionItems(
   tasks: readonly SessionTask[],
   query: string,
   limit: number,
+  copy: CommandMenuCopy = commandMenuCopy.en,
 ): CommandMenuItem[] {
   // Temporary sessions aren't searched: they are deleted once you leave them.
   const recentFirst = tasks
@@ -277,29 +284,62 @@ export function buildSessionItems(
   return selected.map((task) => ({
     kind: "session",
     id: `session:${task.id}`,
-    title: task.title?.trim() || "Untitled session",
+    title: task.title?.trim() || copy.untitledSession,
     subtitle: sessionSubtitle(task),
     taskId: task.id,
   }));
 }
 
 /**
+ * Localized Settings navigation label for a tab or group identifier. Tabs and groups
+ * without a catalog key keep their literal English label.
+ */
+function localizedSettingsNavigationLabel(
+  language: SupportedLanguage,
+  key: string,
+  fallback: string,
+): string {
+  return Object.hasOwn(getCatalog(language), key)
+    ? translate(language, key as CatalogStringKey)
+    : fallback;
+}
+
+/**
  * Settings sections from the Settings sidebar list and its search terms, so the menu finds
- * a section by the same words the Settings search box does.
+ * a section by the same words the Settings search box does. Labels and groups resolve
+ * through the navigation catalog keys when they exist; the original English labels stay in
+ * the search terms so the menu keeps finding sections in both languages.
  */
 export function buildSettingsIndex(
   items: ReadonlyArray<{ tab: string; label: string; group: string; macOnly?: boolean }>,
   searchEntries: Readonly<Record<string, ReadonlyArray<{ terms: readonly string[] }> | undefined>>,
   isMac: boolean,
+  language: SupportedLanguage = "en",
 ): CommandMenuSettingsEntry[] {
   return items
     .filter((item) => isMac || !item.macOnly)
-    .map((item) => ({
-      tab: item.tab,
-      label: item.label,
-      group: item.group,
-      terms: (searchEntries[item.tab] ?? []).flatMap((entry) => entry.terms),
-    }));
+    .map((item) => {
+      const label = localizedSettingsNavigationLabel(
+        language,
+        `settings.navigation.tabs.${item.tab}`,
+        item.label,
+      );
+      const group = localizedSettingsNavigationLabel(
+        language,
+        `settings.navigation.groups.${item.group}`,
+        item.group,
+      );
+      return {
+        tab: item.tab,
+        label,
+        group,
+        terms: [
+          ...(label === item.label ? [] : [item.label]),
+          ...(group === item.group ? [] : [item.group]),
+          ...(searchEntries[item.tab] ?? []).flatMap((entry) => entry.terms),
+        ],
+      };
+    });
 }
 
 export function buildSettingItems(
@@ -354,6 +394,7 @@ export function buildMessageItems(
   sessionTitles: ReadonlyMap<string, string> = new Map(),
   expandedByTask: ReadonlyMap<string, boolean> = new Map(),
   initiallyExpanded = true,
+  copy: CommandMenuCopy = commandMenuCopy.en,
 ): CommandMenuItem[] {
   const groups = new Map<string, UnifiedRecallResult[]>();
   const seen = new Set<string>();
@@ -376,7 +417,7 @@ export function buildMessageItems(
     const title =
       sessionTitles.get(taskId)?.trim() ||
       (typeof indexedTitle === "string" && indexedTitle.trim()) ||
-      "Untitled session";
+      copy.untitledSession;
     const grouped = hits.length > 1;
     if (grouped) {
       const expanded = expandedByTask.get(taskId) ?? initiallyExpanded;
@@ -396,14 +437,14 @@ export function buildMessageItems(
       const eventId = typeof metadata?.eventId === "string" ? metadata.eventId : undefined;
       const role =
         metadata?.eventType === "summary"
-          ? "Summary"
+          ? copy.messageRoles.summary
           : metadata?.role === "user"
-            ? "You"
+            ? copy.messageRoles.you
             : metadata?.role === "assistant"
-              ? "Assistant"
+              ? copy.messageRoles.assistant
               : metadata?.role === "tool"
-                ? "Tool"
-                : hit.title || "Message";
+                ? copy.messageRoles.tool
+                : hit.title || copy.messageRoles.message;
       const timestamp = new Date(hit.timestamp);
       const date = Number.isFinite(timestamp.getTime()) ? messageDate.format(timestamp) : "";
       items.push({
@@ -431,6 +472,8 @@ export interface CommandMenuSources {
   expandedMessageGroups?: ReadonlyMap<string, boolean>;
   shortcuts?: readonly CommandMenuShortcutSpec[];
   files?: WorkspaceFileSearchResult | null;
+  /** UI copy for section labels and row fallbacks; defaults to English. */
+  copy?: CommandMenuCopy;
 }
 
 /**
@@ -439,6 +482,7 @@ export interface CommandMenuSources {
  */
 export function buildCommandMenuSections(sources: CommandMenuSources): CommandMenuSection[] {
   const { scope, query } = sources;
+  const copy = sources.copy ?? commandMenuCopy.en;
   const hasQuery = normalizeCommandMenuQuery(query).length > 0;
   const limitFor = (id: keyof typeof ALL_SCOPE_LIMITS) =>
     scope === "all" ? ALL_SCOPE_LIMITS[id] : SINGLE_SCOPE_LIMIT;
@@ -448,35 +492,35 @@ export function buildCommandMenuSections(sources: CommandMenuSources): CommandMe
   if (wants("actions")) {
     sections.push({
       id: "actions",
-      label: "Actions",
+      label: copy.sections.actions,
       items: buildActionItems(sources.actions, query, limitFor("actions")),
     });
   }
   if (wants("settings") && (hasQuery || scope === "settings")) {
     sections.push({
       id: "settings",
-      label: "Settings",
+      label: copy.sections.settings,
       items: buildSettingItems(sources.settings, query, limitFor("settings")),
     });
   }
   if (wants("sessions")) {
     sections.push({
       id: "sessions",
-      label: hasQuery ? "Sessions" : "Recent sessions",
-      items: buildSessionItems(sources.tasks, query, limitFor("sessions")),
+      label: hasQuery ? copy.sections.sessions : copy.sections.recentSessions,
+      items: buildSessionItems(sources.tasks, query, limitFor("sessions"), copy),
     });
   }
   if (wants("files") && hasQuery) {
     sections.push({
       id: "files",
-      label: "Files",
+      label: copy.sections.files,
       items: buildFileItems(sources.files, limitFor("files")),
     });
   }
   if (wants("shortcuts") && (hasQuery || scope === "shortcuts")) {
     sections.push({
       id: "shortcuts",
-      label: "Shortcuts",
+      label: copy.sections.shortcuts,
       items: buildShortcutItems(
         sources.shortcuts ?? [],
         query,
@@ -487,13 +531,14 @@ export function buildCommandMenuSections(sources: CommandMenuSources): CommandMe
   if (wants("messages") && hasQuery) {
     sections.push({
       id: "messages",
-      label: "Messages",
+      label: copy.sections.messages,
       items: buildMessageItems(
         sources.messages,
         limitFor("messages"),
         new Map(sources.tasks.map((task) => [task.id, task.title ?? ""])),
         sources.expandedMessageGroups,
         scope === "messages",
+        copy,
       ),
     });
   }

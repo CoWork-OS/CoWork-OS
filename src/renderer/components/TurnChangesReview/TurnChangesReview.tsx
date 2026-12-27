@@ -2,21 +2,37 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { buildLineDiff } from "../../../shared/line-diff";
-import {
-  TURN_FILE_UNDO_BLOCK_TEXT,
-  type TurnChangeSet,
-  type TurnFileDiff,
-  type TurnFileRevertResult,
+import type {
+  TurnChangeSet,
+  TurnFileDiff,
+  TurnFileRevertResult,
 } from "../../../shared/turn-changes";
+import { getLanguage } from "../../i18n";
+import { getTurnFileUndoBlockText } from "../../i18n/conversation-flow";
+import { useTranslation } from "../../i18n/useTranslation";
+import { translate, type Translator } from "../../i18n/catalog";
 import "./turn-changes-review.css";
 import { TruncatedText } from "../TruncatedText";
 
-const NOT_TEXT: Record<NonNullable<TurnFileDiff["notText"]>, string> = {
-  binary:
-    "This file isn't text, so its changes can't be shown. You can still put the whole file back.",
-  too_large: "This file is too large to show. You can still put the whole file back.",
-  not_kept: "No copy of this file was kept, so its changes can't be shown.",
-};
+/**
+ * Error shown when a revert fails. The host's own error words stay literal; only the local
+ * fallback is resolved, in the language current when the revert completes (an in-flight
+ * revert must not reuse the translator captured when it started).
+ */
+export function revertErrorMessage(result: TurnFileRevertResult): string {
+  return result.error || translate(getLanguage(), "rightPanel.turnChanges.revertError");
+}
+
+function notTextNote(notText: NonNullable<TurnFileDiff["notText"]>, t: Translator): string {
+  switch (notText) {
+    case "binary":
+      return t("rightPanel.turnChanges.notText.binary");
+    case "too_large":
+      return t("rightPanel.turnChanges.notText.tooLarge");
+    case "not_kept":
+      return t("rightPanel.turnChanges.notText.notKept");
+  }
+}
 
 /** One file's changes with "Revert" on each change and on the whole file. */
 function FileChanges({
@@ -28,6 +44,7 @@ function FileChanges({
   busy: boolean;
   onRevert: (hunk?: { index: number; key: string }) => void;
 }) {
+  const { language, t } = useTranslation();
   const hasText = typeof diff.before === "string" && typeof diff.after === "string";
   const review = useMemo(
     () => (hasText ? buildLineDiff(diff.before!, diff.after!) : null),
@@ -37,6 +54,7 @@ function FileChanges({
   const hunks = review?.hunks;
   const canRevert = !diff.blocked;
   const byHunk = Boolean(hunks && hunks.length > 1 && canRevert && diff.kind === "modified");
+  const blockText = diff.blocked ? getTurnFileUndoBlockText(diff.blocked, language) : "";
 
   return (
     <div className="tcr-file">
@@ -50,30 +68,47 @@ function FileChanges({
           disabled={!canRevert || busy}
           title={
             diff.blocked
-              ? `This file ${TURN_FILE_UNDO_BLOCK_TEXT[diff.blocked]}`
+              ? t("rightPanel.turnChanges.blockedText", { blockText })
               : diff.kind === "created"
-                ? "Move the file this turn created to the Trash"
-                : "Put the whole file back as it was before this turn"
+                ? t("rightPanel.turnChanges.revertFileTitleCreated")
+                : t("rightPanel.turnChanges.revertFileTitleModified")
           }
           onClick={() => onRevert()}
+          lang={language}
         >
-          {diff.kind === "created" ? "Remove file" : "Revert file"}
+          {diff.kind === "created"
+            ? t("rightPanel.turnChanges.removeFile")
+            : t("rightPanel.turnChanges.revertFile")}
         </button>
       </div>
       {diff.blocked && (
-        <p className="tcr-note">This file {TURN_FILE_UNDO_BLOCK_TEXT[diff.blocked]}.</p>
+        <p className="tcr-note" lang={language}>
+          {t("rightPanel.turnChanges.blockedText", { blockText })}.
+        </p>
       )}
-      {diff.notText && <p className="tcr-note">{NOT_TEXT[diff.notText]}</p>}
+      {diff.notText && (
+        <p className="tcr-note" lang={language}>
+          {notTextNote(diff.notText, t)}
+        </p>
+      )}
       {hasText && !rows && (
-        <p className="tcr-note">This file changed too much to show line by line.</p>
+        <p className="tcr-note" lang={language}>
+          {t("rightPanel.turnChanges.tooMuchChange")}
+        </p>
       )}
       {rows && (
-        <div className="tcr-diff" role="table" aria-label={`Changes in ${diff.displayPath}`}>
+        <div
+          className="tcr-diff"
+          role="table"
+          aria-label={t("rightPanel.turnChanges.changesInAria", { path: diff.displayPath })}
+        >
           {rows.map((row, i) => {
             if (row.kind === "fold") {
               return (
-                <div key={i} className="tcr-row tcr-fold" role="row">
-                  {row.count} unchanged {row.count === 1 ? "line" : "lines"}
+                <div key={i} className="tcr-row tcr-fold" role="row" lang={language}>
+                  {row.count === 1
+                    ? t("rightPanel.turnChanges.unchangedLineOne", { count: row.count })
+                    : t("rightPanel.turnChanges.unchangedLineMany", { count: row.count })}
                 </div>
               );
             }
@@ -93,10 +128,11 @@ function FileChanges({
                     type="button"
                     className="tcr-revert-hunk"
                     disabled={busy}
-                    title="Put back just this change"
+                    title={t("rightPanel.turnChanges.revertHunkTitle")}
                     onClick={() => onRevert({ index: hunk.index, key: hunk.key })}
+                    lang={language}
                   >
-                    Revert
+                    {t("rightPanel.turnChanges.revertHunk")}
                   </button>
                 )}
               </div>
@@ -108,16 +144,7 @@ function FileChanges({
   );
 }
 
-/**
- * Review a turn's file changes and put back a single file, or a single change in a file. The
- * agent is told what you put back on its next turn.
- */
-export function TurnChangesReview({
-  changeSet,
-  loadFileDiff,
-  revertFile,
-  onClose,
-}: {
+interface TurnChangesReviewProps {
   changeSet: TurnChangeSet;
   loadFileDiff: (path: string) => Promise<TurnFileDiff | null>;
   revertFile: (
@@ -125,7 +152,20 @@ export function TurnChangesReview({
     hunk?: { index: number; key: string },
   ) => Promise<TurnFileRevertResult>;
   onClose: () => void;
-}) {
+}
+
+/**
+ * Review a turn's file changes and put back a single file, or a single change in a file. The
+ * agent is told what you put back on its next turn. Exported without the portal so server-
+ * rendered tests can exercise the dialog (the server renderer does not support portals).
+ */
+export function TurnChangesReviewDialog({
+  changeSet,
+  loadFileDiff,
+  revertFile,
+  onClose,
+}: TurnChangesReviewProps) {
+  const { language, t } = useTranslation();
   const files = changeSet.files;
   const [selected, setSelected] = useState<string | null>(files[0]?.path ?? null);
   const [diff, setDiff] = useState<TurnFileDiff | null>(null);
@@ -164,30 +204,44 @@ export function TurnChangesReview({
     setError(null);
     try {
       const result = await revertFile(selected, hunk);
-      if (!result.ok) setError(result.error || "That couldn't be put back.");
+      if (!result.ok) setError(revertErrorMessage(result));
       await reload();
     } finally {
       setBusy(false);
     }
   };
 
-  return createPortal(
+  return (
     <div
       className="tcr-backdrop"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
-      <div className="tcr-dialog" role="dialog" aria-modal="true" aria-label="Review changes">
+      <div
+        className="tcr-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("rightPanel.turnChanges.title")}
+      >
         <div className="tcr-header">
-          <span className="tcr-title">Review changes</span>
-          <button type="button" className="tcr-close" aria-label="Close" onClick={onClose}>
+          <span className="tcr-title" lang={language}>
+            {t("rightPanel.turnChanges.title")}
+          </span>
+          <button
+            type="button"
+            className="tcr-close"
+            aria-label={t("rightPanel.turnChanges.close")}
+            onClick={onClose}
+          >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         {files.length === 0 ? (
-          <p className="tcr-empty">Nothing from this turn is left to put back.</p>
+          <p className="tcr-empty" lang={language}>
+            {t("rightPanel.turnChanges.empty")}
+          </p>
         ) : (
           <div className="tcr-body">
-            <ul className="tcr-files" aria-label="Files">
+            <ul className="tcr-files" aria-label={t("rightPanel.turnChanges.filesAria")}>
               {files.map((file) => (
                 <li key={file.path}>
                   <button
@@ -221,17 +275,25 @@ export function TurnChangesReview({
               {diff ? (
                 <FileChanges diff={diff} busy={busy} onRevert={(hunk) => void revert(hunk)} />
               ) : (
-                <p className="tcr-note">Loading…</p>
+                <p className="tcr-note" lang={language}>
+                  {t("rightPanel.turnChanges.loading")}
+                </p>
               )}
             </div>
           </div>
         )}
-        <p className="tcr-footer">
-          Only changes made with CoWork's file tools are listed. The agent is told what you put
-          back.
+        <p className="tcr-footer" lang={language}>
+          {t("rightPanel.turnChanges.footer")}
         </p>
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+}
+
+/**
+ * Review a turn's file changes in a portal over the app. The dialog itself lives in
+ * TurnChangesReviewDialog so it can be server-rendered in tests.
+ */
+export function TurnChangesReview(props: TurnChangesReviewProps) {
+  return createPortal(<TurnChangesReviewDialog {...props} />, document.body);
 }

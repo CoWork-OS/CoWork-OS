@@ -5,6 +5,8 @@ import type {
   TasteProfileUpdate,
   TasteProfileView,
 } from "../../shared/taste";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 export interface UseTasteProfile {
   view: TasteProfileView | null;
@@ -63,7 +65,8 @@ export function useTasteProfile(): UseTasteProfile {
       const next = await api.getTasteProfile();
       if (mountedRef.current) setView(next);
     } catch (err) {
-      if (mountedRef.current) setError(messageOf(err, "Couldn't load your taste."));
+      if (mountedRef.current)
+        setError(messageOf(err, translate(getLanguage(), "taste.errors.loadFailed")));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
@@ -85,7 +88,8 @@ export function useTasteProfile(): UseTasteProfile {
         if (mountedRef.current) setView(next);
         return next;
       } catch (err) {
-        if (mountedRef.current) setError(messageOf(err, "Couldn't save your taste."));
+        if (mountedRef.current)
+          setError(messageOf(err, translate(getLanguage(), "taste.errors.saveFailed")));
         return null;
       } finally {
         if (mountedRef.current) setSaving(false);
@@ -103,7 +107,8 @@ export function useTasteProfile(): UseTasteProfile {
       setView(result.view);
       setSkipped(result.skipped);
     } catch (err) {
-      if (mountedRef.current) setError(messageOf(err, "Couldn't add those images."));
+      if (mountedRef.current)
+        setError(messageOf(err, translate(getLanguage(), "taste.errors.addImagesFailed")));
     }
   }, [api]);
 
@@ -114,11 +119,13 @@ export function useTasteProfile(): UseTasteProfile {
     try {
       const result = await api.describeTaste();
       if (!mountedRef.current) return result;
-      if (!result.success) setError(result.error ?? "Couldn't describe your taste.");
+      if (!result.success)
+        setError(result.error ?? translate(getLanguage(), "taste.errors.describeFailed"));
       await reload();
       return result;
     } catch (err) {
-      if (mountedRef.current) setError(messageOf(err, "Couldn't describe your taste."));
+      if (mountedRef.current)
+        setError(messageOf(err, translate(getLanguage(), "taste.errors.describeFailed")));
       return null;
     } finally {
       if (mountedRef.current) setDescribing(false);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedTaskInput } from "../../shared/queued-task-input";
 import { Clock } from "lucide-react";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
+import { useTranslation } from "../i18n/useTranslation";
 import "./queued-messages.css";
 
 /** Render with key={taskId}: a reply from another session must never replace this draft. */
@@ -12,6 +13,7 @@ export function QueuedMessagesPanel({
   taskId: string;
   onChanged?: () => void;
 }) {
+  const { language, t } = useTranslation();
   const [items, setItems] = useState<QueuedTaskInput[]>([]);
   const [edit, setEdit] = useState<{ item: QueuedTaskInput; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -41,11 +43,13 @@ export function QueuedMessagesPanel({
     } catch (cause) {
       if (mounted.current && request === generation.current) {
         setReadError(
-          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to read queued messages.",
+          cause instanceof Error
+            ? ipcErrorMessage(cause)
+            : t("notifications.queued.readErrorFallback"),
         );
       }
     }
-  }, [taskId]);
+  }, [taskId, t]);
   useEffect(() => {
     mounted.current = true;
     void refresh();
@@ -86,9 +90,9 @@ export function QueuedMessagesPanel({
     : undefined;
   const editConflict = edit
     ? !queuedVersion
-      ? "This message is no longer queued."
+      ? t("notifications.queued.noLongerQueued")
       : queuedVersion.revision !== edit.item.revision || queuedVersion.message !== edit.item.message
-        ? "This queued message changed while you were editing."
+        ? t("notifications.queued.changedWhileEditing")
         : null
     : null;
 
@@ -113,7 +117,9 @@ export function QueuedMessagesPanel({
     } catch (cause) {
       if (mounted.current) {
         setSaveError(
-          cause instanceof Error ? ipcErrorMessage(cause) : "Unable to save this queued message.",
+          cause instanceof Error
+            ? ipcErrorMessage(cause)
+            : t("notifications.queued.saveErrorFallback"),
         );
         await refresh();
       }
@@ -161,7 +167,11 @@ export function QueuedMessagesPanel({
   // The editor takes the place of the message it edits, unless that one changed meanwhile.
   const rows = editConflict ? items : items.filter((item) => item !== queuedVersion);
   return (
-    <section className="queued-messages" aria-label="Queued messages">
+    <section
+      className="queued-messages"
+      aria-label={t("notifications.queued.title")}
+      lang={language}
+    >
       {rows.length > 0 && (
         <div className="queued-messages-list">
           {rows.map((item) => (
@@ -171,7 +181,7 @@ export function QueuedMessagesPanel({
                 {item.sending
                   ? "Sent, read after this step"
                   : item.waitsForTurn
-                    ? "After this run"
+                    ? t("notifications.queued.afterThisRun")
                     : item.steers
                       ? "At the next step"
                       : "Queued"}
@@ -203,7 +213,7 @@ export function QueuedMessagesPanel({
                     setSaveError(null);
                   }}
                 >
-                  Edit
+                  {t("notifications.queued.edit")}
                 </button>
               )}
               {!item.sending && item.canSendNow && (
@@ -225,19 +235,21 @@ export function QueuedMessagesPanel({
         <div className="queued-message-edit">
           <textarea
             ref={editorRef}
-            aria-label="Edit queued message"
+            aria-label={t("notifications.queued.editAria")}
             value={edit.text}
             disabled={saving}
             onChange={(event) => setEdit({ ...edit, text: event.target.value })}
           />
           {editConflict && !saving && (
-            <div role="status">{editConflict} Copy your draft before closing this editor.</div>
+            <div role="status">
+              {editConflict} {t("notifications.queued.copyDraftHint")}
+            </div>
           )}
           <div className="queued-message-edit-actions">
             <button
               type="button"
               className="queued-messages-btn"
-              aria-label="Cancel edit"
+              aria-label={t("notifications.queued.cancelEdit")}
               disabled={saving}
               onClick={() => {
                 setEdit(null);
@@ -249,11 +261,11 @@ export function QueuedMessagesPanel({
             <button
               type="button"
               className="queued-messages-btn primary"
-              aria-label="Save queued message"
+              aria-label={t("notifications.queued.save")}
               disabled={saving || Boolean(editConflict) || !edit.text.trim()}
               onClick={() => void save()}
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("notifications.queued.saving") : "Save"}
             </button>
           </div>
         </div>
@@ -262,7 +274,7 @@ export function QueuedMessagesPanel({
         <div role="alert">
           {readError}{" "}
           <button type="button" className="queued-messages-btn" onClick={() => void refresh()}>
-            Refresh queue
+            {t("notifications.queued.refresh")}
           </button>
         </div>
       )}
@@ -272,7 +284,7 @@ export function QueuedMessagesPanel({
       )}
       {saveError && (
         <div role="alert">
-          {saveError} {edit && "Your draft is preserved here."}
+          {saveError} {edit && t("notifications.queued.draftPreserved")}
         </div>
       )}
     </section>

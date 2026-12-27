@@ -1,11 +1,22 @@
 import { ClickableFilePath } from "../MainContent/timeline-event-rendering";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import type { FileChangeKind, FileChangeSummary } from "./file-change-row";
 import { TruncatedText } from "../TruncatedText";
 
-const VERBS: Record<FileChangeKind, { done: string; pending: string }> = {
-  created: { done: "Created", pending: "Creating" },
-  edited: { done: "Edited", pending: "Editing" },
-  deleted: { done: "Deleted", pending: "Deleting" },
+const VERBS: Record<FileChangeKind, { done: CatalogStringKey; pending: CatalogStringKey }> = {
+  created: {
+    done: "conversationFlow.fileChange.created.done",
+    pending: "conversationFlow.fileChange.created.pending",
+  },
+  edited: {
+    done: "conversationFlow.fileChange.edited.done",
+    pending: "conversationFlow.fileChange.edited.pending",
+  },
+  deleted: {
+    done: "conversationFlow.fileChange.deleted.done",
+    pending: "conversationFlow.fileChange.deleted.pending",
+  },
 };
 
 interface FileChangeTitleProps {
@@ -23,7 +34,8 @@ export function FileChangeTitle({
   workspacePath,
   onOpenViewer,
 }: FileChangeTitleProps) {
-  const verb = pending ? VERBS[change.kind].pending : VERBS[change.kind].done;
+  const { t } = useTranslation();
+  const verb = t(pending ? VERBS[change.kind].pending : VERBS[change.kind].done);
   const fileName = change.path.split("/").pop() || change.path;
   const showStats = !pending && change.added !== null && change.removed !== null;
   return (
@@ -47,7 +59,10 @@ export function FileChangeTitle({
       {showStats ? (
         <span
           className="file-change-stats"
-          aria-label={`${change.added} lines added, ${change.removed} lines removed`}
+          aria-label={t("conversationFlow.fileChange.statsAria", {
+            added: change.added ?? 0,
+            removed: change.removed ?? 0,
+          })}
         >
           <span className="file-change-added">+{change.added}</span>
           <span className="file-change-removed">−{change.removed}</span>
@@ -57,8 +72,16 @@ export function FileChangeTitle({
         <span
           className="file-change-marker"
           role="img"
-          aria-label={change.kind === "created" ? "New file" : "Deleted file"}
-          title={change.kind === "created" ? "New file" : "Deleted file"}
+          aria-label={t(
+            change.kind === "created"
+              ? "conversationFlow.fileChange.newFile"
+              : "conversationFlow.fileChange.deletedFile",
+          )}
+          title={t(
+            change.kind === "created"
+              ? "conversationFlow.fileChange.newFile"
+              : "conversationFlow.fileChange.deletedFile",
+          )}
         />
       ) : null}
     </span>

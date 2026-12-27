@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { useEffect, useState } from "react";
 import type { InputRequest } from "../../shared/types";
 import {
@@ -12,12 +13,17 @@ import type {
   InlineApprovalDraftPresentation as Review,
   ResponsibilityActionReviewPresentation,
 } from "../../shared/approval-draft-presentation";
+import { conversationCardCopy } from "../i18n/conversation-cards";
 
 export function ApprovalDraftPreviewText({ preview }: { preview: ApprovalDraftPreview }) {
+  const { language, t } = useTranslation();
+
   return (
     <>
       <pre>{preview.text}</pre>
-      {preview.truncated && <p>Preview truncated. Review the full file in the workspace.</p>}
+      {preview.truncated && (
+        <p lang={language}>{t("conversationCard.draftReview.previewTruncated")}</p>
+      )}
     </>
   );
 }
@@ -87,35 +93,38 @@ export function ApprovalDraftReview({
   loading?: boolean;
   responsibilityActionReview?: ResponsibilityActionReviewPresentation;
 }) {
+  const { language, t } = useTranslation();
+  const copy = conversationCardCopy[language].draftReview;
   return (
     <>
       {/* What will be written leads; the file as it is now follows. */}
       {responsibilityActionReview && (
         <section
           className="session-approval-draft"
-          aria-label="Proposed write for responsibility review"
+          aria-label={t("conversationCard.draftReview.responsibilityAria")}
         >
-          <h4>Proposed write for this request</h4>
+          <h4 lang={language}>{t("conversationCard.draftReview.responsibilityTitle")}</h4>
           {responsibilityActionReview.state === "invalid" ? (
-            <p>The proposed write review is invalid. Approval is unavailable; deny this request.</p>
+            <p lang={language}>{t("conversationCard.draftReview.reviewInvalid")}</p>
           ) : (
             <>
               {responsibilityActionReview.review.targetGrant &&
                 (responsibilityActionReview.review.targetGrant.permitted ? (
-                  <p className="responsibility-grant-note">
-                    This file is one this responsibility may write.
+                  <p className="responsibility-grant-note" lang={language}>
+                    {t("conversationCard.draftReview.grantNote")}
                   </p>
                 ) : (
                   <p className="responsibility-grant-note outside" role="alert">
-                    <strong>Not a permitted file.</strong> This responsibility may only write{" "}
-                    {responsibilityActionReview.review.targetGrant.grantedTargets.length
-                      ? responsibilityActionReview.review.targetGrant.grantedTargets.join(", ")
-                      : "no files"}
-                    . Allow only if you want this extra file written.
+                    <strong>{t("conversationCard.draftReview.notPermitted")}</strong>{" "}
+                    {t("conversationCard.draftReview.mayOnlyWrite", {
+                      targets: responsibilityActionReview.review.targetGrant.grantedTargets.length
+                        ? responsibilityActionReview.review.targetGrant.grantedTargets.join(", ")
+                        : copy.noFiles,
+                    })}
                   </p>
                 ))}
               <dl>
-                <dt>Target</dt>
+                <dt lang={language}>{t("conversationCard.draftReview.targetLabel")}</dt>
                 <dd>
                   <code>{responsibilityActionReview.review.canonicalPath}</code>
                 </dd>
@@ -123,11 +132,11 @@ export function ApprovalDraftReview({
                 <dd>
                   <code>{responsibilityActionReview.review.contentSha256}</code>
                 </dd>
-                <dt>Content size</dt>
+                <dt lang={language}>{t("conversationCard.draftReview.contentSizeLabel")}</dt>
                 <dd>{responsibilityActionReview.review.contentBytes.toLocaleString()} bytes</dd>
               </dl>
-              <p>Exact proposed content</p>
-              <pre aria-label="Full proposed file content">
+              <p lang={language}>{t("conversationCard.draftReview.exactContent")}</p>
+              <pre aria-label={t("conversationCard.draftReview.fullContentAria")}>
                 {responsibilityActionReview.review.content}
               </pre>
             </>
@@ -143,29 +152,29 @@ export function ApprovalDraftReview({
         />
       )}
       {draft && !draft.subject && (
-        <section className="session-approval-draft" aria-label="Draft revision for review">
-          <h4>Draft for this request</h4>
+        <section
+          className="session-approval-draft"
+          aria-label={t("conversationCard.draftReview.draftAria")}
+        >
+          <h4 lang={language}>{t("conversationCard.draftReview.draftTitle")}</h4>
           {draft.state === "unavailable" ? (
-            <p>
-              The draft could not be inspected. Review it in the workspace before requesting
-              approval again.
-            </p>
+            <p lang={language}>{t("conversationCard.draftReview.draftUnavailable")}</p>
           ) : (
             <>
-              <p>
-                These files were captured for this request. A changed file requires a new review.
-              </p>
+              <p lang={language}>{t("conversationCard.draftReview.draftCaptured")}</p>
               {draft.files.map((file) => (
                 <details key={file.reference} open={draft.files.length === 1}>
                   <summary>
                     {file.reference} ·{" "}
                     {file.status === "missing"
-                      ? "Missing when requested"
+                      ? t("conversationCard.draftReview.missingWhenRequested")
                       : `${file.size!.toLocaleString()} bytes`}
                   </summary>
                   {file.sha256 && (
                     <p className="session-approval-draft-version" title={file.sha256}>
-                      File version {file.sha256.slice(0, 12)}
+                      {t("conversationCard.draftReview.fileVersion", {
+                        sha: file.sha256.slice(0, 12),
+                      })}
                     </p>
                   )}
                   {previews.find(
@@ -180,10 +189,10 @@ export function ApprovalDraftReview({
                     />
                   ) : (
                     file.status === "present" && (
-                      <p>
+                      <p lang={language}>
                         {loading
-                          ? "Loading this file revision…"
-                          : "Text preview unavailable. Review the file in the workspace."}
+                          ? t("conversationCard.draftReview.loadingRevision")
+                          : t("conversationCard.draftReview.previewUnavailable")}
                       </p>
                     )
                   )}
@@ -210,6 +219,8 @@ export function InlineApprovalDraftReview({
   ) => void;
 }) {
   const [review, setReview] = useState<{ key: string; value: Review }>();
+  const { language, t } = useTranslation();
+
   const key = `${request.taskId}:${request.id}:${request.requestedAt}:${request.status}:${JSON.stringify(request.questions)}`;
   const requiresResponsibilityActionReview = request.questions.some(
     (question) => question.id === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
@@ -271,11 +282,12 @@ export function InlineApprovalDraftReview({
   if (request.status !== "pending") return null;
   if (review?.key !== key && requiresResponsibilityActionReview) {
     return (
-      <section className="session-approval-draft" aria-label="Proposed write review loading">
-        <h4>Proposed write for this request</h4>
-        <p>
-          Loading the exact proposed content. Allow once remains unavailable until review loads.
-        </p>
+      <section
+        className="session-approval-draft"
+        aria-label={t("conversationCard.draftReview.loadingAria")}
+      >
+        <h4 lang={language}>{t("conversationCard.draftReview.responsibilityTitle")}</h4>
+        <p lang={language}>{t("conversationCard.draftReview.loadingReview")}</p>
       </section>
     );
   }

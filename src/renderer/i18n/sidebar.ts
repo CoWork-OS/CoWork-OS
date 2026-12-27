@@ -251,7 +251,7 @@ export type SidebarCopy = {
   };
 };
 
-function sidebarText(t: Translator): SidebarCopy {
+function sidebarText(t: Translator, numberLocale: string): SidebarCopy {
   return {
     search: {
       label: t("sidebar.search.label"),
@@ -385,7 +385,7 @@ function sidebarText(t: Translator): SidebarCopy {
       moreSessions: (count: number) =>
         count === 1
           ? t("sidebar.workLink.moreSessions.one", { count })
-          : t("sidebar.workLink.moreSessions.many", { count }),
+          : t("sidebar.workLink.moreSessions.many", { count: count.toLocaleString(numberLocale) }),
       everySession: t("sidebar.workLink.everySession"),
       ariaLabel: (hidden: number, more: string, needsYou: boolean) =>
         hidden > 0
@@ -584,6 +584,6 @@ function sidebarText(t: Translator): SidebarCopy {
 }
 
 export const sidebarCopy = {
-  en: sidebarText(createTranslator("en")),
-  "es-ES": sidebarText(createTranslator("es-ES")),
+  en: sidebarText(createTranslator("en"), "en-US"),
+  "es-ES": sidebarText(createTranslator("es-ES"), "es-ES"),
 };

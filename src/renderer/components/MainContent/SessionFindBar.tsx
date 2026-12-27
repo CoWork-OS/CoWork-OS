@@ -1,5 +1,7 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
+
 import { formatSessionFindCount } from "../../utils/session-find";
 
 interface SessionFindBarProps {
@@ -33,21 +35,23 @@ export function SessionFindBar({
   onClose,
 }: SessionFindBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const { language, t } = useTranslation();
+
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
   }, [focusToken]);
 
-  const count = formatSessionFindCount(query, matchCount, index, capped);
+  const count = formatSessionFindCount(query, matchCount, index, capped, language);
   const canStep = matchCount > 0;
 
   return (
-    <div className="session-find-bar" role="search">
+    <div className="session-find-bar" role="search" lang={language}>
       <input
         ref={inputRef}
         value={query}
-        placeholder="Find in session"
-        aria-label="Find in session"
+        placeholder={t("conversation.commands.findInSession")}
+        aria-label={t("conversation.commands.findInSession")}
         spellCheck={false}
         onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={(event) => {
@@ -66,8 +70,8 @@ export function SessionFindBar({
       </span>
       <button
         type="button"
-        title="Previous match"
-        aria-label="Previous match"
+        title={t("conversation.find.previousMatch")}
+        aria-label={t("conversation.find.previousMatch")}
         disabled={!canStep}
         onClick={() => onStep(false)}
       >
@@ -75,14 +79,19 @@ export function SessionFindBar({
       </button>
       <button
         type="button"
-        title="Next match"
-        aria-label="Next match"
+        title={t("conversation.find.nextMatch")}
+        aria-label={t("conversation.find.nextMatch")}
         disabled={!canStep}
         onClick={() => onStep(true)}
       >
         <ChevronDown size={14} aria-hidden="true" />
       </button>
-      <button type="button" title="Close" aria-label="Close find" onClick={onClose}>
+      <button
+        type="button"
+        title={t("conversation.find.close")}
+        aria-label={t("conversation.find.closeFind")}
+        onClick={onClose}
+      >
         <X size={14} aria-hidden="true" />
       </button>
       {hasEarlierHistory && query.trim() && (
@@ -92,7 +101,9 @@ export function SessionFindBar({
           disabled={isLoadingEarlierHistory}
           onClick={onLoadEarlierHistory}
         >
-          {isLoadingEarlierHistory ? "Loading earlier messages…" : "Search earlier messages"}
+          {isLoadingEarlierHistory
+            ? t("conversation.find.loadingEarlier")
+            : t("conversation.find.searchEarlier")}
         </button>
       )}
     </div>

@@ -3,6 +3,7 @@ import {
   formatSessionHeaderAgentCount,
   type SessionHeaderStatus as SessionHeaderStatusModel,
 } from "../../utils/session-header-status";
+import { useLanguage } from "../../i18n/useLanguage";
 import "./session-header-status.css";
 
 /**
@@ -16,9 +17,11 @@ export function SessionHeaderStatus({
   status: SessionHeaderStatusModel | null;
   onViewSubAgents?: () => void;
 }) {
+  const language = useLanguage();
   if (!status) return null;
   const { state, agents } = status;
-  const count = agents ? formatSessionHeaderAgentCount(agents.total) : null;
+  const count = agents ? formatSessionHeaderAgentCount(agents.total, language) : null;
+  const agentsLabel = agents ? describeSessionHeaderAgents(agents, language) : null;
   return (
     <span className="main-header-status" data-testid="session-header-status">
       {state && (
@@ -40,13 +43,18 @@ export function SessionHeaderStatus({
             type="button"
             className="main-header-status-agents"
             onClick={onViewSubAgents}
-            title={describeSessionHeaderAgents(agents)}
-            aria-label={describeSessionHeaderAgents(agents)}
+            title={agentsLabel ?? undefined}
+            aria-label={agentsLabel ?? undefined}
+            lang={language}
           >
             {count}
           </button>
         ) : (
-          <span className="main-header-status-agents" title={describeSessionHeaderAgents(agents)}>
+          <span
+            className="main-header-status-agents"
+            title={agentsLabel ?? undefined}
+            lang={language}
+          >
             {count}
           </span>
         ))}

@@ -1,7 +1,10 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { KeyRound } from "lucide-react";
 import { useState } from "react";
 import { readProtectedCredentialTarget } from "../../../shared/protected-credential-card";
 import type { InputRequest } from "../../../shared/types";
+import { conversationCardCopy } from "../../i18n/conversation-cards";
+
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { mcpErrorMessage } from "../mcp-remote-oauth-form";
 
@@ -21,6 +24,8 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
   const [value, setValue] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
+  const { language, t } = useTranslation();
+  const copy = conversationCardCopy[language].credentialCard;
   const canSave = hasHostMethod("fulfillProtectedCredentialRequest");
 
   if (!target) return null;
@@ -36,20 +41,24 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
       setState("saved");
     } catch (saveError) {
       setState("idle");
-      setError(mcpErrorMessage(saveError, "The secret couldn't be saved."));
+      setError(mcpErrorMessage(saveError, t("conversationCard.credentialCard.saveFailed")));
     }
   };
 
   return (
-    <div className="input-request-composer-shell" role="region" aria-label="Secret needed">
+    <div
+      className="input-request-composer-shell"
+      role="region"
+      aria-label={t("conversationCard.credentialCard.regionAria")}
+    >
       <div className="input-request-card input-request-card-inline protected-credential-card">
         <div className="input-request-progress">
           <span className="input-request-header">
-            <KeyRound size={13} aria-hidden="true" /> Secret
+            <KeyRound size={13} aria-hidden="true" /> {t("conversationCard.credentialCard.header")}
           </span>
         </div>
         <div className="input-request-title">
-          Add a secret for{" "}
+          {t("conversationCard.credentialCard.titlePrefix")}{" "}
           {target.destinations.map((host, index) => (
             <span key={host}>
               {index > 0 ? ", " : ""}
@@ -59,10 +68,7 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
           ?
         </div>
         <div className="input-request-hint">
-          The task calls it “{target.name}”. Only paste a key that is meant for{" "}
-          {target.destinations.length === 1 ? "this site" : "these sites"}: it can't be sent
-          anywhere else. CoWork keeps it in its protected vault and asks you before each use; the
-          agent never sees it. Never paste a secret into the chat.
+          {copy.hint(target.name, target.destinations.length === 1)}
         </div>
         {canSave ? (
           <form
@@ -75,8 +81,8 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
             <input
               type="password"
               className="protected-credential-input"
-              aria-label={`${target.name} value`}
-              placeholder="Paste the key or token"
+              aria-label={t("conversationCard.credentialCard.inputAria", { name: target.name })}
+              placeholder={t("conversationCard.credentialCard.placeholder")}
               autoComplete="off"
               spellCheck={false}
               value={value}
@@ -85,7 +91,9 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
             />
           </form>
         ) : (
-          <div className="input-request-hint">Add it from the CoWork desktop app.</div>
+          <div className="input-request-hint" lang={language}>
+            {t("conversationCard.credentialCard.desktopHint")}
+          </div>
         )}
         {error && (
           <div className="input-request-hint protected-credential-error" role="alert">
@@ -93,17 +101,27 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
           </div>
         )}
         <div className="input-request-actions">
-          <button type="button" className="input-request-dismiss" onClick={onDecline}>
-            Not now
+          <button
+            type="button"
+            className="input-request-dismiss"
+            lang={language}
+            onClick={onDecline}
+          >
+            {t("conversationCard.credentialCard.notNow")}
           </button>
           {canSave && (
             <button
               type="button"
               className="input-request-submit"
+              lang={language}
               disabled={!value || state !== "idle"}
               onClick={() => void save()}
             >
-              {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : "Save"}
+              {state === "saving"
+                ? t("conversationCard.credentialCard.saving")
+                : state === "saved"
+                  ? t("conversationCard.credentialCard.saved")
+                  : t("conversationCard.credentialCard.save")}
             </button>
           )}
         </div>

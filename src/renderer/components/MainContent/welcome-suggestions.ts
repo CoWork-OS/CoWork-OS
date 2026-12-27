@@ -1,3 +1,4 @@
+import { translate } from "../../i18n/catalog";
 import type {
   Workspace,
   ProactiveSuggestion,
@@ -13,6 +14,7 @@ import {
   WELCOME_TASK_SUGGESTION_LIMIT,
   WELCOME_SUGGESTION_TEXT_MAX,
 } from "./main-content-constants";
+import type { SupportedLanguage } from "../../i18n";
 
 export type WelcomeTaskSuggestionSource = "heartbeat" | "memory" | "insight";
 export type WelcomeTaskSuggestionModule =
@@ -67,14 +69,18 @@ export function truncateSuggestionText(
   return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
-export function getWorkspaceStatusFolderLabel(workspace?: Workspace | null): string {
-  if (workspace?.isTemp || isTempWorkspaceId(workspace?.id)) return "Work in a folder";
+export function getWorkspaceStatusFolderLabel(
+  workspace?: Workspace | null,
+  language: SupportedLanguage = "en",
+): string {
+  if (workspace?.isTemp || isTempWorkspaceId(workspace?.id))
+    return translate(language, "conversation.composer.workInFolder");
   const workspacePath = workspace?.path?.trim();
   if (workspacePath) {
     const folderName = workspacePath.split(/[/\\]/).filter(Boolean).pop();
     return folderName || workspacePath;
   }
-  return workspace?.name?.trim() || "No folder selected";
+  return workspace?.name?.trim() || translate(language, "conversation.composer.noFolderSelected");
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -191,11 +197,15 @@ export function buildSuggestionAction(args: {
   return { type: "prompt", prompt: args.prompt };
 }
 
-export function labelForWelcomeAction(action: WelcomeTaskSuggestionAction): string {
-  if (action.type === "task") return "Needs response";
-  if (action.type === "settings") return "Setting";
-  if (action.type === "url") return "Link";
-  return "Ask CoWork";
+export function labelForWelcomeAction(
+  action: WelcomeTaskSuggestionAction,
+  language: SupportedLanguage = "en",
+): string {
+  if (action.type === "task")
+    return translate(language, "conversation.welcome.actionNeedsResponse");
+  if (action.type === "settings") return translate(language, "conversation.welcome.actionSetting");
+  if (action.type === "url") return translate(language, "conversation.welcome.actionLink");
+  return translate(language, "conversation.welcome.actionAsk");
 }
 
 export function iconForWelcomeAction(suggestion: WelcomeTaskSuggestion): LucideIcon {

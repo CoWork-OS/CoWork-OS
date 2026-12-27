@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BotOutcomeMetrics } from "../../shared/bot-outcome-metrics";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 export interface BotUsageSummary {
   days: number;
@@ -25,10 +27,14 @@ export function summarizeBotUsage(metrics: BotOutcomeMetrics): BotUsageSummary {
   };
 }
 
-function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M tokens`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k tokens`;
-  return `${tokens} tokens`;
+function formatTokens(tokens: number, language: SupportedLanguage): string {
+  const count =
+    tokens >= 1_000_000
+      ? `${(tokens / 1_000_000).toFixed(1)}M`
+      : tokens >= 1_000
+        ? `${(tokens / 1_000).toFixed(1)}k`
+        : String(tokens);
+  return translate(language, "bots.usage.tokens", { count });
 }
 
 /**
@@ -36,18 +42,29 @@ function formatTokens(tokens: number): string {
  * tokens means no price was recorded (a subscription, or a model with no pricing entry),
  * so the tokens are shown rather than a claim that the calls were free.
  */
-export function formatBotUsage(summary: BotUsageSummary): string | null {
+export function formatBotUsage(
+  summary: BotUsageSummary,
+  language: SupportedLanguage = "en",
+): string | null {
   if (summary.calls === 0) return null;
   const parts = [
     summary.cost > 0
       ? `$${summary.cost < 0.01 ? summary.cost.toFixed(4) : summary.cost.toFixed(2)}`
       : summary.tokens > 0
-        ? `${formatTokens(summary.tokens)}, no cost recorded`
-        : "No billed cost",
-    `${summary.calls} ${summary.calls === 1 ? "call" : "calls"}`,
+        ? translate(language, "bots.usage.noCost", {
+            tokens: formatTokens(summary.tokens, language),
+          })
+        : translate(language, "bots.usage.noBilledCost"),
+    summary.calls === 1
+      ? translate(language, "bots.usage.calls.one")
+      : translate(language, "bots.usage.calls.many", { count: summary.calls }),
   ];
   if (summary.cacheReuse !== null) {
-    parts.push(`${Math.round(summary.cacheReuse * 100)}% from cache`);
+    parts.push(
+      translate(language, "bots.usage.fromCache", {
+        percent: Math.round(summary.cacheReuse * 100),
+      }),
+    );
   }
   return parts.join(" · ");
 }

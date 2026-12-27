@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import { useTranslation } from "../../i18n/useTranslation";
 
 const DEFAULT_ROW_HEIGHT = 42;
 const OVERSCAN_PX = 280;
@@ -71,6 +72,7 @@ export function VirtualizedActivityList({
   children: ReactNode;
   replay?: boolean;
 }) {
+  const { t } = useTranslation();
   const items = useMemo(() => Children.toArray(children), [children]);
   const viewportRef = useRef<HTMLDivElement>(null);
   const heightsRef = useRef(new Map<number, number>());
@@ -165,7 +167,9 @@ export function VirtualizedActivityList({
         <div className="action-block-events">{items}</div>
         {newActivityCount > 0 && (
           <button type="button" className="activity-new-items" onClick={() => scrollToLatest()}>
-            {newActivityCount} new activit{newActivityCount === 1 ? "y" : "ies"}
+            {newActivityCount === 1
+              ? t("conversationFlow.newActivity.one", { count: newActivityCount })
+              : t("conversationFlow.newActivity.many", { count: newActivityCount })}
           </button>
         )}
       </div>
@@ -194,7 +198,9 @@ export function VirtualizedActivityList({
       </div>
       {newActivityCount > 0 && (
         <button type="button" className="activity-new-items" onClick={() => scrollToLatest()}>
-          {newActivityCount} new activit{newActivityCount === 1 ? "y" : "ies"}
+          {newActivityCount === 1
+            ? t("conversationFlow.newActivity.one", { count: newActivityCount })
+            : t("conversationFlow.newActivity.many", { count: newActivityCount })}
         </button>
       )}
     </div>

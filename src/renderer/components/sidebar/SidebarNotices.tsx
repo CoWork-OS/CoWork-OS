@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { CaretDownIcon, MegaphoneSimpleIcon } from "@phosphor-icons/react";
 import {
   useEffect,
@@ -12,6 +13,8 @@ import { ArrowUpRight, Box, CalendarClock, Orbit, Sparkles, Trash2, X } from "lu
 import { useFileDeletionDisabledWorkspace } from "../../hooks/useFileDeletionDisabledWorkspaces";
 import { useRetiredSearchSwitch } from "../../hooks/useRetiredSearchSwitch";
 import { useComposerPredictionAvailable } from "../../hooks/useComposerPredictions";
+import { sidebarCopy } from "../../i18n/sidebar";
+
 import { UseCasesGallery } from "../UseCasesGallery";
 import { requestUseCasesGallery, requestUseCasesGalleryWhenReady } from "../use-cases-events";
 import "./sidebar-notices.css";
@@ -241,6 +244,10 @@ export function SidebarNotices({
   const composerPredictionAvailable = useComposerPredictionAvailable();
   const searchMovedOffRetiredProvider = useRetiredSearchSwitch()?.from === "google";
   const fileDeletionDisabled = useFileDeletionDisabledWorkspace(workspaceId);
+  const { language, t } = useTranslation();
+  const notices = sidebarCopy[language].notices;
+  /** Card copy from the dictionary, falling back to the SIDEBAR_NOTICES registry entry. */
+  const cardText = (notice: SidebarNotice) => notices.cards[notice.id] ?? notice;
   const [dismissed, setDismissed] = useState(() => readIds(DISMISSED_KEY));
   // Snapshot of notices seen before this mount, so only a deck with a brand-new notice animates in.
   const [seenAtMount] = useState(() => readIds(SEEN_KEY));
@@ -484,7 +491,8 @@ export function SidebarNotices({
       {top && (
         <section
           className={`sidebar-notices${isNewDeck ? " sidebar-notices-new" : ""}`}
-          aria-label="Notifications"
+          aria-label={t("sidebar.notices.sectionLabel")}
+          lang={language}
         >
           <button
             type="button"
@@ -493,7 +501,7 @@ export function SidebarNotices({
             onClick={() => setDisclosure(!expanded)}
           >
             <MegaphoneSimpleIcon size={16} aria-hidden="true" />
-            <span>What’s new</span>
+            <span>{t("sidebar.notices.toggleLabel")}</span>
             <span className="sidebar-notice-count">{visible.length}</span>
             <CaretDownIcon size={13} aria-hidden="true" />
           </button>
@@ -524,11 +532,11 @@ export function SidebarNotices({
                 <article
                   key={notice.id}
                   className={`sidebar-notice-card is-depth-${depth}${motion}`}
-                  aria-label={notice.label}
+                  aria-label={cardText(notice).label}
                   aria-hidden={isTop ? undefined : true}
                   inert={isTop ? undefined : true}
                   tabIndex={isTop ? 0 : -1}
-                  aria-roledescription={deck.length > 1 ? "Swipeable card" : undefined}
+                  aria-roledescription={deck.length > 1 ? t("sidebar.notices.cardRole") : undefined}
                   onPointerDown={isTop ? onPointerDown : undefined}
                   onPointerMove={isTop ? onPointerMove : undefined}
                   onPointerUp={isTop ? (event) => endDrag(event, false) : undefined}
@@ -552,37 +560,47 @@ export function SidebarNotices({
                     <span className="sidebar-notice-art-icon">
                       <Icon size={22} strokeWidth={1.7} aria-hidden />
                     </span>
-                    {notice.isNew && <span className="sidebar-notice-badge">New</span>}
+                    {notice.isNew && (
+                      <span className="sidebar-notice-badge">{t("sidebar.notices.newBadge")}</span>
+                    )}
                   </div>
                   <button
                     type="button"
                     className="sidebar-notice-dismiss"
                     onClick={() => dismiss(notice.id)}
-                    aria-label={`Dismiss: ${notice.label}`}
-                    title="Dismiss"
+                    aria-label={t("sidebar.notices.dismissAria", { label: cardText(notice).label })}
+                    title={t("sidebar.notices.dismissTitle")}
                   >
                     <X size={13} />
                   </button>
                   <div className="sidebar-notice-body">
-                    <h3 className="sidebar-notice-title">{notice.title}</h3>
-                    <p className="sidebar-notice-description">{notice.description}</p>
+                    <h3 className="sidebar-notice-title">{cardText(notice).title}</h3>
+                    <p className="sidebar-notice-description">{cardText(notice).description}</p>
                     <div className="sidebar-notice-footer">
                       <button
                         type="button"
                         className="sidebar-notice-cta"
                         onClick={() => activate(notice)}
                       >
-                        {notice.cta ?? "Explore"}
+                        {cardText(notice).cta ?? t("sidebar.notices.defaultCta")}
                         <ArrowUpRight size={13} aria-hidden="true" />
                       </button>
                       {isTop && visible.length > 1 && (
-                        <div className="sidebar-notice-dots" role="group" aria-label="Notices">
+                        <div
+                          className="sidebar-notice-dots"
+                          role="group"
+                          aria-label={t("sidebar.notices.dotsLabel")}
+                        >
                           {visible.map((item, index) => (
                             <button
                               key={item.id}
                               type="button"
                               className={`sidebar-notice-dot${index === topIndex ? " is-current" : ""}`}
-                              aria-label={`Show notice ${index + 1} of ${visible.length}: ${item.label}`}
+                              aria-label={t("sidebar.notices.showDot", {
+                                index: index + 1,
+                                total: visible.length,
+                                label: cardText(item).label,
+                              })}
                               aria-current={index === topIndex ? "true" : undefined}
                               onClick={() => showNotice(item.id)}
                             />
@@ -597,7 +615,11 @@ export function SidebarNotices({
           </div>
           {visible.length > 1 && (
             <p className="sidebar-notice-status" hidden={!expanded} aria-live="polite">
-              Notice {topIndex + 1} of {visible.length}: {top.label}
+              {t("sidebar.notices.status", {
+                index: topIndex + 1,
+                total: visible.length,
+                label: cardText(top).label,
+              })}
             </p>
           )}
         </section>

@@ -1,3 +1,4 @@
+import { translate } from "../../i18n/catalog";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { stoppedMsBetween, type RunStop } from "../../utils/run-stops";
 import { transformOutsideFencedCode } from "../../../shared/markdown-fences";
@@ -21,6 +22,7 @@ import type { StepRun } from "./step-run-fold";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
 import type { AgentLifecycleRow } from "../../utils/agent-lifecycle-rows";
+import type { SupportedLanguage } from "../../i18n";
 
 export const VIRTUALIZED_FEED_ROW_THRESHOLD = 18;
 
@@ -235,14 +237,34 @@ export function collectTurnWorkStats(
 }
 
 /** "8 actions", "1 failed", "1 approved", "1 declined": only the counts that are not zero. */
-export function formatTurnWorkStats(stats: TurnWorkStats | undefined): string[] {
+export function formatTurnWorkStats(
+  stats: TurnWorkStats | undefined,
+  language: SupportedLanguage = "en",
+): string[] {
   if (!stats) return [];
   const parts: string[] = [];
   if (stats.actions > 0)
-    parts.push(`${stats.actions} ${stats.actions === 1 ? "action" : "actions"}`);
-  if (stats.failed > 0) parts.push(`${stats.failed} failed`);
-  if (stats.approved > 0) parts.push(`${stats.approved} approved`);
-  if (stats.declined > 0) parts.push(`${stats.declined} declined`);
+    parts.push(
+      stats.actions === 1
+        ? translate(language, "conversationFlow.turnWorkStats.action.one", {
+            count: stats.actions,
+          })
+        : translate(language, "conversationFlow.turnWorkStats.action.many", {
+            count: stats.actions,
+          }),
+    );
+  if (stats.failed > 0)
+    parts.push(
+      translate(language, "conversationFlow.turnWorkStats.failed", { count: stats.failed }),
+    );
+  if (stats.approved > 0)
+    parts.push(
+      translate(language, "conversationFlow.turnWorkStats.approved", { count: stats.approved }),
+    );
+  if (stats.declined > 0)
+    parts.push(
+      translate(language, "conversationFlow.turnWorkStats.declined", { count: stats.declined }),
+    );
   return parts;
 }
 
@@ -337,16 +359,19 @@ export function shouldShowBootstrapProgressRow(args: {
   return args.isTaskWorking && args.visibleRenderableFeedRowsLength === 0 && !args.isChatTask;
 }
 
-export function getBootstrapProgressTitle(task: Task | null | undefined): string {
+export function getBootstrapProgressTitle(
+  task: Task | null | undefined,
+  language: SupportedLanguage = "en",
+): string {
   switch (task?.status) {
     case "planning":
-      return "Planning the approach";
+      return translate(language, "conversationFlow.bootstrapPlanning");
     case "executing":
-      return "Thinking";
+      return translate(language, "conversationFlow.bootstrapThinking");
     case "interrupted":
-      return "Turn interrupted";
+      return translate(language, "conversationFlow.bootstrapInterrupted");
     default:
-      return "Thinking";
+      return translate(language, "conversationFlow.bootstrapThinking");
   }
 }
 

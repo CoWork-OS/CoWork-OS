@@ -1,4 +1,6 @@
 /** Shapes notifications for the panel: cleaner copy, "needs you" first, repeats collapsed. */
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
 
 export interface GroupableNotification {
   id: string;
@@ -35,62 +37,68 @@ export interface NotificationSection<T extends GroupableNotification> {
   groups: NotificationGroup<T>[];
 }
 
-const SECTION_LABELS: Record<NotificationSectionId, string> = {
-  "needs-you": "Needs you",
-  today: "Today",
-  yesterday: "Yesterday",
-  week: "This week",
-  earlier: "Earlier",
-};
+const SECTION_LABEL_KEYS: Record<NotificationSectionId, CatalogStringKey> = {
+  "needs-you": "notifications.sections.needsYou",
+  today: "notifications.sections.today",
+  yesterday: "notifications.sections.yesterday",
+  week: "notifications.sections.week",
+  earlier: "notifications.sections.earlier",
+} as const;
 
-const ATTENTION_PREFIXES: Array<[prefix: string, tag: string]> = [
-  ["Quick check-in · ", "Check-in"],
-  ["Approval needed · ", "Approval needed"],
-  ["Input needed · ", "Input needed"],
-  ["Action needed · ", "Action needed"],
+const ATTENTION_PREFIXES: Array<[prefix: string, tagKey: CatalogStringKey]> = [
+  ["Quick check-in · ", "notifications.tags.checkIn"],
+  ["Approval needed · ", "notifications.tags.approvalNeeded"],
+  ["Input needed · ", "notifications.tags.inputNeeded"],
+  ["Action needed · ", "notifications.tags.actionNeeded"],
 ];
 
-const TECHNICAL_REASONS: Record<string, string> = {
-  required_decision: "Decision required",
-  required_decision_followup: "Follow-up decision",
-  input_request: "Input needed",
-  user_action_required_disabled: "Action required",
-  user_action_required_tool: "Tool approval needed",
-  shell_permission_required: "Access profile needs command tools",
-  workspace_mismatch: "Workspace confirmation",
-  workspace_required: "Workspace needed",
-  approval_requested: "Approval needed",
+const TECHNICAL_REASON_KEYS: Record<string, CatalogStringKey> = {
+  required_decision: "notifications.reasons.requiredDecision",
+  required_decision_followup: "notifications.reasons.requiredDecisionFollowup",
+  input_request: "notifications.reasons.inputRequest",
+  user_action_required_disabled: "notifications.reasons.userActionRequiredDisabled",
+  user_action_required_tool: "notifications.reasons.userActionRequiredTool",
+  shell_permission_required: "notifications.reasons.shellPermissionRequired",
+  workspace_mismatch: "notifications.reasons.workspaceMismatch",
+  workspace_required: "notifications.reasons.workspaceRequired",
+  approval_requested: "notifications.reasons.approvalRequested",
 };
 
 const LEADING_SYMBOLS_RE = /^(?:[\u{1F300}-\u{1FAFF}\u{2300}-\u{27BF}][️︎]?\s*)+/u;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 
 /** Title without emoji prefixes; attention and routine prefixes become a small tag. */
-export function cleanNotificationTitle(title: string): { title: string; tag?: string } {
+export function cleanNotificationTitle(
+  title: string,
+  language: SupportedLanguage = "en",
+): { title: string; tag?: string } {
   let text = title.replace(LEADING_SYMBOLS_RE, "").trim();
   let tag: string | undefined;
-  for (const [prefix, prefixTag] of ATTENTION_PREFIXES) {
+  for (const [prefix, tagKey] of ATTENTION_PREFIXES) {
     if (text.startsWith(prefix) && text.length > prefix.length) {
       text = text.slice(prefix.length).trim();
-      tag = prefixTag;
+      tag = translate(language, tagKey);
       break;
     }
   }
   if (!tag && /^Routine:\s+/i.test(text)) {
     text = text.replace(/^Routine:\s+/i, "");
-    tag = "Routine";
+    tag = translate(language, "notifications.tags.routine");
   }
   return { title: text || title.trim(), ...(tag ? { tag } : {}) };
 }
 
 /** Message without internal ids; snake_case reason codes read as plain words. */
-export function cleanNotificationMessage(message: string): string {
+export function cleanNotificationMessage(
+  message: string,
+  language: SupportedLanguage = "en",
+): string {
   const trimmed = message.trim();
   if (/^[a-z][a-z0-9_]*$/.test(trimmed) && trimmed.includes("_")) {
-    return (
-      TECHNICAL_REASONS[trimmed] ??
-      trimmed.replace(/_/g, " ").replace(/^\w/, (first) => first.toUpperCase())
-    );
+    const reasonKey = TECHNICAL_REASON_KEYS[trimmed];
+    return reasonKey
+      ? translate(language, reasonKey)
+      : trimmed.replace(/_/g, " ").replace(/^\w/, (first) => first.toUpperCase());
   }
   return (
     trimmed
@@ -139,17 +147,18 @@ function getDaySection(createdAt: number, now: number): NotificationSectionId {
 function buildGroup<T extends GroupableNotification>(
   key: string,
   items: T[],
+  language: SupportedLanguage,
 ): NotificationGroup<T> {
   const sorted = [...items].sort((a, b) => b.createdAt - a.createdAt);
   const latest = sorted[0];
-  const { title, tag } = cleanNotificationTitle(latest.title);
+  const { title, tag } = cleanNotificationTitle(latest.title, language);
   const needsAction = latest.type === "input_required" && sorted.some((item) => !item.read);
   return {
     key,
     latest,
     items: sorted,
     title,
-    message: cleanNotificationMessage(latest.message),
+    message: cleanNotificationMessage(latest.message, language),
     ...(tag ? { tag } : {}),
     tone: getNotificationTone(latest.type),
     unread: sorted.some((item) => !item.read),
@@ -168,8 +177,9 @@ function buildGroup<T extends GroupableNotification>(
 export function groupNotifications<T extends GroupableNotification>(
   notifications: T[],
   now: number = Date.now(),
-  options: { needsYouFromQueue?: boolean } = {},
+  options: { needsYouFromQueue?: boolean; language?: SupportedLanguage } = {},
 ): NotificationSection<T>[] {
+  const language = options.language ?? "en";
   const needsYou: NotificationGroup<T>[] = [];
   const buckets = new Map<NotificationSectionId, Map<string, T[]>>();
   for (const notification of notifications) {
@@ -178,14 +188,14 @@ export function groupNotifications<T extends GroupableNotification>(
       notification.type === "input_required" &&
       !notification.read
     ) {
-      needsYou.push(buildGroup(`needs-you:${notification.id}`, [notification]));
+      needsYou.push(buildGroup(`needs-you:${notification.id}`, [notification], language));
       continue;
     }
     const sectionId = getDaySection(notification.createdAt, now);
     const collapseKey =
       notification.openTarget === "personal_app_record"
         ? `personal-app-record:${notification.id}`
-        : `${notification.type}:${cleanNotificationTitle(notification.title).title}`;
+        : `${notification.type}:${cleanNotificationTitle(notification.title, language).title}`;
     const section = buckets.get(sectionId) ?? new Map<string, T[]>();
     section.set(collapseKey, [...(section.get(collapseKey) ?? []), notification]);
     buckets.set(sectionId, section);
@@ -195,7 +205,7 @@ export function groupNotifications<T extends GroupableNotification>(
   if (needsYou.length > 0) {
     sections.push({
       id: "needs-you",
-      label: SECTION_LABELS["needs-you"],
+      label: translate(language, SECTION_LABEL_KEYS["needs-you"]),
       groups: needsYou.sort((a, b) => b.latest.createdAt - a.latest.createdAt),
     });
   }
@@ -203,9 +213,13 @@ export function groupNotifications<T extends GroupableNotification>(
     const section = buckets.get(sectionId);
     if (!section) continue;
     const groups = [...section.entries()]
-      .map(([key, items]) => buildGroup(`${sectionId}:${key}`, items))
+      .map(([key, items]) => buildGroup(`${sectionId}:${key}`, items, language))
       .sort((a, b) => b.latest.createdAt - a.latest.createdAt);
-    sections.push({ id: sectionId, label: SECTION_LABELS[sectionId], groups });
+    sections.push({
+      id: sectionId,
+      label: translate(language, SECTION_LABEL_KEYS[sectionId]),
+      groups,
+    });
   }
   return sections;
 }

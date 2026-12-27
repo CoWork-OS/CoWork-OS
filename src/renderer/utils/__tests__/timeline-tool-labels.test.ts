@@ -172,4 +172,166 @@ describe("timeline-tool-labels", () => {
       "Copied files from a GPU machine",
     );
   });
+
+  it('defaults to English, byte-identical with an explicit "en"', () => {
+    expect(friendlyToolRunningLabel("web_fetch")).toBe(friendlyToolRunningLabel("web_fetch", "en"));
+    expect(friendlyToolCallTitle("read_file", { path: "src/a.md" })).toBe(
+      friendlyToolCallTitle("read_file", { path: "src/a.md" }, "en"),
+    );
+    expect(friendlyToolResultTitle("grep", { pattern: "x" }, true)).toBe(
+      friendlyToolResultTitle("grep", { pattern: "x" }, true, "en"),
+    );
+    expect(friendlyToolLaneCompletedLabel("skill", false)).toBe(
+      friendlyToolLaneCompletedLabel("skill", false, "en"),
+    );
+  });
+});
+
+describe("timeline-tool-labels es-ES", () => {
+  const L = "es-ES" as const;
+
+  it("uses plain-language running labels", () => {
+    expect(friendlyToolRunningLabel("web_fetch", L)).toBe("Obteniendo una página web");
+    expect(friendlyToolRunningLabel("grep", L)).toBe("Buscando en archivos");
+    expect(friendlyToolRunningLabel("browser_screenshot", L)).toBe(
+      "Navegador: captura de pantalla",
+    );
+    expect(friendlyToolRunningLabel("skill", L)).toBe("Leyendo una skill");
+    expect(friendlyToolRunningLabel("gmail_send_email", L)).toBe("Enviando un correo");
+    expect(friendlyToolRunningLabel("some_custom_tool", L)).toBe("Usando some custom tool");
+    expect(friendlyToolRunningLabel(undefined, L)).toBe("Herramienta en ejecución");
+  });
+
+  it("formats tool_call titles in intent register and keeps interpolated data verbatim", () => {
+    expect(friendlyToolCallTitle("read_file", { path: "src/a.md" }, L)).toBe("Leer a.md");
+    expect(
+      friendlyToolCallTitle(
+        "read_files",
+        { patterns: ["src/renderer/**/*.tsx", "!src/**/*.test.ts"] },
+        L,
+      ),
+    ).toBe("Leer archivos: src/renderer/**/*.tsx, !src/**/*.test.ts");
+    expect(friendlyToolCallTitle("read_files", { path: "src/renderer" }, L)).toBe(
+      "Leyendo archivos en src/renderer",
+    );
+    expect(
+      friendlyToolCallTitle("web_search", { query: "latest news", provider: "brave" }, L),
+    ).toBe("Búsqueda web vía Brave: latest news");
+    expect(
+      friendlyToolCallTitle(
+        "web_fetch",
+        { url: "https://github.com/openclaw/openclaw/releases" },
+        L,
+      ),
+    ).toBe("Obteniendo github.com/openclaw/openclaw/releases");
+    expect(friendlyToolCallTitle("search_files", { query: "SessionRuntime" }, L)).toBe(
+      "Buscar archivos: SessionRuntime",
+    );
+    expect(friendlyToolCallTitle("grep", { pattern: "SessionRuntime" }, L)).toBe(
+      "Buscar en archivos: SessionRuntime",
+    );
+    expect(friendlyToolCallTitle("run_command", { command: "npm test" }, L)).toBe(
+      "Ejecutar: npm test",
+    );
+    expect(
+      friendlyToolCallTitle("browser_navigate", { url: "http://localhost:5173/dashboard" }, L),
+    ).toBe("Navegador: navegar a localhost/dashboard");
+    expect(friendlyToolCallTitle("browser_click", { ref: "e42" }, L)).toBe(
+      "Navegador: clic en e42",
+    );
+    expect(friendlyToolCallTitle("browser_get_text", { selector: "#main" }, L)).toBe(
+      "Navegador: texto en #main",
+    );
+    expect(friendlyToolCallTitle("skill", { skillName: "Test" }, L)).toBe("Leyendo Test skill");
+    expect(
+      friendlyToolCallTitle("read_file", { path: "/Users/test/.codex/skills/test/SKILL.md" }, L),
+    ).toBe("Leyendo Test skill");
+    expect(friendlyToolCallTitle(undefined, undefined, L)).toBe("Llamada de herramienta");
+    expect(friendlyToolCallTitle("some_custom_tool", undefined, L)).toBe("Usando some custom tool");
+  });
+
+  it("formats tool_result titles in past register and keeps interpolated data verbatim", () => {
+    expect(friendlyToolResultTitle("read_file", { path: "src/a.md", content: "x" }, true, L)).toBe(
+      "Leído a.md",
+    );
+    expect(
+      friendlyToolResultTitle(
+        "read_files",
+        { files: [{ path: "src/a.ts" }, { path: "src/b.ts" }] },
+        true,
+        L,
+      ),
+    ).toBe("Archivos leídos: a.ts, b.ts");
+    expect(
+      friendlyToolResultTitle(
+        "web_fetch",
+        { url: "https://github.com/foo/bar", title: "Releases · foo/bar · GitHub" },
+        true,
+        L,
+      ),
+    ).toBe("Obtenido Releases · foo/bar · GitHub");
+    expect(
+      friendlyToolResultTitle("web_search", { query: "trending news", provider: "brave" }, true, L),
+    ).toBe("Buscado vía Brave: trending news");
+    expect(
+      friendlyToolResultTitle("grep", { pattern: "SessionRuntime", totalMatches: 2 }, true, L),
+    ).toBe("Búsqueda en archivos: SessionRuntime");
+    expect(friendlyToolResultTitle("grep", { success: true, matches: [{}, {}] }, true, L)).toBe(
+      "Búsqueda en archivos realizada — 2 coincidencias",
+    );
+    expect(
+      friendlyToolResultTitle(
+        "browser_navigate",
+        { url: "http://localhost:5173/dashboard", title: "Dashboard" },
+        true,
+        L,
+      ),
+    ).toBe("Navegador: Dashboard");
+    expect(
+      friendlyToolResultTitle(
+        "browser_snapshot",
+        { url: "http://localhost:5173/dashboard", title: "Dashboard" },
+        true,
+        L,
+      ),
+    ).toBe("Navegador: instantánea — Dashboard");
+    expect(friendlyToolResultTitle("skill", { skill_name: "Test" }, true, L)).toBe(
+      "Leída Test skill",
+    );
+    expect(
+      friendlyToolResultTitle("run_command", { command: "npm test", exitCode: 1 }, false, L),
+    ).toBe("Comando ejecutado (salida 1)");
+    expect(friendlyToolResultTitle("web_search", { error: "boom" }, false, L)).toBe(
+      "Búsqueda web realizada — boom",
+    );
+    expect(friendlyToolResultTitle(undefined, { error: "boom" }, false, L)).toBe("boom");
+  });
+
+  it("formats lane completion labels and failures", () => {
+    expect(friendlyToolLaneCompletedLabel("web_fetch", false, L)).toBe("Página obtenida");
+    expect(friendlyToolLaneCompletedLabel("web_search", true, L)).toBe("Falló la búsqueda");
+    expect(friendlyToolLaneCompletedLabel("browser_click", true, L)).toBe(
+      "Falló la acción del navegador",
+    );
+    expect(friendlyToolLaneCompletedLabel("browser_network", false, L)).toBe("Navegador: red");
+    expect(friendlyToolLaneCompletedLabel("skill", false, L)).toBe("Skill leída");
+    expect(friendlyToolLaneCompletedLabel("gmail_send_email", false, L)).toBe("Correo enviado");
+    expect(friendlyToolLaneCompletedLabel("some_custom_tool", true, L)).toBe(
+      "Falló: usando some custom tool",
+    );
+    expect(friendlyToolLaneCompletedLabel(undefined, false, L)).toBe("Hecho");
+  });
+
+  it("keeps truncation identical in both languages", () => {
+    const longUrl = `https://example.com/${"x".repeat(200)}`;
+    const en = friendlyToolCallTitle("web_fetch", { url: longUrl }, "en");
+    const es = friendlyToolCallTitle("web_fetch", { url: longUrl }, L);
+    expect(en).toBe(`Fetching example.com/${"x".repeat(47)}…`);
+    expect(es).toBe(`Obteniendo example.com/${"x".repeat(47)}…`);
+    expect(es.length).toBe(en.length - "Fetching ".length + "Obteniendo ".length);
+    const longQuery = "y".repeat(200);
+    expect(friendlyToolCallTitle("web_search", { query: longQuery }, L)).toBe(
+      `Búsqueda web: ${"y".repeat(51)}…`,
+    );
+  });
 });

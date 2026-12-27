@@ -7,6 +7,9 @@ import {
 } from "./approval-event-state";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+
 const ACTIVE_WORK_SIGNAL_WINDOW_MS = 30_000;
 
 /**
@@ -16,19 +19,20 @@ const ACTIVE_WORK_SIGNAL_WINDOW_MS = 30_000;
  */
 export function getFollowUpHold(
   task: Pick<Task, "status" | "outcomeReason" | "terminalStatus"> | null | undefined,
+  language: SupportedLanguage = "en",
 ): string | null {
   if (!task) return null;
-  if (task.outcomeReason === "cancelling") return "Wait for the task to stop before sending.";
+  if (task.outcomeReason === "cancelling") return translate(language, "composer.waitForStop");
   if (
     task.outcomeReason === "tool_outcome_unknown" ||
     task.outcomeReason === "ledger_unavailable"
   ) {
-    return "Review the outstanding changes before sending.";
+    return translate(language, "composer.reviewChanges");
   }
-  if (task.status === "interrupted")
-    return "Resume or discard the interrupted turn before sending.";
-  if (task.terminalStatus === "awaiting_verification")
-    return "Wait for verification to finish before sending.";
+  if (task.status === "interrupted") return translate(language, "composer.resumeOrDiscard");
+  if (task.terminalStatus === "awaiting_verification") {
+    return translate(language, "composer.waitForVerification");
+  }
   return null;
 }
 

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { MarkdownRenderer } from "../MarkdownRenderer";
 import { hasAgentReasoningPanelContent, type AgentReasoningPanelState } from "./task-feed-logic";
 
@@ -40,6 +41,7 @@ export function AgentReasoningPanel(props: {
   renderAnswer: (text: string) => ReactNode;
 }) {
   const { state, open, onToggle, renderAnswer } = props;
+  const { language, t } = useTranslation();
   if (!hasAgentReasoningPanelContent(state)) return null;
   if (state.isActivity) {
     return (
@@ -60,7 +62,9 @@ export function AgentReasoningPanel(props: {
         aria-expanded={open}
         title={open ? "Hide the reasoning" : "Show the reasoning"}
       >
-        <span className="work-sweep">Thinking</span>
+        <span className="work-sweep" lang={language}>
+          {t("conversationPanel.reasoning.thinking")}
+        </span>
         <Chevron size={14} strokeWidth={2} aria-hidden="true" />
       </button>
       {open && <ReasoningText text={state.activeStreamText} />}

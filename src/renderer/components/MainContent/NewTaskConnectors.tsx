@@ -1,15 +1,17 @@
 import { Cable } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { MAX_CONNECTORS_OFF, type MCPConnectorChoice } from "../../../shared/connectors-off";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./new-task-connectors.css";
 
-const connectionLabels = {
-  connected: "Connected",
-  connecting: "Connecting",
-  disconnected: "Disconnected",
-  reconnecting: "Reconnecting",
-  error: "Connection error",
-} as const;
+const connectionLabels: Record<string, CatalogStringKey> = {
+  connected: "composer.connectors.status.connected",
+  connecting: "composer.connectors.status.connecting",
+  disconnected: "composer.connectors.status.disconnected",
+  reconnecting: "composer.connectors.status.reconnecting",
+  error: "composer.connectors.status.error",
+};
 
 interface NewTaskConnectorsProps {
   connectorsOff: readonly string[];
@@ -28,6 +30,7 @@ export function NewTaskConnectors({
   onRestoreDraft,
   onOpenSettings,
 }: NewTaskConnectorsProps) {
+  const { language, t } = useTranslation();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<MCPConnectorChoice[] | null>(null);
@@ -64,7 +67,9 @@ export function NewTaskConnectors({
   }, [open, retry, onRestoreDraft]);
 
   const count = connectorsOff.length;
-  const label = count ? `Task connectors (${count} off)` : "Task connectors";
+  const label = count
+    ? t("composer.connectors.triggerOff", { count })
+    : t("composer.connectors.trigger");
   return (
     <>
       <button
@@ -73,6 +78,7 @@ export function NewTaskConnectors({
         popoverTarget={panelId}
         aria-label={label}
         title={label}
+        lang={language}
         aria-expanded={open}
         disabled={disabled}
       >
@@ -84,31 +90,32 @@ export function NewTaskConnectors({
         popover="auto"
         className="new-task-connectors-panel"
         aria-labelledby={`${panelId}-title`}
+        lang={language}
         onToggle={(event) => setOpen(event.newState === "open")}
       >
-        <h3 id={`${panelId}-title`}>Task connectors</h3>
-        <p>Choose which MCP connectors this task can use.</p>
+        <h3 id={`${panelId}-title`}>{t("composer.connectors.title")}</h3>
+        <p>{t("composer.connectors.description")}</p>
         {failed ? (
           <div role="status">
-            Couldn’t load connectors.{" "}
+            {t("composer.connectors.loadFailed")}{" "}
             <button type="button" onClick={() => setRetry((value) => value + 1)}>
-              Retry
+              {t("composer.connectors.retry")}
             </button>
           </div>
         ) : !choices ? (
-          <p role="status">Loading connectors…</p>
+          <p role="status">{t("composer.connectors.loading")}</p>
         ) : !choices.length ? (
-          <p>No MCP connectors configured.</p>
+          <p>{t("composer.connectors.empty")}</p>
         ) : (
           <div className="new-task-connectors-rows">
             {choices.map((choice, index) => {
               const unavailable = !choice.enabled || choice.blockedByPolicy;
               const off = connectorsOff.includes(choice.id);
               const status = choice.blockedByPolicy
-                ? "Blocked by policy"
+                ? t("composer.connectors.blockedByPolicy")
                 : !choice.enabled
-                  ? "Disabled in settings"
-                  : connectionLabels[choice.status];
+                  ? t("composer.connectors.disabledInSettings")
+                  : t(connectionLabels[choice.status] ?? "composer.connectors.status.error");
               return (
                 <label key={choice.id} className="new-task-connectors-row">
                   <span>
@@ -117,7 +124,7 @@ export function NewTaskConnectors({
                   </span>
                   <input
                     type="checkbox"
-                    aria-label={`Allow ${choice.name} for this task`}
+                    aria-label={t("composer.connectors.allowAria", { name: choice.name })}
                     aria-describedby={`${panelId}-status-${index}`}
                     checked={!unavailable && !off}
                     disabled={disabled || unavailable || (!off && count >= MAX_CONNECTORS_OFF)}
@@ -129,12 +136,12 @@ export function NewTaskConnectors({
           </div>
         )}
         {count >= MAX_CONNECTORS_OFF && (
-          <p role="status">Up to {MAX_CONNECTORS_OFF} connectors can be turned off per task.</p>
+          <p role="status">{t("composer.connectors.maxOff", { max: MAX_CONNECTORS_OFF })}</p>
         )}
         {count > 0 && choices && !failed && (
           <div>
             <button type="button" disabled={disabled} onClick={onReset}>
-              Reset task choices
+              {t("composer.connectors.reset")}
             </button>
           </div>
         )}
@@ -146,7 +153,7 @@ export function NewTaskConnectors({
             popoverTargetAction="hide"
             onClick={onOpenSettings}
           >
-            Manage MCP servers
+            {t("composer.connectors.manage")}
           </button>
         )}
       </section>

@@ -1,5 +1,8 @@
+import { translate } from "../../i18n/catalog";
 import type { TaskEvent, TimelineEventStatus } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
+import type { SupportedLanguage } from "../../i18n";
+
 import {
   friendlyToolCallTitle,
   friendlyToolLaneCompletedLabel,
@@ -156,51 +159,59 @@ function ensureLane(
   return lane;
 }
 
-function laneTitleForToolName(toolName: string | undefined): string {
-  return friendlyToolRunningLabel(toolName);
+function laneTitleForToolName(toolName: string | undefined, language: SupportedLanguage): string {
+  return friendlyToolRunningLabel(toolName, language);
 }
 
 function isGenericLaneTitle(
   title: string | undefined,
   toolName: string | undefined,
   failed: boolean,
+  language: SupportedLanguage,
 ): boolean {
   const trimmed = typeof title === "string" ? title.trim() : "";
   const tool = typeof toolName === "string" ? toolName.trim() : "";
   if (!trimmed || !tool) return true;
+  // Both sides of the comparison are generated in the same language, so generic
+  // classification keeps working in any interface language.
   const genericPast =
-    friendlyToolResultTitle(tool, undefined, !failed).split(" — ")[0]?.trim() || "";
+    friendlyToolResultTitle(tool, undefined, !failed, language).split(" — ")[0]?.trim() || "";
   return (
-    trimmed === laneTitleForToolName(tool) ||
-    trimmed === friendlyToolCallTitle(tool, undefined) ||
-    trimmed === friendlyToolLaneCompletedLabel(tool, failed) ||
-    trimmed === friendlyToolResultTitle(tool, undefined, !failed) ||
+    trimmed === laneTitleForToolName(tool, language) ||
+    trimmed === friendlyToolCallTitle(tool, undefined, language) ||
+    trimmed === friendlyToolLaneCompletedLabel(tool, failed, language) ||
+    trimmed === friendlyToolResultTitle(tool, undefined, !failed, language) ||
     trimmed === genericPast ||
     (genericPast.length > 0 && trimmed.startsWith(`${genericPast} — `))
   );
 }
 
-function humanizeToolLaneMessage(message: string, fallbackToolName?: string): string {
+function humanizeToolLaneMessage(
+  message: string,
+  fallbackToolName: string | undefined,
+  language: SupportedLanguage,
+): string {
   const trimmed = message.trim();
   if (!trimmed) return trimmed;
 
+  // These patterns match the daemon's stable wording, not display text.
   const runningMatch = /^Running\s+([A-Za-z0-9_:-]+)$/i.exec(trimmed);
   if (runningMatch?.[1]) {
-    return friendlyToolRunningLabel(runningMatch[1].trim());
+    return friendlyToolRunningLabel(runningMatch[1].trim(), language);
   }
 
   const completedMatch = /^([A-Za-z0-9_:-]+)\s+completed$/i.exec(trimmed);
   if (completedMatch?.[1]) {
-    return friendlyToolLaneCompletedLabel(completedMatch[1].trim(), false);
+    return friendlyToolLaneCompletedLabel(completedMatch[1].trim(), false, language);
   }
 
   const failedMatch = /^([A-Za-z0-9_:-]+)\s+finished with issues$/i.exec(trimmed);
   if (failedMatch?.[1]) {
-    return friendlyToolLaneCompletedLabel(failedMatch[1].trim(), true);
+    return friendlyToolLaneCompletedLabel(failedMatch[1].trim(), true, language);
   }
 
   if (fallbackToolName && trimmed === fallbackToolName) {
-    return friendlyToolRunningLabel(fallbackToolName);
+    return friendlyToolRunningLabel(fallbackToolName, language);
   }
 
   return trimmed;
@@ -223,7 +234,10 @@ function inferGroupStatus(group: GroupAccumulator): TimelineEventStatus {
   return "completed";
 }
 
-export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroupProjectionResult {
+export function buildParallelGroupProjection(
+  events: TaskEvent[],
+  language: SupportedLanguage = "en",
+): ParallelGroupProjectionResult {
   const groupsById = new Map<string, GroupAccumulator>();
 
   events.forEach((event, index) => {
@@ -296,11 +310,11 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
               return typeof step.description === "string" ? step.description.trim() : "";
             })();
       if (message) {
-        const nextTitle = humanizeToolLaneMessage(message, lane.toolName);
+        const nextTitle = humanizeToolLaneMessage(message, lane.toolName, language);
         if (
           !lane.title ||
-          !isGenericLaneTitle(nextTitle, lane.toolName, false) ||
-          isGenericLaneTitle(lane.title, lane.toolName, lane.status === "failed")
+          !isGenericLaneTitle(nextTitle, lane.toolName, false, language) ||
+          isGenericLaneTitle(lane.title, lane.toolName, lane.status === "failed", language)
         ) {
           lane.title = nextTitle;
         }
@@ -329,12 +343,13 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
         lane.title,
         lane.toolName,
         lane.status === "failed",
+        language,
       );
       if (message) {
-        const nextTitle = humanizeToolLaneMessage(message, lane.toolName);
+        const nextTitle = humanizeToolLaneMessage(message, lane.toolName, language);
         if (
           !lane.title ||
-          !isGenericLaneTitle(nextTitle, lane.toolName, lane.status === "failed") ||
+          !isGenericLaneTitle(nextTitle, lane.toolName, lane.status === "failed", language) ||
           existingIsGeneric
         ) {
           lane.title = nextTitle;
@@ -342,7 +357,11 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
       } else if (!lane.title || existingIsGeneric) {
         const finalName = lane.toolName || "";
         if (finalName) {
-          lane.title = friendlyToolLaneCompletedLabel(finalName, lane.status === "failed");
+          lane.title = friendlyToolLaneCompletedLabel(
+            finalName,
+            lane.status === "failed",
+            language,
+          );
         }
       }
       if (
@@ -362,8 +381,9 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
         const specificTitle = friendlyToolCallTitle(
           toolName,
           payload.input as Record<string, unknown> | undefined,
+          language,
         );
-        if (!lane.title || isGenericLaneTitle(lane.title, toolName, false)) {
+        if (!lane.title || isGenericLaneTitle(lane.title, toolName, false, language)) {
           lane.title = specificTitle;
         }
       }
@@ -377,7 +397,7 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
       const toolName = typeof payload.tool === "string" ? payload.tool.trim() : "";
       if (toolName) {
         lane.toolName = toolName;
-        if (!lane.title) lane.title = laneTitleForToolName(toolName);
+        if (!lane.title) lane.title = laneTitleForToolName(toolName, language);
       }
       const callIndex = getToolCallIndex(payload);
       if (callIndex) lane.toolCallIndex = callIndex;
@@ -386,12 +406,20 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
       const finalName = toolName || lane.toolName || "";
       if (payload.outcome === "unknown") {
         // The call may have taken effect; say so instead of reporting a plain failure.
-        lane.title = `Outcome unknown: ${laneTitleForToolName(finalName || "tool")}`;
+        lane.title = translate(language, "conversationFlow.toolLabels.outcomeUnknown", {
+          label: laneTitleForToolName(finalName || "tool", language),
+        });
       } else if (finalName) {
         lane.title = friendlyToolResultTitle(
           finalName,
-          { error: typeof payload.error === "string" ? payload.error : "Tool failed" },
+          {
+            error:
+              typeof payload.error === "string"
+                ? payload.error
+                : translate(language, "conversationFlow.toolLabels.toolFailedFallback"),
+          },
           false,
+          language,
         );
       }
       return;
@@ -402,7 +430,7 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
       const toolName = typeof payload.tool === "string" ? payload.tool.trim() : "";
       if (toolName) {
         lane.toolName = toolName;
-        if (!lane.title) lane.title = laneTitleForToolName(toolName);
+        if (!lane.title) lane.title = laneTitleForToolName(toolName, language);
       }
       const callIndex = getToolCallIndex(payload);
       if (callIndex) lane.toolCallIndex = callIndex;
@@ -416,11 +444,12 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
           finalName,
           payload.result as Record<string, unknown> | undefined,
           !laneFailed,
+          language,
         );
         if (
           !lane.title ||
-          !isGenericLaneTitle(nextTitle, finalName, laneFailed) ||
-          isGenericLaneTitle(lane.title, finalName, laneFailed)
+          !isGenericLaneTitle(nextTitle, finalName, laneFailed, language) ||
+          isGenericLaneTitle(lane.title, finalName, laneFailed, language)
         ) {
           lane.title = nextTitle;
         }
@@ -473,8 +502,9 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
             const nextTitle = friendlyToolCallTitle(
               finalName,
               payload.input as Record<string, unknown> | undefined,
+              language,
             );
-            if (isGenericLaneTitle(lane.title, finalName, false)) {
+            if (isGenericLaneTitle(lane.title, finalName, false, language)) {
               lane.title = nextTitle;
             }
           }
@@ -488,11 +518,12 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
                 finalName,
                 payload.result as Record<string, unknown> | undefined,
                 true,
+                language,
               );
               if (
                 !lane.title ||
-                !isGenericLaneTitle(nextTitle, finalName, false) ||
-                isGenericLaneTitle(lane.title, finalName, laneFailed)
+                !isGenericLaneTitle(nextTitle, finalName, false, language) ||
+                isGenericLaneTitle(lane.title, finalName, laneFailed, language)
               ) {
                 lane.title = nextTitle;
               }
@@ -504,8 +535,14 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
           if (finalName) {
             lane.title = friendlyToolResultTitle(
               finalName,
-              { error: typeof payload.error === "string" ? payload.error : "Tool failed" },
+              {
+                error:
+                  typeof payload.error === "string"
+                    ? payload.error
+                    : translate(language, "conversationFlow.toolLabels.toolFailedFallback"),
+              },
               false,
+              language,
             );
           }
         }
@@ -540,7 +577,10 @@ export function buildParallelGroupProjection(events: TaskEvent[]): ParallelGroup
         toolUseId: lane.toolUseId,
         toolCallIndex: lane.toolCallIndex,
         toolName: lane.toolName,
-        title: lane.title || laneTitleForToolName(lane.toolName) || "Running tool",
+        title:
+          lane.title ||
+          laneTitleForToolName(lane.toolName, language) ||
+          translate(language, "conversationFlow.toolLabels.runningTool"),
         status: lane.status,
         startedAt: lane.startedAt,
         ...(typeof lane.finishedAt === "number" ? { finishedAt: lane.finishedAt } : {}),

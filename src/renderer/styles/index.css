@@ -5007,6 +5007,7 @@ a,
 
 .settings-nav-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: flex-start;
   gap: 10px;
@@ -5018,6 +5019,7 @@ a,
   color: var(--color-text-secondary);
   font-size: 14px;
   font-weight: 500;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
   transition:
@@ -5027,6 +5029,11 @@ a,
     opacity 0.15s ease,
     outline-color 0.15s ease;
   white-space: nowrap;
+}
+
+.settings-sidebar:lang(es-ES) .settings-nav-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .settings-nav-item:hover {
@@ -17234,7 +17241,9 @@ a,
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 56px);
   right: 20px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) repeat(3, 44px);
+  max-width: calc(100% - 88px);
   align-items: center;
   gap: 8px;
   z-index: 3;
@@ -17258,6 +17267,7 @@ a,
 
 .onboarding-theme-btn,
 .onboarding-music-btn,
+.onboarding-language-btn,
 .onboarding-skip-btn {
   display: inline-flex;
   align-items: center;
@@ -17276,22 +17286,31 @@ a,
 }
 
 .onboarding-theme-btn,
-.onboarding-music-btn {
+.onboarding-music-btn,
+.onboarding-language-btn {
   width: 44px;
   height: 44px;
   padding: 0;
 }
 
+.onboarding-language-btn {
+  /* Do not move the toggle when a translated sibling wraps onto a second line. */
+  align-self: start;
+}
+
 .onboarding-skip-btn {
   min-height: 44px;
+  min-width: 0;
   padding: 0 16px;
   font-size: 0.84rem;
   font-weight: 500;
   letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
 }
 
 .onboarding-theme-btn:hover,
 .onboarding-music-btn:hover,
+.onboarding-language-btn:hover,
 .onboarding-skip-btn:hover {
   border-color: rgba(255, 248, 245, 0.48);
   color: var(--onboarding-warm-white);
@@ -17312,12 +17331,13 @@ a,
   .onboarding-top-right-controls {
     top: calc(env(safe-area-inset-top, 0px) + 16px);
     right: 12px;
+    max-width: calc(100% - 72px);
     gap: 6px;
   }
 
   .onboarding-skip-btn {
     min-height: 40px;
-    padding: 0 12px;
+    padding: 0 8px;
     font-size: 0.78rem;
   }
 
@@ -18832,6 +18852,7 @@ a,
 
 .theme-light .onboarding-theme-btn,
 .theme-light .onboarding-music-btn,
+.theme-light .onboarding-language-btn,
 .theme-light .onboarding-skip-btn {
   border-color: rgba(26, 24, 23, 0.32);
   background: rgba(26, 24, 23, 0.07);
@@ -18840,6 +18861,7 @@ a,
 
 .theme-light .onboarding-theme-btn:hover,
 .theme-light .onboarding-music-btn:hover,
+.theme-light .onboarding-language-btn:hover,
 .theme-light .onboarding-skip-btn:hover {
   border-color: rgba(26, 24, 23, 0.4);
   color: #1a1817;

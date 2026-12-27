@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useState } from "react";
 import type { MouseEvent } from "react";
 
@@ -12,10 +13,17 @@ export function AnnotationUndoButton({
   annotationId: string;
   undoToken: string;
 }) {
+  const { language, t } = useTranslation();
+
   const [state, setState] = useState<"idle" | "working" | "done" | "failed">("idle");
   const [error, setError] = useState("");
   if (typeof window === "undefined" || !window.electronAPI?.undoAnnotationChange) return null;
-  if (state === "done") return <span className="annotation-undo-status">Undone</span>;
+  if (state === "done")
+    return (
+      <span className="annotation-undo-status" lang={language}>
+        {t("conversationPanel.annotationUndo.undone")}
+      </span>
+    );
 
   const undo = async (event: MouseEvent) => {
     event.stopPropagation();
@@ -27,11 +35,14 @@ export function AnnotationUndoButton({
         setState("done");
       } else {
         setState("failed");
-        setError(result.error || "This change could not be undone.");
+        // result.error comes from the main process and is shown literally.
+        setError(result.error || t("conversationPanel.annotationUndo.failed"));
       }
     } catch (caught) {
       setState("failed");
-      setError(caught instanceof Error ? caught.message : "This change could not be undone.");
+      setError(
+        caught instanceof Error ? caught.message : t("conversationPanel.annotationUndo.failed"),
+      );
     }
   };
 
@@ -42,8 +53,11 @@ export function AnnotationUndoButton({
         className="annotation-undo-btn"
         onClick={(event) => void undo(event)}
         disabled={state === "working"}
+        lang={language}
       >
-        {state === "working" ? "Undoing…" : "Undo"}
+        {state === "working"
+          ? t("conversationPanel.annotationUndo.undoing")
+          : t("conversationPanel.annotationUndo.undo")}
       </button>
       {state === "failed" && error && (
         <span className="annotation-undo-error" role="status">

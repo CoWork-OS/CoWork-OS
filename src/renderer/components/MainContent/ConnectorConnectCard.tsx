@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { Plug } from "lucide-react";
 import { useCallback, useState } from "react";
 import {
@@ -5,6 +6,7 @@ import {
   readConnectorConnectTarget,
 } from "../../../shared/connector-connect";
 import type { InputRequest } from "../../../shared/types";
+
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { mcpErrorMessage } from "../mcp-remote-oauth-form";
 
@@ -28,6 +30,8 @@ export function ConnectorConnectCard({
   const target = readConnectorConnectTarget(request);
   const [state, setState] = useState<"idle" | "signing_in" | "cancelled" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  const { language, t } = useTranslation();
+
   const native = target?.kind === "native" && isNativeConnectIntegrationId(target.serverId);
   const canSignInHere =
     !native && target?.signIn === "oauth" && hasHostMethod("authorizeMCPServer");
@@ -52,34 +56,42 @@ export function ConnectorConnectCard({
       if (result?.status === "cancelled") setState("cancelled");
     } catch (signInError) {
       setState("error");
-      setError(mcpErrorMessage(signInError, "The sign-in did not finish."));
+      setError(mcpErrorMessage(signInError, t("conversationCard.connectorCard.signInFailed")));
     }
-  }, [target]);
+  }, [target, t("conversationCard.connectorCard.signInFailed")]);
 
   if (!target) return null;
   const question =
     request.questions.find((entry) => entry.id === "connector_connect")?.question ??
-    `Sign in to ${target.serverName} to continue.`;
+    t("conversationCard.connectorCard.questionFallback", { serverName: target.serverName });
 
   return (
-    <div className="input-request-composer-shell" role="region" aria-label="Sign-in needed">
+    <div
+      className="input-request-composer-shell"
+      role="region"
+      aria-label={t("conversationCard.connectorCard.regionAria")}
+    >
       <div className="input-request-card input-request-card-inline connector-connect-card">
         <div className="input-request-progress">
           <span className="input-request-header">
-            <Plug size={13} aria-hidden="true" /> Connect
+            <Plug size={13} aria-hidden="true" /> {t("conversationCard.connectorCard.header")}
           </span>
         </div>
         <div className="input-request-title">{question}</div>
         <div className="input-request-hint">
           {state === "signing_in"
-            ? "Finish signing in in your browser. The task continues as soon as it is connected."
+            ? t("conversationCard.connectorCard.hintSigningIn")
             : state === "cancelled"
-              ? "The sign-in was cancelled. You can try again."
+              ? t("conversationCard.connectorCard.hintCancelled")
               : canSignInHere
-                ? `Sign in on ${target.serverName}'s own page. CoWork never sees your password.`
+                ? t("conversationCard.connectorCard.hintSignInHere", {
+                    serverName: target.serverName,
+                  })
                 : native
-                  ? `Reconnect ${target.serverName} in Settings > Integrations. The task continues as soon as it is connected.`
-                  : `Reconnect ${target.serverName} in Settings > MCP Servers. The task continues as soon as it is connected.`}
+                  ? t("conversationCard.connectorCard.hintNative", {
+                      serverName: target.serverName,
+                    })
+                  : t("conversationCard.connectorCard.hintMcp", { serverName: target.serverName })}
         </div>
         {error && (
           <div className="input-request-hint connector-connect-error" role="alert">
@@ -87,26 +99,35 @@ export function ConnectorConnectCard({
           </div>
         )}
         <div className="input-request-actions">
-          <button type="button" className="input-request-dismiss" onClick={onDecline}>
-            Not now
+          <button
+            type="button"
+            className="input-request-dismiss"
+            lang={language}
+            onClick={onDecline}
+          >
+            {t("conversationCard.connectorCard.notNow")}
           </button>
           {openSettings && (
             <button
               type="button"
               className={canSignInHere ? "input-request-dismiss" : "input-request-submit"}
+              lang={language}
               onClick={openSettings}
             >
-              Open settings
+              {t("conversationCard.connectorCard.openSettings")}
             </button>
           )}
           {canSignInHere && (
             <button
               type="button"
               className="input-request-submit"
+              lang={language}
               disabled={state === "signing_in"}
               onClick={() => void signIn()}
             >
-              {state === "signing_in" ? "Signing in…" : "Sign in"}
+              {state === "signing_in"
+                ? t("conversationCard.connectorCard.signingIn")
+                : t("conversationCard.connectorCard.signIn")}
             </button>
           )}
         </div>

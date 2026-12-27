@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { Bookmark, BookmarkCheck } from "lucide-react";
 
 /** On your message: bookmark this turn, to jump back to it from the session's "…" menu. */
@@ -8,7 +9,11 @@ export function TurnBookmarkButton({
   active: boolean;
   onToggle: () => void;
 }) {
-  const label = active ? "Remove bookmark" : "Bookmark this turn";
+  const { language, t } = useTranslation();
+
+  const label = active
+    ? t("conversationPanel.bookmark.remove")
+    : t("conversationPanel.bookmark.add");
   return (
     <button
       type="button"
@@ -16,6 +21,7 @@ export function TurnBookmarkButton({
       aria-label={label}
       aria-pressed={active}
       title={label}
+      lang={language}
       onClick={onToggle}
     >
       {active ? (

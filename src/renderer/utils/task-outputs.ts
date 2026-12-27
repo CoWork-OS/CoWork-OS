@@ -1,4 +1,6 @@
 import { Task, TaskEvent, TaskOutputSummary } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { extractAssistantMediaDirectives } from "./assistant-media-directives";
 
@@ -355,7 +357,12 @@ export function getPrimaryOutputFolder(summary: TaskOutputSummary | null | undef
   return getParentFolder(summary.primaryOutputPath);
 }
 
-export function formatOutputLocationLabel(summary: TaskOutputSummary | null | undefined): string {
+export function formatOutputLocationLabel(
+  summary: TaskOutputSummary | null | undefined,
+  language: SupportedLanguage = "en",
+): string {
   const primaryFolder = getPrimaryOutputFolder(summary);
-  return primaryFolder === "." ? "Workspace root" : `${primaryFolder}/`;
+  return primaryFolder === "."
+    ? translate(language, "home.files.workspaceRoot")
+    : `${primaryFolder}/`;
 }

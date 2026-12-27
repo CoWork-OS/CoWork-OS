@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
 import type { Workspace } from "../../../../shared/types";
+import { changeLanguage, prepareLanguageRestore } from "../../../i18n";
+import { translate } from "../../../i18n/catalog";
 import {
   FIRST_TASK_WORKSPACE_CHANGED,
   FirstTaskSubmission,
   firstTaskAction,
+  matchFirstTaskMessageKey,
 } from "../first-task-submission";
 
 const workspace: Workspace = {
@@ -250,5 +253,67 @@ describe("same-window reload", () => {
     expect(restored.draft).not.toHaveProperty("temporaryWorkspace");
     expect(restored.draft).not.toHaveProperty("agentConfig");
     expect(restored.draft).not.toHaveProperty("kind");
+  });
+});
+
+describe("localized first-task notices", () => {
+  afterEach(() => {
+    // Leave the shared language store as the suite found it.
+    prepareLanguageRestore()(undefined);
+  });
+
+  it("resolves notices in the language current at emission time", async () => {
+    await changeLanguage("es-ES");
+    const controller = new FirstTaskSubmission();
+    const command = controller.begin(action())!;
+    expect(controller.workspaceChanged("other")).toBe(true);
+    expect(controller.draft?.message).toBe(
+      translate("es-ES", "onboarding.firstTask.workspaceChanged"),
+    );
+    expect(controller.draft?.message).not.toBe(FIRST_TASK_WORKSPACE_CHANGED);
+    expect(command.kind).toBe("submit");
+  });
+
+  it("accepts an explicit resolver from the consumer", () => {
+    const controller = new FirstTaskSubmission(undefined, (key) => translate("es-ES", key));
+    controller.begin(action())!;
+    expect(controller.workspaceChanged("other")).toBe(true);
+    expect(controller.draft?.message).toBe(
+      translate("es-ES", "onboarding.firstTask.workspaceChanged"),
+    );
+  });
+
+  it("emits the route-changed notice from the catalog when the model route moved", async () => {
+    const controller = new FirstTaskSubmission(undefined, (key) => translate("es-ES", key));
+    const host = {
+      ...fixture(),
+      route: async () => ({ providerType: "openai" as const, modelKey: "chosen" }),
+    };
+    const command = controller.begin({
+      kind: "submit",
+      prompt,
+      workspaceId: workspace.id,
+      route: { providerType: "anthropic", modelKey: "other" },
+    })!;
+    await controller.dispatch(command, host);
+    expect(host.create).not.toHaveBeenCalled();
+    expect(controller.draft?.message).toBe(translate("es-ES", "onboarding.firstTask.routeChanged"));
+  });
+
+  it("maps emitted notices back to catalog keys in either language", () => {
+    for (const key of [
+      "onboarding.firstTask.workspaceChanged",
+      "onboarding.firstTask.unconfirmed",
+      "onboarding.firstTask.routeChanged",
+      "onboarding.firstTask.couldNotCreateWorkspace",
+    ] as const) {
+      expect(matchFirstTaskMessageKey(translate("en", key))).toBe(key);
+      expect(matchFirstTaskMessageKey(translate("es-ES", key))).toBe(key);
+    }
+  });
+
+  it("leaves external error text unmapped", () => {
+    expect(matchFirstTaskMessageKey("Lost acknowledgement")).toBeNull();
+    expect(matchFirstTaskMessageKey("")).toBeNull();
   });
 });

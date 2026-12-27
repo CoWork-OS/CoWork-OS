@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -21,6 +22,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { HomeTodaySignals } from "../../hooks/useHomeTodaySignals";
+import type { SupportedLanguage } from "../../i18n";
+import { useTranslation } from "../../i18n/useTranslation";
 import { formatHomeSessionTime } from "../../utils/home-sessions";
 import type {
   HomeToday,
@@ -105,6 +108,7 @@ interface CalmHomeTodayProps {
   feedEnabled?: boolean;
   /** "Checked … at 9:41 AM.", shown with the preview on. */
   checkedLine?: string | null;
+  checkedLineLanguage?: SupportedLanguage;
   /**
    * Starts a task without leaving Today and gives back its id, or null when none was created.
    * With the preview on, Start uses it and the row it leaves opens the session.
@@ -117,8 +121,9 @@ function cardDomId(cardId: string): string {
   return `calm-today-card-${cardId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
-function cardTime(card: HomeTodayCard, now: number): string {
-  const clock = new Date(card.at).toLocaleTimeString(undefined, {
+function cardTime(card: HomeTodayCard, now: number, language: SupportedLanguage): string {
+  const locale = language === "es-ES" ? language : undefined;
+  const clock = new Date(card.at).toLocaleTimeString(locale, {
     hour: "numeric",
     minute: "2-digit",
   });
@@ -126,9 +131,9 @@ function cardTime(card: HomeTodayCard, now: number): string {
   if (card.kind === "calendar") {
     // When it happens: the clock today, with the day after that.
     if (new Date(card.at).toDateString() === new Date(now).toDateString()) return clock;
-    return `${new Date(card.at).toLocaleDateString(undefined, { weekday: "short" })} ${clock}`;
+    return `${new Date(card.at).toLocaleDateString(locale, { weekday: "short" })} ${clock}`;
   }
-  return formatHomeSessionTime(card.at, now);
+  return formatHomeSessionTime(card.at, now, language);
 }
 
 /**
@@ -148,12 +153,14 @@ export function CalmHomeToday({
   onOpenLink,
   feedEnabled = false,
   checkedLine = null,
+  checkedLineLanguage,
   onStartInBackground,
 }: CalmHomeTodayProps) {
+  const { language, t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, ReactNode>>({});
   /** Ratings given in this view, until the queue reloads with them. */
   const [ratings, setRatings] = useState<Record<string, "up" | "down" | null>>({});
   /** The reply being edited on its card, with the text so far. */
@@ -232,7 +239,10 @@ export function CalmHomeToday({
       .catch(() => false);
     if (!saved) {
       setRatings((all) => ({ ...all, [card.id]: current ?? null }));
-      setErrors((all) => ({ ...all, [card.id]: "The rating couldn't be saved." }));
+      setErrors((all) => ({
+        ...all,
+        [card.id]: <span lang={language}>{t("today.ratingError")}</span>,
+      }));
     }
   };
 
@@ -286,7 +296,7 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Started",
+          outcome: t("today.outcome.started"),
           at: Date.now(),
           ...(start.taskId ? { taskId: start.taskId } : {}),
         });
@@ -303,7 +313,7 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Added as commitment",
+          outcome: t("today.outcome.addedAsCommitment"),
           at: Date.now(),
         });
       } else if (action.type === "answer-question") {
@@ -315,14 +325,14 @@ export function CalmHomeToday({
         if (status === "not_found") {
           setErrors((current) => ({
             ...current,
-            [card.id]: "This question was already answered or closed.",
+            [card.id]: <span lang={language}>{t("today.questionClosed")}</span>,
           }));
           return;
         }
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: `Answered: ${action.optionLabel}`,
+          outcome: t("today.outcome.answered", { option: action.optionLabel }),
           at: Date.now(),
           // The row opens the session, where the agent goes on with the answer.
           ...(card.primary.action.type === "open-session"
@@ -353,7 +363,7 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Prep started",
+          outcome: t("today.outcome.prepStarted"),
           at: Date.now(),
           ...(start.taskId ? { taskId: start.taskId } : {}),
         });
@@ -371,7 +381,7 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Time held",
+          outcome: t("today.calendar.timeHeld"),
           at: Date.now(),
         });
       } else if (action.type === "send-mail-draft") {
@@ -383,7 +393,7 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Sent",
+          outcome: t("today.outcome.sent"),
           at: Date.now(),
           undoSend: {
             cardId: card.id,
@@ -410,8 +420,8 @@ export function CalmHomeToday({
         await signals.setMailReplyDraftsEnabled(action.enabled);
         const row: HomeTodayHandledRow = {
           id: "acted:mail-drafts",
-          title: "Reply drafts",
-          outcome: action.enabled ? "Turned on" : "Turned off",
+          title: t("today.outcome.replyDrafts"),
+          outcome: action.enabled ? t("today.outcome.turnedOn") : t("today.outcome.turnedOff"),
           at: Date.now(),
         };
         // Turning it on answers the offer; turning it off leaves this draft where it is.
@@ -427,12 +437,15 @@ export function CalmHomeToday({
         foldAway(card, {
           id: `acted:${card.id}`,
           title: card.title,
-          outcome: "Marked done",
+          outcome: t("today.outcome.markedDone"),
           at: Date.now(),
         });
       }
     } catch {
-      setErrors((current) => ({ ...current, [card.id]: "That didn't go through. Try again." }));
+      setErrors((current) => ({
+        ...current,
+        [card.id]: <span lang={language}>{t("today.retryError")}</span>,
+      }));
     } finally {
       setBusy((current) => (current === card.id ? null : current));
     }
@@ -449,7 +462,10 @@ export function CalmHomeToday({
       setSavedBodies((current) => ({ ...current, [card.id]: { text, base } }));
       setEditing(null);
     } catch {
-      setErrors((current) => ({ ...current, [card.id]: "The draft couldn't be saved." }));
+      setErrors((current) => ({
+        ...current,
+        [card.id]: <span lang={language}>{t("today.draftError")}</span>,
+      }));
     } finally {
       setBusy((current) => (current === card.id ? null : current));
     }
@@ -468,7 +484,10 @@ export function CalmHomeToday({
       }
       signals.unresolve(row.undoSend.cardId, row.id);
     } catch {
-      setErrors((current) => ({ ...current, [row.id]: "That didn't go through. Try again." }));
+      setErrors((current) => ({
+        ...current,
+        [row.id]: <span lang={language}>{t("today.retryError")}</span>,
+      }));
     } finally {
       setBusy((current) => (current === row.id ? null : current));
     }
@@ -488,11 +507,14 @@ export function CalmHomeToday({
       signals.resolve(row.id, {
         id: `acted:${row.id}`,
         title: row.title,
-        outcome: "Reopened",
+        outcome: t("today.outcome.reopened"),
         at: Date.now(),
       });
     } catch {
-      setErrors((current) => ({ ...current, [row.id]: "That didn't go through. Try again." }));
+      setErrors((current) => ({
+        ...current,
+        [row.id]: <span lang={language}>{t("today.retryError")}</span>,
+      }));
     } finally {
       setBusy((current) => (current === row.id ? null : current));
     }
@@ -515,6 +537,7 @@ export function CalmHomeToday({
         className={`calm-today-card calm-today-card-${variant}${leaving.has(card.id) ? " is-leaving" : ""}`}
         aria-labelledby={titleId}
         aria-busy={isBusy || undefined}
+        lang={language}
       >
         <header className="calm-today-card-head">
           <span className={`calm-today-card-icon kind-${card.kind}`} aria-hidden="true">
@@ -525,10 +548,10 @@ export function CalmHomeToday({
             <span aria-hidden="true"> · </span>
             <span className="calm-today-card-state">{card.state}</span>
           </span>
-          <span className="calm-today-card-time">{cardTime(card, now)}</span>
+          <span className="calm-today-card-time">{cardTime(card, now, language)}</span>
         </header>
         {card.chips.length > 0 && (
-          <ul className="calm-today-card-chips" aria-label="Details">
+          <ul className="calm-today-card-chips" aria-label={t("today.details")} lang={language}>
             {card.chips.map((chip) => (
               <li
                 key={`${chip.kind}:${chip.label}`}
@@ -581,8 +604,12 @@ export function CalmHomeToday({
         )}
         {isEditing ? (
           <div className="calm-today-card-preview">
-            <label className="calm-today-card-preview-label" htmlFor={`${titleId}-reply`}>
-              Your reply
+            <label
+              className="calm-today-card-preview-label"
+              htmlFor={`${titleId}-reply`}
+              lang={language}
+            >
+              {t("today.yourReply")}
             </label>
             <textarea
               id={`${titleId}-reply`}
@@ -610,7 +637,12 @@ export function CalmHomeToday({
           </p>
         )}
         {card.choices && (
-          <div className="calm-today-card-choices" role="group" aria-label="Answer">
+          <div
+            className="calm-today-card-choices"
+            role="group"
+            aria-label={t("today.answer")}
+            lang={language}
+          >
             {card.choices.map((choice) => (
               <button
                 key={choice.label}
@@ -632,16 +664,18 @@ export function CalmHomeToday({
               className="calm-today-button primary"
               disabled={isBusy || !editing.text.trim()}
               onClick={() => void saveEdit(card)}
+              lang={language}
             >
-              Save
+              {t("today.save")}
             </button>
             <button
               type="button"
               className="calm-today-button"
               disabled={isBusy}
               onClick={() => setEditing(null)}
+              lang={language}
             >
-              Cancel
+              {t("today.cancel")}
             </button>
           </div>
         ) : (
@@ -679,11 +713,16 @@ export function CalmHomeToday({
               </button>
             ))}
             {feedEnabled && card.rating && signals.rateSuggestion && (
-              <span className="calm-today-card-rating" role="group" aria-label="Rate this idea">
+              <span
+                className="calm-today-card-rating"
+                role="group"
+                aria-label={t("today.rateIdea")}
+                lang={language}
+              >
                 {(["up", "down"] as const).map((value) => {
                   const shown = card.id in ratings ? ratings[card.id] : card.rating?.value;
                   const ThumbIcon = value === "up" ? ThumbsUp : ThumbsDown;
-                  const label = value === "up" ? "More ideas like this" : "Fewer ideas like this";
+                  const label = value === "up" ? t("today.moreIdeas") : t("today.fewerIdeas");
                   return (
                     <button
                       key={value}
@@ -726,14 +765,18 @@ export function CalmHomeToday({
 
   return (
     <div className="calm-today">
-      {feedEnabled && checkedLine && <p className="calm-today-checked">{checkedLine}</p>}
+      {feedEnabled && checkedLine && (
+        <p className="calm-today-checked" lang={checkedLineLanguage}>
+          {checkedLine}
+        </p>
+      )}
 
       {showList && (
-        <ul className="calm-today-list" aria-label="Everything waiting">
+        <ul className="calm-today-list" aria-label={t("today.everythingWaiting")} lang={language}>
           {today.needsYou.map((card) => {
             const Icon = ICONS[card.icon] || Sparkles;
             return (
-              <li key={card.id}>
+              <li key={card.id} lang={language}>
                 <button
                   type="button"
                   className="calm-today-list-row"
@@ -759,7 +802,7 @@ export function CalmHomeToday({
               </>
             );
             return (
-              <li key={row.id} className="is-done">
+              <li key={row.id} className="is-done" lang={language}>
                 {row.taskId ? (
                   <button
                     type="button"
@@ -777,11 +820,11 @@ export function CalmHomeToday({
         </ul>
       )}
       {(visible.length > 0 || showIdea) && (
-        <section className="calm-today-cards" aria-label="Needs you">
+        <section className="calm-today-cards" aria-label={t("today.needsYou")} lang={language}>
           {visible.map((card) => renderCard(card, card.offer ? "idea" : "decision"))}
           {hiddenCount > 0 && (
             <button type="button" className="calm-today-more" onClick={() => setExpanded(true)}>
-              Show {hiddenCount} more
+              {t("today.showMoreCount", { count: hiddenCount })}
             </button>
           )}
           {showIdea && today.idea && renderCard(today.idea, "idea")}
@@ -789,7 +832,7 @@ export function CalmHomeToday({
       )}
 
       {today.handled.length > 0 && (
-        <ul className="calm-today-handled" aria-label="Handled">
+        <ul className="calm-today-handled" aria-label={t("today.handled")} lang={language}>
           {today.handled.map((row) => {
             const content = (
               <>
@@ -797,16 +840,19 @@ export function CalmHomeToday({
                   <Check size={12} strokeWidth={3} />
                 </span>
                 <span className="calm-today-handled-title">{row.title}</span>
-                <span className="calm-today-handled-outcome">
-                  {row.undoSend && row.undoSend.until > now ? "Sending" : row.outcome}
+                <span
+                  className="calm-today-handled-outcome"
+                  lang={row.undoSend && row.undoSend.until > now ? language : undefined}
+                >
+                  {row.undoSend && row.undoSend.until > now ? t("today.sending") : row.outcome}
                 </span>
                 <span className="calm-today-handled-time">
-                  {formatHomeSessionTime(row.at, now)}
+                  {formatHomeSessionTime(row.at, now, language)}
                 </span>
               </>
             );
             return (
-              <li key={row.id}>
+              <li key={row.id} lang={language}>
                 {row.taskId ? (
                   <button
                     type="button"
@@ -827,10 +873,11 @@ export function CalmHomeToday({
                         type="button"
                         className="calm-today-handled-undo"
                         disabled={busy === row.id}
-                        aria-label={`Undo: reopen "${row.title}"`}
+                        aria-label={t("today.undoReopen", { title: row.title })}
+                        lang={language}
                         onClick={() => void undoRow(row)}
                       >
-                        Undo
+                        {t("today.undo")}
                       </button>
                     )}
                     {row.undoSend && row.undoSend.until > now && (
@@ -838,10 +885,11 @@ export function CalmHomeToday({
                         type="button"
                         className="calm-today-handled-undo"
                         disabled={busy === row.id}
-                        aria-label={`Undo: don't send the reply to "${row.title}"`}
+                        aria-label={t("today.undoSend", { title: row.title })}
+                        lang={language}
                         onClick={() => void undoSendRow(row)}
                       >
-                        Undo
+                        {t("today.undo")}
                       </button>
                     )}
                   </div>

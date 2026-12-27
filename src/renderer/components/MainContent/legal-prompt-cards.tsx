@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { FileText, X } from "lucide-react";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import {
   buildGenericLegalWorkflowFollowUp,
   buildGenericLegalWorkflowInitialValues,
@@ -10,28 +12,49 @@ import {
   type LegalWorkflowInvocation,
 } from "../../utils/legal-demand-intake";
 
-const LEGAL_DEMAND_TYPE_OPTIONS = [
-  { value: "payment", title: "Payment demand", description: "Overdue invoice / liquidated debt" },
+const LEGAL_DEMAND_TYPE_OPTIONS: Array<{
+  value: string;
+  titleKey: CatalogStringKey;
+  descriptionKey: CatalogStringKey;
+}> = [
+  {
+    value: "payment",
+    titleKey: "conversationCard.legalIntake.demand.type.payment.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.payment.description",
+  },
   {
     value: "breach-cure",
-    title: "Breach / notice to cure",
-    description: "Contract default with cure window",
+    titleKey: "conversationCard.legalIntake.demand.type.breachCure.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.breachCure.description",
   },
   {
     value: "cease-desist",
-    title: "Cease and desist",
-    description: "Stop infringing or tortious activity",
+    titleKey: "conversationCard.legalIntake.demand.type.ceaseDesist.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.ceaseDesist.description",
   },
   {
     value: "employment-separation",
-    title: "Employment / separation",
-    description: "Restrictive covenant, severance",
+    titleKey: "conversationCard.legalIntake.demand.type.employmentSeparation.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.employmentSeparation.description",
   },
-  { value: "preservation", title: "Preservation", description: "Hold-evidence notice" },
-  { value: "other", title: "Other", description: "Tell me more in the facts" },
+  {
+    value: "preservation",
+    titleKey: "conversationCard.legalIntake.demand.type.preservation.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.preservation.description",
+  },
+  {
+    value: "other",
+    titleKey: "conversationCard.legalIntake.demand.type.other.title",
+    descriptionKey: "conversationCard.legalIntake.demand.type.other.description",
+  },
 ];
 
 const LEGAL_DEMAND_TONE_OPTIONS = ["measured", "assertive", "aggressive"];
+const LEGAL_DEMAND_TONE_KEYS: Record<string, CatalogStringKey> = {
+  measured: "conversationCard.legalIntake.demand.tone.measured",
+  assertive: "conversationCard.legalIntake.demand.tone.assertive",
+  aggressive: "conversationCard.legalIntake.demand.tone.aggressive",
+};
 const LEGAL_DEMAND_RESPONSE_WINDOWS = [
   "7 days",
   "14 days",
@@ -39,12 +62,26 @@ const LEGAL_DEMAND_RESPONSE_WINDOWS = [
   "30 days",
   "Per contract / other",
 ];
+const LEGAL_DEMAND_RESPONSE_WINDOW_KEYS: Record<string, CatalogStringKey> = {
+  "7 days": "conversationCard.legalIntake.demand.responseWindow.days7",
+  "14 days": "conversationCard.legalIntake.demand.responseWindow.days14",
+  "21 days": "conversationCard.legalIntake.demand.responseWindow.days21",
+  "30 days": "conversationCard.legalIntake.demand.responseWindow.days30",
+  "Per contract / other": "conversationCard.legalIntake.demand.responseWindow.perContract",
+};
 const LEGAL_DEMAND_MARKINGS = [
   "None",
   "Without prejudice",
   "Without prejudice save as to costs",
   "Not sure - flag for review",
 ];
+const LEGAL_DEMAND_MARKING_KEYS: Record<string, CatalogStringKey> = {
+  None: "conversationCard.legalIntake.demand.marking.none",
+  "Without prejudice": "conversationCard.legalIntake.demand.marking.withoutPrejudice",
+  "Without prejudice save as to costs":
+    "conversationCard.legalIntake.demand.marking.withoutPrejudiceCosts",
+  "Not sure - flag for review": "conversationCard.legalIntake.demand.marking.notSure",
+};
 
 export function LegalDemandIntakePromptCard({
   prompt,
@@ -55,6 +92,7 @@ export function LegalDemandIntakePromptCard({
   onSubmit: (message: string) => void;
   onDismiss: () => void;
 }) {
+  const { language, t } = useTranslation();
   const [values, setValues] = useState<LegalDemandIntakeFormValues>(() =>
     buildLegalDemandIntakeInitialValues(prompt),
   );
@@ -95,17 +133,21 @@ export function LegalDemandIntakePromptCard({
   const canSubmit = values.title.trim().length > 0;
 
   return (
-    <section className="legal-intake-card" aria-label="Demand letter details">
+    <section
+      className="legal-intake-card"
+      aria-label={t("conversationCard.legalIntake.demand.regionAria")}
+      lang={language}
+    >
       <header className="legal-intake-card-header">
         <div className="legal-intake-card-title">
           <FileText size={18} aria-hidden="true" />
-          <span>Demand letter details</span>
+          <span>{t("conversationCard.legalIntake.demand.regionAria")}</span>
         </div>
         <button
           type="button"
           className="legal-intake-dismiss"
           onClick={onDismiss}
-          aria-label="Dismiss demand intake form"
+          aria-label={t("conversationCard.legalIntake.demand.dismissAria")}
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -113,12 +155,12 @@ export function LegalDemandIntakePromptCard({
 
       <div className="legal-intake-card-body">
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Short title for this matter</span>
-          {renderTextarea("title", "e.g. Unpaid invoices - Acme Logistics", 2)}
+          <span>{t("conversationCard.legalIntake.demand.titleLabel")}</span>
+          {renderTextarea("title", t("conversationCard.legalIntake.demand.titlePlaceholder"), 2)}
         </label>
 
         <div className="legal-intake-field legal-intake-field-full">
-          <span>What kind of demand is this?</span>
+          <span>{t("conversationCard.legalIntake.demand.kindLabel")}</span>
           <div className="legal-intake-type-grid">
             {LEGAL_DEMAND_TYPE_OPTIONS.map((option) => (
               <button
@@ -127,134 +169,142 @@ export function LegalDemandIntakePromptCard({
                 className={`legal-intake-type-option ${values.demandType === option.value ? "selected" : ""}`}
                 onClick={() => updateValue("demandType", option.value)}
               >
-                <span className="legal-intake-type-title">{option.title}</span>
-                <span className="legal-intake-type-description">{option.description}</span>
+                <span className="legal-intake-type-title">{t(option.titleKey)}</span>
+                <span className="legal-intake-type-description">{t(option.descriptionKey)}</span>
               </button>
             ))}
           </div>
         </div>
 
         <label className="legal-intake-field">
-          <span>Sender</span>
+          <span>{t("conversationCard.legalIntake.demand.senderLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.sender}
-            placeholder="Our company / client"
+            placeholder={t("conversationCard.legalIntake.demand.senderPlaceholder")}
             onChange={(event) => updateValue("sender", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field">
-          <span>Recipient</span>
+          <span>{t("conversationCard.legalIntake.demand.recipientLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.recipient}
-            placeholder="Counterparty, entity, address"
+            placeholder={t("conversationCard.legalIntake.demand.recipientPlaceholder")}
             onChange={(event) => updateValue("recipient", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Relationship / audience</span>
+          <span>{t("conversationCard.legalIntake.demand.relationshipLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.relationship}
-            placeholder="Customer, vendor, ex-employee, competitor; GC, CEO, counsel, individual"
+            placeholder={t("conversationCard.legalIntake.demand.relationshipPlaceholder")}
             onChange={(event) => updateValue("relationship", event.target.value)}
           />
         </label>
 
         <div className="legal-intake-field legal-intake-field-full">
-          <span>What tone should the letter strike?</span>
+          <span>{t("conversationCard.legalIntake.demand.toneLabel")}</span>
           <div className="legal-intake-chip-row">
             {LEGAL_DEMAND_TONE_OPTIONS.map((tone) =>
-              renderChip("tone", tone, tone[0].toUpperCase() + tone.slice(1)),
+              renderChip("tone", tone, t(LEGAL_DEMAND_TONE_KEYS[tone])),
             )}
           </div>
           {renderTextarea(
             "toneRationale",
-            "One-line rationale - relationship, amount, litigation likelihood",
+            t("conversationCard.legalIntake.demand.toneRationalePlaceholder"),
             2,
           )}
         </div>
 
         <div className="legal-intake-field legal-intake-field-full">
-          <span>How long do they get to respond or comply?</span>
+          <span>{t("conversationCard.legalIntake.demand.responseWindowLabel")}</span>
           <div className="legal-intake-chip-row">
-            {LEGAL_DEMAND_RESPONSE_WINDOWS.map((window) => renderChip("responseWindow", window))}
+            {LEGAL_DEMAND_RESPONSE_WINDOWS.map((window) =>
+              renderChip("responseWindow", window, t(LEGAL_DEMAND_RESPONSE_WINDOW_KEYS[window])),
+            )}
           </div>
         </div>
 
         <div className="legal-intake-field legal-intake-field-full">
-          <span>Settlement-communication marking</span>
+          <span>{t("conversationCard.legalIntake.demand.markingLabel")}</span>
           <div className="legal-intake-chip-row">
-            {LEGAL_DEMAND_MARKINGS.map((marking) => renderChip("settlementMarking", marking))}
+            {LEGAL_DEMAND_MARKINGS.map((marking) =>
+              renderChip("settlementMarking", marking, t(LEGAL_DEMAND_MARKING_KEYS[marking])),
+            )}
           </div>
         </div>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Triggering event and evidence</span>
-          {renderTextarea("triggeringEvent", "What happened, when, and what evidence exists?", 4)}
+          <span>{t("conversationCard.legalIntake.demand.triggeringEventLabel")}</span>
+          {renderTextarea(
+            "triggeringEvent",
+            t("conversationCard.legalIntake.demand.triggeringEventPlaceholder"),
+            4,
+          )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Legal / contractual basis</span>
+          <span>{t("conversationCard.legalIntake.demand.legalBasisLabel")}</span>
           {renderTextarea(
             "legalBasis",
-            "Contract sections, governing law, statutes, rules, placeholders to verify",
+            t("conversationCard.legalIntake.demand.legalBasisPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Desired outcome</span>
+          <span>{t("conversationCard.legalIntake.demand.desiredOutcomeLabel")}</span>
           {renderTextarea(
             "desiredOutcome",
-            "Payment of $X by date Y; cure within N days; stop activity Z",
+            t("conversationCard.legalIntake.demand.desiredOutcomePlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Prior outreach</span>
+          <span>{t("conversationCard.legalIntake.demand.priorOutreachLabel")}</span>
           {renderTextarea(
             "priorOutreach",
-            "Informal asks, responses so far, why demand-letter escalation now",
+            t("conversationCard.legalIntake.demand.priorOutreachPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field">
-          <span>Delivery method</span>
+          <span>{t("conversationCard.legalIntake.demand.deliveryLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.delivery}
-            placeholder="Email, courier, certified mail, counsel"
+            placeholder={t("conversationCard.legalIntake.demand.deliveryPlaceholder")}
             onChange={(event) => updateValue("delivery", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field">
-          <span>Signer</span>
+          <span>{t("conversationCard.legalIntake.demand.signerLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.signer}
-            placeholder="You, client, GC, instructed counsel"
+            placeholder={t("conversationCard.legalIntake.demand.signerPlaceholder")}
             onChange={(event) => updateValue("signer", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Copies / seed documents / strategic notes</span>
-          {renderTextarea("copies", "Internal stakeholders, insurance carrier, counsel", 2)}
+          <span>{t("conversationCard.legalIntake.demand.copiesLabel")}</span>
+          {renderTextarea("copies", t("conversationCard.legalIntake.demand.copiesPlaceholder"), 2)}
           {renderTextarea(
             "seedDocs",
-            "Paths or notes for contracts, correspondence, invoices, evidence",
+            t("conversationCard.legalIntake.demand.seedDocsPlaceholder"),
             2,
           )}
           {renderTextarea(
             "strategicNotes",
-            "Leverage, BATNA, downside tolerance, privilege filters, admissions risk",
+            t("conversationCard.legalIntake.demand.strategicNotesPlaceholder"),
             3,
           )}
         </label>
@@ -262,7 +312,7 @@ export function LegalDemandIntakePromptCard({
 
       <footer className="legal-intake-card-footer">
         <span className="legal-intake-footer-note">
-          Blank fields will be flagged in the intake.
+          {t("conversationCard.legalIntake.demand.footerNote")}
         </span>
         <button
           type="button"
@@ -270,7 +320,7 @@ export function LegalDemandIntakePromptCard({
           disabled={!canSubmit}
           onClick={() => onSubmit(buildLegalDemandIntakeFollowUp(values))}
         >
-          Continue task
+          {t("conversationCard.legalIntake.continueTask")}
         </button>
       </footer>
     </section>
@@ -286,6 +336,7 @@ export function GenericLegalWorkflowPromptCard({
   onSubmit: (message: string) => void;
   onDismiss: () => void;
 }) {
+  const { language, t } = useTranslation();
   const [values, setValues] = useState<GenericLegalWorkflowFormValues>(() =>
     buildGenericLegalWorkflowInitialValues(invocation),
   );
@@ -313,21 +364,27 @@ export function GenericLegalWorkflowPromptCard({
   );
 
   const hasAnyContext = Object.values(values).some((value) => value.trim().length > 0);
-  const commandLabel = invocation.commandName ? `/${invocation.commandName}` : "Legal workflow";
+  const commandLabel = invocation.commandName
+    ? `/${invocation.commandName}`
+    : t("conversationCard.legalIntake.workflow.fallbackName");
 
   return (
-    <section className="legal-intake-card" aria-label="Legal workflow details">
+    <section
+      className="legal-intake-card"
+      aria-label={t("conversationCard.legalIntake.workflow.regionAria")}
+      lang={language}
+    >
       <header className="legal-intake-card-header">
         <div className="legal-intake-card-title">
           <FileText size={18} aria-hidden="true" />
-          <span>Legal workflow details</span>
+          <span>{t("conversationCard.legalIntake.workflow.title")}</span>
           <span className="legal-intake-command-pill">{commandLabel}</span>
         </div>
         <button
           type="button"
           className="legal-intake-dismiss"
           onClick={onDismiss}
-          aria-label="Dismiss legal workflow form"
+          aria-label={t("conversationCard.legalIntake.workflow.dismissAria")}
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -335,90 +392,94 @@ export function GenericLegalWorkflowPromptCard({
 
       <div className="legal-intake-card-body">
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Matter or project title</span>
+          <span>{t("conversationCard.legalIntake.workflow.matterTitleLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.matterTitle}
-            placeholder="e.g. Vendor AI review - Acme Logistics"
+            placeholder={t("conversationCard.legalIntake.workflow.matterTitlePlaceholder")}
             onChange={(event) => updateValue("matterTitle", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field">
-          <span>Jurisdiction / governing law</span>
+          <span>{t("conversationCard.legalIntake.workflow.jurisdictionLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.jurisdiction}
-            placeholder="State, country, regulator, contract law"
+            placeholder={t("conversationCard.legalIntake.workflow.jurisdictionPlaceholder")}
             onChange={(event) => updateValue("jurisdiction", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field">
-          <span>Role / side / perspective</span>
+          <span>{t("conversationCard.legalIntake.workflow.roleLabel")}</span>
           <input
             className="legal-intake-input"
             value={values.roleOrSide}
-            placeholder="Buyer, vendor, employer, plaintiff, professor, in-house"
+            placeholder={t("conversationCard.legalIntake.workflow.rolePlaceholder")}
             onChange={(event) => updateValue("roleOrSide", event.target.value)}
           />
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Objective</span>
-          {renderTextarea("objective", "What should this workflow accomplish?", 3)}
+          <span>{t("conversationCard.legalIntake.workflow.objectiveLabel")}</span>
+          {renderTextarea(
+            "objective",
+            t("conversationCard.legalIntake.workflow.objectivePlaceholder"),
+            3,
+          )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Key facts / timeline</span>
+          <span>{t("conversationCard.legalIntake.workflow.keyFactsLabel")}</span>
           {renderTextarea(
             "keyFacts",
-            "Events, dates, business context, disputed points, known unknowns",
+            t("conversationCard.legalIntake.workflow.keyFactsPlaceholder"),
             4,
           )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Documents / sources</span>
+          <span>{t("conversationCard.legalIntake.workflow.documentsLabel")}</span>
           {renderTextarea(
             "documents",
-            "File paths, uploads, contract names, policies, correspondence, data sources",
+            t("conversationCard.legalIntake.workflow.documentsPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field">
-          <span>Deadlines / risk triggers</span>
+          <span>{t("conversationCard.legalIntake.workflow.deadlinesLabel")}</span>
           {renderTextarea(
             "deadlines",
-            "Notice periods, filing dates, launch dates, board dates, regulator windows",
+            t("conversationCard.legalIntake.workflow.deadlinesPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field">
-          <span>Stakeholders / audience</span>
+          <span>{t("conversationCard.legalIntake.workflow.stakeholdersLabel")}</span>
           {renderTextarea(
             "stakeholders",
-            "Decision-maker, reviewer, business owner, client, outside counsel",
+            t("conversationCard.legalIntake.workflow.stakeholdersPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Constraints / assumptions</span>
+          <span>{t("conversationCard.legalIntake.workflow.constraintsLabel")}</span>
           {renderTextarea(
             "constraints",
-            "Privilege filters, risk tolerance, deal posture, citation requirements, scope limits",
+            t("conversationCard.legalIntake.workflow.constraintsPlaceholder"),
             3,
           )}
         </label>
 
         <label className="legal-intake-field legal-intake-field-full">
-          <span>Output preferences / review notes</span>
+          <span>{t("conversationCard.legalIntake.workflow.outputLabel")}</span>
           {renderTextarea(
             "outputPreferences",
-            "Table, memo, checklist, email draft, redlines, escalation flags, questions to ask",
+            t("conversationCard.legalIntake.workflow.outputPlaceholder"),
             3,
           )}
         </label>
@@ -426,7 +487,7 @@ export function GenericLegalWorkflowPromptCard({
 
       <footer className="legal-intake-card-footer">
         <span className="legal-intake-footer-note">
-          Blank fields will be flagged before the workflow relies on them.
+          {t("conversationCard.legalIntake.workflow.footerNote")}
         </span>
         <button
           type="button"
@@ -434,7 +495,7 @@ export function GenericLegalWorkflowPromptCard({
           disabled={!hasAnyContext}
           onClick={() => onSubmit(buildGenericLegalWorkflowFollowUp(invocation, values))}
         >
-          Continue task
+          {t("conversationCard.legalIntake.continueTask")}
         </button>
       </footer>
     </section>

@@ -376,3 +376,182 @@ describe("parallel-group-projection", () => {
     expect(group?.lanes).toMatchObject([{ title: "Sub-agent still running", status: "completed" }]);
   });
 });
+
+describe("parallel-group-projection es-ES", () => {
+  const L = "es-ES" as const;
+
+  function batchEvents(): TaskEvent[] {
+    const groupId = "tools:step:build:1";
+    return [
+      makeEvent("timeline_group_started", "evt-1", {
+        groupId,
+        groupLabel: "Tool batch (2)",
+      }),
+      makeEvent("tool_call", "evt-2", {
+        groupId,
+        tool: "web_search",
+        toolUseId: "use-2",
+        toolCallIndex: 2,
+      }),
+      makeEvent("tool_call", "evt-3", {
+        groupId,
+        tool: "web_fetch",
+        toolUseId: "use-1",
+        toolCallIndex: 1,
+      }),
+      makeEvent("timeline_step_started", "evt-4", {
+        groupId,
+        step: { id: "tool_lane:step:use-1", description: "Running web_fetch" },
+        status: "in_progress",
+      }),
+      makeEvent("tool_result", "evt-5", {
+        groupId,
+        tool: "web_search",
+        toolUseId: "use-2",
+        toolCallIndex: 2,
+        result: { success: true },
+      }),
+      makeEvent("timeline_step_finished", "evt-6", {
+        groupId,
+        step: { id: "tool_lane:step:use-1", description: "Running web_fetch" },
+        status: "completed",
+      }),
+      makeEvent("tool_result", "evt-7", {
+        groupId,
+        tool: "web_fetch",
+        toolUseId: "use-1",
+        toolCallIndex: 1,
+        result: { success: true },
+      }),
+      makeEvent("timeline_group_finished", "evt-8", {
+        groupId,
+        groupLabel: "Tool batch",
+        status: "completed",
+      }),
+    ];
+  }
+
+  it("localizes lane titles and keeps grouping, ordering and statuses identical", () => {
+    const en = buildParallelGroupProjection(batchEvents(), "en");
+    const es = buildParallelGroupProjection(batchEvents(), L);
+    const enGroup = en.groupsByAnchorEventId.get("evt-1");
+    const esGroup = es.groupsByAnchorEventId.get("evt-1");
+    expect(enGroup?.lanes.map((lane) => lane.title)).toEqual(["Fetched page", "Search complete"]);
+    expect(esGroup?.lanes.map((lane) => lane.title)).toEqual([
+      "Página obtenida",
+      "Búsqueda completada",
+    ]);
+    // Same structure in both languages: only the generated words change.
+    expect(esGroup?.lanes.map((lane) => lane.toolUseId)).toEqual(
+      enGroup?.lanes.map((lane) => lane.toolUseId),
+    );
+    expect(esGroup?.lanes.map((lane) => lane.status)).toEqual(
+      enGroup?.lanes.map((lane) => lane.status),
+    );
+    expect(esGroup?.status).toBe(enGroup?.status);
+    expect([...es.suppressedEventIds].sort()).toEqual([...en.suppressedEventIds].sort());
+  });
+
+  it("keeps a specific title over a generic completion in es-ES", () => {
+    const groupId = "tools:step:build:1";
+    const events: TaskEvent[] = [
+      makeEvent("timeline_group_started", "evt-1", { groupId, groupLabel: "Tool batch (1)" }),
+      makeEvent("tool_call", "evt-2", {
+        groupId,
+        tool: "search_files",
+        toolUseId: "use-1",
+        toolCallIndex: 1,
+        input: { query: "SessionRuntime" },
+      }),
+      makeEvent("tool_result", "evt-3", {
+        groupId,
+        tool: "search_files",
+        toolUseId: "use-1",
+        toolCallIndex: 1,
+        result: { matches: [{ path: "src/electron/agent/runtime/SessionRuntime.ts" }] },
+      }),
+      makeEvent("timeline_step_finished", "evt-4", {
+        groupId,
+        step: { id: "tool_lane:step:use-1", description: "Running search_files" },
+        status: "completed",
+      }),
+    ];
+
+    const projection = buildParallelGroupProjection(events, L);
+    const group = projection.groupsByAnchorEventId.get("evt-1");
+    expect(group?.lanes[0]?.title).toBe("Buscar archivos: SessionRuntime");
+  });
+
+  it("localizes daemon wordings, orphan results and errors", () => {
+    const groupId = "tools:step:build:1";
+    const events: TaskEvent[] = [
+      makeEvent("timeline_group_started", "evt-1", { groupId, groupLabel: "Tool batch (1)" }),
+      makeEvent("timeline_step_started", "evt-2", {
+        groupId,
+        step: { id: "tool_lane:step:use-1", description: "Running http_request" },
+        status: "in_progress",
+      }),
+      makeEvent("tool_call", "evt-3", {
+        tool: "http_request",
+        toolUseId: "use-1",
+        input: { url: "https://api.github.com/repos/foo/bar/contents/src/electron" },
+      }),
+      makeEvent("tool_result", "evt-4", {
+        tool: "http_request",
+        toolUseId: "use-1",
+        result: {
+          success: true,
+          url: "https://api.github.com/repos/foo/bar/contents/src/electron",
+          title: "electron",
+        },
+      }),
+    ];
+
+    const projection = buildParallelGroupProjection(events, L);
+    const group = projection.groupsByAnchorEventId.get("evt-1");
+    // Interpolated URL stays verbatim; only CoWork's words are translated.
+    expect(group?.lanes[0]?.title).toBe("Obtenido electron");
+    expect(projection.suppressedEventIds.has("evt-3")).toBe(true);
+    expect(projection.suppressedEventIds.has("evt-4")).toBe(true);
+
+    const failed = buildParallelGroupProjection(
+      [
+        makeEvent("tool_call", "evt-1", {
+          groupId: "tools:step:build:9",
+          tool: "read_file",
+          toolUseId: "shared",
+        }),
+        makeEvent("tool_error", "evt-2", { toolUseId: "shared", error: "Missing file" }),
+      ],
+      L,
+    );
+    const failedGroup = failed.groupsByAnchorEventId.get("evt-1");
+    expect(failedGroup?.lanes[0]?.status).toBe("failed");
+    expect(failedGroup?.lanes[0]?.title).toBe("Archivo leído — Missing file");
+  });
+
+  it("keeps the group label empty in both languages when none is provided", () => {
+    const events: TaskEvent[] = [
+      makeEvent("timeline_group_started", "evt-1", { groupId: "tools:step:build:1" }),
+      makeEvent("tool_call", "evt-2", {
+        groupId: "tools:step:build:1",
+        tool: "web_fetch",
+        toolUseId: "use-1",
+        toolCallIndex: 1,
+      }),
+    ];
+    const en = buildParallelGroupProjection(events, "en");
+    const es = buildParallelGroupProjection(events, L);
+    expect(en.groupsByAnchorEventId.get("evt-1")?.label).toBe("");
+    expect(es.groupsByAnchorEventId.get("evt-1")?.label).toBe("");
+  });
+
+  it("does not retain the previous language across projections", () => {
+    const first = buildParallelGroupProjection(batchEvents(), L);
+    const second = buildParallelGroupProjection(batchEvents(), "en");
+    const third = buildParallelGroupProjection(batchEvents(), L);
+    expect(first.groupsByAnchorEventId.get("evt-1")?.lanes[0]?.title).toBe("Página obtenida");
+    expect(second.groupsByAnchorEventId.get("evt-1")?.lanes[0]?.title).toBe("Fetched page");
+    expect(third.groupsByAnchorEventId.get("evt-1")?.lanes[0]?.title).toBe("Página obtenida");
+  });
+});

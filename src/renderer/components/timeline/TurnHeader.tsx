@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useTaskDuration } from "../../hooks/useTaskDuration";
+import { useTranslation } from "../../i18n/useTranslation";
 import { formatTurnWorkStats, type TaskTurnSummary } from "../MainContent/task-feed-logic";
 
 interface TurnHeaderProps {
@@ -13,10 +14,13 @@ interface TurnHeaderProps {
  * and its receipt stays in view: "Worked for 4m 2s · 8 actions · 1 approved".
  */
 export function TurnHeader({ turn, onToggle }: TurnHeaderProps) {
+  const { language, t } = useTranslation();
   const isWorking = turn.status === "working";
   const duration = useTaskDuration(turn.startedAt, turn.endedAt ?? undefined, isWorking);
-  const label = isWorking ? `Working for ${duration}` : `Worked for ${duration}`;
-  const stats = formatTurnWorkStats(turn.stats);
+  const label = isWorking
+    ? t("conversationFlow.turnHeader.working", { duration })
+    : t("conversationFlow.turnHeader.worked", { duration });
+  const stats = formatTurnWorkStats(turn.stats, language);
   const receipt =
     stats.length > 0 ? (
       <span className="turn-header-stats">
@@ -48,7 +52,11 @@ export function TurnHeader({ turn, onToggle }: TurnHeaderProps) {
         className="turn-header-label turn-header-toggle"
         onClick={onToggle}
         aria-expanded={turn.expanded}
-        title={turn.expanded ? "Hide the work for this turn" : "Show the work for this turn"}
+        title={
+          turn.expanded
+            ? t("conversationFlow.turnHeader.hideWork")
+            : t("conversationFlow.turnHeader.showWork")
+        }
       >
         <span className={isWorking ? "work-sweep" : undefined}>{label}</span>
         {receipt}

@@ -571,3 +571,69 @@ describe("buildActionBlockSummary", () => {
     expect(zeroDurationHtml).not.toContain("action-block-meta");
   });
 });
+
+describe("buildActionBlockSummary es-ES", () => {
+  const L = "es-ES" as const;
+
+  it("builds the count-free activity phrase in the same kind order", () => {
+    const events = [
+      toolEvent("search", "web_search", 900),
+      toolEvent("command", "run_command", 1000),
+      toolEvent("grep", "grep", 1100),
+      toolEvent("edit", "edit_file", 1200),
+    ];
+    const en = buildActionBlockSummary(events);
+    const es = buildActionBlockSummary(events, undefined, { language: L });
+    expect(en.activityPhrase).toBe("Edited a file, read files, ran a command, searched the web");
+    expect(es.activityPhrase).toBe(
+      "Editó un archivo, leyó archivos, ejecutó un comando, buscó en la web",
+    );
+    expect(es.iconKind).toBe(en.iconKind);
+  });
+
+  it("localizes counted summaries with singular agreement", () => {
+    const events = [
+      toolEvent("read", "read_file", 1000),
+      toolEvent("command-1", "run_command", 1100),
+      toolEvent("command-2", "run_command", 1200),
+    ];
+    const en = buildActionBlockSummary(events);
+    const es = buildActionBlockSummary(events, undefined, { language: L });
+    expect(en.summary).toBe("Explored 1 file, ran 2 commands");
+    expect(es.summary).toBe("Explorado 1 archivo, ejecutados 2 comandos");
+    expect(es.activityPhrase).toBe("Leyó archivos, ejecutó comandos");
+
+    const one = buildActionBlockSummary([toolEvent("read", "read_file", 1000)], undefined, {
+      language: L,
+    });
+    expect(one.summary).toBe("Explorado 1 archivo");
+  });
+
+  it("localizes in-progress phrasing and the Worked fallback", () => {
+    const active = buildActionBlockSummary(
+      [toolEvent("read", "read_file", 1000), toolEvent("grep", "grep", 1100)],
+      undefined,
+      { isActive: true, language: L },
+    );
+    expect(active.summary).toBe("Explorando archivos y buscando en el código…");
+
+    const fallback = buildActionBlockSummary(
+      [event("step", "step_started", 1000, { step: { description: "Plan" } })],
+      undefined,
+      { language: L },
+    );
+    expect(fallback.activityPhrase).toBe("Trabajó");
+
+    const fetch = buildActionBlockSummary([toolEvent("fetch", "web_fetch", 900)], undefined, {
+      language: L,
+    });
+    expect(fetch.activityPhrase).toBe("Obtuvo una página");
+  });
+
+  it("defaults to English, byte-identical with an explicit en", () => {
+    const events = [toolEvent("read", "read_file", 1000), toolEvent("cmd", "run_command", 1100)];
+    expect(buildActionBlockSummary(events)).toEqual(
+      buildActionBlockSummary(events, undefined, { language: "en" }),
+    );
+  });
+});

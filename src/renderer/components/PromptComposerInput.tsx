@@ -1,3 +1,5 @@
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import {
   forwardRef,
   useCallback,
@@ -27,6 +29,7 @@ export type PromptComposerInputHandle = {
 };
 
 type PromptComposerInputProps = {
+  lang?: SupportedLanguage;
   prediction?: string;
   onDismissPrediction?: () => void;
   value: string;
@@ -682,6 +685,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       className,
       placeholder,
       ariaLabel,
+      lang,
       onChange,
       onKeyDown,
       onPaste,
@@ -1182,11 +1186,12 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
         role="textbox"
         aria-multiline="true"
         aria-label={ariaLabel}
+        lang={lang}
         data-placeholder={!value && prediction ? prediction : placeholder || ""}
         data-has-prediction={!value && !!prediction ? "true" : undefined}
         aria-description={
           !value && prediction
-            ? `Suggested next message: ${prediction}. Press Tab to accept or Escape to dismiss.`
+            ? translate(lang ?? "en", "composer.predictionDescription", { prediction })
             : undefined
         }
         onInput={(event) => {

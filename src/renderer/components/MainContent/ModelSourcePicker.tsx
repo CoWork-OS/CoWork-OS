@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { Check, ChevronLeft, Search, Settings2 } from "lucide-react";
 import type {
   LLMModelInfo,
@@ -8,6 +9,7 @@ import type {
 } from "../../../shared/types";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { LLMProviderIcon } from "../llm-provider-icons";
+import { getAccessKindLabel, getReasoningEffortLabel } from "../../i18n/conversation-pickers";
 import { getModelDetail } from "../../utils/model-detail";
 import type { ClaudeCodeChoice } from "../ClaudeCodeComposer";
 import type { AgentChoice } from "../../connected-agents/use-connected-agents";
@@ -73,6 +75,7 @@ export function ModelSourcePicker({
   const browsingAgent = agents?.agents.find((agent) => agent.id === browsingAgentId);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const { language, t } = useTranslation();
 
   useEffect(() => {
     searchRef.current?.focus();
@@ -151,31 +154,41 @@ export function ModelSourcePicker({
   ));
 
   return (
-    <div className="model-dropdown-panel msp" role="dialog" aria-label="Choose a model">
+    <div
+      className="model-dropdown-panel msp"
+      role="dialog"
+      aria-label={t("conversationPicker.modelSource.chooseModel")}
+    >
       <div className="msp-header">
         <button
           type="button"
           className="msp-icon-btn"
           onClick={onBack}
-          aria-label="Back to quick controls"
-          title="Back"
+          aria-label={t("conversationPicker.modelSource.backToQuickControls")}
+          title={t("conversationPicker.modelSource.back")}
         >
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
-        <span className="msp-title">Choose a model</span>
+        <span className="msp-title" lang={language}>
+          {t("conversationPicker.modelSource.chooseModel")}
+        </span>
         <button
           type="button"
           className="msp-icon-btn msp-manage"
           onClick={onManageSources}
-          aria-label="Connect or manage model sources"
-          title="Connect or manage model sources"
+          aria-label={t("conversationPicker.modelSource.manageSources")}
+          title={t("conversationPicker.modelSource.manageSources")}
         >
           <Settings2 size={15} aria-hidden="true" />
         </button>
       </div>
 
       {(providers.length > 1 || claudeCode || agentTabs) && (
-        <div className="msp-sources" role="tablist" aria-label="Model sources">
+        <div
+          className="msp-sources"
+          role="tablist"
+          aria-label={t("conversationPicker.modelSource.sources")}
+        >
           {claudeCode?.chosen && claudeCodeTab}
           {agents?.chosen && agentTabs}
           {orderedProviders.map((provider, index) => {
@@ -189,14 +202,17 @@ export function ModelSourcePicker({
                   aria-selected={active}
                   className={`msp-source${active ? " active" : ""}`}
                   onClick={() => browse(provider.type)}
-                  title={`${provider.name} · ${getModelAccessDescriptor(provider.type).label}`}
+                  title={`${provider.name} · ${getAccessKindLabel(getModelAccessDescriptor(provider.type).kind, language)}`}
                 >
                   <span className="msp-source-icon" aria-hidden="true">
                     <LLMProviderIcon provider={provider.type} size={14} />
                   </span>
                   <span>{provider.name}</span>
                   {modelInUse && provider.type === selectedProvider && (
-                    <span className="msp-source-dot" aria-label="in use" />
+                    <span
+                      className="msp-source-dot"
+                      aria-label={t("conversationPicker.modelSource.inUse")}
+                    />
                   )}
                 </button>
                 {index === 0 && !claudeCode?.chosen && claudeCodeTab}
@@ -235,8 +251,8 @@ export function ModelSourcePicker({
                   onClose();
                 }
               }}
-              placeholder={`Search ${browsingLabel} models`}
-              aria-label={`Search ${browsingLabel} models`}
+              placeholder={t("conversationPicker.modelSource.searchModels", { browsingLabel })}
+              aria-label={t("conversationPicker.modelSource.searchModels", { browsingLabel })}
             />
             <span className="msp-search-count">{filteredModels.length}</span>
           </label>
@@ -245,27 +261,34 @@ export function ModelSourcePicker({
             className="msp-list"
             role={!loadState && filteredModels.length > 0 ? "listbox" : undefined}
             aria-label={
-              !loadState && filteredModels.length > 0 ? `${browsingLabel} models` : undefined
+              !loadState && filteredModels.length > 0
+                ? t("conversationPicker.modelSource.modelsAria", { browsingLabel })
+                : undefined
             }
           >
             {loadState === "loading" ? (
-              <div className="msp-empty" role="status">
-                Loading models…
+              <div className="msp-empty" role="status" lang={language}>
+                {t("conversationPicker.modelSource.loading")}
               </div>
             ) : loadState === "error" ? (
               <div className="msp-empty">
-                <p role="alert">Could not load models.</p>
+                <p role="alert" lang={language}>
+                  {t("conversationPicker.modelSource.loadError")}
+                </p>
                 <button
                   type="button"
                   className="button-secondary"
+                  lang={language}
                   onClick={() => onLoadProvider(browsingProvider)}
                 >
-                  Retry
+                  {t("conversationPicker.modelSource.retry")}
                 </button>
               </div>
             ) : filteredModels.length === 0 ? (
-              <div className="msp-empty">
-                {query ? `No models match “${search.trim()}”` : "No models available"}
+              <div className="msp-empty" lang={language}>
+                {query
+                  ? t("conversationPicker.modelSource.noMatch", { query: search.trim() })
+                  : t("conversationPicker.modelSource.noneAvailable")}
               </div>
             ) : (
               filteredModels.map((model) => {
@@ -294,8 +317,8 @@ export function ModelSourcePicker({
 
           {isBrowsingCurrent && reasoningOptions.length > 1 && (
             <div className="msp-footer">
-              <span className="msp-reasoning-label" id="msp-reasoning-label">
-                Reasoning depth
+              <span className="msp-reasoning-label" id="msp-reasoning-label" lang={language}>
+                {t("conversationPicker.reasoningEffort.depth")}
               </span>
               <div
                 className="msp-reasoning-options"
@@ -309,9 +332,10 @@ export function ModelSourcePicker({
                     role="radio"
                     aria-checked={option.value === selectedReasoningEffort}
                     className={`msp-reasoning-option${option.value === selectedReasoningEffort ? " active" : ""}`}
+                    lang={language}
                     onClick={() => onReasoningEffortChange(option.value)}
                   >
-                    {option.label}
+                    {getReasoningEffortLabel(option, language)}
                   </button>
                 ))}
               </div>

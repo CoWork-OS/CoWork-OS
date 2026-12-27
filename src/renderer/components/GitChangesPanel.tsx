@@ -17,10 +17,15 @@ import type {
 } from "../../shared/host-api/git";
 import type { Workspace } from "../../shared/types";
 import { getHostCapabilityReason, hasHostCapability } from "../host/browser-capabilities";
+import { getLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
+import { resolveRef, translate, type CatalogRef, type Translator } from "../i18n/catalog";
 import { TruncatedText } from "./TruncatedText";
 
 interface GitChangesPanelProps {
   workspace: Workspace | null;
+  /** Test seam: server-rendered tests pass a fixture status instead of waiting for IPC. */
+  initialStatus?: BrowserGitStatusSummary | null;
 }
 
 type GitDiffRequest = Parameters<BrowserGitApi["diff"]>[0];
@@ -29,24 +34,61 @@ type GitDiffState = { request: GitDiffRequest } & (
   | { error: string }
 );
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "The repository request failed.";
+/**
+ * External errors keep their own words literally; only the local fallback is resolved, in
+ * the language current when the failure is emitted (async completions must not reuse the
+ * translator captured when the operation started).
+ */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : translate(getLanguage(), "gitChanges.requestFailed");
 }
 
-function fileStatusLabel(file: BrowserGitFileStatus): string {
-  if (file.conflicted) return "Conflict";
-  if (file.untracked) return "Untracked";
-  if (file.staged && file.unstaged) return "Staged + modified";
-  if (file.staged) return "Staged";
-  return "Modified";
+/** Language-independent ref for the stage/unstage confirmation, resolved when rendered. */
+export function stageNoticeRef(action: "stage" | "unstage", path: string): CatalogRef {
+  return action === "stage"
+    ? { key: "gitChanges.stagedNotice", params: { path } }
+    : { key: "gitChanges.unstagedNotice", params: { path } };
 }
 
-export function GitChangesPanel({ workspace }: GitChangesPanelProps) {
+/** Language-independent ref for the commit confirmation, resolved when rendered. */
+export function commitNoticeRef(commitSha: string | undefined): CatalogRef {
+  return commitSha
+    ? { key: "gitChanges.commitCreated", params: { sha: commitSha.slice(0, 8) } }
+    : { key: "gitChanges.commitCompleted" };
+}
+
+/**
+ * Renders a stored notice ref in the language current at render time, so a confirmation
+ * emitted while another language was selected still reads correctly after a switch.
+ */
+export function GitChangesNotice({ notice }: { notice: CatalogRef }) {
+  const { language } = useTranslation();
+  return (
+    <div className="git-changes-message success" role="status" lang={language}>
+      {resolveRef(language, notice)}
+    </div>
+  );
+}
+
+export function fileStatusLabel(file: BrowserGitFileStatus, t: Translator): string {
+  if (file.conflicted) return t("gitChanges.status.conflict");
+  if (file.untracked) return t("gitChanges.status.untracked");
+  if (file.staged && file.unstaged) return t("gitChanges.status.stagedAndModified");
+  if (file.staged) return t("gitChanges.status.staged");
+  return t("gitChanges.status.modified");
+}
+
+export function GitChangesPanel({ workspace, initialStatus = null }: GitChangesPanelProps) {
+  const { language, t } = useTranslation();
   const api = window.coworkBrowserGit;
   if (!workspace) {
     return (
       <main className="main-content git-changes-view">
-        <div className="git-changes-empty">Choose a project to view its Git changes.</div>
+        <div className="git-changes-empty" lang={language}>
+          {t("gitChanges.chooseProject")}
+        </div>
       </main>
     );
   }
@@ -56,23 +98,39 @@ export function GitChangesPanel({ workspace }: GitChangesPanelProps) {
         <header className="git-changes-header">
           <GitBranch size={20} aria-hidden="true" />
           <div>
-            <span>Workspace</span>
-            <h1>Git Changes</h1>
+            <span lang={language}>{t("gitChanges.workspaceLabel")}</span>
+            <h1 lang={language}>{t("sidebarRail.destinations.gitChanges")}</h1>
           </div>
         </header>
-        <div className="git-changes-empty" role="status">
-          {getHostCapabilityReason("git.read") ??
-            "Git Changes are unavailable in this browser session."}
+        <div className="git-changes-empty" role="status" lang={language}>
+          {getHostCapabilityReason("git.read", language) ?? t("gitChanges.unavailable")}
         </div>
       </main>
     );
   }
-  return <GitWorkspaceChanges key={workspace.id} workspace={workspace} api={api} />;
+  return (
+    <GitWorkspaceChanges
+      key={workspace.id}
+      workspace={workspace}
+      api={api}
+      initialStatus={initialStatus}
+    />
+  );
 }
 
-function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: BrowserGitApi }) {
+function GitWorkspaceChanges({
+  workspace,
+  api,
+  initialStatus = null,
+}: {
+  workspace: Workspace;
+  api: BrowserGitApi;
+  /** Test seam: server-rendered tests pass a fixture status instead of waiting for IPC. */
+  initialStatus?: BrowserGitStatusSummary | null;
+}) {
+  const { language, t } = useTranslation();
   const workspaceId = workspace.id;
-  const [status, setStatus] = useState<BrowserGitStatusSummary | null>(null);
+  const [status, setStatus] = useState<BrowserGitStatusSummary | null>(initialStatus);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [showStagedDiff, setShowStagedDiff] = useState(false);
   const [diff, setDiff] = useState<GitDiffState | null>(null);
@@ -81,15 +139,15 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
   const [committing, setCommitting] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<CatalogRef | null>(null);
   const statusRequestId = useRef(0);
   const active = useRef(false);
 
   const writeAvailable = hasHostCapability("git.write") && workspace.permissions.write === true;
   const writeReason =
     workspace.permissions.write === true
-      ? getHostCapabilityReason("git.write")
-      : "This workspace is read-only.";
+      ? getHostCapabilityReason("git.write", language)
+      : t("gitChanges.readOnly");
 
   useLayoutEffect(() => {
     active.current = true;
@@ -106,7 +164,9 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
     setError(null);
     try {
       const next = await api.status(workspaceId);
-      if (next.workspaceId !== workspaceId) throw new Error("The host returned another workspace.");
+      if (next.workspaceId !== workspaceId) {
+        throw new Error(translate(getLanguage(), "gitChanges.otherWorkspace"));
+      }
       if (requestId !== statusRequestId.current) return;
       setStatus(next);
       setSelectedPath((current) =>
@@ -164,7 +224,7 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
         relativePaths: [file.path],
       });
       if (!active.current) return;
-      setNotice(`${file.path} ${action === "stage" ? "staged" : "unstaged"}.`);
+      setNotice(stageNoticeRef(action, file.path));
       await refresh();
     } catch (mutationError) {
       if (!active.current) return;
@@ -191,9 +251,7 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
       });
       if (!active.current) return;
       setCommitMessage("");
-      setNotice(
-        result.commitSha ? `Created commit ${result.commitSha.slice(0, 8)}.` : "Commit completed.",
-      );
+      setNotice(commitNoticeRef(result.commitSha));
       await refresh();
     } catch (commitError) {
       if (!active.current) return;
@@ -222,7 +280,7 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
         <GitBranch size={20} aria-hidden="true" />
         <div>
           <span>{workspace.name}</span>
-          <h1>Git Changes</h1>
+          <h1 lang={language}>{t("sidebarRail.destinations.gitChanges")}</h1>
         </div>
         {status?.branch && <code className="git-changes-branch">{status.branch}</code>}
         <button
@@ -230,9 +288,10 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
           className="git-refresh-button"
           onClick={() => void refresh()}
           disabled={loading}
+          lang={language}
         >
           <RefreshCw size={15} className={loading ? "spinning" : ""} aria-hidden="true" />
-          Refresh
+          {t("gitChanges.refresh")}
         </button>
       </header>
 
@@ -241,41 +300,38 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
           {error}
         </div>
       )}
-      {notice && (
-        <div className="git-changes-message success" role="status">
-          {notice}
-        </div>
-      )}
+      {notice && <GitChangesNotice notice={notice} />}
       {writeReason && (
         <div className="git-changes-message muted" role="status">
           {writeReason}
         </div>
       )}
       {status?.filesTruncated && (
-        <div className="git-changes-message muted" role="status">
-          Showing the first {status.files.length} changed files. Refresh after reducing the change
-          set to commit safely.
+        <div className="git-changes-message muted" role="status" lang={language}>
+          {t("gitChanges.showingFirst", { count: status.files.length })}
         </div>
       )}
 
       {status && !status.isRepository ? (
-        <section className="git-changes-empty" role="status">
+        <section className="git-changes-empty" role="status" lang={language}>
           <GitBranch size={22} aria-hidden="true" />
-          <strong>This project is not a Git repository.</strong>
-          <span>Open a Git-backed project to review and commit changes here.</span>
+          <strong>{t("gitChanges.notARepository")}</strong>
+          <span>{t("gitChanges.notARepositoryHint")}</span>
         </section>
       ) : (
         <div className="git-changes-layout">
-          <section className="git-changes-files" aria-label="Changed files">
+          <section className="git-changes-files" aria-label={t("gitChanges.changedFilesAria")}>
             <div className="git-changes-section-title">
-              <h2>Changes</h2>
+              <h2 lang={language}>{t("gitChanges.changesHeading")}</h2>
               <span>{status?.changedFiles ?? 0}</span>
             </div>
             {loading && !status ? (
-              <div className="git-changes-empty">Loading repository…</div>
+              <div className="git-changes-empty" lang={language}>
+                {t("gitChanges.loadingRepository")}
+              </div>
             ) : !status ? (
-              <div className="git-changes-empty">
-                {error ? "Git status could not be loaded." : "Loading repository…"}
+              <div className="git-changes-empty" lang={language}>
+                {error ? t("gitChanges.statusLoadFailed") : t("gitChanges.loadingRepository")}
               </div>
             ) : status.files.length ? (
               <ul>
@@ -296,14 +352,17 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                         mode="start"
                         text={file.path}
                       />
-                      <span className="git-changes-file-label">{fileStatusLabel(file)}</span>
+                      <span className="git-changes-file-label" lang={language}>
+                        {fileStatusLabel(file, t)}
+                      </span>
                     </button>
                     {file.conflicted ? (
                       <span
                         className="git-changes-action-reason"
-                        title="Resolve conflicts in the desktop app first"
+                        title={t("gitChanges.resolveInDesktopTitle")}
+                        lang={language}
                       >
-                        Resolve in desktop
+                        {t("gitChanges.resolveInDesktop")}
                       </span>
                     ) : file.staged ? (
                       <button
@@ -311,9 +370,10 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                         className="git-changes-inline-action"
                         onClick={() => void mutateFile("unstage", file)}
                         disabled={!writeAvailable || committing || busyPath !== null}
-                        title={writeReason ?? "Unstage this file"}
+                        title={writeReason ?? t("gitChanges.unstageTitle")}
+                        lang={language}
                       >
-                        {busyPath === file.path ? "Working…" : "Unstage"}
+                        {busyPath === file.path ? t("gitChanges.working") : t("gitChanges.unstage")}
                       </button>
                     ) : (
                       <button
@@ -321,49 +381,58 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                         className="git-changes-inline-action"
                         onClick={() => void mutateFile("stage", file)}
                         disabled={!writeAvailable || committing || busyPath !== null}
-                        title={writeReason ?? "Stage this file"}
+                        title={writeReason ?? t("gitChanges.stageTitle")}
+                        lang={language}
                       >
-                        {busyPath === file.path ? "Working…" : "Stage"}
+                        {busyPath === file.path ? t("gitChanges.working") : t("gitChanges.stage")}
                       </button>
                     )}
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="git-changes-empty">Working tree clean.</div>
+              <div className="git-changes-empty" lang={language}>
+                {t("gitChanges.workingTreeClean")}
+              </div>
             )}
           </section>
 
-          <section className="git-changes-detail" aria-label="Selected change">
+          <section className="git-changes-detail" aria-label={t("gitChanges.selectedChangeAria")}>
             {selectedFile ? (
               <>
                 <div className="git-changes-detail-header">
                   <div>
-                    <span>{fileStatusLabel(selectedFile)}</span>
+                    <span lang={language}>{fileStatusLabel(selectedFile, t)}</span>
                     <h2>{selectedFile.path}</h2>
                   </div>
-                  <div className="git-changes-diff-tabs" role="tablist" aria-label="Diff version">
+                  <div
+                    className="git-changes-diff-tabs"
+                    role="tablist"
+                    aria-label={t("gitChanges.diffVersionAria")}
+                  >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={!showStagedDiff}
                       onClick={() => setShowStagedDiff(false)}
+                      lang={language}
                     >
-                      Working tree
+                      {t("gitChanges.workingTreeTab")}
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={showStagedDiff}
                       onClick={() => setShowStagedDiff(true)}
+                      lang={language}
                     >
-                      Staged
+                      {t("gitChanges.stagedTab")}
                     </button>
                   </div>
                 </div>
                 {selectedFile.untracked && !showStagedDiff ? (
-                  <pre className="git-changes-diff-empty">
-                    Stage this new file to review its diff.
+                  <pre className="git-changes-diff-empty" lang={language}>
+                    {t("gitChanges.stageToReview")}
                   </pre>
                 ) : selectedDiff && "error" in selectedDiff ? (
                   <div className="git-changes-message error" role="alert">
@@ -371,40 +440,46 @@ function GitWorkspaceChanges({ workspace, api }: { workspace: Workspace; api: Br
                   </div>
                 ) : selectedDiff ? (
                   <pre className="git-changes-diff">
-                    {selectedDiff.result.diff || "No changes in this diff."}
+                    {selectedDiff.result.diff || t("gitChanges.noDiffChanges")}
                   </pre>
                 ) : (
-                  <pre className="git-changes-diff-empty">Loading diff…</pre>
+                  <pre className="git-changes-diff-empty" lang={language}>
+                    {t("gitChanges.loadingDiff")}
+                  </pre>
                 )}
               </>
             ) : (
-              <div className="git-changes-empty">
+              <div className="git-changes-empty" lang={language}>
                 <Check size={20} aria-hidden="true" />
-                Select a file to inspect its diff.
+                {t("gitChanges.selectFile")}
               </div>
             )}
           </section>
 
           <form className="git-changes-commit" onSubmit={(event) => void commit(event)}>
             <div className="git-changes-section-title">
-              <h2>Commit staged changes</h2>
-              <span>{status?.stagedChanges ?? 0} files</span>
+              <h2 lang={language}>{t("gitChanges.commitStagedChanges")}</h2>
+              <span lang={language}>
+                {t("gitChanges.stagedFilesCount", { count: status?.stagedChanges ?? 0 })}
+              </span>
             </div>
-            <label htmlFor="git-commit-message">Commit message</label>
+            <label htmlFor="git-commit-message" lang={language}>
+              {t("gitChanges.commitMessageLabel")}
+            </label>
             <textarea
               id="git-commit-message"
               value={commitMessage}
               onChange={(event) => setCommitMessage(event.target.value)}
               maxLength={4000}
-              placeholder="Describe this change"
+              placeholder={t("gitChanges.commitMessagePlaceholder")}
               disabled={!writeAvailable || committing}
             />
-            <button type="submit" disabled={commitDisabled} title={writeReason}>
-              {committing ? "Committing…" : "Commit staged changes"}
+            <button type="submit" disabled={commitDisabled} title={writeReason} lang={language}>
+              {committing ? t("gitChanges.committing") : t("gitChanges.commitStagedChanges")}
             </button>
-            {stagedFiles.length > 0 && <small>Only staged files will be included.</small>}
+            {stagedFiles.length > 0 && <small lang={language}>{t("gitChanges.onlyStaged")}</small>}
             {status?.conflictedFiles ? (
-              <small>Resolve merge conflicts before committing.</small>
+              <small lang={language}>{t("gitChanges.resolveConflictsBeforeCommit")}</small>
             ) : null}
           </form>
         </div>

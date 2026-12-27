@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task, UnifiedRecallResult } from "../../../../shared/types";
+import { translate } from "../../../i18n/catalog";
 import {
   buildActionItems,
   buildCommandMenuSections,
@@ -77,6 +78,28 @@ describe("query matching", () => {
 });
 
 describe("actions", () => {
+  it.each(["nueva sesión", "nueva sesion", "nueva tarea", "new session"])(
+    "finds the Spanish session command for %s without changing its action",
+    (query) => {
+      const [item] = buildActionItems(
+        [
+          {
+            ...actions[0],
+            title: translate("es-ES", "sessionEntry.newSession"),
+            keywords: translate("es-ES", "sessionEntry.searchKeywords"),
+          },
+        ],
+        query,
+        1,
+      );
+      expect(item).toMatchObject({
+        title: "Nueva sesión",
+        shortcut: "⌘N",
+        action: { type: "new-session" },
+      });
+    },
+  );
+
   it("finds an action by title or keyword and keeps its shortcut", () => {
     expect(buildActionItems(actions, "create", 5)).toEqual([
       {
@@ -179,6 +202,66 @@ describe("settings", () => {
       "setting:appearance",
     ]);
     expect(buildSettingItems(settings, "tools", 5).map((item) => item.id)).toEqual(["setting:mcp"]);
+  });
+
+  it("localizes labels and groups for es-ES while keeping the English terms searchable", () => {
+    const index = buildSettingsIndex(
+      [
+        { tab: "voice", label: "Voice Mode", group: "General" },
+        { tab: "skills", label: "Skills", group: "Skills & Tools" },
+        { tab: "tray", label: "Menu Bar", group: "General", macOnly: true },
+      ],
+      { voice: [{ terms: ["microphone"] }] },
+      false,
+      "es-ES",
+    );
+    expect(index).toEqual([
+      {
+        tab: "voice",
+        label: "Modo de voz",
+        group: "General",
+        terms: ["Voice Mode", "microphone"],
+      },
+      {
+        tab: "skills",
+        label: "Skills",
+        group: "Skills y herramientas",
+        terms: ["Skills & Tools"],
+      },
+    ]);
+    // Bilingual search: the Spanish label, the English original and the search terms all match.
+    expect(buildSettingItems(index, "Modo de voz", 5).map((item) => item.id)).toEqual([
+      "setting:voice",
+    ]);
+    expect(buildSettingItems(index, "Voice Mode", 5).map((item) => item.id)).toEqual([
+      "setting:voice",
+    ]);
+    expect(buildSettingItems(index, "microphone", 5).map((item) => item.id)).toEqual([
+      "setting:voice",
+    ]);
+    expect(buildSettingItems(index, "Skills y herramientas", 5).map((item) => item.id)).toEqual([
+      "setting:skills",
+    ]);
+    expect(buildSettingItems(index, "Skills & Tools", 5).map((item) => item.id)).toEqual([
+      "setting:skills",
+    ]);
+  });
+
+  it("keeps literal labels for tabs and groups without a catalog key", () => {
+    const index = buildSettingsIndex(
+      [{ tab: "unknown-tab", label: "Unknown Tab", group: "Unknown Group" }],
+      {},
+      false,
+      "es-ES",
+    );
+    expect(index).toEqual([
+      {
+        tab: "unknown-tab",
+        label: "Unknown Tab",
+        group: "Unknown Group",
+        terms: [],
+      },
+    ]);
   });
 });
 

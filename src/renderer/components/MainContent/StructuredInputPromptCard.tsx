@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { InlineApprovalDraftReview } from "../ApprovalDraftReview";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
 import { AppAccessCard } from "../AppAccessCard/AppAccessCard";
@@ -131,6 +132,8 @@ export function StructuredInputPromptCard(props: StructuredInputPromptCardProps)
 
 function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPromptCardProps) {
   const questions = Array.isArray(request.questions) ? request.questions : [];
+  const { language, t } = useTranslation();
+
   const [selectedOptionByQuestion, setSelectedOptionByQuestion] = useState<Record<string, number>>(
     {},
   );
@@ -434,8 +437,8 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   const otherField = activeOtherSelected ? (
     <textarea
       className="input-request-other"
-      placeholder="Type your answer…"
-      aria-label="Your answer"
+      placeholder={t("conversationCard.inputPrompt.typeYourAnswer")}
+      aria-label={t("conversationCard.inputPrompt.yourAnswer")}
       rows={2}
       autoFocus
       value={otherTextByQuestion[activeQuestion.id] || ""}
@@ -474,8 +477,12 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     const summary = isCommand
       ? [
           activeQuestion.preview?.why ?? "",
-          /\bnetwork\b/i.test(activeQuestion.question) ? "May use the network" : "",
-          /\bin the background\b/i.test(activeQuestion.question) ? "Keeps running" : "",
+          /\bnetwork\b/i.test(activeQuestion.question)
+            ? t("conversationCard.inputPrompt.mayUseNetwork")
+            : "",
+          /\bin the background\b/i.test(activeQuestion.question)
+            ? t("conversationCard.inputPrompt.keepsRunning")
+            : "",
         ]
           .filter(Boolean)
           .join(" · ")
@@ -490,7 +497,9 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         <p>{parts.detail ? `${parts.title} ${parts.detail}` : parts.title}</p>
         {parts.scope && (
           <p className="input-request-scope">
-            <span className="input-request-scope-label">Scope</span>
+            <span className="input-request-scope-label" lang={language}>
+              {t("conversationCard.inputPrompt.scope")}
+            </span>
             <span className="input-request-scope-value">{renderApprovalScope(parts.scope)}</span>
           </p>
         )}
@@ -498,9 +507,10 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
           <button
             type="button"
             className="input-request-link"
+            lang={language}
             onClick={() => updateSelection(activeQuestion.id, activeOptions.length)}
           >
-            Reply instead
+            {t("conversationCard.inputPrompt.replyInstead")}
           </button>
         )}
       </div>
@@ -510,23 +520,29 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         <button
           type="button"
           className="input-request-dismiss"
+          lang={language}
           onClick={() => updateSelection(activeQuestion.id, visibleOptions[0]?.optionIndex ?? 0)}
         >
-          Back
+          {t("conversationCard.inputPrompt.back")}
         </button>
         <button
           type="button"
           className="input-request-submit"
+          lang={language}
           onClick={submitIfAllowed}
           disabled={!canSubmit}
         >
-          Send
+          {t("conversationCard.inputPrompt.send")}
         </button>
       </>
     );
     if (appCard) {
       return (
-        <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+        <div
+          className="input-request-composer-shell"
+          role="region"
+          aria-label={t("conversationCard.inputPrompt.inputNeeded")}
+        >
           <div
             ref={cardRef}
             className="input-request-card input-request-card-inline input-request-card-approval input-request-card-app"
@@ -551,7 +567,11 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     // buttons still answer with the approval's own option labels.
     if (actionCard) {
       return (
-        <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+        <div
+          className="input-request-composer-shell"
+          role="region"
+          aria-label={t("conversationCard.inputPrompt.inputNeeded")}
+        >
           <div
             ref={cardRef}
             className="input-request-card input-request-card-inline input-request-card-approval"
@@ -590,18 +610,22 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                     <button
                       type="button"
                       className="input-request-link"
+                      lang={language}
                       aria-expanded={approvalDetailsOpen}
                       onClick={() => setApprovalDetailsOpen((open) => !open)}
                     >
-                      {approvalDetailsOpen ? "Hide details" : "Details"}
+                      {approvalDetailsOpen
+                        ? t("conversationCard.inputPrompt.hideDetails")
+                        : t("conversationCard.inputPrompt.details")}
                     </button>
                     {!activeOtherSelected && (
                       <button
                         type="button"
                         className="input-request-link"
+                        lang={language}
                         onClick={() => updateSelection(activeQuestion.id, activeOptions.length)}
                       >
-                        Suggest a change
+                        {t("conversationCard.inputPrompt.suggestChange")}
                       </button>
                     )}
                   </div>
@@ -615,7 +639,11 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       );
     }
     return (
-      <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+      <div
+        className="input-request-composer-shell"
+        role="region"
+        aria-label={t("conversationCard.inputPrompt.inputNeeded")}
+      >
         <div
           ref={cardRef}
           className="input-request-card input-request-card-inline input-request-card-approval"
@@ -644,19 +672,23 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                   <button
                     type="button"
                     className="input-request-link"
+                    lang={language}
                     aria-expanded={approvalDetailsOpen}
                     onClick={() => setApprovalDetailsOpen((open) => !open)}
                   >
-                    {approvalDetailsOpen ? "Hide details" : "Details"}
+                    {approvalDetailsOpen
+                      ? t("conversationCard.inputPrompt.hideDetails")
+                      : t("conversationCard.inputPrompt.details")}
                   </button>
                 ) : (
                   !activeOtherSelected && (
                     <button
                       type="button"
                       className="input-request-link"
+                      lang={language}
                       onClick={() => updateSelection(activeQuestion.id, activeOptions.length)}
                     >
-                      Reply instead
+                      {t("conversationCard.inputPrompt.replyInstead")}
                     </button>
                   )
                 )}
@@ -698,7 +730,11 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   }
 
   return (
-    <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+    <div
+      className="input-request-composer-shell"
+      role="region"
+      aria-label={t("conversationCard.inputPrompt.inputNeeded")}
+    >
       <div
         ref={cardRef}
         className={`input-request-card input-request-card-inline${
@@ -741,31 +777,43 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
           ))}
         </div>
         <div className="input-request-actions">
-          <button type="button" className="input-request-dismiss" onClick={onDismiss}>
-            Dismiss
+          <button
+            type="button"
+            className="input-request-dismiss"
+            lang={language}
+            onClick={onDismiss}
+          >
+            {t("conversationCard.inputPrompt.dismiss")}
           </button>
           {activeQuestionIndex > 0 && (
-            <button type="button" className="input-request-dismiss" onClick={goToPreviousQuestion}>
-              Back
+            <button
+              type="button"
+              className="input-request-dismiss"
+              lang={language}
+              onClick={goToPreviousQuestion}
+            >
+              {t("conversationCard.inputPrompt.back")}
             </button>
           )}
           {isLastQuestion ? (
             <button
               type="button"
               className="input-request-submit"
+              lang={language}
               onClick={submitIfAllowed}
               disabled={!canSubmit}
             >
-              Submit
+              {t("conversationCard.inputPrompt.submit")}
             </button>
           ) : (
             <button
               type="button"
               className="input-request-submit"
+              lang={language}
               onClick={goToNextQuestion}
               disabled={!currentQuestionAnswered}
             >
-              Next
+              {t("conversationCard.inputPrompt.next")}
             </button>
           )}
         </div>

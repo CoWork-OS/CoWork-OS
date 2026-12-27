@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp } from "lucide-react";
@@ -44,6 +45,7 @@ export function SelectionReplyPopover({
   onReply,
   onAskInSideChat,
 }: SelectionReplyPopoverProps) {
+  const { language, t } = useTranslation();
   const [state, setState] = useState<SelectionReplyState | null>(null);
   const [position, setPosition] = useState<PopoverPosition | null>(null);
   const [composing, setComposing] = useState(false);
@@ -170,14 +172,14 @@ export function SelectionReplyPopover({
         window.getSelection()?.removeAllRanges();
         close();
       } else {
-        setError("Couldn't send the reply. Try again.");
+        setError(t("conversationPanel.selectionReply.sendFailed"));
       }
     } catch {
-      setError("Couldn't send the reply. Try again.");
+      setError(t("conversationPanel.selectionReply.sendFailed"));
     } finally {
       setIsSending(false);
     }
-  }, [close, isSending, onReply, reply, state]);
+  }, [close, isSending, onReply, reply, state, t]);
 
   if (!state) return null;
   return createPortal(
@@ -187,8 +189,11 @@ export function SelectionReplyPopover({
       style={position ? { top: position.top, left: position.left } : { visibility: "hidden" }}
       role={composing ? "dialog" : "group"}
       aria-label={
-        composing ? `Reply to ${agentName} about the selected text` : "Selected text actions"
+        composing
+          ? t("conversationPanel.selectionReply.dialogLabel", { agentName })
+          : t("conversationPanel.selectionReply.actions")
       }
+      lang={language}
       onMouseDown={composing ? undefined : (event) => event.preventDefault()}
     >
       {!composing ? (
@@ -202,11 +207,11 @@ export function SelectionReplyPopover({
                 onAskInSideChat(state.quote);
               }}
             >
-              Ask in side chat
+              {t("conversationPanel.selectionReply.askInSideChat")}
             </button>
           )}
           <button type="button" onClick={() => setComposing(true)}>
-            Quote
+            {t("conversationPanel.selectionReply.quote")}
           </button>
         </>
       ) : (
@@ -220,8 +225,8 @@ export function SelectionReplyPopover({
               className="selection-reply-input"
               rows={1}
               value={reply}
-              placeholder={`Reply to ${agentName}`}
-              aria-label={`Reply to ${agentName}`}
+              placeholder={t("conversationPanel.selectionReply.replyTo", { agentName })}
+              aria-label={t("conversationPanel.selectionReply.replyTo", { agentName })}
               disabled={isSending}
               onChange={(event) => setReply(event.target.value)}
               onKeyDown={(event) => {
@@ -236,8 +241,8 @@ export function SelectionReplyPopover({
               className="selection-reply-send"
               onClick={() => void submit()}
               disabled={isSending || reply.trim().length === 0}
-              aria-label="Send reply"
-              title="Send reply"
+              aria-label={t("conversationPanel.selectionReply.send")}
+              title={t("conversationPanel.selectionReply.send")}
             >
               <ArrowUp size={18} strokeWidth={2.2} aria-hidden="true" />
             </button>

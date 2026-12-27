@@ -1,3 +1,4 @@
+import { translate } from "../../i18n/catalog";
 import type { TaskEvent } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { isTaskTurnTerminalEvent } from "../../utils/task-turn-timing";
@@ -7,6 +8,8 @@ import {
   isBrowserToolName,
 } from "../../utils/timeline-tool-labels";
 import { activityIconKindForTool, type ActivityIconKind } from "./activity-icons";
+import type { SupportedLanguage } from "../../i18n";
+import { conversationFlowCopy } from "../../i18n/conversation-flow";
 
 export interface ActionBlockSummary {
   /** Short summary for collapsed header, e.g. "Explored 7 files, 6 searches" */
@@ -35,6 +38,8 @@ export interface BuildActionBlockSummaryOptions {
   isActive?: boolean;
   /** Keep approval bookkeeping in the header. Compact mode disables this in favor of the action. */
   showApprovalNarration?: boolean;
+  /** Language for the generated summary phrases. */
+  language?: SupportedLanguage;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -135,6 +140,8 @@ export function buildActionBlockSummary(
 ): ActionBlockSummary {
   const isActive = options?.isActive === true;
   const showApprovalNarration = options?.showApprovalNarration !== false;
+  const language = options?.language ?? "en";
+  const ab = conversationFlowCopy[language].actionBlock;
   const attemptedToolCounts = new Map<string, number>();
   const successfulToolCounts = new Map<string, number>();
   const toolOutcomeSeen = new Set<string>();
@@ -486,107 +493,127 @@ export function buildActionBlockSummary(
     )
     .map(([tool]) => tool);
   const phraseParts: string[] = [];
-  if (browserActions > 0) phraseParts.push("used the browser");
+  if (browserActions > 0)
+    phraseParts.push(translate(language, "conversationFlow.actionBlock.usedBrowser"));
   // Same split as the summary line: write_file creates files, edit_file edits them.
-  if (createdFiles > 0 && editedFiles > 0) phraseParts.push("created and edited files");
+  if (createdFiles > 0 && editedFiles > 0)
+    phraseParts.push(translate(language, "conversationFlow.actionBlock.createdAndEditedFiles"));
   else if (createdFiles > 0)
-    phraseParts.push(createdFiles === 1 ? "created a file" : "created files");
-  else if (editedFiles > 0) phraseParts.push(editedFiles === 1 ? "edited a file" : "edited files");
-  if (readFiles > 0 || searches > 0) phraseParts.push("read files");
-  if (commands > 0) phraseParts.push(commands === 1 ? "ran a command" : "ran commands");
-  if (webSearches > 0) phraseParts.push("searched the web");
-  if (pageFetches > 0) phraseParts.push(pageFetches === 1 ? "fetched a page" : "fetched pages");
+    phraseParts.push(
+      createdFiles === 1
+        ? translate(language, "conversationFlow.actionBlock.createdAFile")
+        : translate(language, "conversationFlow.actionBlock.createdFiles"),
+    );
+  else if (editedFiles > 0)
+    phraseParts.push(
+      editedFiles === 1
+        ? translate(language, "conversationFlow.actionBlock.editedAFile")
+        : translate(language, "conversationFlow.actionBlock.editedFiles"),
+    );
+  if (readFiles > 0 || searches > 0)
+    phraseParts.push(translate(language, "conversationFlow.actionBlock.readFilesPhrase"));
+  if (commands > 0)
+    phraseParts.push(
+      commands === 1
+        ? translate(language, "conversationFlow.actionBlock.ranACommand")
+        : translate(language, "conversationFlow.actionBlock.ranCommands"),
+    );
+  if (webSearches > 0)
+    phraseParts.push(translate(language, "conversationFlow.actionBlock.searchedWebPhrase"));
+  if (pageFetches > 0)
+    phraseParts.push(
+      pageFetches === 1
+        ? translate(language, "conversationFlow.actionBlock.fetchedAPage")
+        : translate(language, "conversationFlow.actionBlock.fetchedPages"),
+    );
   if (webRequests > 0) {
-    phraseParts.push(webRequests === 1 ? "made a web request" : "made web requests");
+    phraseParts.push(
+      webRequests === 1
+        ? translate(language, "conversationFlow.actionBlock.madeAWebRequest")
+        : translate(language, "conversationFlow.actionBlock.madeWebRequests"),
+    );
   }
   if (unclassifiedTools.length > 2) {
-    phraseParts.push("called tools");
+    phraseParts.push(translate(language, "conversationFlow.actionBlock.calledTools"));
   } else {
     for (const tool of unclassifiedTools) {
-      const label = friendlyToolLaneCompletedLabel(tool, false);
-      phraseParts.push(label.charAt(0).toLowerCase() + label.slice(1));
+      const label = friendlyToolLaneCompletedLabel(tool, false, language);
+      phraseParts.push(ab.lowerFirst(label));
     }
   }
   const joinedPhrase = [...new Set(phraseParts)].join(", ");
   const activityPhrase = joinedPhrase
-    ? joinedPhrase.charAt(0).toUpperCase() + joinedPhrase.slice(1)
-    : "Worked";
+    ? ab.upperFirst(joinedPhrase)
+    : translate(language, "conversationFlow.actionBlock.worked");
 
   if (isActive) {
     if (showApprovalNarration && approvedRequests > 0) {
-      parts.push("Approved requests…");
+      parts.push(translate(language, "conversationFlow.actionBlock.approvedRequestsEllipsis"));
     }
     if (readFiles > 0 && searches > 0) {
-      parts.push("Exploring files and searching the codebase…");
+      parts.push(translate(language, "conversationFlow.actionBlock.exploringFilesEllipsis"));
     } else if (readFiles > 0) {
-      parts.push("Reading files…");
+      parts.push(translate(language, "conversationFlow.actionBlock.readingFilesEllipsis"));
     } else if (searches > 0) {
-      parts.push("Searching the codebase…");
+      parts.push(translate(language, "conversationFlow.actionBlock.searchingCodebaseEllipsis"));
     }
     if (webLookups > 0) {
-      parts.push("Gathering web sources…");
+      parts.push(translate(language, "conversationFlow.actionBlock.gatheringWebEllipsis"));
     }
     if (writes > 0) {
       if (createdFiles > 0 && editedFiles === 0) {
-        parts.push("Creating files…");
+        parts.push(translate(language, "conversationFlow.actionBlock.creatingFilesEllipsis"));
       } else {
-        parts.push("Editing files…");
+        parts.push(translate(language, "conversationFlow.actionBlock.editingFilesEllipsis"));
       }
     }
     if (commands > 0) {
-      parts.push("Running commands…");
+      parts.push(translate(language, "conversationFlow.actionBlock.runningCommandsEllipsis"));
     }
     if (parts.length === 0 && latestUnclassifiedTool) {
-      parts.push(`${friendlyToolRunningLabel(latestUnclassifiedTool)}…`);
+      parts.push(`${friendlyToolRunningLabel(latestUnclassifiedTool, language)}…`);
     }
     if (parts.length === 0 && stepCount > 0) {
-      parts.push("Working…");
+      parts.push(translate(language, "conversationFlow.actionBlock.workingEllipsis"));
     } else if (parts.length === 0 && totalTools > 0) {
-      parts.push("Working…");
+      parts.push(translate(language, "conversationFlow.actionBlock.workingEllipsis"));
     }
   } else {
     if (showApprovalNarration && approvedRequests > 0) {
-      parts.push(`Approved ${approvedRequests} request${approvedRequests === 1 ? "" : "s"}`);
+      parts.push(ab.approvedRequests(approvedRequests));
     }
     if (createdFiles > 0 && editedFiles > 0) {
-      parts.push(
-        `Created ${createdFiles} file${createdFiles === 1 ? "" : "s"}, edited ${editedFiles} file${editedFiles === 1 ? "" : "s"}`,
-      );
+      parts.push(ab.createdEditedFiles(createdFiles, editedFiles));
     } else if (createdFiles > 0) {
-      parts.push(`Created ${createdFiles} file${createdFiles === 1 ? "" : "s"}`);
+      parts.push(ab.createdFilesCount(createdFiles));
     } else if (editedFiles > 0) {
-      parts.push(`Edited ${editedFiles} file${editedFiles === 1 ? "" : "s"}`);
+      parts.push(ab.editedFilesCount(editedFiles));
     }
     if (readFiles > 0 && searches > 0) {
-      parts.push(
-        `Explored ${readFiles} file${readFiles === 1 ? "" : "s"}, ${searches} search${searches === 1 ? "" : "es"}`,
-      );
+      parts.push(ab.exploredFilesSearches(readFiles, searches));
     } else if (readFiles > 0) {
-      parts.push(`Explored ${readFiles} file${readFiles === 1 ? "" : "s"}`);
+      parts.push(ab.exploredFiles(readFiles));
     } else if (searches > 0) {
-      parts.push(`Searched ${searches} time${searches === 1 ? "" : "s"}`);
+      parts.push(ab.searchedTimes(searches));
     }
     if (webLookups > 0) {
-      parts.push(`${webLookups} web lookup${webLookups === 1 ? "" : "s"}`);
+      parts.push(ab.webLookups(webLookups));
     }
     if (commands > 0) {
-      parts.push(
-        `${parts.length > 0 ? "ran" : "Ran"} ${commands} command${commands === 1 ? "" : "s"}`,
-      );
+      parts.push(ab.ranCommandsCount(commands, parts.length === 0));
     }
     if (parts.length === 0 && latestUnclassifiedTool) {
-      parts.push(friendlyToolLaneCompletedLabel(latestUnclassifiedTool, false));
+      parts.push(friendlyToolLaneCompletedLabel(latestUnclassifiedTool, false, language));
     }
-    if (stepCount > 0 && parts.length === 0)
-      parts.push(`${stepCount} step${stepCount === 1 ? "" : "s"}`);
+    if (stepCount > 0 && parts.length === 0) parts.push(ab.stepsCount(stepCount));
   }
 
   const summary =
     parts.length > 0
       ? parts.join(", ")
       : totalTools > 0
-        ? `${summaryTotalTools > 0 ? summaryTotalTools : totalTools} action${(summaryTotalTools > 0 ? summaryTotalTools : totalTools) === 1 ? "" : "s"}`
-        : `${events.length} step${events.length === 1 ? "" : "s"}`;
+        ? ab.actionsCount(summaryTotalTools > 0 ? summaryTotalTools : totalTools)
+        : ab.stepsCount(events.length);
 
   // Duration: use full events in range when available for more accurate span (summary mode may have fewer block events)
   const rangeEvents = eventsInRange;

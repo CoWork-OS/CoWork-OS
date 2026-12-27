@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { Workspace } from "../../../shared/types";
+import { useTranslation } from "../../i18n/useTranslation";
 import { useMenuKeyboard } from "./useMenuKeyboard";
 import { useDismissable } from "./useDismissable";
 
@@ -160,17 +161,20 @@ export function CalmAccessMenu({
   access: CalmAccessMenuProps;
   placement?: "down" | "up";
 }) {
+  const { t, language } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismissable(ref, open, close);
   useMenuKeyboard(ref, open, close);
   const Icon = access.isFullAccess ? ShieldAlert : ShieldCheck;
+  const buttonAria = t("conversation.accessProfile.buttonAria", { label: access.label });
 
   return (
     <div
       className={`calm-menu calm-access-menu ${placement === "up" ? "calm-menu-up" : ""}`}
       ref={ref}
+      lang={language}
     >
       <button
         type="button"
@@ -180,9 +184,14 @@ export function CalmAccessMenu({
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Access: ${access.label}`}
+        aria-label={buttonAria}
         title={
-          access.notice ? `Access: ${access.label} — ${access.notice}` : `Access: ${access.label}`
+          access.notice
+            ? t("conversation.accessProfile.buttonTitleWithNotice", {
+                label: access.label,
+                notice: access.notice,
+              })
+            : buttonAria
         }
       >
         <Icon size={18} aria-hidden="true" />
@@ -191,8 +200,11 @@ export function CalmAccessMenu({
         <div
           className={`calm-popover ${placement === "up" ? "calm-popover-up" : "calm-popover-right"}`}
           role="menu"
+          lang={language}
         >
-          <div className="calm-popover-heading">What CoWork can do</div>
+          <div className="calm-popover-heading">
+            {t("conversation.accessProfile.popoverHeading")}
+          </div>
           {/* A profile that no longer exists still shows as the current, checked choice. */}
           {!access.options.some((option) => option.id === access.selectedId) && (
             <button
@@ -248,7 +260,9 @@ export function CalmAccessMenu({
             }}
           >
             <SlidersHorizontal size={15} aria-hidden="true" />
-            <span className="calm-popover-item-title">Configure access profiles</span>
+            <span className="calm-popover-item-title">
+              {t("conversation.accessProfile.configureProfiles")}
+            </span>
           </button>
         </div>
       )}

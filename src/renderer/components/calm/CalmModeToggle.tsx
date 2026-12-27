@@ -1,4 +1,5 @@
 import type { InteractionModeSelection } from "../../../shared/interaction-mode";
+import { useTranslation } from "../../i18n/useTranslation";
 
 interface CalmModeToggleProps {
   selection: InteractionModeSelection;
@@ -12,9 +13,15 @@ interface CalmModeToggleProps {
  * advanced mode menu.
  */
 export function CalmModeToggle({ selection, onChange, disabled }: CalmModeToggleProps) {
+  const { t, language } = useTranslation();
   const isAsk = selection.mode === "chat";
   return (
-    <div className="calm-segmented calm-mode-toggle" role="radiogroup" aria-label="Work mode">
+    <div
+      className="calm-segmented calm-mode-toggle"
+      role="radiogroup"
+      aria-label={t("conversationPanel.modePicker.workMode")}
+      lang={language}
+    >
       <button
         type="button"
         role="radio"
@@ -22,9 +29,9 @@ export function CalmModeToggle({ selection, onChange, disabled }: CalmModeToggle
         className={isAsk ? "active" : ""}
         disabled={disabled}
         onClick={() => onChange({ mode: "chat" })}
-        title="Discuss or draft using supplied content; no external actions"
+        title={t("conversationPanel.modePicker.askTitle")}
       >
-        Ask
+        {t("conversationPanel.modePicker.ask")}
       </button>
       <button
         type="button"
@@ -35,9 +42,9 @@ export function CalmModeToggle({ selection, onChange, disabled }: CalmModeToggle
         onClick={() => {
           if (isAsk) onChange({ mode: "smart" });
         }}
-        title="Work on a task using the tools allowed by your access and approval settings"
+        title={t("conversationPanel.modePicker.doTitle")}
       >
-        Do
+        {t("conversationPanel.modePicker.do")}
       </button>
     </div>
   );

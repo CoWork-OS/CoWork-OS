@@ -15,6 +15,8 @@ import {
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { TruncatedText } from "../TruncatedText";
 
 /** Defaults the Options popover shows: this task's folder, model, effort and access. */
@@ -52,6 +54,7 @@ export function SuggestedTaskOptionsPopover({
   onClose: () => void;
   anchorRef: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t, language } = useTranslation();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const [worktree, setWorktree] = useState<WorktreeAvailability>(null);
@@ -105,14 +108,20 @@ export function SuggestedTaskOptionsPopover({
   useEffect(() => {
     setWorktree(null);
     if (!workspaceId) {
-      setWorktree({ available: false, reason: "Choose a Git project folder to use a worktree." });
+      setWorktree({
+        available: false,
+        reason: translate(language, "automation.suggested.worktreeNoFolder"),
+      });
       return;
     }
     if (
       !hasHostMethod("getWorktreeWorkspaceInfo") ||
       typeof window.electronAPI?.getWorktreeWorkspaceInfo !== "function"
     ) {
-      setWorktree({ available: false, reason: "Worktrees are available in the desktop app." });
+      setWorktree({
+        available: false,
+        reason: translate(language, "automation.suggested.worktreeDesktopOnly"),
+      });
       return;
     }
     let current = true;
@@ -125,14 +134,17 @@ export function SuggestedTaskOptionsPopover({
         if (current) {
           setWorktree({
             available: false,
-            reason: error instanceof Error ? error.message : "Could not check the Git repository.",
+            reason:
+              error instanceof Error
+                ? error.message
+                : translate(language, "automation.suggested.worktreeCheckFailed"),
           });
         }
       });
     return () => {
       current = false;
     };
-  }, [workspaceId]);
+  }, [workspaceId, language]);
 
   const worktreeOn = value?.worktreeMode
     ? value.worktreeMode === "worktree"
@@ -164,7 +176,8 @@ export function SuggestedTaskOptionsPopover({
       ref={popoverRef}
       className="suggested-task-options"
       role="dialog"
-      aria-label={`Options for ${proposal.title}`}
+      aria-label={t("automation.suggested.optionsForAriaLabel", { title: proposal.title })}
+      lang={language}
       style={
         position
           ? { top: position.top, left: position.left }
@@ -172,13 +185,15 @@ export function SuggestedTaskOptionsPopover({
       }
     >
       <div className="suggested-task-options-environment">
-        <span className="suggested-task-options-label">Environment</span>
+        <span className="suggested-task-options-label">
+          {t("automation.suggested.environment")}
+        </span>
         <span
           className="suggested-task-options-environment-value"
-          title="Suggested tasks run on this computer"
+          title={t("automation.suggested.environmentHint")}
         >
           <Monitor size={15} strokeWidth={1.75} aria-hidden="true" />
-          Local
+          {t("automation.suggested.local")}
         </span>
       </div>
       {context.workspace && (
@@ -196,7 +211,7 @@ export function SuggestedTaskOptionsPopover({
       )}
       <div className="suggested-task-options-row">
         <span className="suggested-task-options-label" id={`worktree-label-${proposal.id}`}>
-          Worktree
+          {t("automation.suggested.worktree")}
         </span>
         <button
           type="button"
@@ -207,9 +222,9 @@ export function SuggestedTaskOptionsPopover({
           disabled={worktree?.available !== true}
           title={
             worktree === null
-              ? "Checking Git repository…"
+              ? t("automation.suggested.worktreeChecking")
               : worktree.available
-                ? "Run the task in its own git worktree and branch"
+                ? t("automation.suggested.worktreeHint")
                 : worktree.reason
           }
           onClick={() => update({ worktreeMode: worktreeOn ? "local" : "worktree" })}
@@ -219,7 +234,7 @@ export function SuggestedTaskOptionsPopover({
       </div>
       {context.models.length > 0 && providerType && (
         <OptionSelect
-          label="Model"
+          label={t("automation.suggested.model")}
           value={modelKey ?? ""}
           options={context.models.map((model) => ({ value: model.key, label: model.displayName }))}
           onChange={(key) => update({ providerType, modelKey: key })}
@@ -227,7 +242,7 @@ export function SuggestedTaskOptionsPopover({
       )}
       {effortOptions.length >= 2 && providerType && modelKey && effort && (
         <OptionSelect
-          label="Effort"
+          label={t("automation.suggested.effort")}
           value={effort}
           options={effortOptions.map((option) => ({ value: option.value, label: option.label }))}
           onChange={(next) =>
@@ -237,7 +252,7 @@ export function SuggestedTaskOptionsPopover({
       )}
       {context.accessProfiles.length > 0 && (
         <OptionSelect
-          label="Permissions"
+          label={t("automation.suggested.permissions")}
           value={accessProfileId ?? ""}
           options={context.accessProfiles.map((profile) => ({
             value: profile.id,
@@ -262,13 +277,14 @@ function OptionSelect({
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const hasValue = options.some((option) => option.value === value);
   return (
     <label className="suggested-task-options-row">
       <span className="suggested-task-options-label">{label}</span>
       <span className="suggested-task-options-select">
         <select value={hasValue ? value : ""} onChange={(event) => onChange(event.target.value)}>
-          {!hasValue && <option value="">Default</option>}
+          {!hasValue && <option value="">{t("automation.suggested.defaultOption")}</option>}
           {options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}

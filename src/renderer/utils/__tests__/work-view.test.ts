@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { AttentionItem } from "../../../shared/attention";
+import { indexDevicesByNode, type AttentionItem } from "../../../shared/attention";
 import type { Task, Workspace } from "../../../shared/types";
 import {
   DEFAULT_WORK_FILTERS,
   actorInitials,
+  actorLabelFor,
   buildWorkModel,
+  originChipLabelFor,
   originFactLabel,
+  placeLabelFor,
   workGroupSummary,
   type WorkFilters,
 } from "../work-view";
@@ -186,10 +189,92 @@ describe("buildWorkModel", () => {
     expect(build(tasks, { origin: "schedule" }).groups[0].rows.map((row) => row.task.id)).toEqual([
       "cron",
     ]);
-    const ops = build(tasks, { actor: "Ops bot" });
+    const ops = build(tasks, { actor: "named:Ops bot" });
     expect(ops.groups[0].rows.map((row) => row.task.id)).toEqual(["cron"]);
-    expect(ops.actors).toEqual(["You", "Ops bot"]);
+    expect(ops.actors.map(({ value }) => value)).toEqual(["system:you", "named:Ops bot"]);
   });
+
+  it.each(["en", "es-ES"] as const)(
+    "keeps literal owners and distinct filters in %s",
+    (language) => {
+      const tasks = [
+        task("mine"),
+        task("named-you", { assignedAgentRoleId: "role-you" }),
+        task("named-constructor", { assignedAgentRoleId: "role-constructor" }),
+        task("schedule", { source: "cron" }),
+        task("improvement", { source: "improvement" }),
+      ];
+      const buildWithOwner = (actor: WorkFilters["actor"]) =>
+        buildWorkModel({
+          tasks,
+          workspaces,
+          attention: [],
+          context: {
+            ...context,
+            agentNames: new Map([
+              ["role-you", "You"],
+              ["role-constructor", "constructor"],
+            ]),
+          },
+          filters: { ...DEFAULT_WORK_FILTERS, actor },
+          language,
+        });
+      const model = buildWithOwner("anyone");
+      expect(model.actors[0].value).toBe("system:you");
+      expect(
+        Object.fromEntries(
+          model.actors.map(({ value, actor }) => [value, actorLabelFor(actor, language)]),
+        ),
+      ).toEqual({
+        "system:you": language === "en" ? "You" : "Tú",
+        "named:You": "You",
+        "named:constructor": "constructor",
+        "system:scheduledTask": language === "en" ? "Scheduled task" : "Tarea programada",
+        "system:selfImprovement": language === "en" ? "Self-improvement" : "Mejora automática",
+      });
+      for (const [value, taskId] of [
+        ["system:you", "mine"],
+        ["named:You", "named-you"],
+        ["named:constructor", "named-constructor"],
+      ] as const) {
+        const filtered = buildWithOwner(value);
+        expect(filtered.counts.all).toBe(1);
+        expect(filtered.groups[0].rows.map(({ task }) => task.id)).toEqual([taskId]);
+      }
+    },
+  );
+
+  it.each(["en", "es-ES"] as const)(
+    "distinguishes remote device names from fallbacks in %s",
+    (language) => {
+      const model = buildWorkModel({
+        tasks: [
+          task("named", { targetNodeId: "remote-gateway:named" }),
+          task("unnamed", { targetNodeId: "remote-gateway:unnamed" }),
+          task("missing", { targetNodeId: "missing-node" }),
+        ],
+        workspaces,
+        attention: [],
+        context: {
+          ...context,
+          devicesByNode: indexDevicesByNode([
+            { id: "named", name: "Another device" },
+            { id: "unnamed", name: "" },
+          ]),
+        },
+        filters: DEFAULT_WORK_FILTERS,
+        language,
+      });
+      const fallback = language === "en" ? "Another device" : "Otro dispositivo";
+      expect(
+        model.groups[0].rows.map((row) => [row.task.id, placeLabelFor(row.place, language, false)]),
+      ).toEqual([
+        ["named", "Another device"],
+        ["unnamed", fallback],
+        ["missing", fallback],
+      ]);
+    },
+  );
 });
 
 describe("helpers", () => {
@@ -207,6 +292,91 @@ describe("helpers", () => {
     );
     expect(originFactLabel({ kind: "background", label: "Started by Heartbeat" })).toBe(
       "Heartbeat",
+    );
+  });
+});
+
+describe("Spanish labels", () => {
+  function buildEs(
+    tasks: Task[],
+    filters: Partial<WorkFilters> = {},
+    attention: AttentionItem[] = [],
+  ) {
+    return buildWorkModel({
+      tasks,
+      workspaces,
+      attention,
+      context,
+      filters: { ...DEFAULT_WORK_FILTERS, ...filters },
+      language: "es-ES",
+    });
+  }
+
+  it("labels run statuses with the shared Spanish vocabulary", () => {
+    const model = buildEs([
+      task("waiting", { status: "paused", terminalStatus: "needs_user_action" }),
+      task("running", { status: "executing" }),
+      task("failed", { status: "failed" }),
+      task("partial", { terminalStatus: "partial_success" }),
+      task("cancelled", { status: "cancelled" }),
+      task("done", { terminalStatus: "ok" }),
+    ]);
+    expect(model.groups[0].rows.map((row) => row.statusLabel)).toEqual([
+      "Respuesta necesaria",
+      "En ejecución",
+      "Fallido",
+      "Parcialmente completado",
+      "Cancelado",
+      "Completado",
+    ]);
+  });
+
+  it("names the project groups in Spanish", () => {
+    expect(buildEs([task("scratch", { workspaceId: "tmp" })]).groups[0].label).toBe("Sin proyecto");
+    const unnamed = buildWorkModel({
+      tasks: [task("u")],
+      workspaces: [{ id: "proj", name: "", path: "/Users/me/proj" } as Workspace],
+      attention: [],
+      context,
+      filters: DEFAULT_WORK_FILTERS,
+      language: "es-ES",
+    });
+    expect(unnamed.groups[0].label).toBe("Proyecto sin título");
+  });
+
+  it("summarizes groups and maps origins and local places in Spanish", () => {
+    const group = buildEs([
+      task("w", { status: "paused", terminalStatus: "needs_user_action" }),
+      task("r", { status: "executing" }),
+    ]).groups[0];
+    expect(workGroupSummary(group, "es-ES")).toBe("1 necesita tu atención · 1 en ejecución");
+    expect(workGroupSummary(buildEs([task("d")]).groups[0], "es-ES")).toBe("1 sesión");
+    const questions = buildEs([task("q", { status: "executing" })], {}, [
+      {
+        id: "question:q",
+        kind: "question",
+        state: "3 questions",
+        title: "Pick a tone",
+        taskId: "q",
+        createdAt: NOW,
+        urgent: true,
+      } as unknown as AttentionItem,
+    ]);
+    expect(questions.groups[0].rows[0].statusLabel).toBe("3 preguntas");
+    expect(originFactLabel({ kind: "schedule", label: "Started by a schedule" }, "es-ES")).toBe(
+      "Una tarea programada",
+    );
+    expect(originFactLabel({ kind: "background", label: "Started by Heartbeat" }, "es-ES")).toBe(
+      "Heartbeat",
+    );
+    expect(originChipLabelFor("Started by a schedule", "es-ES")).toBe(
+      "Iniciado por una tarea programada",
+    );
+    expect(originChipLabelFor("Started by someone", "es-ES")).toBe("Started by someone");
+    expect(originChipLabelFor("constructor", "es-ES")).toBe("constructor");
+    expect(placeLabelFor({ kind: "local", label: "This Mac" }, "es-ES", true)).toBe("Este Mac");
+    expect(placeLabelFor({ kind: "local", label: "This computer" }, "es-ES", false)).toBe(
+      "Este equipo",
     );
   });
 });

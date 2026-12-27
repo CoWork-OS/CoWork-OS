@@ -1,5 +1,7 @@
 import type { AttentionItem } from "../../shared/attention";
 import type { BotWorkView } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 /**
  * The bot surfaces (Bots home, the bot work dialog and the bot details rail) take "Needs you"
@@ -51,10 +53,12 @@ export function withQueueNeedsYou(
 }
 
 /** The one line under a queue item in a bot's Needs you list. */
-export function botAttentionLine(item: AttentionItem): string {
-  if (item.kind === "approval") return "Waiting for your approval";
+export function botAttentionLine(item: AttentionItem, language: SupportedLanguage = "en"): string {
+  if (item.kind === "approval") return translate(language, "bots.attention.approval");
   if (item.kind === "question") {
-    return item.state === "Question" ? "Has a question for you" : `Has ${item.state} for you`;
+    return item.state === "Question"
+      ? translate(language, "bots.attention.question")
+      : translate(language, "bots.attention.hasState", { state: item.state });
   }
   return item.detail ?? item.state;
 }

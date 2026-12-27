@@ -1,8 +1,11 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useLanguage } from "../../../i18n/useLanguage";
 import type { HomeToday, HomeTodayCard } from "../../../utils/home-today";
 import { CalmHomeToday } from "../CalmHomeToday";
+
+vi.mock("../../../i18n/useLanguage", () => ({ useLanguage: vi.fn(() => "en") }));
 
 type Props = ComponentProps<typeof CalmHomeToday>;
 
@@ -111,5 +114,31 @@ describe("CalmHomeToday preview", () => {
       today: { needsYou: [rated, card("b")], idea: null, handled: [] },
     });
     expect(html).not.toContain("Everything waiting");
+  });
+});
+
+describe("CalmHomeToday first-level labels", () => {
+  beforeEach(() => {
+    vi.mocked(useLanguage).mockReturnValue("en");
+  });
+
+  it("keeps the first-level labels in English by default", () => {
+    const html = render({ feedEnabled: true });
+    expect(html).toContain('aria-label="Needs you"');
+    expect(html).toContain("Show 1 more");
+  });
+
+  it("translates the labels to Spanish and keeps the card data", () => {
+    vi.mocked(useLanguage).mockReturnValue("es-ES");
+    const html = render({ feedEnabled: true });
+    expect(html).toContain('aria-label="Todo lo pendiente"');
+    expect(html).toContain('aria-label="Requiere tu atención"');
+    expect(html).toContain('aria-label="Gestionado"');
+    expect(html).toContain("Mostrar 1 más");
+    expect(html).toContain('lang="es-ES"');
+    expect(html).not.toContain('lang="en"');
+    // User and card data keep their original text.
+    expect(html).toContain("Write the release notes");
+    expect(html).toContain("Started");
   });
 });

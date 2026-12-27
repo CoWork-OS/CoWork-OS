@@ -1,6 +1,12 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { Globe, MessageSquare, Plus, Settings, X } from "lucide-react";
 import type { Task } from "../../../shared/types";
+import { appShellCopy } from "../../i18n/app-shell";
+import { sidebarCopy } from "../../i18n/sidebar";
+import type { SupportedLanguage } from "../../i18n";
+import { sidebarDestinationLabel } from "../../i18n/sidebar-rail";
+
 import type { SessionTabsStore } from "../../hooks/useSessionTabs";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import { getTabDestination } from "../../utils/session-tabs";
@@ -25,23 +31,32 @@ const VIEW_DESTINATIONS: Readonly<Record<string, SidebarDestinationId>> = {
   missionControl: "missionControl",
 };
 
+type TabsCopy = (typeof appShellCopy)["en"]["tabs"];
+
 const OTHER_PAGES: Readonly<
-  Record<string, { label: string; icon: ComponentType<{ size?: number }> }>
+  Record<string, { label: "settings" | "browser"; icon: ComponentType<{ size?: number }> }>
 > = {
-  settings: { label: "Settings", icon: Settings },
-  browser: { label: "Browser", icon: Globe },
+  settings: { label: "settings", icon: Settings },
+  browser: { label: "browser", icon: Globe },
 };
 
-function describePage(view: string): {
+function describePage(
+  view: string,
+  tabs: TabsCopy,
+  language: SupportedLanguage,
+): {
   label: string;
   icon: ComponentType<{ size?: number; strokeWidth?: number }>;
 } {
   const destinationId = VIEW_DESTINATIONS[view];
   if (destinationId) {
-    const { label, icon } = getSidebarDestination(destinationId);
-    return { label, icon };
+    const destination = getSidebarDestination(destinationId);
+    return { label: sidebarDestinationLabel(destination, language), icon: destination.icon };
   }
-  return OTHER_PAGES[view] ?? { label: "Page", icon: MessageSquare };
+  const other = OTHER_PAGES[view];
+  return other
+    ? { label: tabs[other.label], icon: other.icon }
+    : { label: tabs.page, icon: MessageSquare };
 }
 
 export interface SessionTabStripProps {
@@ -71,6 +86,10 @@ function SessionTabStripImpl({
 }: SessionTabStripProps) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const listRef = useRef<HTMLDivElement>(null);
+  const { language, t } = useTranslation();
+  const tabs = appShellCopy[language].tabs;
+  const activityLabels = sidebarCopy[language].activityLabels;
+  const activityLabel = (label: string): string => activityLabels[label] ?? label;
   const tasksById = useMemo(() => {
     const byId = new Map<string, Task>();
     for (const task of botTasks ?? []) byId.set(task.id, task);
@@ -110,7 +129,7 @@ function SessionTabStripImpl({
         ref={listRef}
         className="session-tab-list"
         role="tablist"
-        aria-label="Open tabs"
+        aria-label={t("appShell.tabs.openTabs")}
         onWheel={(event) => {
           // A mouse wheel scrolls the row sideways.
           if (event.deltaX === 0 && event.deltaY !== 0)
@@ -122,13 +141,15 @@ function SessionTabStripImpl({
           const active = tab.id === state.activeId;
           const task = taskId ? tasksById.get(taskId) : undefined;
           const activity = task ? activityOf(task) : null;
-          const page = taskId ? null : describePage(view);
-          const title = taskId ? task?.title?.trim() || tab.title || "Session" : page!.label;
+          const page = taskId ? null : describePage(view, tabs, language);
+          const title = taskId
+            ? task?.title?.trim() || tab.title || t("appShell.tabs.session")
+            : page!.label;
           const PageIcon = page?.icon;
           const stateLabel = activity
             ? activity.category === "needs-you"
-              ? "Needs you"
-              : "Running"
+              ? t("appShell.tabs.needsYou")
+              : t("appShell.tabs.running")
             : null;
           return (
             <div
@@ -152,7 +173,7 @@ function SessionTabStripImpl({
                 className="session-tab-button"
                 aria-selected={active}
                 tabIndex={active ? 0 : -1}
-                title={activity ? `${title} · ${activity.label}` : title}
+                title={activity ? `${title} · ${activityLabel(activity.label)}` : title}
                 onClick={() => onSelectTab(tab.id)}
                 onKeyDown={(event) => {
                   if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
@@ -173,6 +194,7 @@ function SessionTabStripImpl({
                     className={`session-tab-mark session-tab-mark-${activity!.category}`}
                     role="img"
                     aria-label={stateLabel}
+                    lang={language}
                   />
                 ) : PageIcon ? (
                   <span className="session-tab-icon" aria-hidden="true">
@@ -186,8 +208,9 @@ function SessionTabStripImpl({
                   type="button"
                   className="session-tab-close"
                   tabIndex={-1}
-                  aria-label={`Close ${title}`}
-                  title="Close tab"
+                  aria-label={t("appShell.tabs.closeTabFor", { title })}
+                  title={t("appShell.tabs.closeTab")}
+                  lang={language}
                   onClick={() => onCloseTab(tab.id)}
                 >
                   <X size={13} strokeWidth={2} aria-hidden="true" />
@@ -200,8 +223,9 @@ function SessionTabStripImpl({
       <button
         type="button"
         className="session-tab-new"
-        aria-label="New tab"
-        title="New tab"
+        aria-label={t("appShell.tabs.newTab")}
+        title={t("appShell.tabs.newTab")}
+        lang={language}
         onClick={onNewTab}
       >
         <Plus size={15} strokeWidth={2} aria-hidden="true" />

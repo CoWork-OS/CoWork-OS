@@ -10,6 +10,9 @@
 
 import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type { Task, TaskEvent } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { localizeOutcomeLabel } from "./localized-status";
 import type { BaseTimelineItem } from "./task-event-derived";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { stripAgentRoleSuffix, type AgentRosterState } from "../../shared/subagent-presentation";
@@ -126,12 +129,15 @@ export function buildAgentLifecycleRows(
 export type AgentStatusTone = "running" | "queued" | "paused" | "done" | "failed";
 
 /** Short status chip for one agent. A lifecycle alone cannot award a green check. */
-export function describeAgentStatus(task: RunSnapshot): {
+export function describeAgentStatus(
+  task: RunSnapshot,
+  language: SupportedLanguage = "en",
+): {
   tone: AgentStatusTone;
   label: string;
 } {
   const outcome = classifyRunOutcome(task);
-  const label = outcome.label;
+  const label = localizeOutcomeLabel(language, outcome.label);
   if (outcome.successful) return { tone: "done", label };
   if (
     outcome.kind === "failed" ||
@@ -141,8 +147,8 @@ export function describeAgentStatus(task: RunSnapshot): {
     return { tone: "failed", label };
   if (outcome.kind === "active")
     return task.status === "pending" || task.status === "queued"
-      ? { tone: "queued", label: "Queued" }
-      : { tone: "running", label: "Working" };
+      ? { tone: "queued", label: translate(language, "conversationFlow.agentStatus.queued") }
+      : { tone: "running", label: translate(language, "conversationFlow.agentStatus.working") };
   if (
     outcome.kind === "waiting" &&
     (task.terminalStatus === "awaiting_verification" || task.outcomeReason === "cancelling")

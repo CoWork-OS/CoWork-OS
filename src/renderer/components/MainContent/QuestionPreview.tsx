@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { CommandRisk } from "../../../shared/types";
+import { useTranslation } from "../../i18n/useTranslation";
 import { CopyTextButton } from "../CommandOutput";
 import type { StructuredQuestion } from "./structured-input-flow";
 
@@ -60,6 +61,7 @@ export function CommandRisks({ preview }: { preview: StructuredQuestion["preview
 
 /** The exact content a question is about, shown verbatim. A long one is folded to its start. */
 export function QuestionPreview({ preview }: { preview: StructuredQuestion["preview"] }) {
+  const { language, t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!preview) return null;
   const { label, text, omittedChars } = preview;
@@ -107,8 +109,9 @@ export function QuestionPreview({ preview }: { preview: StructuredQuestion["prev
       )}
       {omittedChars ? (
         <p className="input-request-preview-note">
-          {omittedChars.toLocaleString()} more characters are not shown. Deny if you need to see all
-          of it.
+          {t("conversationCard.inputPrompt.previewNote", {
+            formattedCount: omittedChars.toLocaleString(language),
+          })}
         </p>
       ) : null}
     </figure>

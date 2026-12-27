@@ -1,3 +1,10 @@
+import type { SupportedLanguage } from "../../i18n";
+import {
+  translate,
+  translateList,
+  type CatalogStringKey,
+  type CatalogListPrefix,
+} from "../../i18n/catalog";
 import type { CommandMenuShortcutSpec } from "./command-menu-model";
 
 /**
@@ -14,7 +21,13 @@ interface ShortcutKeys {
   other?: string;
 }
 
-interface ShortcutDefinition extends Omit<CommandMenuShortcutSpec, "keys"> {
+interface ShortcutDefinition extends Omit<
+  CommandMenuShortcutSpec,
+  "keys" | "title" | "where" | "keywords"
+> {
+  title: Extract<CatalogStringKey, `keyboardShortcut.${string}.title`>;
+  where: Extract<CatalogStringKey, `keyboardShortcut.${string}.where`>;
+  keywords?: Extract<CatalogListPrefix, `keyboardShortcut.${string}.keywords`>;
   keys: ShortcutKeys;
 }
 
@@ -25,290 +38,346 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
   // Anywhere in the app window
   {
     id: "command-menu",
-    title: "Open the command menu",
+    title: "keyboardShortcut.command-menu.title",
     keys: mod("⌘K", "Ctrl+K"),
-    where: "Anywhere",
-    keywords: ["search", "find", "palette", "jump", "files"],
+    where: "keyboardShortcut.command-menu.where",
+    keywords: "keyboardShortcut.command-menu.keywords",
   },
   {
     id: "shortcut-list",
-    title: "Show keyboard shortcuts",
+    title: "keyboardShortcut.shortcut-list.title",
     keys: mod("⌘/", "Ctrl+/"),
-    where: "Anywhere",
-    keywords: ["keys", "hotkeys", "help", "list"],
+    where: "keyboardShortcut.shortcut-list.where",
+    keywords: "keyboardShortcut.shortcut-list.keywords",
   },
   {
     id: "next-attention",
-    title: "Next session that needs you",
+    title: "keyboardShortcut.next-attention.title",
     keys: mod("⌘⇧U", "Ctrl+Shift+U"),
-    where: "Anywhere",
-    keywords: ["unread", "attention", "waiting", "approval", "question", "finished"],
+    where: "keyboardShortcut.next-attention.where",
+    keywords: "keyboardShortcut.next-attention.keywords",
     action: { type: "next-attention-session" },
   },
   {
     id: "session-position",
-    title: "Open session 1–9 in the sidebar list",
+    title: "keyboardShortcut.session-position.title",
     keys: mod("⌃1 … ⌃9", "Alt+1 … Alt+9"),
-    where: "Anywhere",
-    keywords: ["jump", "switch", "chat", "number"],
+    where: "keyboardShortcut.session-position.where",
+    keywords: "keyboardShortcut.session-position.keywords",
   },
   {
     id: "rail-position",
-    title: "Open sidebar destination 1–9",
+    title: "keyboardShortcut.rail-position.title",
     keys: mod("⌘1 … ⌘9", "Ctrl+1 … Ctrl+9"),
-    where: "Anywhere",
-    keywords: ["rail", "navigate", "inbox", "home", "number"],
+    where: "keyboardShortcut.rail-position.where",
+    keywords: "keyboardShortcut.rail-position.keywords",
   },
   {
     id: "session-tab-next",
-    title: "Next or previous tab",
+    title: "keyboardShortcut.session-tab-next.title",
     keys: mod("⌥⌘→ / ⌥⌘←", "Ctrl+PageDown / Ctrl+PageUp"),
-    where: "Anywhere, with two or more tabs open",
-    keywords: ["tabs", "switch", "session", "page"],
+    where: "keyboardShortcut.session-tab-next.where",
+    keywords: "keyboardShortcut.session-tab-next.keywords",
   },
   {
     id: "session-tab-number",
-    title: "Go to tab 1–8, or the last tab",
+    title: "keyboardShortcut.session-tab-number.title",
     keys: mod("⌥⌘1 … ⌥⌘9", "Ctrl+Shift+1 … Ctrl+Shift+9"),
-    where: "Anywhere, with two or more tabs open",
-    keywords: ["tabs", "jump", "number"],
+    where: "keyboardShortcut.session-tab-number.where",
+    keywords: "keyboardShortcut.session-tab-number.keywords",
   },
   {
     id: "session-tab-close",
-    title: "Close tab",
+    title: "keyboardShortcut.session-tab-close.title",
     keys: mod("⌥⌘W", "Ctrl+Shift+W"),
-    where: "Anywhere, with two or more tabs open",
-    keywords: ["tabs", "session"],
+    where: "keyboardShortcut.session-tab-close.where",
+    keywords: "keyboardShortcut.session-tab-close.keywords",
   },
   {
     id: "new-session",
-    title: "New session",
+    title: "keyboardShortcut.new-session.title",
     keys: { mac: "⌘N" },
-    where: "Anywhere",
-    keywords: ["new task", "create", "chat"],
+    where: "keyboardShortcut.new-session.where",
+    keywords: "keyboardShortcut.new-session.keywords",
     action: { type: "new-session" },
   },
   {
     id: "settings",
-    title: "Open Settings",
+    title: "keyboardShortcut.settings.title",
     keys: { mac: "⌘," },
-    where: "Anywhere",
-    keywords: ["preferences", "options"],
+    where: "keyboardShortcut.settings.where",
+    keywords: "keyboardShortcut.settings.keywords",
     action: { type: "open-settings" },
   },
   {
     id: "quick-task",
-    title: "Quick task window",
+    title: "keyboardShortcut.quick-task.title",
     keys: mod("⌘⇧Space", "Ctrl+Shift+Space"),
-    where: "From any app",
-    keywords: ["global", "hotkey", "quick input"],
+    where: "keyboardShortcut.quick-task.where",
+    keywords: "keyboardShortcut.quick-task.keywords",
   },
   {
     id: "window-capture",
-    title: "Attach the window in front to your message",
+    title: "keyboardShortcut.window-capture.title",
     keys: { mac: "⌘⇧2" },
-    where: "From any app",
-    keywords: ["screenshot", "capture", "window", "screen", "attach"],
+    where: "keyboardShortcut.window-capture.where",
+    keywords: "keyboardShortcut.window-capture.keywords",
   },
   {
     id: "dictation",
-    title: "Dictate into the app in front (when turned on)",
+    title: "keyboardShortcut.dictation.title",
     keys: { mac: "⌃⇧Space" },
-    where: "From any app",
-    keywords: ["dictation", "voice", "speech", "microphone", "talk", "type"],
+    where: "keyboardShortcut.dictation.where",
+    keywords: "keyboardShortcut.dictation.keywords",
   },
   {
     id: "voice-task",
-    title: "Start or steer a session by voice (when turned on)",
+    title: "keyboardShortcut.voice-task.title",
     keys: { mac: "⌃⇧Return" },
-    where: "From any app",
-    keywords: ["voice", "speech", "microphone", "talk", "task", "session", "steer", "background"],
+    where: "keyboardShortcut.voice-task.where",
+    keywords: "keyboardShortcut.voice-task.keywords",
   },
   {
     id: "rail-reorder",
-    title: "Move a sidebar destination up or down",
+    title: "keyboardShortcut.rail-reorder.title",
     keys: mod("⌥↑ / ⌥↓", "Alt+↑ / Alt+↓"),
-    where: "Sidebar rail, with a destination focused",
-    keywords: ["reorder", "rail"],
+    where: "keyboardShortcut.rail-reorder.where",
+    keywords: "keyboardShortcut.rail-reorder.keywords",
   },
   {
     id: "toggle-browser",
-    title: "Open the browser, or switch between side and full view",
+    title: "keyboardShortcut.toggle-browser.title",
     keys: mod("⌘⇧B", "Ctrl+Shift+B"),
-    where: "Session",
-    keywords: ["web", "workbench", "fullscreen"],
+    where: "keyboardShortcut.toggle-browser.where",
+    keywords: "keyboardShortcut.toggle-browser.keywords",
   },
   {
     id: "find-in-session",
-    title: "Find in session",
+    title: "keyboardShortcut.find-in-session.title",
     keys: mod("⌘F", "Ctrl+F"),
-    where: "Session",
-    keywords: ["search", "messages", "transcript", "next match"],
+    where: "keyboardShortcut.find-in-session.where",
+    keywords: "keyboardShortcut.find-in-session.keywords",
   },
 
   // Composer
-  { id: "send", title: "Send message", keys: same("Enter"), where: "Composer" },
+  {
+    id: "send",
+    title: "keyboardShortcut.send.title",
+    keys: same("Enter"),
+    where: "keyboardShortcut.send.where",
+  },
   {
     id: "newline",
-    title: "New line",
+    title: "keyboardShortcut.newline.title",
     keys: mod("⇧Enter", "Shift+Enter"),
-    where: "Composer",
-    keywords: ["line break", "return"],
+    where: "keyboardShortcut.newline.where",
+    keywords: "keyboardShortcut.newline.keywords",
   },
   {
     id: "send-other-way",
-    title: "While the agent works: send the other way (steer now, or after this run)",
+    title: "keyboardShortcut.send-other-way.title",
     keys: mod("⌘Enter", "Ctrl+Enter"),
-    where: "Composer",
-    keywords: ["queue", "steer", "later", "after", "running", "interrupt"],
+    where: "keyboardShortcut.send-other-way.where",
+    keywords: "keyboardShortcut.send-other-way.keywords",
   },
   {
     id: "send-in-background",
-    title: "While the agent works: run the message in a new background session",
+    title: "keyboardShortcut.send-in-background.title",
     keys: mod("⌘⇧Enter", "Ctrl+Shift+Enter"),
-    where: "Composer",
-    keywords: ["background", "parallel", "fork", "running", "side", "new session"],
+    where: "keyboardShortcut.send-in-background.where",
+    keywords: "keyboardShortcut.send-in-background.keywords",
   },
   {
     id: "accept-suggestion",
-    title: "Accept the suggested prompt",
+    title: "keyboardShortcut.accept-suggestion.title",
     keys: same("Tab"),
-    where: "Empty composer",
-    keywords: ["prediction", "autocomplete"],
+    where: "keyboardShortcut.accept-suggestion.where",
+    keywords: "keyboardShortcut.accept-suggestion.keywords",
   },
   {
     id: "dismiss-suggestion",
-    title: "Dismiss the suggested prompt",
+    title: "keyboardShortcut.dismiss-suggestion.title",
     keys: same("Esc"),
-    where: "Empty composer",
-    keywords: ["prediction"],
+    where: "keyboardShortcut.dismiss-suggestion.where",
+    keywords: "keyboardShortcut.dismiss-suggestion.keywords",
   },
   {
     id: "question-option",
-    title: "Highlight an answer (Enter picks it)",
+    title: "keyboardShortcut.question-option.title",
     keys: same("A … D / 1 … 4"),
-    where: "Question card",
-    keywords: ["option", "choice", "approval"],
+    where: "keyboardShortcut.question-option.where",
+    keywords: "keyboardShortcut.question-option.keywords",
   },
   {
     id: "question-step",
-    title: "Previous or next question",
+    title: "keyboardShortcut.question-step.title",
     keys: same("← / →"),
-    where: "Question card",
+    where: "keyboardShortcut.question-step.where",
   },
 
   // Built-in browser
-  { id: "browser-new-tab", title: "New tab", keys: mod("⌘T", "Ctrl+T"), where: "Browser" },
+  {
+    id: "browser-new-tab",
+    title: "keyboardShortcut.browser-new-tab.title",
+    keys: mod("⌘T", "Ctrl+T"),
+    where: "keyboardShortcut.browser-new-tab.where",
+  },
   {
     id: "browser-reopen-tab",
-    title: "Reopen closed tab",
+    title: "keyboardShortcut.browser-reopen-tab.title",
     keys: mod("⌘⇧T", "Ctrl+Shift+T"),
-    where: "Browser",
+    where: "keyboardShortcut.browser-reopen-tab.where",
   },
-  { id: "browser-close-tab", title: "Close tab", keys: mod("⌘W", "Ctrl+W"), where: "Browser" },
+  {
+    id: "browser-close-tab",
+    title: "keyboardShortcut.browser-close-tab.title",
+    keys: mod("⌘W", "Ctrl+W"),
+    where: "keyboardShortcut.browser-close-tab.where",
+  },
   {
     id: "browser-next-tab",
-    title: "Next or previous tab",
+    title: "keyboardShortcut.browser-next-tab.title",
     keys: mod("⌃Tab / ⌃⇧Tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
-    where: "Browser",
+    where: "keyboardShortcut.browser-next-tab.where",
   },
   {
     id: "browser-tab-number",
-    title: "Go to tab 1–8, or the last tab",
+    title: "keyboardShortcut.browser-tab-number.title",
     keys: mod("⌘1 … ⌘9", "Ctrl+1 … Ctrl+9"),
-    where: "Browser",
+    where: "keyboardShortcut.browser-tab-number.where",
   },
   {
     id: "browser-address",
-    title: "Focus the address bar",
+    title: "keyboardShortcut.browser-address.title",
     keys: mod("⌘L", "Ctrl+L"),
-    where: "Browser",
-    keywords: ["url", "location"],
+    where: "keyboardShortcut.browser-address.where",
+    keywords: "keyboardShortcut.browser-address.keywords",
   },
   {
     id: "browser-reload",
-    title: "Reload, or hard reload",
+    title: "keyboardShortcut.browser-reload.title",
     keys: mod("⌘R / ⌘⇧R", "Ctrl+R / Ctrl+Shift+R"),
-    where: "Browser",
-    keywords: ["refresh"],
+    where: "keyboardShortcut.browser-reload.where",
+    keywords: "keyboardShortcut.browser-reload.keywords",
   },
   {
     id: "browser-history",
-    title: "Back or forward",
+    title: "keyboardShortcut.browser-history.title",
     keys: mod("⌘[ / ⌘]", "Ctrl+[ / Ctrl+]"),
-    where: "Browser",
-    keywords: ["history"],
+    where: "keyboardShortcut.browser-history.where",
+    keywords: "keyboardShortcut.browser-history.keywords",
   },
   {
     id: "browser-find",
-    title: "Find in page, next, previous",
+    title: "keyboardShortcut.browser-find.title",
     keys: mod("⌘F / ⌘G / ⌘⇧G", "Ctrl+F / Ctrl+G / Ctrl+Shift+G"),
-    where: "Browser",
-    keywords: ["search"],
+    where: "keyboardShortcut.browser-find.where",
+    keywords: "keyboardShortcut.browser-find.keywords",
   },
   {
     id: "browser-zoom",
-    title: "Zoom in, out, reset",
+    title: "keyboardShortcut.browser-zoom.title",
     keys: mod("⌘= / ⌘- / ⌘0", "Ctrl+= / Ctrl+- / Ctrl+0"),
-    where: "Browser",
+    where: "keyboardShortcut.browser-zoom.where",
   },
 
   // Panels and viewers
   {
     id: "inbox-move",
-    title: "Next or previous thread",
+    title: "keyboardShortcut.inbox-move.title",
     keys: same("J / K"),
-    where: "Inbox",
-    keywords: ["mail", "email"],
+    where: "keyboardShortcut.inbox-move.where",
+    keywords: "keyboardShortcut.inbox-move.keywords",
   },
-  { id: "inbox-archive", title: "Archive thread", keys: same("E"), where: "Inbox" },
-  { id: "inbox-trash", title: "Move thread to trash", keys: same("#"), where: "Inbox" },
-  { id: "inbox-draft", title: "Draft a reply", keys: same("D"), where: "Inbox" },
+  {
+    id: "inbox-archive",
+    title: "keyboardShortcut.inbox-archive.title",
+    keys: same("E"),
+    where: "keyboardShortcut.inbox-archive.where",
+  },
+  {
+    id: "inbox-trash",
+    title: "keyboardShortcut.inbox-trash.title",
+    keys: same("#"),
+    where: "keyboardShortcut.inbox-trash.where",
+  },
+  {
+    id: "inbox-draft",
+    title: "keyboardShortcut.inbox-draft.title",
+    keys: same("D"),
+    where: "keyboardShortcut.inbox-draft.where",
+  },
   {
     id: "video-play",
-    title: "Play or pause",
+    title: "keyboardShortcut.video-play.title",
     keys: same("Space / K"),
-    where: "Video player",
+    where: "keyboardShortcut.video-play.where",
   },
   {
     id: "video-seek",
-    title: "Back or forward 10 s, 5 s",
+    title: "keyboardShortcut.video-seek.title",
     keys: same("J / L, ← / →"),
-    where: "Video player",
+    where: "keyboardShortcut.video-seek.where",
   },
-  { id: "video-volume", title: "Volume", keys: same("↑ / ↓"), where: "Video player" },
-  { id: "video-frame", title: "Step one frame", keys: same(", / ."), where: "Video player" },
+  {
+    id: "video-volume",
+    title: "keyboardShortcut.video-volume.title",
+    keys: same("↑ / ↓"),
+    where: "keyboardShortcut.video-volume.where",
+  },
+  {
+    id: "video-frame",
+    title: "keyboardShortcut.video-frame.title",
+    keys: same(", / ."),
+    where: "keyboardShortcut.video-frame.where",
+  },
   {
     id: "video-toggles",
-    title: "Mute, full screen, loop",
+    title: "keyboardShortcut.video-toggles.title",
     keys: same("M / F / R"),
-    where: "Video player",
+    where: "keyboardShortcut.video-toggles.where",
   },
   {
     id: "image-zoom",
-    title: "Zoom in, out, reset",
+    title: "keyboardShortcut.image-zoom.title",
     keys: same("+ / - / 0"),
-    where: "Image viewer",
+    where: "keyboardShortcut.image-zoom.where",
   },
   {
     id: "slides-step",
-    title: "Previous or next slide",
+    title: "keyboardShortcut.slides-step.title",
     keys: same("← / →"),
-    where: "Presentation",
+    where: "keyboardShortcut.slides-step.where",
   },
   {
     id: "canvas-keys",
-    title: "Refresh, pause, copy, save, history, console",
+    title: "keyboardShortcut.canvas-keys.title",
     keys: same("R / P / C / S / H / L"),
-    where: "Live Canvas preview, focused",
+    where: "keyboardShortcut.canvas-keys.where",
   },
 ];
 
-/** The shortcut list for this platform. Mac-only shortcuts are left out elsewhere. */
-export function buildKeyboardShortcuts(isMac: boolean): CommandMenuShortcutSpec[] {
-  return SHORTCUTS.flatMap(({ keys, ...rest }) => {
+/**
+ * The shortcut list for this platform. Mac-only shortcuts are left out elsewhere.
+ * When the language has its own copy, titles, places and keywords come from it;
+ * keywords are merged with the English ones so search works in both languages.
+ */
+export function buildKeyboardShortcuts(
+  isMac: boolean,
+  language: SupportedLanguage = "en",
+): CommandMenuShortcutSpec[] {
+  return SHORTCUTS.flatMap(({ keys, title, where, keywords, ...rest }) => {
     const shown = isMac ? keys.mac : keys.other;
-    return shown ? [{ ...rest, keys: shown }] : [];
+    if (!shown) return [];
+    return [
+      {
+        ...rest,
+        keys: shown,
+        title: translate(language, title),
+        where: translate(language, where),
+        ...(keywords ? { keywords: translateList(language, keywords) } : {}),
+      },
+    ];
   });
 }
 

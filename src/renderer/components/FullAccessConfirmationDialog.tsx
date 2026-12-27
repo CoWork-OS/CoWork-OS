@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { useModalDialog } from "./ModalDialog";
 import { AlertTriangle, FolderOpen, Globe, ShieldAlert, Terminal } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
@@ -31,11 +32,12 @@ export function FullAccessConfirmationDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t, language } = useTranslation();
   const card = useRef<HTMLDivElement>(null);
   useModalDialog(card, onCancel);
 
   return (
-    <div className="full-access-overlay">
+    <div className="full-access-overlay" lang={language}>
       <div
         ref={card}
         tabIndex={-1}
@@ -50,22 +52,19 @@ export function FullAccessConfirmationDialog({
             <ShieldAlert size={24} aria-hidden="true" />
           </div>
           <div>
-            <span className="full-access-eyebrow">CoWork OS · Access profile</span>
-            <h2 id="full-access-title">Turn on Full access?</h2>
+            <span className="full-access-eyebrow">{t("fullAccessConfirmation.eyebrow")}</span>
+            <h2 id="full-access-title">{t("fullAccessConfirmation.title")}</h2>
           </div>
         </div>
-        <p id="full-access-description">
-          CoWork OS will be able to run commands, use the internet, and read and change files across
-          this computer without asking for approval for each action. This includes:
-        </p>
+        <p id="full-access-description">{t("fullAccessConfirmation.description")}</p>
         <div className="full-access-capabilities">
           <div>
             <span className="full-access-capability-icon">
               <FolderOpen size={20} aria-hidden="true" />
             </span>
             <section>
-              <strong>Files and folders</strong>
-              <p>Read, create, modify, upload, or delete files.</p>
+              <strong>{t("fullAccessConfirmation.filesTitle")}</strong>
+              <p>{t("fullAccessConfirmation.filesDescription")}</p>
             </section>
           </div>
           <div>
@@ -73,8 +72,8 @@ export function FullAccessConfirmationDialog({
               <Terminal size={20} aria-hidden="true" />
             </span>
             <section>
-              <strong>Terminal commands</strong>
-              <p>Run commands, install software, and change system settings.</p>
+              <strong>{t("fullAccessConfirmation.terminalTitle")}</strong>
+              <p>{t("fullAccessConfirmation.terminalDescription")}</p>
             </section>
           </div>
           <div>
@@ -82,27 +81,18 @@ export function FullAccessConfirmationDialog({
               <Globe size={20} aria-hidden="true" />
             </span>
             <section>
-              <strong>Internet and connected apps</strong>
-              <p>
-                Access websites, send data, and control enabled apps, including through computer
-                use.
-              </p>
+              <strong>{t("fullAccessConfirmation.internetTitle")}</strong>
+              <p>{t("fullAccessConfirmation.internetDescription")}</p>
             </section>
           </div>
         </div>
-        <p id="full-access-risk">
-          This can cause loss or exposure of sensitive data. Malicious content can trick an agent
-          into taking unintended actions (prompt injection). You can turn Full access off at any
-          time. Explicit deny rules, administrator policies, and operating system permissions still
-          apply. Actions that require separate consent may be blocked, including certain deletes,
-          data exports, and dangerous commands.
-        </p>
+        <p id="full-access-risk">{t("fullAccessConfirmation.risk")}</p>
         <div className="full-access-actions">
           <button type="button" onClick={onCancel}>
-            Cancel
+            {t("fullAccessConfirmation.cancel")}
           </button>
           <button type="button" className="full-access-confirm" onClick={onConfirm}>
-            <AlertTriangle size={16} aria-hidden="true" /> Confirm
+            <AlertTriangle size={16} aria-hidden="true" /> {t("fullAccessConfirmation.confirm")}
           </button>
         </div>
       </div>

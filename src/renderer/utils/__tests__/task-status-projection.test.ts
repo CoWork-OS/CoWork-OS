@@ -713,3 +713,167 @@ describe("plainStepDescription", () => {
     expect(plainStepDescription("snake_case_name")).toBe("snake_case_name");
   });
 });
+
+describe("activity and status projections es-ES", () => {
+  const L = "es-ES" as const;
+
+  it("localizes the status strip labels and keeps the state machine identical", () => {
+    const base = {
+      events: [
+        event("check", 1, "verification_started"),
+        event("verified", 2, "verification_passed"),
+      ],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    };
+    const en = deriveTaskStatusStrip({
+      ...base,
+      task: { id: "task-1", status: "executing" } as Any,
+    });
+    const es = deriveTaskStatusStrip({
+      ...base,
+      task: { id: "task-1", status: "executing" } as Any,
+      language: L,
+    });
+    expect(en.verificationLabel).toBe("Verification passed");
+    expect(es.verificationLabel).toBe("Verificación superada");
+    expect(es.state).toBe(en.state);
+    expect(es.primaryLabel).toBe("Trabajando");
+    expect(en.primaryLabel).toBe("Working");
+
+    const paused = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "paused", updatedAt: 1_000 } as Any,
+      events: [],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+      language: L,
+    });
+    expect(paused.primaryLabel).toBe("En pausa");
+  });
+
+  it("localizes plan ordinals and approval waits", () => {
+    const model = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "executing" } as Any,
+      events: [],
+      planSteps: [
+        { id: "one", description: "Primero", status: "completed" },
+        { id: "two", description: "Segundo", status: "in_progress" },
+      ],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+      language: L,
+    });
+    expect(model.primaryLabel).toBe("Paso 2 / 2");
+
+    const approval = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "executing" } as Any,
+      events: [event("ask", 1, "approval_requested", { approval: { type: "tool" } })],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+      language: L,
+    });
+    expect(approval.state).toBe("waiting_for_approval");
+    expect(approval.primaryLabel).toBe("Necesita aprobación");
+  });
+
+  it("localizes activity group summaries and tool labels", () => {
+    const groups = deriveActivityGroups({
+      timelineItems: [
+        {
+          kind: "action_block",
+          blockId: "incomplete",
+          timestamp: 1_001,
+          events: [event("write", 1, "tool_call", { tool: "write_file" })],
+        },
+      ],
+      planSteps: [],
+      task: { id: "task-1", status: "interrupted" } as Any,
+      language: L,
+    });
+    expect(groups).toMatchObject([{ status: "blocked", summary: "En espera" }]);
+    expect(groups[0]?.latestActivityLabel).toBe("Escribiendo un archivo");
+
+    const running = deriveActivityGroups({
+      timelineItems: [
+        {
+          kind: "action_block",
+          blockId: "active",
+          timestamp: 1_001,
+          events: [event("write", 1, "tool_call", { tool: "write_file" })],
+        },
+      ],
+      planSteps: [],
+      task: { id: "task-1", status: "executing" } as Any,
+      language: L,
+    });
+    expect(running[0]?.summary).toBe("Trabajando");
+  });
+
+  it("does not pair En pausa with a Spanish in-progress label", () => {
+    const model = deriveTaskStatusStrip({
+      task: { id: "task-1", status: "paused", updatedAt: 1_000 } as Any,
+      events: [],
+      planSteps: [],
+      activityGroups: [
+        {
+          id: "g",
+          status: "running",
+          summary: "Trabajando",
+          latestActivityLabel: "Escribiendo un archivo",
+        } as Any,
+      ],
+      outcomeMetrics: [],
+      outputSummary: null,
+      language: L,
+    });
+    expect(model.primaryLabel).toBe("En pausa");
+    expect(model.phaseLabel).toBeUndefined();
+  });
+
+  it("localizes model and provider retry labels", () => {
+    expect(
+      deriveModelRetryLabel(
+        [event("retry", 1, "llm_retry", { attempt: 2, maxRetries: 5, delayMs: 4000 })],
+        L,
+      ),
+    ).toBe("El proveedor del modelo no responde. Reintentando (2 de 5)");
+    expect(
+      deriveModelRetryLabel(
+        [
+          event("retry", 1, "llm_retry", {
+            attempt: 1,
+            maxRetries: 5,
+            providerReason: "rate_limited",
+          }),
+        ],
+        L,
+      ),
+    ).toBe("El proveedor del modelo está limitando las solicitudes. Reintentando (1 de 5)");
+
+    const queued = deriveTaskStatusStrip({
+      task: {
+        id: "task-1",
+        status: "queued",
+        updatedAt: 1_000,
+        error: "Transient provider error. Retry 2/2 in 30s.",
+      } as Any,
+      events: [],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+      language: L,
+    });
+    expect(queued.state).toBe("working");
+    expect(queued.phaseLabel).toBe(
+      "Error del proveedor del modelo. Reintentando en 30 s (intento 2 de 2)",
+    );
+  });
+});

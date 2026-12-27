@@ -1,3 +1,5 @@
+import { useTranslation } from "../../i18n/useTranslation";
+
 /** Browser preview explanations must never alter the native composer. */
 export function BrowserProfileNotice({
   notice,
@@ -6,12 +8,13 @@ export function BrowserProfileNotice({
   notice: string | null;
   onReview: () => void;
 }) {
+  const { language, t } = useTranslation();
   if (window.coworkBrowserHost !== true || !notice) return null;
   return (
-    <div className="permission-profile-notice" role="note">
+    <div className="permission-profile-notice" role="note" lang={language}>
       <span>{notice}</span>
       <button type="button" className="permission-profile-notice-action" onClick={onReview}>
-        Review profiles
+        {t("browserWorkbench.profileNotice.reviewProfiles")}
       </button>
     </div>
   );

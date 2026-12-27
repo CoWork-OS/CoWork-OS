@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 export interface BotDesktopFileEntry {
   path: string;
@@ -7,10 +9,12 @@ export interface BotDesktopFileEntry {
 }
 
 /** "1.2 MB", "840 KB", "12 bytes". */
-export function formatFileSize(bytes: number): string {
+export function formatFileSize(bytes: number, language: SupportedLanguage = "en"): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  return bytes === 1
+    ? translate(language, "bots.fileSize.bytes.one")
+    : translate(language, "bots.fileSize.bytes.many", { count: bytes });
 }
 
 /** The newest files in a bot's work folder on its own desktop, refreshed as it works. */

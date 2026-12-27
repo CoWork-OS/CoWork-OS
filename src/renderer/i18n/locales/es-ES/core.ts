@@ -406,6 +406,7 @@ export default {
   "appShell.tabs.settings": "Ajustes",
   "appShell.tabs.browser": "Navegador",
   "appShell.resize.sideConversation": "Redimensionar la conversación lateral",
+  "appShell.resize.secondOpinion": "Redimensionar la segunda opinión",
   "appShell.resize.workbenchSidebar": "Redimensionar la barra lateral del workbench",
   "appShell.workbench.backToConversation": "Volver a la conversación",
   "appShell.workbench.answerPendingQuestion":
@@ -656,6 +657,7 @@ export default {
   "sidebar.sessionRow.modeLabels.video": "Vídeo",
   "sidebar.workspaceMenu.actionsLabel": "Acciones del proyecto {label}",
   "sidebar.workspaceMenu.pin": "Fijar",
+  "sidebar.workspaceMenu.newSession": "Nueva sesión",
   "sidebar.workspaceMenu.unpin": "Dejar de fijar",
   "sidebar.workspaceMenu.edit": "Editar",
   "sidebar.workspaceMenu.planWork": "Planificar trabajo",

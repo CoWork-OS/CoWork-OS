@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
@@ -12,6 +13,8 @@ import {
 } from "lucide-react";
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
+import { commandMenuCopy } from "../../i18n/command-menu";
+
 import { ModalDialog } from "../ModalDialog";
 import {
   COMMAND_MENU_SCOPES,
@@ -39,6 +42,18 @@ const FILE_SEARCH_DELAY_MS = 120;
 const FILE_SEARCH_LIMIT = 50;
 const FILE_SEARCH_LIMIT_IN_ALL = 5;
 const LIST_ID = "command-menu-list";
+
+// The Settings section list lives in the lazily loaded Settings chunk; cache the module
+// so reopening the menu (or switching the language) does not repeat the dynamic import.
+let settingsModulePromise: Promise<typeof import("../Settings")> | null = null;
+
+function loadSettingsModule(): Promise<typeof import("../Settings")> {
+  settingsModulePromise ??= import("../Settings").catch((error: unknown) => {
+    settingsModulePromise = null;
+    throw error;
+  });
+  return settingsModulePromise;
+}
 
 export interface CommandMenuProps {
   /** Sessions already loaded in the app. */
@@ -93,6 +108,8 @@ export function CommandMenu({
 }: CommandMenuProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<CommandMenuScope>(initialScope);
+  const { language, t } = useTranslation();
+  const copy = commandMenuCopy[language];
   const [activeIndex, setActiveIndex] = useState(0);
   const [loadedSettingsIndex, setLoadedSettingsIndex] = useState<
     readonly CommandMenuSettingsEntry[]
@@ -114,12 +131,17 @@ export function CommandMenu({
   useEffect(() => {
     if (providedSettingsIndex) return;
     let cancelled = false;
-    void import("../Settings")
+    void loadSettingsModule()
       .then((module) => {
         if (cancelled) return;
         const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
         setLoadedSettingsIndex(
-          buildSettingsIndex(module.settingsSidebarItems, module.sidebarSearchEntries, isMac),
+          buildSettingsIndex(
+            module.settingsSidebarItems,
+            module.sidebarSearchEntries,
+            isMac,
+            language,
+          ),
         );
       })
       .catch(() => {
@@ -128,7 +150,7 @@ export function CommandMenu({
     return () => {
       cancelled = true;
     };
-  }, [providedSettingsIndex]);
+  }, [providedSettingsIndex, language]);
 
   const normalizedQuery = normalizeCommandMenuQuery(query);
   const wantsMessages = scope === "all" || scope === "messages";
@@ -234,6 +256,7 @@ export function CommandMenu({
         expandedMessageGroups,
         shortcuts,
         files: wantsFiles ? files : null,
+        copy,
       }),
     [
       scope,
@@ -248,6 +271,7 @@ export function CommandMenu({
       shortcuts,
       wantsFiles,
       files,
+      copy,
     ],
   );
   const items = useMemo(() => flattenCommandMenuSections(sections), [sections]);
@@ -306,28 +330,28 @@ export function CommandMenu({
 
   const emptyText = (() => {
     if (scope === "files") {
-      if (!workspaceId) return "Open a workspace to search its files.";
+      if (!workspaceId) return t("commandMenu.empty.openWorkspaceFiles");
       if (normalizedQuery.length < MIN_FILE_QUERY_LENGTH) {
-        return `Type at least ${MIN_FILE_QUERY_LENGTH} characters to search files.`;
+        return t("commandMenu.empty.minCharsFiles", { min: MIN_FILE_QUERY_LENGTH });
       }
-      if (searchingFiles) return "Searching files…";
+      if (searchingFiles) return t("commandMenu.empty.searchingFiles");
       return files?.partial
-        ? "No matching files. This folder is very large, so only part of it was searched."
-        : "No matching files";
+        ? t("commandMenu.empty.noMatchingFilesPartial")
+        : t("commandMenu.empty.noMatchingFiles");
     }
-    if (searchingMessages && wantsMessages) return "Searching messages…";
-    if (searchingFiles && wantsFiles) return "Searching files…";
-    if (scope === "messages" && !workspaceId) return "Open a workspace to search its messages.";
+    if (searchingMessages && wantsMessages) return t("commandMenu.empty.searchingMessages");
+    if (searchingFiles && wantsFiles) return t("commandMenu.empty.searchingFiles");
+    if (scope === "messages" && !workspaceId) return t("commandMenu.empty.openWorkspaceMessages");
     if (scope === "messages" && normalizedQuery.length < MIN_MESSAGE_QUERY_LENGTH) {
-      return `Type at least ${MIN_MESSAGE_QUERY_LENGTH} characters to search messages.`;
+      return t("commandMenu.empty.minCharsMessages", { min: MIN_MESSAGE_QUERY_LENGTH });
     }
-    return "No results";
+    return t("commandMenu.empty.noResults");
   })();
   // A very large folder is only partly searched; say so under the file results.
   const showPartialNote = scope === "files" && !!files?.partial && items.length > 0;
   const placeholder = filesAvailable
-    ? "Search sessions, files, actions, settings and messages"
-    : "Search sessions, actions, settings and messages";
+    ? t("commandMenu.placeholderWithFiles")
+    : t("commandMenu.placeholderWithoutFiles");
 
   return (
     <div
@@ -336,7 +360,11 @@ export function CommandMenu({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <ModalDialog className="command-menu" aria-label="Command menu" onClose={onClose}>
+      <ModalDialog
+        className="command-menu"
+        aria-label={t("commandMenu.dialogLabel")}
+        onClose={onClose}
+      >
         <div className="command-menu-input-row">
           <span className="command-menu-input-icon" aria-hidden="true">
             <Search size={16} strokeWidth={1.75} />
@@ -346,6 +374,7 @@ export function CommandMenu({
             className="command-menu-input"
             type="text"
             role="combobox"
+            lang={language}
             aria-label={placeholder}
             aria-expanded="true"
             aria-controls={LIST_ID}
@@ -368,7 +397,7 @@ export function CommandMenu({
               role="group"
               aria-label={section.label}
             >
-              <div className="command-menu-section-label" aria-hidden="true">
+              <div className="command-menu-section-label" aria-hidden="true" lang={language}>
                 {section.label}
               </div>
               {section.items.map((item) => {
@@ -380,6 +409,13 @@ export function CommandMenu({
                     id={`command-menu-${item.id}`}
                     data-item-id={item.id}
                     role="option"
+                    lang={
+                      item.kind === "action"
+                        ? item.language
+                        : item.kind === "setting"
+                          ? language
+                          : undefined
+                    }
                     aria-selected={selected}
                     aria-expanded={item.kind === "message-group" ? item.expanded : undefined}
                     aria-describedby={
@@ -414,7 +450,9 @@ export function CommandMenu({
                           <span className="command-menu-item-detail">{item.detail}</span>
                         )}
                         {item.kind === "message-group" && (
-                          <span className="command-menu-item-detail">{item.count} matches</span>
+                          <span className="command-menu-item-detail" lang={language}>
+                            {copy.matches(item.count)}
+                          </span>
                         )}
                       </span>
                       {item.subtitle && (
@@ -429,15 +467,24 @@ export function CommandMenu({
               })}
             </div>
           ))}
-          {items.length === 0 && <div className="command-menu-empty">{emptyText}</div>}
+          {items.length === 0 && (
+            <div className="command-menu-empty" lang={language}>
+              {emptyText}
+            </div>
+          )}
           {showPartialNote && (
-            <div className="command-menu-note">
-              This folder is very large, so only part of it was searched.
+            <div className="command-menu-note" lang={language}>
+              {t("commandMenu.partialNote")}
             </div>
           )}
         </div>
 
-        <div className="command-menu-scopes" role="tablist" aria-label="Search scope">
+        <div
+          className="command-menu-scopes"
+          role="tablist"
+          aria-label={t("commandMenu.searchScopeLabel")}
+          lang={language}
+        >
           {scopes.map((entry) => (
             <button
               key={entry.id}
@@ -450,7 +497,7 @@ export function CommandMenu({
                 inputRef.current?.focus();
               }}
             >
-              {entry.label}
+              {copy.scopes[entry.id]}
             </button>
           ))}
         </div>

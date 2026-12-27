@@ -1,4 +1,5 @@
 import { messageMenuRef } from "./message-menu-source";
+import { useTranslation } from "../../i18n/useTranslation";
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { createPortal, flushSync } from "react-dom";
@@ -7,6 +8,10 @@ import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
 import { projectTranscriptSearchRow, type TranscriptSearchJump } from "./transcript-search-jump";
 import { useSessionFind } from "../../hooks/useSessionFind";
 import { SessionFindBar } from "./SessionFindBar";
+import type { SupportedLanguage } from "../../i18n";
+
+import { conversationFlowCopy } from "../../i18n/conversation-flow";
+
 import { SessionCatchUpBanner } from "./SessionCatchUpBanner";
 import { TurnBookmarkButton } from "./TurnBookmarkButton";
 import { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
@@ -484,6 +489,9 @@ const TaskConversationRenderedRows = memo(
         container.scrollTop = container.scrollHeight;
       }
     }, [mainBodyRef, reasoningPanelSignature]);
+
+    const { language, t } = useTranslation();
+    const flowCopy = conversationFlowCopy[language];
 
     const historyPrependAnchorRef = useRef<{
       taskId: string | undefined;
@@ -1093,7 +1101,7 @@ const TaskConversationRenderedRows = memo(
       visibleRenderableFeedRowsLength: renderableFeedRows.length,
       isChatTask,
     });
-    const bootstrapProgressTitle = getBootstrapProgressTitle(task);
+    const bootstrapProgressTitle = getBootstrapProgressTitle(task, language);
     const bootstrapProgressTimeLabel =
       task && typeof task.createdAt === "number" && Number.isFinite(task.createdAt)
         ? formatTime(task.createdAt)
@@ -1146,9 +1154,14 @@ const TaskConversationRenderedRows = memo(
               gap: 12,
             }}
           >
-            <span>Inspecting the full transcript.</span>
-            <button type="button" className="action-block-show-all-btn" onClick={onBackToLiveView}>
-              Back to live view
+            <span lang={language}>{t("conversation.searchJump.inspectingTranscript")}</span>
+            <button
+              type="button"
+              className="action-block-show-all-btn"
+              lang={language}
+              onClick={onBackToLiveView}
+            >
+              {t("conversation.searchJump.backToLiveView")}
             </button>
           </div>
         )}
@@ -1156,13 +1169,13 @@ const TaskConversationRenderedRows = memo(
           <button
             type="button"
             className="activity-new-items timeline-new-activity"
+            lang={language}
             onClick={() => {
               onNewActivityCountChange?.(0);
               scrollToBottom();
             }}
           >
-            {newActivityCount} new activit
-            {newActivityCount === 1 ? "y" : "ies"}
+            {flowCopy.newActivity(newActivityCount)}
           </button>
         )}
         {/* One child of the flow, so its gap adds nothing to the space above the live line. */}
@@ -1180,7 +1193,12 @@ const TaskConversationRenderedRows = memo(
                 </span>
               }
               timeLabel={bootstrapProgressTimeLabel}
-              indicator={{ icon: Loader2, tone: "active", spin: true, label: "In progress" }}
+              indicator={{
+                icon: Loader2,
+                tone: "active",
+                spin: true,
+                label: t("conversationFlow.inProgress"),
+              }}
               expandable={false}
               expanded={false}
             />
@@ -1376,6 +1394,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   props: TaskConversationFlowProps,
 ) {
   const rendererPerfLoggingEnabled = props.rendererPerfLoggingEnabled;
+  const { language, t: translateUi } = useTranslation();
+  const flowCopy = conversationFlowCopy[language];
   const taskSwitchId = props.taskSwitchId;
   const hasMoreTimelineHistory = props.hasMoreTimelineHistory;
   const isLoadingTimelineHistory = props.isLoadingTimelineHistory;
@@ -2177,6 +2197,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         blockEvents.at(-1)?.id,
         events[0]?.id,
         verboseSteps,
+        language,
       ].join(":");
       const cached = row.timelineIndex < lastMessageIndex ? previousSummaries.get(blockId) : null;
       const summary =
@@ -2185,6 +2206,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           : buildActionBlockSummary(blockEvents, events, {
               isActive,
               showApprovalNarration: verboseSteps,
+              language,
             });
       // Worked out while the block could still change, it must not be kept for later.
       if (row.timelineIndex < lastMessageIndex) summaries.set(blockId, { signature, summary });
@@ -2342,6 +2364,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     events,
     getActionBlockRenderState,
     isTaskWorking,
+    language,
     parallelGroupsByAnchorEventId,
     searchRowKey,
     timelineItems,
@@ -2770,7 +2793,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               <span
                                 className="event-indicator-icon tone-success"
                                 aria-hidden="true"
-                                title="Done"
+                                title={translateUi("conversationFlow.done")}
                               >
                                 <CheckIcon size={12} strokeWidth={2} />
                               </span>
@@ -2782,7 +2805,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               )}
                             </div>
                             <div className="event-content completion-compact-content">
-                              <span className="completion-compact-label">Done</span>
+                              <span className="completion-compact-label" lang={language}>
+                                {translateUi("conversationFlow.done")}
+                              </span>
                               <span className="event-time-muted">
                                 {formatTime(event.timestamp)}
                               </span>
@@ -2835,6 +2860,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   // While the model is thinking or writing, its last action is over.
                   isActive: isActive && !showReasoningPanel,
                   showApprovalNarration: verboseSteps,
+                  language,
                 });
                 if (
                   !verboseSteps &&
@@ -2885,6 +2911,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         approvalReceipt: approvalReceipts.receiptByEventId.get(
                           lastVisibleRenderEvent.id,
                         ),
+                        language,
                       },
                     )
                   : undefined;
@@ -3119,7 +3146,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                     <span
                                       className="event-indicator-icon tone-success"
                                       aria-hidden="true"
-                                      title="Done"
+                                      title={translateUi("conversationFlow.done")}
                                     >
                                       <CheckIcon size={12} strokeWidth={2} />
                                     </span>
@@ -3131,7 +3158,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                     )}
                                   </div>
                                   <div className="event-content completion-compact-content">
-                                    <span className="completion-compact-label">Done</span>
+                                    <span className="completion-compact-label" lang={language}>
+                                      {translateUi("conversationFlow.done")}
+                                    </span>
                                     <span className="event-time-muted">
                                       {formatTime(event.timestamp)}
                                     </span>
@@ -3161,7 +3190,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               );
                           const compactSearchTitle = verboseSteps
                             ? null
-                            : getCompactSearchStepTitle(event, isTaskWorking && isLastChild);
+                            : getCompactSearchStepTitle(
+                                event,
+                                isTaskWorking && isLastChild,
+                                language,
+                              );
                           const eventTitle = compactSearchTitle ? (
                             <span>{compactSearchTitle}</span>
                           ) : fileChange ? (
@@ -3182,10 +3215,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 approvalReceipt: approvalReceipts.receiptByEventId.get(
                                   renderEvent.id,
                                 ),
+                                language,
                               },
                             )
                           );
-                          const eventRecapLine = getAgentLifecycleRecapLine(renderEvent);
+                          const eventRecapLine = getAgentLifecycleRecapLine(renderEvent, language);
                           const eventDetails = hasEventDetails(event)
                             ? renderEventDetails(event, voiceEnabled, markdownComponents, {
                                 workspacePath: workspace?.path,
@@ -3202,6 +3236,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 summaryMode: !verboseSteps,
                                 task,
                                 childTasks,
+                                language,
                                 commandOutputSessions:
                                   commandOutputSessionsByInsertIndex.get(eventIndex) ?? [],
                                 renderCommandOutput: renderCommandOutputs,
@@ -3500,10 +3535,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     <Fragment key={event.id || `event-${item.eventIndex}`}>
                       <details className="code-block-run-sent">
                         <summary>
-                          <span>Sent the output of</span>
+                          <span lang={language}>
+                            {translateUi("conversationFlow.sentTheOutputOf")}
+                          </span>
                           <code>{codeBlockRun.command.split("\n")[0]}</code>
                           {codeBlockRun.exitCode !== null && codeBlockRun.exitCode !== 0 && (
-                            <span>· exit code {codeBlockRun.exitCode}</span>
+                            <span lang={language}>
+                              {translateUi("conversationFlow.exitCode", {
+                                code: codeBlockRun.exitCode,
+                              })}
+                            </span>
                           )}
                         </summary>
                         <pre className="code-block-run-sent-text">{rawMessage}</pre>
@@ -3538,14 +3579,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         surfaceOrigin === "page" ||
                         surfaceOrigin === "browser_page" ||
                         surfaceOrigin === "suggested_task") && (
-                        <div className="user-message-surface-origin">
+                        <div className="user-message-surface-origin" lang={language}>
                           {surfaceOrigin === "page"
-                            ? "Sent from an interactive page"
+                            ? translateUi("conversationFlow.sentFromPage")
                             : surfaceOrigin === "browser_page"
-                              ? "Sent from the browser"
+                              ? translateUi("conversationFlow.sentFromBrowser")
                               : surfaceOrigin === "suggested_task"
-                                ? "Suggested task, sent with Do it here"
-                                : "Sent from a button in the answer"}
+                                ? translateUi("conversationFlow.suggestedTaskOrigin")
+                                : translateUi("conversationFlow.sentFromAnswerButton")}
                         </div>
                       )}
                       <UserMessageImageGallery
@@ -3700,8 +3741,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   isLastAssistant && !isConversationOnlySurface
                     ? getAssistantBubbleStatusLabel(
                         task,
-                        agentContext.getMessage("taskBlocked") || "Needs approval",
+                        agentContext.getMessage("taskBlocked") ||
+                          translateUi("conversationFlow.needsApproval"),
                         { event, events },
+                        language,
                       )
                     : "";
                 const botMessageSender =
@@ -3735,7 +3778,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           className="agent-outbound-message-receipt"
                           data-message-id={agentMessageProtocolReceipt.messageId || undefined}
                           data-delivery-state={agentMessageProtocolReceipt.status}
-                          aria-label={`Agent message ${agentMessageProtocolReceipt.label.toLowerCase()}`}
+                          aria-label={translateUi("conversationFlow.messageReceipt.outboundAria", {
+                            status: agentMessageProtocolReceipt.label.toLowerCase(),
+                          })}
                         >
                           <div className="bot-message-attribution">
                             <BotMessageAvatar mascot={senderMascot} />
@@ -3748,7 +3793,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             {agentMessageProtocolReceipt.messageId ? (
                               <span
                                 className="agent-message-receipt-id"
-                                title={`Message ID ${agentMessageProtocolReceipt.messageId}`}
+                                title={translateUi("conversationFlow.messageIdTitle", {
+                                  id: agentMessageProtocolReceipt.messageId,
+                                })}
                               >
                                 {` · ${agentMessageProtocolReceipt.shortMessageId}`}
                               </span>
@@ -3865,8 +3912,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                   <button
                                     type="button"
                                     className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "accepted" ? " active" : ""}`}
-                                    title="Helpful"
-                                    aria-label="Helpful"
+                                    title={translateUi("conversationFlow.helpful")}
+                                    aria-label={translateUi("conversationFlow.helpful")}
                                     aria-pressed={messageFeedbackMap.get(event.id) === "accepted"}
                                     onClick={() =>
                                       void handleMessageFeedback({
@@ -3884,8 +3931,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                     <button
                                       type="button"
                                       className={`message-action-btn message-feedback-btn${messageFeedbackMap.get(event.id) === "rejected" ? " active" : ""}`}
-                                      title="Not helpful"
-                                      aria-label="Not helpful"
+                                      title={translateUi("conversationFlow.notHelpful")}
+                                      aria-label={translateUi("conversationFlow.notHelpful")}
                                       aria-haspopup="menu"
                                       aria-expanded={rejectMenuOpenFor === event.id}
                                       onClick={() =>
@@ -3904,6 +3951,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                             type="button"
                                             role="menuitem"
                                             className="message-feedback-reason"
+                                            lang={language}
                                             onClick={() =>
                                               void handleMessageFeedback({
                                                 messageId: event.id!,
@@ -3912,7 +3960,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                               })
                                             }
                                           >
-                                            {label}
+                                            {flowCopy.feedbackReasons[reason] ?? label}
                                           </button>
                                         ))}
                                       </div>
@@ -3925,8 +3973,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                   type="button"
                                   className="message-action-btn bubble-feedback-toggle"
                                   onClick={() => setStepFeedbackOpen((o) => !o)}
-                                  title="Give feedback"
-                                  aria-label="Give feedback"
+                                  title={translateUi("conversationFlow.giveFeedback")}
+                                  aria-label={translateUi("conversationFlow.giveFeedback")}
                                 >
                                   <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
                                 </button>
@@ -3953,8 +4001,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               {currentStep && (
                                 <div className="bubble-feedback-step-label">
                                   {currentStep.description === "Thinking..." ? (
-                                    <span className="thinking-title">
-                                      Thinking
+                                    <span className="thinking-title" lang={language}>
+                                      {translateUi("conversationPanel.reasoning.thinking")}
                                       <span className="thinking-ellipsis">
                                         <span>.</span>
                                         <span>.</span>
@@ -3972,32 +4020,35 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                     <button
                                       className="bubble-feedback-btn skip"
                                       disabled={stepFeedbackSending}
+                                      lang={language}
                                       onClick={() => handleStepFeedback("skip")}
                                     >
-                                      Skip
+                                      {translateUi("conversationFlow.skip")}
                                     </button>
                                     <button
                                       className="bubble-feedback-btn retry"
                                       disabled={stepFeedbackSending}
+                                      lang={language}
                                       onClick={() => handleStepFeedback("retry")}
                                     >
-                                      Retry
+                                      {translateUi("conversationFlow.retry")}
                                     </button>
                                   </>
                                 )}
                                 <button
                                   className="bubble-feedback-btn stop"
                                   disabled={stepFeedbackSending || !currentStep}
+                                  lang={language}
                                   onClick={() => handleStepFeedback("stop")}
                                 >
-                                  Stop
+                                  {translateUi("conversationFlow.stop")}
                                 </button>
                               </div>
                               <div className="bubble-feedback-input-row">
                                 <input
                                   className="bubble-feedback-input"
                                   type="text"
-                                  placeholder="Adjust direction…"
+                                  placeholder={translateUi("conversationFlow.adjustDirection")}
                                   value={stepFeedbackText}
                                   onChange={(e) => setStepFeedbackText(e.target.value)}
                                   onKeyDown={(e) => {
@@ -4010,11 +4061,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 <button
                                   className="bubble-feedback-btn drift"
                                   disabled={stepFeedbackSending || !stepFeedbackText.trim()}
+                                  lang={language}
                                   onClick={() =>
                                     handleStepFeedback("drift", stepFeedbackText.trim())
                                   }
                                 >
-                                  Send
+                                  {translateUi("conversationFlow.send")}
                                 </button>
                               </div>
                             </div>
@@ -4039,7 +4091,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 // Folded, the row still shows the newest message; open, each row shows its own.
                 const latestRecap = groupExpanded
                   ? null
-                  : getAgentLifecycleRecapLine(groupEvents[groupEvents.length - 1]);
+                  : getAgentLifecycleRecapLine(groupEvents[groupEvents.length - 1], language);
                 const groupPosition = stepFeedTimelineIndexPosition.get(timelineIndex);
                 return (
                   <Fragment key={event.id || `event-${item.eventIndex}`}>
@@ -4160,9 +4212,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 {
                   summaryMode: !verboseSteps,
                   approvalReceipt: approvalReceipts.receiptByEventId.get(renderEvent2.id),
+                  language,
                 },
               );
-              const eventRecapLine = getAgentLifecycleRecapLine(renderEvent2);
+              const eventRecapLine = getAgentLifecycleRecapLine(renderEvent2, language);
 
               return (
                 <Fragment key={event.id || `event-${item.eventIndex}`}>
@@ -4210,6 +4263,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                             childTasks,
                             commandOutputSessions: commandOutputsAfterEvent ?? [],
                             renderCommandOutput: renderCommandOutputs,
+                            language,
                           })
                         : undefined
                     }
@@ -4486,7 +4540,12 @@ function areTaskConversationFlowPropsEqual(
  * Compact rows read searches as finished steps ("Searched for X"), in plain text so
  * glob patterns aren't taken for markdown emphasis.
  */
-function getCompactSearchStepTitle(event: TaskEvent, running: boolean): string | null {
+function getCompactSearchStepTitle(
+  event: TaskEvent,
+  running: boolean,
+  language: SupportedLanguage = "en",
+): string | null {
+  const copy = conversationFlowCopy[language];
   if (getEffectiveTaskEventType(event) !== "tool_call") return null;
   const tool = event.payload?.tool;
   const input =
@@ -4494,10 +4553,10 @@ function getCompactSearchStepTitle(event: TaskEvent, running: boolean): string |
   const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
   const query = typeof input.query === "string" ? input.query.trim() : pattern;
   if ((tool === "grep" && pattern) || (tool === "search_files" && query)) {
-    return `${running ? "Searching" : "Searched"} for ${truncateLabel(tool === "grep" ? pattern : query, 64)}`;
+    return copy.searchingFor(running, truncateLabel(tool === "grep" ? pattern : query, 64));
   }
   if (tool === "glob" && pattern) {
-    return `${running ? "Finding" : "Found"} files matching ${truncateLabel(pattern, 64)}`;
+    return copy.findingFiles(running, truncateLabel(pattern, 64));
   }
   return null;
 }

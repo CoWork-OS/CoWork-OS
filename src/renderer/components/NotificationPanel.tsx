@@ -21,6 +21,8 @@ import { normalizeMarkdownForCollab } from "../utils/markdown-inline-lists";
 import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import { hasHostMethods, isBrowserHost } from "../host/browser-capabilities";
 import { useBrowserNotificationPreference } from "../hooks/useBrowserNotifications";
+import { useTranslation } from "../i18n/useTranslation";
+import type { Translator } from "../i18n/catalog";
 import {
   groupNotifications,
   type NotificationGroup,
@@ -44,6 +46,31 @@ interface NotificationEvent {
   type: "added" | "updated" | "removed" | "cleared";
   notification?: AppNotification;
   notifications?: AppNotification[];
+}
+
+/**
+ * Pure list transition for a notification event, so the panel's event handling can be
+ * tested with fixtures (added, updated, removed, cleared) without a mounted DOM.
+ */
+export function applyNotificationEvent(
+  notifications: AppNotification[],
+  event: NotificationEvent,
+): AppNotification[] {
+  if (event.type === "added" && event.notification) {
+    return [event.notification, ...notifications];
+  }
+  if (event.type === "updated") {
+    if (event.notification) {
+      return notifications.map((n) => (n.id === event.notification!.id ? event.notification! : n));
+    }
+    if (event.notifications) return event.notifications;
+    return notifications;
+  }
+  if (event.type === "removed" && event.notification) {
+    return notifications.filter((n) => n.id !== event.notification!.id);
+  }
+  if (event.type === "cleared") return [];
+  return notifications;
 }
 
 interface NotificationPanelProps {
@@ -131,46 +158,52 @@ export function NotificationMarkdownPreview({
 
 /** Browser sessions only: opt in to system notifications for this browser. */
 function BrowserNotificationsRow() {
+  const { language, t } = useTranslation();
   const { state, enabled, turnOn, turnOff } = useBrowserNotificationPreference();
   let note: string;
   let action: ReactNode = null;
   if (state === "unsupported") {
-    note = "This browser doesn't support notifications.";
+    note = t("notifications.browser.unsupported");
   } else if (state === "insecure") {
-    note = "Needs HTTPS or localhost. Open the app through its HTTPS address.";
+    note = t("notifications.browser.insecure");
   } else if (state === "denied") {
-    note = "Blocked in this browser's site settings.";
+    note = t("notifications.browser.denied");
   } else if (enabled) {
-    note = "On. Only while this tab is open.";
+    note = t("notifications.browser.enabledNote");
     action = (
-      <button type="button" className="notif-panel-text-btn" onClick={turnOff}>
-        Turn off
+      <button type="button" className="notif-panel-text-btn" onClick={turnOff} lang={language}>
+        {t("notifications.browser.turnOff")}
       </button>
     );
   } else {
-    note = "Alerts when you're in another tab or app.";
+    note = t("notifications.browser.disabledNote");
     action = (
       <button
         type="button"
         className="notif-panel-text-btn notif-browser-alerts-on"
         onClick={turnOn}
+        lang={language}
       >
-        Turn on
+        {t("notifications.browser.turnOn")}
       </button>
     );
   }
   return (
     <div className="notif-browser-alerts">
       <div className="notif-browser-alerts-text">
-        <span className="notif-browser-alerts-title">Browser notifications</span>
-        <span className="notif-browser-alerts-note">{note}</span>
+        <span className="notif-browser-alerts-title" lang={language}>
+          {t("notifications.browser.title")}
+        </span>
+        <span className="notif-browser-alerts-note" lang={language}>
+          {note}
+        </span>
       </div>
       {action}
     </div>
   );
 }
 
-function formatRelativeTime(timestamp: number): string {
+function formatRelativeTime(timestamp: number, t: Translator): string {
   const now = Date.now();
   const diff = now - timestamp;
   const seconds = Math.floor(diff / 1000);
@@ -178,10 +211,10 @@ function formatRelativeTime(timestamp: number): string {
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
 
-  if (seconds < 60) return "Just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
+  if (seconds < 60) return t("notifications.relative.justNow");
+  if (minutes < 60) return t("notifications.relative.minutesAgo", { count: minutes });
+  if (hours < 24) return t("notifications.relative.hoursAgo", { count: hours });
+  if (days < 7) return t("notifications.relative.daysAgo", { count: days });
   return new Date(timestamp).toLocaleDateString();
 }
 
@@ -192,6 +225,7 @@ export function NotificationPanel({
   onOpenToday,
   placement = "title-bar",
 }: NotificationPanelProps) {
+  const { language, t } = useTranslation();
   const queueMode = attention !== undefined;
   const needsYou = (attention ?? []).filter((item) => item.urgent);
   const canUseNotifications = hasHostMethods(...NOTIFICATION_PANEL_METHODS);
@@ -255,25 +289,14 @@ export function NotificationPanel({
   useEffect(() => {
     if (!canUseNotifications) return;
     const unsubscribe = window.electronAPI.onNotificationEvent((event: NotificationEvent) => {
+      setNotifications((prev) => applyNotificationEvent(prev, event));
       if (event.type === "added" && event.notification) {
-        setNotifications((prev) => [event.notification!, ...prev]);
         setUnreadCount((prev) => prev + 1);
-      } else if (event.type === "updated") {
-        if (event.notification) {
-          setNotifications((prev) =>
-            prev.map((n) => (n.id === event.notification!.id ? event.notification! : n)),
-          );
-        } else if (event.notifications) {
-          setNotifications(event.notifications);
-        }
+      } else if (event.type === "cleared") {
+        setUnreadCount(0);
+      } else if (event.type === "updated" || (event.type === "removed" && event.notification)) {
         // Recalculate unread count
         window.electronAPI.getUnreadNotificationCount().then(setUnreadCount);
-      } else if (event.type === "removed" && event.notification) {
-        setNotifications((prev) => prev.filter((n) => n.id !== event.notification!.id));
-        window.electronAPI.getUnreadNotificationCount().then(setUnreadCount);
-      } else if (event.type === "cleared") {
-        setNotifications([]);
-        setUnreadCount(0);
       }
     });
     return unsubscribe;
@@ -348,8 +371,12 @@ export function NotificationPanel({
   };
 
   const unreadLabel = [
-    needsYou.length > 0 ? `${needsYou.length} need you` : "",
-    unreadCount > 0 ? `${unreadCount > 99 ? "99+" : unreadCount} unread` : "",
+    needsYou.length > 0 ? t("notifications.needYouCount", { count: needsYou.length }) : "",
+    unreadCount > 0
+      ? t("notifications.unreadCount", {
+          count: String(unreadCount > 99 ? "99+" : unreadCount),
+        })
+      : "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -373,7 +400,10 @@ export function NotificationPanel({
         width: `min(${PANEL_WIDTH}px, calc(100vw - 24px))`,
       };
   const sections = isOpen
-    ? groupNotifications(notifications, Date.now(), { needsYouFromQueue: queueMode })
+    ? groupNotifications(notifications, Date.now(), {
+        needsYouFromQueue: queueMode,
+        language,
+      })
     : [];
 
   const openAttention = (item: AttentionItem) => {
@@ -394,7 +424,7 @@ export function NotificationPanel({
           openAttention(item);
         }
       }}
-      aria-label={`${item.state}: ${item.title}`}
+      aria-label={t("notifications.attentionRowAria", { state: item.state, title: item.title })}
     >
       <span className="notif-row-icon" aria-hidden="true">
         <MessageSquareReply size={14} strokeWidth={2.2} />
@@ -405,11 +435,13 @@ export function NotificationPanel({
         <div className="notif-row-meta">
           <span className="notif-row-tag">{item.state}</span>
           {item.actor.kind !== "you" && <span>{item.actor.name}</span>}
-          <span>{formatRelativeTime(item.createdAt)}</span>
+          <span>{formatRelativeTime(item.createdAt, t)}</span>
         </div>
       </div>
       <div className="notif-row-side">
-        <span className="notif-row-cta">Open</span>
+        <span className="notif-row-cta" lang={language}>
+          {t("notifications.open")}
+        </span>
       </div>
     </div>
   );
@@ -436,7 +468,7 @@ export function NotificationPanel({
               void openGroup(group);
             }
           }}
-          aria-label={`${group.title}${count > 1 ? `, ${count} times` : ""}${group.unread ? ", unread" : ""}`}
+          aria-label={`${group.title}${count > 1 ? t("notifications.timesSuffix", { count }) : ""}${group.unread ? t("notifications.unreadSuffix") : ""}`}
         >
           <span className="notif-row-icon" aria-hidden="true">
             <ToneIcon size={14} strokeWidth={2.2} />
@@ -452,12 +484,14 @@ export function NotificationPanel({
             <div className="notif-row-meta">
               {count > 1 && <span className="notif-row-count">{count}×</span>}
               {group.tag && <span className="notif-row-tag">{group.tag}</span>}
-              <span>{formatRelativeTime(group.latest.createdAt)}</span>
+              <span>{formatRelativeTime(group.latest.createdAt, t)}</span>
             </div>
           </div>
           <div className="notif-row-side">
             {group.needsAction && !queueMode ? (
-              <span className="notif-row-cta">Respond</span>
+              <span className="notif-row-cta" lang={language}>
+                {t("notifications.respond")}
+              </span>
             ) : opensSomething ? (
               <span className="notif-row-open" aria-hidden="true">
                 <ChevronRight size={14} />
@@ -469,8 +503,10 @@ export function NotificationPanel({
           type="button"
           className="notif-row-dismiss"
           onClick={(e) => void dismissGroup(e, group)}
-          title={count > 1 ? `Dismiss all ${count}` : "Dismiss"}
-          aria-label={count > 1 ? `Dismiss all ${count}` : "Dismiss"}
+          title={count > 1 ? t("notifications.dismissAll", { count }) : t("notifications.dismiss")}
+          aria-label={
+            count > 1 ? t("notifications.dismissAll", { count }) : t("notifications.dismiss")
+          }
         >
           <X size={13} />
         </button>
@@ -493,15 +529,11 @@ export function NotificationPanel({
         aria-label={
           canUseNotifications
             ? unreadLabel
-              ? `Notifications, ${unreadLabel}`
-              : "Notifications"
-            : "Notifications unavailable"
+              ? `${t("notifications.title")}, ${unreadLabel}`
+              : t("notifications.title")
+            : t("notifications.unavailableAria")
         }
-        title={
-          canUseNotifications
-            ? "Notifications"
-            : "Notifications are not available in this browser session yet."
-        }
+        title={canUseNotifications ? t("notifications.title") : t("notifications.unavailableTitle")}
       >
         <BellIcon color="currentColor" />
         {needsYou.length > 0 ? (
@@ -521,13 +553,18 @@ export function NotificationPanel({
             className="notif-panel"
             style={dropdownStyle}
             role="dialog"
-            aria-label="Notifications"
+            aria-label={t("notifications.title")}
             tabIndex={-1}
           >
             <div className="notif-panel-header">
-              <span className="notif-panel-title">Notifications</span>
+              <span className="notif-panel-title" lang={language}>
+                {t("notifications.title")}
+              </span>
               {unreadCount > 0 && (
-                <span className="notif-panel-unread" aria-label={`${unreadCount} unread`}>
+                <span
+                  className="notif-panel-unread"
+                  aria-label={t("notifications.unreadCount", { count: String(unreadCount) })}
+                >
                   {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               )}
@@ -537,8 +574,9 @@ export function NotificationPanel({
                     type="button"
                     className="notif-panel-text-btn"
                     onClick={handleMarkAllRead}
+                    lang={language}
                   >
-                    Mark all read
+                    {t("notifications.markAllRead")}
                   </button>
                 )}
                 {notifications.length > 0 && (
@@ -546,8 +584,8 @@ export function NotificationPanel({
                     type="button"
                     className="notif-panel-icon-btn"
                     onClick={handleDeleteAll}
-                    title="Clear all notifications"
-                    aria-label="Clear all notifications"
+                    title={t("notifications.clearAll")}
+                    aria-label={t("notifications.clearAll")}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -557,8 +595,13 @@ export function NotificationPanel({
 
             <div className="notif-panel-list">
               {needsYou.length > 0 && (
-                <section className="notif-section needs-you" aria-label="Needs you">
-                  <div className="notif-section-label">Needs you</div>
+                <section
+                  className="notif-section needs-you"
+                  aria-label={t("notifications.sections.needsYou")}
+                >
+                  <div className="notif-section-label" lang={language}>
+                    {t("notifications.sections.needsYou")}
+                  </div>
                   {needsYou.slice(0, NEEDS_YOU_ROWS).map(renderAttentionRow)}
                   {needsYou.length > NEEDS_YOU_ROWS && onOpenToday && (
                     <button
@@ -568,8 +611,11 @@ export function NotificationPanel({
                         setIsOpen(false);
                         onOpenToday();
                       }}
+                      lang={language}
                     >
-                      {needsYou.length - NEEDS_YOU_ROWS} more in Today
+                      {t("notifications.moreInToday", {
+                        count: needsYou.length - NEEDS_YOU_ROWS,
+                      })}
                     </button>
                   )}
                 </section>
@@ -577,8 +623,8 @@ export function NotificationPanel({
               {sections.length === 0 && needsYou.length === 0 ? (
                 <div className="notif-panel-empty">
                   <BellIcon color="currentColor" />
-                  <p>You're all caught up</p>
-                  <span>Task results, routine runs and requests for your input show up here.</span>
+                  <p lang={language}>{t("notifications.emptyTitle")}</p>
+                  <span lang={language}>{t("notifications.emptyHint")}</span>
                 </div>
               ) : (
                 sections.map((section) => (
@@ -587,7 +633,9 @@ export function NotificationPanel({
                     className={`notif-section${section.id === "needs-you" ? " needs-you" : ""}`}
                     aria-label={section.label}
                   >
-                    <div className="notif-section-label">{section.label}</div>
+                    <div className="notif-section-label" lang={language}>
+                      {section.label}
+                    </div>
                     {section.groups.map(renderGroup)}
                   </section>
                 ))

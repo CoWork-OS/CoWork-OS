@@ -1,8 +1,12 @@
+import { translate } from "../i18n/catalog";
 /**
  * Find in session (Cmd/Ctrl+F): matches are counted from the conversation's messages, not the
  * page, because the feed only keeps the rows near the viewport in the DOM. The page is then
  * scrolled to the matching row and its text highlighted with the CSS Custom Highlight API.
  */
+
+import type { SupportedLanguage } from "../i18n";
+import { conversationCopy } from "../i18n/conversation";
 
 /** A message that can be searched: a feed row key (or the opening prompt's root) and its text. */
 export interface SessionFindTarget {
@@ -69,10 +73,12 @@ export function formatSessionFindCount(
   matchCount: number,
   index: number,
   capped: boolean,
+  language: SupportedLanguage = "en",
 ): string {
   if (!query.trim()) return "";
-  if (matchCount === 0) return "No results";
-  return `${Math.min(index, matchCount - 1) + 1} of ${matchCount}${capped ? "+" : ""}`;
+  const copy = conversationCopy[language].find;
+  if (matchCount === 0) return translate(language, "conversation.find.noResults");
+  return copy.countOf(index, matchCount, capped);
 }
 
 /** Index after moving one match forward or back, wrapping at either end. */

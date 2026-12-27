@@ -1,3 +1,4 @@
+import { translate } from "../../i18n/catalog";
 import type { ComponentType } from "react";
 import {
   ContactRound,
@@ -60,11 +61,17 @@ const calmOnly = ({ isCalm }: SidebarDestinationContext) => isCalm;
 const notCalm = ({ isCalm }: SidebarDestinationContext) => !isCalm;
 
 export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
-  { id: "home", label: "Home", icon: House, placement: "rail", views: ["main", "home"] },
+  {
+    id: "home",
+    label: translate("en", "sidebarRail.destinations.home"),
+    icon: House,
+    placement: "rail",
+    views: ["main", "home"],
+  },
   {
     // Every session grouped by project; styled for the Calm theme, like Library and Build.
     id: "work",
-    label: "Work",
+    label: translate("en", "sidebarRail.destinations.work"),
     icon: Layers,
     placement: "rail",
     views: ["work"],
@@ -74,7 +81,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     // Agents, schedules, automations and devices as teammates; Calm only, like Work.
     // In Calm the Devices view opens from Team's device cards, so Team owns it.
     id: "team",
-    label: "Team",
+    label: translate("en", "sidebarRail.destinations.team"),
     icon: ContactRound,
     placement: "rail",
     views: ["team", "devices"],
@@ -82,7 +89,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "inbox",
-    label: "Inbox",
+    label: translate("en", "sidebarRail.destinations.inbox"),
     icon: Inbox,
     placement: "rail",
     views: ["inboxAgent"],
@@ -90,7 +97,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "agents",
-    label: "Bots",
+    label: translate("en", "sidebarRail.destinations.agents"),
     icon: UsersRound,
     placement: "rail",
     views: ["agents"],
@@ -99,7 +106,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "automations",
-    label: "Automations",
+    label: translate("en", "sidebarRail.destinations.automations"),
     icon: Workflow,
     placement: "rail",
     views: ["automations"],
@@ -108,7 +115,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   {
     // The Library and Build views are only styled for the Calm theme.
     id: "library",
-    label: "Library",
+    label: translate("en", "sidebarRail.destinations.library"),
     icon: Library,
     placement: "rail",
     views: ["library"],
@@ -117,7 +124,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "gitChanges",
-    label: "Git Changes",
+    label: translate("en", "sidebarRail.destinations.gitChanges"),
     icon: GitBranch,
     placement: "rail",
     views: ["git"],
@@ -125,7 +132,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "devices",
-    label: "Devices",
+    label: translate("en", "sidebarRail.destinations.devices"),
     icon: Monitor,
     placement: "more",
     views: ["devices"],
@@ -136,7 +143,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "missionControl",
-    label: "Mission Control",
+    label: translate("en", "sidebarRail.destinations.missionControl"),
     icon: Users,
     placement: "more",
     views: ["missionControl"],
@@ -144,7 +151,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "build",
-    label: "Build",
+    label: translate("en", "sidebarRail.destinations.build"),
     icon: Hammer,
     placement: "more",
     views: ["build"],
@@ -154,7 +161,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     // A folder's project: its goal, plan, the work running for it and what it delivered.
     // Named apart from the sidebar's project folders, which are plain workspaces.
     id: "projectPlan",
-    label: "Project plan",
+    label: translate("en", "sidebarRail.destinations.projectPlan"),
     icon: ListChecks,
     placement: "more",
     views: ["project"],
@@ -163,7 +170,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "personalApps",
-    label: "My apps",
+    label: translate("en", "sidebarRail.destinations.personalApps"),
     icon: AppWindow,
     placement: "more",
     views: ["personalApps"],
@@ -171,7 +178,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   },
   {
     id: "addTools",
-    label: "Add tools",
+    label: translate("en", "sidebarRail.destinations.addTools"),
     icon: Puzzle,
     placement: "more",
     views: [],

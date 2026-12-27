@@ -1,10 +1,18 @@
+import { translate } from "../i18n/catalog";
 /**
  * User-facing labels for agent tool calls (timeline / step feed).
  * Prefer plain language over raw tool ids (snake_case).
+ *
+ * Every exported label function takes an optional `language` (default "en"); the words
+ * CoWork generates come from conversationFlowCopy[language].toolLabels while interpolated
+ * URLs, queries, paths, selectors and skill names stay as delivered. Truncation limits and
+ * matching logic are unchanged.
  */
 
 import { isSubAgentStillRunning } from "../../shared/run-outcome";
 import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presentation";
+import type { SupportedLanguage } from "../i18n";
+import { conversationFlowCopy } from "../i18n/conversation-flow";
 
 const TRUNC = 72;
 
@@ -58,10 +66,12 @@ function humanizeIdentifier(value: string): string {
   return normalized.replace(/\b[a-z]/g, (char) => char.toUpperCase());
 }
 
-function formatSkillLabel(name: string): string {
+type ToolCopy = (typeof conversationFlowCopy)[SupportedLanguage]["toolLabels"];
+
+function formatSkillLabel(name: string, t: ToolCopy): string {
   const trimmed = name.trim();
-  if (!trimmed) return "skill";
-  return /\bskill$/i.test(trimmed) ? trimmed : `${trimmed} skill`;
+  if (!trimmed) return t.skillFallback;
+  return t.skillLabel(trimmed);
 }
 
 export function isSkillToolName(toolName: string | undefined): boolean {
@@ -103,103 +113,32 @@ function skillNamesFromReadFilesResult(result: Record<string, unknown>): string[
   return Array.from(new Set(names));
 }
 
-function skillReadLabel(name: string, tense: "running" | "completed"): string {
-  const skillLabel = formatSkillLabel(name);
-  return tense === "running" ? `Reading ${skillLabel}` : `Read ${skillLabel}`;
+function skillReadLabel(name: string, tense: "running" | "completed", t: ToolCopy): string {
+  const skillLabel = formatSkillLabel(name, t);
+  return tense === "running" ? t.readingSkillLabel(skillLabel) : t.readSkillLabel(skillLabel);
 }
 
-function summarizeList(values: string[], maxItems = 2): string {
+function summarizeList(values: string[], t: ToolCopy, maxItems = 2): string {
   const items = values.slice(0, maxItems);
   if (items.length === 0) return "";
   const joined = items.join(", ");
-  return values.length > maxItems ? `${joined}, +${values.length - maxItems} more` : joined;
+  return values.length > maxItems ? t.listMore(joined, values.length - maxItems) : joined;
 }
 
 export function isBrowserToolName(toolName: string | undefined): boolean {
   return typeof toolName === "string" && toolName.trim().startsWith("browser_");
 }
 
-function browserToolDisplayName(toolName: string): string {
-  switch (toolName) {
-    case "browser_navigate":
-      return "Browser navigate";
-    case "browser_screenshot":
-      return "Browser take screenshot";
-    case "browser_snapshot":
-      return "Browser snapshot";
-    case "browser_get_content":
-      return "Browser get content";
-    case "browser_get_text":
-      return "Browser get text";
-    case "browser_evaluate":
-      return "Browser evaluate";
-    case "browser_click":
-      return "Browser click";
-    case "browser_hover":
-      return "Browser hover";
-    case "browser_drag":
-      return "Browser drag";
-    case "browser_fill":
-      return "Browser fill";
-    case "browser_type":
-      return "Browser type";
-    case "browser_press":
-      return "Browser press";
-    case "browser_select":
-      return "Browser select";
-    case "browser_upload_file":
-      return "Browser upload file";
-    case "browser_handle_dialog":
-      return "Browser handle dialog";
-    case "browser_scroll":
-      return "Browser scroll";
-    case "browser_wait":
-      return "Browser wait";
-    case "browser_tabs":
-      return "Browser tabs";
-    case "browser_switch_tab":
-      return "Browser switch tab";
-    case "browser_close_tab":
-      return "Browser close tab";
-    case "browser_new_tab":
-      return "Browser new tab";
-    case "browser_history_search":
-      return "Browser history search";
-    case "browser_back":
-      return "Browser back";
-    case "browser_forward":
-      return "Browser forward";
-    case "browser_reload":
-      return "Browser reload";
-    case "browser_console":
-      return "Browser console";
-    case "browser_network":
-      return "Browser network";
-    case "browser_downloads":
-      return "Browser downloads";
-    case "browser_storage":
-      return "Browser storage";
-    case "browser_emulate":
-      return "Browser emulate";
-    case "browser_trace_start":
-      return "Browser trace start";
-    case "browser_trace_stop":
-      return "Browser trace stop";
-    case "browser_save_pdf":
-      return "Browser save PDF";
-    case "browser_close":
-      return "Browser close";
-    default:
-      return "Browser";
-  }
+function browserToolDisplayName(toolName: string, t: ToolCopy): string {
+  return t.browserName(toolName);
 }
 
-function friendlyBrowserRunningLabel(toolName: string): string {
-  return browserToolDisplayName(toolName);
+function friendlyBrowserRunningLabel(toolName: string, t: ToolCopy): string {
+  return browserToolDisplayName(toolName, t);
 }
 
-function friendlyBrowserCompletedLabel(toolName: string): string {
-  return browserToolDisplayName(toolName);
+function friendlyBrowserCompletedLabel(toolName: string, t: ToolCopy): string {
+  return browserToolDisplayName(toolName, t);
 }
 
 /** A tool's name in plain words, for a list of tools: `run_command` is "Run command". */
@@ -209,49 +148,61 @@ export function toolDisplayName(toolName: string): string {
 }
 
 /** Short label for parallel lane "running" state */
-export function friendlyToolRunningLabel(toolName: string | undefined): string {
-  const t = (toolName || "").trim();
-  if (!t) return "Running tool";
-  if (isBrowserToolName(t)) return friendlyBrowserRunningLabel(t);
-  if (isSkillToolName(t)) return "Reading a skill";
-  if (GPU_TOOL_LABELS[t]) return GPU_TOOL_LABELS[t][0];
-  if (/(?:^|_)send_draft$/.test(t)) return "Saving an email draft";
-  if (/(?:^|_)send_(?:email|mail)$/.test(t)) return "Sending an email";
-  if (/(?:^|_)send_(?:message|dm)$/.test(t)) return "Sending a message";
-  if (/(?:^|_)(?:create|schedule)_event$/.test(t)) return "Creating a calendar event";
-  if (/(?:^|_)update_(?:record|row|issue|task)$/.test(t)) return "Updating a record";
-  if (/(?:^|_)create_(?:record|row|issue|task)$/.test(t)) return "Creating a record";
-  switch (t) {
+export function friendlyToolRunningLabel(
+  toolName: string | undefined,
+  language: SupportedLanguage = "en",
+): string {
+  const t = conversationFlowCopy[language].toolLabels;
+  const name = (toolName || "").trim();
+  if (!name) return translate(language, "conversationFlow.toolLabels.runningTool");
+  if (isBrowserToolName(name)) return friendlyBrowserRunningLabel(name, t);
+  if (isSkillToolName(name)) return translate(language, "conversationFlow.toolLabels.readingSkill");
+  if (GPU_TOOL_LABELS[name]) return GPU_TOOL_LABELS[name][0];
+  if (/(?:^|_)send_draft$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.savingEmailDraft");
+  if (/(?:^|_)send_(?:email|mail)$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.sendingEmail");
+  if (/(?:^|_)send_(?:message|dm)$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.sendingMessage");
+  if (/(?:^|_)(?:create|schedule)_event$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.creatingCalendarEvent");
+  if (/(?:^|_)update_(?:record|row|issue|task)$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.updatingRecord");
+  if (/(?:^|_)create_(?:record|row|issue|task)$/.test(name))
+    return translate(language, "conversationFlow.toolLabels.creatingRecord");
+  switch (name) {
     case "web_fetch":
     case "http_request":
-      return "Fetching a web page";
+      return translate(language, "conversationFlow.toolLabels.fetchWebPage");
     case "web_search":
-      return "Searching the web";
+      return translate(language, "conversationFlow.toolLabels.searchingWeb");
     case "read_file":
     case "read_files":
-      return "Reading a file";
+      return translate(language, "conversationFlow.toolLabels.readingFile");
     case "list_directory":
-      return "Listing a folder";
+      return translate(language, "conversationFlow.toolLabels.listingFolder");
     case "glob":
-      return "Finding files";
+      return translate(language, "conversationFlow.toolLabels.findingFiles");
     case "grep":
-      return "Searching in files";
+      return translate(language, "conversationFlow.toolLabels.searchingInFiles");
     case "search_files":
-      return "Searching the codebase";
+      return translate(language, "conversationFlow.toolLabels.searchingCodebase");
     case "write_file":
-      return "Writing a file";
+      return translate(language, "conversationFlow.toolLabels.writingFile");
     case "edit_file":
-      return "Editing a file";
+      return translate(language, "conversationFlow.toolLabels.editingFile");
     case "run_command":
-      return "Running a command";
+      return translate(language, "conversationFlow.toolLabels.runningCommand");
     case "task_history":
-      return "Checking task history";
+      return translate(language, "conversationFlow.toolLabels.checkingTaskHistory");
     case "task_get":
-      return "Recalling a task";
+      return translate(language, "conversationFlow.toolLabels.recallingTask");
     case "tool_result_read":
-      return "Reading more of a result";
+      return translate(language, "conversationFlow.toolLabels.readingMoreResult");
     default:
-      return `Using ${t.replace(/_/g, " ")}`;
+      return translate(language, "conversationFlow.toolLabels.usingTool", {
+        name: name.replace(/_/g, " "),
+      });
   }
 }
 
@@ -270,78 +221,130 @@ type ToolInput = Record<string, unknown> | null | undefined;
 type ToolResult = Record<string, unknown> | null | undefined;
 
 /** Title for a tool_call row (present tense / intent). */
-export function friendlyToolCallTitle(tool: string | undefined, input: ToolInput): string {
+export function friendlyToolCallTitle(
+  tool: string | undefined,
+  input: ToolInput,
+  language: SupportedLanguage = "en",
+): string {
+  const t = conversationFlowCopy[language].toolLabels;
   const tc = (tool || "").trim();
-  if (!tc) return "Tool call";
+  if (!tc) return translate(language, "conversationFlow.toolLabels.toolCall");
 
   const ins = input && typeof input === "object" ? input : {};
 
   if (tc === "web_fetch" || tc === "http_request") {
     const url = typeof ins.url === "string" ? ins.url.trim() : "";
-    return url ? `Fetching ${truncateLabel(hostOrPathFromUrl(url), 60)}` : "Fetching a web page";
+    return url
+      ? translate(language, "conversationFlow.toolLabels.fetchingUrl", {
+          host: truncateLabel(hostOrPathFromUrl(url), 60),
+        })
+      : translate(language, "conversationFlow.toolLabels.fetchWebPage");
   }
   if (tc === "web_search") {
     const q = typeof ins.query === "string" ? ins.query.trim() : "";
     const provider = typeof ins.provider === "string" ? ins.provider.trim() : "";
-    const via = provider ? ` via ${provider.charAt(0).toUpperCase() + provider.slice(1)}` : "";
-    return q ? `Web search${via}: ${truncateLabel(q, 52)}` : `Web search${via}`;
+    const via = provider
+      ? translate(language, "conversationFlow.toolLabels.webSearchVia", {
+          provider: provider.charAt(0).toUpperCase() + provider.slice(1),
+        })
+      : "";
+    return q
+      ? translate(language, "conversationFlow.toolLabels.webSearchQuery", {
+          via,
+          query: truncateLabel(q, 52),
+        })
+      : translate(language, "conversationFlow.toolLabels.webSearchNoQuery", { via });
   }
   if (isBrowserToolName(tc)) {
     if (tc === "browser_navigate") {
       const url = typeof ins.url === "string" ? ins.url.trim() : "";
       return url
-        ? `Browser navigate: ${truncateLabel(hostOrPathFromUrl(url), 52)}`
-        : "Browser navigate";
+        ? translate(language, "conversationFlow.toolLabels.browserNavigateDetail", {
+            detail: truncateLabel(hostOrPathFromUrl(url), 52),
+          })
+        : browserToolDisplayName(tc, t);
     }
     if (tc === "browser_get_text") {
       const selector = asTrimmedString(ins.selector) || asTrimmedString(ins.ref);
-      return selector ? `Browser get text: ${truncateLabel(selector, 42)}` : "Browser get text";
+      return selector
+        ? translate(language, "conversationFlow.toolLabels.browserGetTextDetail", {
+            detail: truncateLabel(selector, 42),
+          })
+        : browserToolDisplayName(tc, t);
     }
     if (tc === "browser_click") {
       const target = asTrimmedString(ins.ref) || asTrimmedString(ins.selector);
-      return target ? `Browser click: ${truncateLabel(target, 44)}` : "Browser click";
+      return target
+        ? translate(language, "conversationFlow.toolLabels.browserClickDetail", {
+            detail: truncateLabel(target, 44),
+          })
+        : browserToolDisplayName(tc, t);
     }
     if (tc === "browser_fill" || tc === "browser_type") {
       const target = asTrimmedString(ins.ref) || asTrimmedString(ins.selector);
-      return target ? `Browser type: ${truncateLabel(target, 42)}` : "Browser type";
+      return target
+        ? translate(language, "conversationFlow.toolLabels.browserTypeDetail", {
+            detail: truncateLabel(target, 42),
+          })
+        : browserToolDisplayName("browser_type", t);
     }
-    return friendlyBrowserRunningLabel(tc);
+    return friendlyBrowserRunningLabel(tc, t);
   }
   if (isSkillToolName(tc)) {
-    return skillReadLabel(skillNameFromToolInput(ins), "running");
+    return skillReadLabel(skillNameFromToolInput(ins), "running", t);
   }
   if (tc === "read_file") {
     const path = asTrimmedString(ins.path);
     const skillName = skillNameFromSkillPath(path);
-    if (skillName) return skillReadLabel(skillName, "running");
+    if (skillName) return skillReadLabel(skillName, "running", t);
     const base = path ? fileBase(path) : "";
-    return base ? `Read ${base}` : "Read file";
+    return base
+      ? translate(language, "conversationFlow.toolLabels.readFileBase", { base })
+      : translate(language, "conversationFlow.toolLabels.readFile");
   }
   if (tc === "read_files") {
     const path = asTrimmedString(ins.path);
     const skillName = skillNameFromSkillPath(path);
-    if (skillName) return skillReadLabel(skillName, "running");
+    if (skillName) return skillReadLabel(skillName, "running", t);
     const patterns = asTrimmedStringArray(ins.patterns);
     if (patterns.length > 0) {
       const skillNames = patterns.map(skillNameFromSkillPath).filter((entry) => entry.length > 0);
       if (skillNames.length === 1 && patterns.length === 1) {
-        return skillReadLabel(skillNames[0], "running");
+        return skillReadLabel(skillNames[0], "running", t);
       }
-      return `Read files: ${truncateLabel(summarizeList(patterns), 52)}`;
+      return translate(language, "conversationFlow.toolLabels.readFilesColon", {
+        detail: truncateLabel(summarizeList(patterns, t), 52),
+      });
     }
-    return path ? `Read files in ${truncateLabel(path, 48)}` : "Read files";
+    return path
+      ? translate(language, "conversationFlow.toolLabels.readFilesIn", {
+          path: truncateLabel(path, 48),
+        })
+      : translate(language, "conversationFlow.toolLabels.readFiles");
   }
   if (tc === "grep") {
     const pattern = asTrimmedString(ins.pattern);
-    return pattern ? `Search in files: ${truncateLabel(pattern, 48)}` : "Search in files";
+    return pattern
+      ? translate(language, "conversationFlow.toolLabels.searchInFilesColon", {
+          pattern: truncateLabel(pattern, 48),
+        })
+      : translate(language, "conversationFlow.toolLabels.searchInFiles");
   }
   if (tc === "search_files") {
     const query = asTrimmedString(ins.query) || asTrimmedString(ins.pattern);
-    return query ? `Search files: ${truncateLabel(query, 48)}` : "Search files";
+    return query
+      ? translate(language, "conversationFlow.toolLabels.searchFilesColon", {
+          query: truncateLabel(query, 48),
+        })
+      : translate(language, "conversationFlow.toolLabels.searchFiles");
   }
   if (tc === "run_command") {
     const cmd = typeof ins.command === "string" ? ins.command.trim() : "";
-    return cmd ? `Run: ${truncateLabel(cmd, 56)}` : "Run command";
+    return cmd
+      ? translate(language, "conversationFlow.toolLabels.runColon", {
+          command: truncateLabel(cmd, 56),
+        })
+      : translate(language, "conversationFlow.toolLabels.runCommand");
   }
   if (tc === "gpu_run_command") {
     const cmd = asTrimmedString(ins.command);
@@ -350,19 +353,27 @@ export function friendlyToolCallTitle(tool: string | undefined, input: ToolInput
   if (tc === "write_file") {
     const path = typeof ins.path === "string" ? ins.path.trim() : "";
     const base = path ? path.split("/").pop() || path : "";
-    return base ? `Write ${base}` : "Write file";
+    return base
+      ? translate(language, "conversationFlow.toolLabels.writeBase", { base })
+      : translate(language, "conversationFlow.toolLabels.writeFile");
   }
   if (tc === "edit_file") {
     const path = typeof ins.file_path === "string" ? ins.file_path.trim() : "";
     const base = path ? path.split("/").pop() || path : "";
-    return base ? `Edit ${base}` : "Edit file";
+    return base
+      ? translate(language, "conversationFlow.toolLabels.editBase", { base })
+      : translate(language, "conversationFlow.toolLabels.editFile");
   }
   if (tc === "glob") {
     const pattern = asTrimmedString(ins.pattern);
-    return pattern ? `Find files: ${truncateLabel(pattern, 52)}` : "Find files";
+    return pattern
+      ? translate(language, "conversationFlow.toolLabels.findFilesColon", {
+          pattern: truncateLabel(pattern, 52),
+        })
+      : translate(language, "conversationFlow.toolLabels.findFiles");
   }
 
-  return friendlyToolRunningLabel(tc);
+  return friendlyToolRunningLabel(tc, language);
 }
 
 /** Title for a tool_result row when shown alone (past tense / outcome). */
@@ -370,14 +381,16 @@ export function friendlyToolResultTitle(
   tool: string | undefined,
   result: ToolResult,
   success: boolean,
+  language: SupportedLanguage = "en",
 ): string {
+  const t = conversationFlowCopy[language].toolLabels;
   const tc = (tool || "").trim();
   const res = result && typeof result === "object" ? result : {};
   const err = typeof res.error === "string" ? res.error : "";
 
   if (!success && err) {
     const clipped = truncateLabel(err, 64);
-    return tc ? `${friendlyPastVerb(tc)} — ${clipped}` : clipped;
+    return tc ? `${friendlyPastVerb(tc, t)} — ${clipped}` : clipped;
   }
   if (isSubAgentStillRunning(tc, res)) return SUB_AGENT_STILL_RUNNING_LABEL;
 
@@ -385,39 +398,60 @@ export function friendlyToolResultTitle(
     const url = typeof res.url === "string" ? res.url.trim() : "";
     const title = typeof res.title === "string" ? res.title.trim() : "";
     const bit = title || (url ? hostOrPathFromUrl(url) : "");
-    return bit ? `Fetched ${truncateLabel(bit, 64)}` : "Fetched page";
+    return bit
+      ? translate(language, "conversationFlow.toolLabels.fetchedBit", {
+          bit: truncateLabel(bit, 64),
+        })
+      : translate(language, "conversationFlow.toolLabels.fetchedPage");
   }
   if (tc === "web_search") {
     const q = typeof res.query === "string" ? res.query.trim() : "";
     const provider = typeof res.provider === "string" ? res.provider.trim() : "";
-    const via = provider ? ` via ${provider.charAt(0).toUpperCase() + provider.slice(1)}` : "";
-    return q ? `Searched${via}: ${truncateLabel(q, 52)}` : `Search complete${via}`;
+    const via = provider
+      ? translate(language, "conversationFlow.toolLabels.webSearchVia", {
+          provider: provider.charAt(0).toUpperCase() + provider.slice(1),
+        })
+      : "";
+    return q
+      ? translate(language, "conversationFlow.toolLabels.searchedWebQuery", {
+          via,
+          query: truncateLabel(q, 52),
+        })
+      : translate(language, "conversationFlow.toolLabels.searchCompleteVia", { via });
   }
   if (isBrowserToolName(tc)) {
     const url = typeof res.url === "string" ? res.url.trim() : "";
     const title = typeof res.title === "string" ? res.title.trim() : "";
     const page = title || (url ? hostOrPathFromUrl(url) : "");
     if (tc === "browser_navigate") {
-      return page ? `Browser navigate: ${truncateLabel(page, 52)}` : "Browser navigate";
+      return page
+        ? translate(language, "conversationFlow.toolLabels.browserNavigateResultDetail", {
+            detail: truncateLabel(page, 52),
+          })
+        : browserToolDisplayName(tc, t);
     }
-    const label = friendlyBrowserCompletedLabel(tc);
+    const label = friendlyBrowserCompletedLabel(tc, t);
     return page ? `${label} — ${truncateLabel(page, 48)}` : label;
   }
   if (isSkillToolName(tc)) {
-    return skillReadLabel(skillNameFromPayload(res), "completed");
+    return skillReadLabel(skillNameFromPayload(res), "completed", t);
   }
   if (tc === "read_file") {
     const path = asTrimmedString(res.path);
     const skillName = skillNameFromSkillPath(path);
-    if (skillName) return skillReadLabel(skillName, "completed");
+    if (skillName) return skillReadLabel(skillName, "completed", t);
     const base = path ? fileBase(path) : "";
-    return base ? `Read ${base}` : "Read file";
+    return base
+      ? translate(language, "conversationFlow.toolLabels.readFileBasePast", { base })
+      : translate(language, "conversationFlow.toolLabels.readFilePast");
   }
   if (tc === "read_files") {
     const skillNames = skillNamesFromReadFilesResult(res);
-    if (skillNames.length === 1) return skillReadLabel(skillNames[0], "completed");
+    if (skillNames.length === 1) return skillReadLabel(skillNames[0], "completed", t);
     if (skillNames.length > 1) {
-      return `Read ${skillNames.length} skills`;
+      return translate(language, "conversationFlow.toolLabels.readNSkills", {
+        count: skillNames.length,
+      });
     }
     const files = Array.isArray(res.files)
       ? res.files
@@ -427,131 +461,155 @@ export function friendlyToolResultTitle(
           })
           .filter((entry) => entry.length > 0)
       : [];
-    if (files.length === 1) return `Read ${fileBase(files[0])}`;
+    if (files.length === 1)
+      return translate(language, "conversationFlow.toolLabels.readFileBasePast", {
+        base: fileBase(files[0]),
+      });
     if (files.length > 1) {
-      return `Read files: ${truncateLabel(summarizeList(files.map((path) => fileBase(path))), 52)}`;
+      return translate(language, "conversationFlow.toolLabels.readFilesColonPast", {
+        detail: truncateLabel(
+          summarizeList(
+            files.map((path) => fileBase(path)),
+            t,
+          ),
+          52,
+        ),
+      });
     }
     const patterns = asTrimmedStringArray(res.includePatterns);
     if (patterns.length > 0) {
-      return `Read files: ${truncateLabel(summarizeList(patterns), 52)}`;
+      return translate(language, "conversationFlow.toolLabels.readFilesColonPast", {
+        detail: truncateLabel(summarizeList(patterns, t), 52),
+      });
     }
-    return "Read files";
+    return translate(language, "conversationFlow.toolLabels.readFilesPast");
   }
   if (tc === "grep") {
     const pattern = asTrimmedString(res.pattern);
     return pattern
-      ? `Searched in files: ${truncateLabel(pattern, 52)}`
-      : `${friendlyPastVerb(tc)}${detailSuffix(res, tc)}`;
+      ? translate(language, "conversationFlow.toolLabels.searchedInFilesColon", {
+          pattern: truncateLabel(pattern, 52),
+        })
+      : `${friendlyPastVerb(tc, t)}${detailSuffix(res, tc, t)}`;
   }
   if (tc === "search_files") {
     const query = asTrimmedString(res.query) || asTrimmedString(res.pattern);
     return query
-      ? `Searched files: ${truncateLabel(query, 52)}`
-      : `${friendlyPastVerb(tc)}${detailSuffix(res, tc)}`;
+      ? translate(language, "conversationFlow.toolLabels.searchedFilesColon", {
+          query: truncateLabel(query, 52),
+        })
+      : `${friendlyPastVerb(tc, t)}${detailSuffix(res, tc, t)}`;
   }
 
-  return `${friendlyPastVerb(tc)}${detailSuffix(res, tc)}`;
+  return `${friendlyPastVerb(tc, t)}${detailSuffix(res, tc, t)}`;
 }
 
 /** Lane row when a parallel tool lane finishes */
 export function friendlyToolLaneCompletedLabel(
   toolName: string | undefined,
   failed: boolean,
+  language: SupportedLanguage = "en",
 ): string {
-  const t = (toolName || "").trim();
-  if (!t) return failed ? "Step failed" : "Done";
+  const t = conversationFlowCopy[language].toolLabels;
+
+  const name = (toolName || "").trim();
+  if (!name)
+    return failed
+      ? translate(language, "conversationFlow.timeline.stepFailed")
+      : translate(language, "conversationFlow.done");
   if (failed) {
-    if (isBrowserToolName(t)) return "Browser action failed";
-    switch (t) {
+    if (isBrowserToolName(name))
+      return translate(language, "conversationFlow.toolLabels.browserActionFailed");
+    switch (name) {
       case "web_fetch":
       case "http_request":
-        return "Fetch failed";
+        return translate(language, "conversationFlow.toolLabels.fetchFailed");
       case "web_search":
-        return "Search failed";
+        return translate(language, "conversationFlow.toolLabels.searchFailed");
       case "skill":
       case "use_skill":
       case "run_skill":
-        return "Skill read failed";
+        return translate(language, "conversationFlow.toolLabels.skillReadFailed");
       default:
-        return `${friendlyToolRunningLabel(t)} failed`;
+        return t.runningFailed(friendlyToolRunningLabel(name, language));
     }
   }
-  if (isSkillToolName(t)) return "Read skill";
-  if (isBrowserToolName(t)) return friendlyBrowserCompletedLabel(t);
-  switch (t) {
+  if (isSkillToolName(name)) return translate(language, "conversationFlow.toolLabels.readSkill");
+  if (isBrowserToolName(name)) return friendlyBrowserCompletedLabel(name, t);
+  switch (name) {
     case "web_fetch":
     case "http_request":
-      return "Fetched page";
+      return translate(language, "conversationFlow.toolLabels.fetchedPage");
     case "web_search":
-      return "Searched web";
+      return translate(language, "conversationFlow.toolLabels.searchedWeb");
     case "grep":
     case "search_files":
-      return "Search complete";
+      return translate(language, "conversationFlow.toolLabels.searchComplete");
     default:
-      return `${friendlyPastVerb(t)}`;
+      return friendlyPastVerb(name, t);
   }
 }
 
-function friendlyPastVerb(tool: string): string {
-  if (isBrowserToolName(tool)) return friendlyBrowserCompletedLabel(tool);
-  if (isSkillToolName(tool)) return "Read skill";
+function friendlyPastVerb(tool: string, t: ToolCopy): string {
+  if (isBrowserToolName(tool)) return friendlyBrowserCompletedLabel(tool, t);
+  if (isSkillToolName(tool)) return t.readSkill;
   if (GPU_TOOL_LABELS[tool]) return GPU_TOOL_LABELS[tool][1];
-  if (/(?:^|_)send_draft$/.test(tool)) return "Saved email draft";
-  if (/(?:^|_)send_(?:email|mail)$/.test(tool)) return "Sent email";
-  if (/(?:^|_)send_(?:message|dm)$/.test(tool)) return "Sent message";
-  if (/(?:^|_)(?:create|schedule)_event$/.test(tool)) return "Created calendar event";
-  if (/(?:^|_)update_(?:record|row|issue|task)$/.test(tool)) return "Updated record";
-  if (/(?:^|_)create_(?:record|row|issue|task)$/.test(tool)) return "Created record";
+  if (/(?:^|_)send_draft$/.test(tool)) return t.savedEmailDraft;
+  if (/(?:^|_)send_(?:email|mail)$/.test(tool)) return t.sentEmail;
+  if (/(?:^|_)send_(?:message|dm)$/.test(tool)) return t.sentMessage;
+  if (/(?:^|_)(?:create|schedule)_event$/.test(tool)) return t.createdCalendarEvent;
+  if (/(?:^|_)update_(?:record|row|issue|task)$/.test(tool)) return t.updatedRecord;
+  if (/(?:^|_)create_(?:record|row|issue|task)$/.test(tool)) return t.createdRecord;
   switch (tool) {
     case "web_fetch":
     case "http_request":
-      return "Fetched page";
+      return t.fetchedPage;
     case "web_search":
-      return "Searched web";
+      return t.searchedWeb;
     case "grep":
-      return "Searched in files";
+      return t.searchedInFiles;
     case "search_files":
-      return "Searched files";
+      return t.searchedFiles;
     case "read_file":
-      return "Read file";
+      return t.readFilePast;
     case "read_files":
-      return "Read files";
+      return t.readFilesPast;
     case "run_command":
-      return "Ran command";
+      return t.ranCommand;
     case "write_file":
-      return "Wrote file";
+      return t.wroteFile;
     case "edit_file":
-      return "Edited file";
+      return t.editedFile;
     case "glob":
-      return "Matched files";
+      return t.matchedFiles;
     case "task_history":
-      return "Loaded task history";
+      return t.loadedTaskHistory;
     case "task_get":
-      return "Recalled task";
+      return t.recalledTask;
     case "tool_result_read":
-      return "Read more of a result";
+      return t.readMoreResultPast;
     default:
-      return `${tool.replace(/_/g, " ")} done`;
+      return t.toolDone(tool.replace(/_/g, " "));
   }
 }
 
-function detailSuffix(res: Record<string, unknown>, tool: string): string {
+function detailSuffix(res: Record<string, unknown>, tool: string, t: ToolCopy): string {
   if (typeof res.path === "string" && res.path.trim()) {
     const base = fileBase(res.path);
     return ` — ${truncateLabel(base, 48)}`;
   }
   if (Array.isArray(res.matches) && res.matches.length > 0) {
-    return ` — ${res.matches.length} match${res.matches.length === 1 ? "" : "es"}`;
+    return t.matchesSuffix(res.matches.length);
   }
   if (Array.isArray(res.files) && res.files.length > 0) {
-    return ` — ${res.files.length} file${res.files.length === 1 ? "" : "s"}`;
+    return t.filesSuffix(res.files.length);
   }
   if (res.content && typeof res.content === "string") {
     const lines = res.content.split("\n").length;
-    return ` — ${lines} line${lines === 1 ? "" : "s"}`;
+    return t.linesSuffix(lines);
   }
   if ((tool === "run_command" || tool === "gpu_run_command") && typeof res.exitCode === "number") {
-    return res.exitCode === 0 ? "" : ` (exit ${res.exitCode})`;
+    return res.exitCode === 0 ? "" : t.exitSuffix(res.exitCode);
   }
   return "";
 }

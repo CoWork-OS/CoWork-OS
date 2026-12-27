@@ -31,4 +31,12 @@ describe("InteractionModePicker", () => {
     expect(interactionModeLabel({ mode: "chat" })).toBe("Ask");
     expect(interactionModeLabel({ mode: "smart" })).toBe("Do");
   });
+
+  it("uses infinitive labels in es-ES", () => {
+    expect(interactionModeLabel({ mode: "smart" }, "es-ES")).toBe("Hacer");
+    expect(interactionModeLabel({ mode: "chat" }, "es-ES")).toBe("Preguntar");
+    expect(interactionModeLabel({ mode: "smart", executionOverride: "plan" }, "es-ES")).toBe(
+      "Planificar",
+    );
+  });
 });

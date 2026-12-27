@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useId, useState } from "react";
 import { ChevronRight, CircleCheck, CircleX } from "lucide-react";
 import type { ApprovalReceipt } from "../../utils/approval-receipts";
@@ -16,6 +17,7 @@ export function ApprovalReceiptLine({
   /** The command's own row follows, so the line only gives the decision. */
   subjectShownBelow?: boolean;
 }) {
+  const { language, t } = useTranslation();
   const [open, setOpen] = useState(false);
   const detailId = `approval-receipt-${useId().replace(/:/g, "")}`;
   const hasDetail = Boolean(receipt.detail || receipt.preview || receipt.reply);
@@ -70,7 +72,10 @@ export function ApprovalReceiptLine({
           ) : null}
           {receipt.reply ? (
             <p className="approval-receipt-reply">
-              <span className="approval-receipt-reply-label">You replied</span> {receipt.reply}
+              <span className="approval-receipt-reply-label" lang={language}>
+                {t("conversationPanel.approvalReceipt.youReplied")}
+              </span>{" "}
+              {receipt.reply}
             </p>
           ) : null}
         </div>

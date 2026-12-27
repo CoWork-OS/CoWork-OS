@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -86,6 +87,8 @@ export function WorkspaceDropdownMenu({
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const { language, t } = useTranslation();
+
   const [fit, setFit] = useState<MenuFit | null>(null);
   const [fade, setFade] = useState({ top: false, bottom: false });
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -288,7 +291,11 @@ export function WorkspaceDropdownMenu({
       returnToFolderId.current = workspace.id;
       setConfirmingId(null);
     } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : "Could not remove the folder.");
+      setError(
+        removeError instanceof Error
+          ? removeError.message
+          : t("conversationPicker.workspaceMenu.removeFailed"),
+      );
     } finally {
       setRemovingId(null);
     }
@@ -303,7 +310,7 @@ export function WorkspaceDropdownMenu({
           className={`workspace-dropdown workspace-dropdown-${fit?.placement ?? "down"}`}
           style={menuStyle}
           role="dialog"
-          aria-label="Choose a folder"
+          aria-label={t("conversationPicker.workspaceMenu.chooseFolder")}
           onKeyDown={onMenuKeyDown}
         >
           {workspaces.length > 0 && (
@@ -321,13 +328,17 @@ export function WorkspaceDropdownMenu({
                         onSelect(shown[0]);
                       }
                     }}
-                    placeholder={`Search ${workspaces.length} folders`}
-                    aria-label="Search folders"
+                    placeholder={t("conversationPicker.workspaceMenu.filterPlaceholder", {
+                      count: workspaces.length,
+                    })}
+                    aria-label={t("conversationPicker.workspaceMenu.filterAria")}
                     ref={filterRef}
                   />
                 </div>
               ) : (
-                <div className="workspace-dropdown-header">Recent folders</div>
+                <div className="workspace-dropdown-header" lang={language}>
+                  {t("conversationPicker.workspaceMenu.recentFolders")}
+                </div>
               )}
               <div
                 ref={listRef}
@@ -335,7 +346,9 @@ export function WorkspaceDropdownMenu({
                 onScroll={updateFade}
               >
                 {shown.length === 0 && (
-                  <div className="workspace-dropdown-empty">No folders match “{query.trim()}”</div>
+                  <div className="workspace-dropdown-empty" lang={language}>
+                    {t("conversationPicker.workspaceMenu.noMatch", { query: query.trim() })}
+                  </div>
                 )}
                 {shown.map((w, index) => {
                   const active = currentWorkspaceId === w.id;
@@ -343,10 +356,13 @@ export function WorkspaceDropdownMenu({
                     return (
                       <div key={w.id} className="workspace-dropdown-confirm" role="group">
                         <div className="workspace-dropdown-confirm-text">
-                          <strong>Remove “{w.name}” from CoWork?</strong>
-                          <span>
-                            Removing this workspace deletes its sessions, memory, personal apps and
-                            app records. Files in the folder stay.
+                          <strong>
+                            {t("conversationPicker.workspaceMenu.removeConfirmTitle", {
+                              name: w.name,
+                            })}
+                          </strong>
+                          <span lang={language}>
+                            {t("conversationPicker.workspaceMenu.removeConfirmBody")}
                           </span>
                           {error && (
                             <span className="workspace-dropdown-confirm-error">{error}</span>
@@ -357,18 +373,22 @@ export function WorkspaceDropdownMenu({
                             ref={cancelRef}
                             type="button"
                             className="workspace-dropdown-confirm-cancel"
+                            lang={language}
                             onClick={cancelRemoval}
                             disabled={removingId === w.id}
                           >
-                            Cancel
+                            {t("conversationPicker.workspaceMenu.cancel")}
                           </button>
                           <button
                             type="button"
                             className="workspace-dropdown-confirm-remove"
+                            lang={language}
                             onClick={() => void remove(w)}
                             disabled={removingId === w.id}
                           >
-                            {removingId === w.id ? "Removing…" : "Remove"}
+                            {removingId === w.id
+                              ? t("conversationPicker.workspaceMenu.removing")
+                              : t("conversationPicker.workspaceMenu.remove")}
                           </button>
                         </div>
                       </div>
@@ -403,8 +423,10 @@ export function WorkspaceDropdownMenu({
                           className="workspace-dropdown-remove"
                           data-workspace-id={w.id}
                           disabled={removingId !== null}
-                          aria-label={`Remove ${w.name} from CoWork`}
-                          title="Remove from CoWork"
+                          aria-label={t("conversationPicker.workspaceMenu.removeAria", {
+                            name: w.name,
+                          })}
+                          title={t("conversationPicker.workspaceMenu.removeTitle")}
                           onClick={() => {
                             setConfirmingId(w.id);
                             setError(null);
@@ -426,7 +448,7 @@ export function WorkspaceDropdownMenu({
             onClick={onSelectNewFolder}
           >
             <FolderPlus size={15} aria-hidden="true" />
-            <span>Work in another folder…</span>
+            <span lang={language}>{t("conversationPicker.workspaceMenu.anotherFolder")}</span>
           </button>
           {onUseTempWorkspace && (
             <button
@@ -435,7 +457,7 @@ export function WorkspaceDropdownMenu({
               onClick={onUseTempWorkspace}
             >
               <FolderX size={15} aria-hidden="true" />
-              <span>Work without a folder</span>
+              <span lang={language}>{t("conversationPicker.workspaceMenu.withoutFolder")}</span>
             </button>
           )}
         </div>,

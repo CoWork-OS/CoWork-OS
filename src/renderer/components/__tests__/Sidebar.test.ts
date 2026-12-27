@@ -174,7 +174,7 @@ describe("Sidebar top-level destinations", () => {
       expect(markup).toContain('class="sidebar-work-link"');
       // The scheduled session waiting on an approval rises to the top instead of hiding in Work.
       expect(markup).toContain(
-        '<div class="sidebar-navigation-section-header"><span>Needs you</span><span class="sidebar-navigation-section-count">1</span></div>',
+        '<div class="sidebar-navigation-section-header" lang="en"><span>Needs you</span><span class="sidebar-navigation-section-count">1</span></div>',
       );
       expect(markup.indexOf('data-task-id="cron-approval"')).toBeLessThan(
         markup.indexOf(">Recent</div>"),
@@ -394,7 +394,7 @@ describe("Sidebar top-level destinations", () => {
       /<button type="button" class="cli-task-select-btn"[^>]*>[\s\S]*Investigate the onboarding session/,
     );
     expect(markup).not.toMatch(/class="task-item cli-task-item[^"]*"[^>]*role="button"/);
-    expect(markup).toContain('class="cli-task-activity needs-you">Paused</div>');
+    expect(markup).toContain('class="cli-task-activity needs-you" lang="en">Paused</div>');
     expect(markup).toContain("cli-task-status awaiting");
     expect(markup).not.toContain('class="cli-task-time"');
   });
@@ -466,7 +466,7 @@ describe("Sidebar top-level destinations", () => {
       expect(markup).toContain(
         `class="cli-task-status failed" title="${label}" aria-hidden="true"></span>`,
       );
-      expect(markup).toContain('type="search" aria-label="Search sessions"');
+      expect(markup).toContain('type="search" lang="en" aria-label="Search sessions"');
       expect(markup).toContain('title="Filter sessions"');
     },
   );
@@ -585,7 +585,7 @@ describe("Sidebar top-level destinations", () => {
 
     const markup = render("paused");
     const header =
-      '<div class="sidebar-navigation-section-header"><span>Needs you</span><span class="sidebar-navigation-section-count">2</span></div>';
+      '<div class="sidebar-navigation-section-header" lang="en"><span>Needs you</span><span class="sidebar-navigation-section-count">2</span></div>';
     expect(markup).toContain(header);
     const pinnedHeader = markup.indexOf("<span>Pinned</span>");
     expect(markup.indexOf(header)).toBeLessThan(pinnedHeader);
@@ -781,7 +781,7 @@ describe("Sidebar top-level destinations", () => {
   it("uses the project menu treatment for session actions", () => {
     const source = readFileSync(sidebarSourcePath, "utf8");
     const sessionMenu = source.match(
-      /className="task-item-menu sidebar-workspace-menu sidebar-session-menu"[\s\S]*?aria-label="Session actions"[\s\S]*?<\/div>/,
+      /className="task-item-menu sidebar-workspace-menu sidebar-session-menu"[\s\S]*?aria-label=\{\w+\("sidebar\.sessionMenu\.actionsLabel"\)\}[\s\S]*?<\/div>/,
     )?.[0];
 
     expect(sessionMenu).toContain('className="sidebar-workspace-menu-option"');

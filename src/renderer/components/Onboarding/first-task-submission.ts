@@ -1,4 +1,6 @@
 import { LLM_PROVIDER_TYPES, type LLMProviderType, type Workspace } from "../../../shared/types";
+import { getLanguage, SUPPORTED_LANGUAGES } from "../../i18n";
+import { translate } from "../../i18n/catalog";
 
 /** What runs the first task: a model CoWork is connected to, or the person's own Claude Code. */
 export type FirstTaskRoute =
@@ -60,12 +62,46 @@ export function firstTaskAction(
   return { kind: retry ? "retry" : "submit", prompt, workspaceId };
 }
 
-export const FIRST_TASK_WORKSPACE_CHANGED =
-  "The workspace changed. Review your request before starting it in this workspace.";
-export const FIRST_TASK_UNCONFIRMED =
-  "CoWork couldn’t confirm that this task started. Retry the same request to check for an existing task, or edit the request.";
-export const FIRST_TASK_ROUTE_CHANGED =
-  "The selected AI model changed. Restore the original selection before retrying, or edit your request to start a new task.";
+export type FirstTaskNoticeKey =
+  | "onboarding.firstTask.workspaceChanged"
+  | "onboarding.firstTask.unconfirmed"
+  | "onboarding.firstTask.routeChanged"
+  | "onboarding.firstTask.couldNotCreateWorkspace";
+
+const FIRST_TASK_NOTICE_KEYS: readonly FirstTaskNoticeKey[] = [
+  "onboarding.firstTask.workspaceChanged",
+  "onboarding.firstTask.unconfirmed",
+  "onboarding.firstTask.routeChanged",
+  "onboarding.firstTask.couldNotCreateWorkspace",
+];
+
+/**
+ * Retained for App.tsx, which throws this message when the workspace changes mid-setup.
+ * The onboarding flow re-resolves it through matchFirstTaskMessageKey, so the value stays
+ * owned by the catalog instead of being a second copy of the English string.
+ */
+export const FIRST_TASK_WORKSPACE_CHANGED = translate(
+  "en",
+  "onboarding.firstTask.workspaceChanged",
+);
+
+/**
+ * Maps an emitted notice back to its catalog key, in either language, so a view can
+ * re-resolve it in the current language instead of showing the language it was emitted in.
+ */
+export function matchFirstTaskMessageKey(message: string): FirstTaskNoticeKey | null {
+  for (const key of FIRST_TASK_NOTICE_KEYS) {
+    for (const language of SUPPORTED_LANGUAGES) {
+      if (translate(language, key) === message) return key;
+    }
+  }
+  return null;
+}
+
+/** Resolves a notice in the given language; defaults to the language at emission time. */
+export type FirstTaskNoticeResolver = (key: FirstTaskNoticeKey) => string;
+
+const defaultNoticeResolver: FirstTaskNoticeResolver = (key) => translate(getLanguage(), key);
 
 type DraftStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const DRAFT_KEY = "cowork:first-task:draft:v1";
@@ -73,7 +109,10 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 /** Reloads of the same window restore text and identity only. Never hydrate workspace objects,
  * permissions, credentials or a command from a browser storage record. */
-function restoreDraft(storage?: DraftStore): FirstTaskDraft | undefined {
+function restoreDraft(
+  storage?: DraftStore,
+  resolveNotice: FirstTaskNoticeResolver = defaultNoticeResolver,
+): FirstTaskDraft | undefined {
   try {
     const raw = storage?.getItem(DRAFT_KEY);
     if (!raw) return;
@@ -94,7 +133,7 @@ function restoreDraft(storage?: DraftStore): FirstTaskDraft | undefined {
       prompt,
       workspaceId,
       submissionId,
-      message: FIRST_TASK_UNCONFIRMED,
+      message: resolveNotice("onboarding.firstTask.unconfirmed"),
       ...(restoredRoute ? { route: restoredRoute } : {}),
     };
   } catch {
@@ -112,8 +151,11 @@ export class FirstTaskSubmission {
   private running = false;
   private saved?: FirstTaskDraft;
 
-  constructor(private readonly storage?: DraftStore) {
-    this.saved = restoreDraft(storage);
+  constructor(
+    private readonly storage?: DraftStore,
+    private readonly resolveNotice: FirstTaskNoticeResolver = defaultNoticeResolver,
+  ) {
+    this.saved = restoreDraft(storage, resolveNotice);
   }
 
   static forWindow() {
@@ -184,7 +226,7 @@ export class FirstTaskSubmission {
   workspaceChanged(workspaceId: string | null) {
     const current = this.command;
     if (!current || current.workspaceId === workspaceId) return false;
-    return this.fail(current, FIRST_TASK_WORKSPACE_CHANGED);
+    return this.fail(current, this.resolveNotice("onboarding.firstTask.workspaceChanged"));
   }
 
   fail(command: FirstTaskCommand, message: string) {
@@ -228,25 +270,30 @@ export class FirstTaskSubmission {
       if (this.fail(command, message)) host.onFailure(this.saved!);
     };
     try {
-      if (!valid()) return failed(FIRST_TASK_WORKSPACE_CHANGED);
+      if (!valid()) return failed(this.resolveNotice("onboarding.firstTask.workspaceChanged"));
       const workspace =
         host.currentWorkspace() ?? command.temporaryWorkspace ?? (await host.temporaryWorkspace());
-      if (!valid()) return failed(FIRST_TASK_WORKSPACE_CHANGED);
-      if (!workspace) return failed("Could not create a workspace for the first task.");
+      if (!valid()) return failed(this.resolveNotice("onboarding.firstTask.workspaceChanged"));
+      if (!workspace)
+        return failed(this.resolveNotice("onboarding.firstTask.couldNotCreateWorkspace"));
       if (!command.workspaceId) this.remember({ ...this.saved!, temporaryWorkspace: workspace });
       const route = host.route ? await host.route() : command.route;
-      if (!valid()) return failed(FIRST_TASK_WORKSPACE_CHANGED);
+      if (!valid()) return failed(this.resolveNotice("onboarding.firstTask.workspaceChanged"));
       if (command.route && !sameFirstTaskRoute(command.route, route)) {
-        return failed(FIRST_TASK_ROUTE_CHANGED);
+        return failed(this.resolveNotice("onboarding.firstTask.routeChanged"));
       }
       if (route) this.remember({ ...this.saved!, route });
       const started = await host.create(workspace, valid, route);
-      if (!valid()) return failed(FIRST_TASK_WORKSPACE_CHANGED);
-      if (!started) return failed(FIRST_TASK_UNCONFIRMED);
+      if (!valid()) return failed(this.resolveNotice("onboarding.firstTask.workspaceChanged"));
+      if (!started) return failed(this.resolveNotice("onboarding.firstTask.unconfirmed"));
       this.clear();
       host.onSuccess(workspace);
     } catch (error) {
-      failed(error instanceof Error ? error.message : FIRST_TASK_UNCONFIRMED);
+      failed(
+        error instanceof Error
+          ? error.message
+          : this.resolveNotice("onboarding.firstTask.unconfirmed"),
+      );
     }
   }
 }

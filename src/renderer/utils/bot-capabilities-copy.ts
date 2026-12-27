@@ -4,13 +4,15 @@
  * file only words them, so it must never claim more than a fact says.
  */
 import {
-  EXPLICIT_CONSENT_LABELS,
   type BotCapabilitySummary,
   type BotServiceCapability,
   type BotServiceUse,
 } from "../../shared/bot-capabilities";
 import { BOT_DESKTOP_LIMITS } from "../../shared/bot-computer";
 import type { ExplicitConsentKind } from "../../shared/explicit-consent";
+import type { SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { builtinAccessProfileKey } from "./access-profile-label";
 
 export type BotCapabilityRowId = "where" | "files" | "services" | "schedules" | "memory" | "ok";
 
@@ -43,83 +45,139 @@ const CONSENT_ORDER: readonly ExplicitConsentKind[] = [
   "risk_gate",
 ];
 
-const SERVICE_USE_TEXT: Record<BotServiceUse, string> = {
-  yes: "can use",
-  chats_you_start_only: "only in chats you start",
-  denied_for_bot: "turned off for this bot",
-  not_in_computer_mode: "not while its work runs in its computer",
-  not_with_works_on: "not with its Works on setting",
+const SERVICE_USE_KEYS: Record<BotServiceUse, CatalogStringKey> = {
+  yes: "bots.capabilities.serviceUse.yes",
+  chats_you_start_only: "bots.capabilities.serviceUse.chatsYouStartOnly",
+  denied_for_bot: "bots.capabilities.serviceUse.deniedForBot",
+  not_in_computer_mode: "bots.capabilities.serviceUse.notInComputerMode",
+  not_with_works_on: "bots.capabilities.serviceUse.notWithWorksOn",
 };
 
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
+const CONSENT_KEYS: Record<ExplicitConsentKind, CatalogStringKey> = {
+  dangerous_shell: "bots.capabilities.consent.dangerous_shell",
+  risk_gate: "bots.capabilities.consent.risk_gate",
+  delete: "bots.capabilities.consent.delete",
+  data_export: "bots.capabilities.consent.data_export",
+  external_service: "bots.capabilities.consent.external_service",
+  location: "bots.capabilities.consent.location",
+  protected_credential: "bots.capabilities.consent.protected_credential",
+  app_action: "bots.capabilities.consent.app_action",
+  voice_call: "bots.capabilities.consent.voice_call",
+  unconfigured_connector: "bots.capabilities.consent.unconfigured_connector",
+};
 
 function listWithMore(labels: string[], shown: number): string {
   if (labels.length <= shown) return labels.join(", ");
   return `${labels.slice(0, shown).join(", ")} +${labels.length - shown}`;
 }
 
-function whereRow(summary: BotCapabilitySummary): BotCapabilityRow {
+function localizedAccessLimit(
+  summary: BotCapabilitySummary,
+  language: SupportedLanguage,
+  variant: "summary" | "detail",
+): string {
+  const { id, label } = summary.safeguards.mayDoAlone;
+  if (!id) {
+    return translate(
+      language,
+      variant === "summary" ? "bots.capabilities.ok.noLimit" : "team.view.noLimitOption",
+    );
+  }
+  const key = builtinAccessProfileKey(id);
+  if (key) return translate(language, key);
+  if (label === "Unavailable profile" || label === "Unavailable access profile") {
+    return translate(language, "team.accessProfiles.unavailable");
+  }
+  return label;
+}
+
+function whereRow(summary: BotCapabilitySummary, language: SupportedLanguage): BotCapabilityRow {
   const { worksOn, reach, desktop, computer } = summary.where;
   let text: string;
   switch (worksOn) {
     case "off":
-      text = "No computer or browser";
+      text = translate(language, "bots.capabilities.where.off");
       break;
     case "browser":
-      text = "Only the in-app browser";
+      text = translate(language, "bots.capabilities.where.browser");
       break;
-    case "own_desktop":
-      text = `Its own desktop ${desktop?.host ? `on ${desktop.host}` : "on this Mac"}`;
-      if (desktop) text += desktop.network === "off" ? " · no network" : " · internet only";
+    case "own_desktop": {
+      const location = desktop?.host
+        ? translate(language, "bots.capabilities.where.ownDesktopOnHost", { host: desktop.host })
+        : translate(language, "bots.capabilities.where.ownDesktopOnThisMac");
+      text = translate(language, "bots.capabilities.where.ownDesktop", { location });
+      if (desktop) {
+        text += translate(
+          language,
+          desktop.network === "off"
+            ? "bots.capabilities.where.networkOff"
+            : "bots.capabilities.where.networkInternet",
+        );
+      }
       break;
+    }
     case "this_computer":
-      text = "Apps on this Mac and the in-app browser";
+      text = translate(language, "bots.capabilities.where.thisComputer");
       break;
     default:
-      text = "This Mac or the in-app browser, as the task needs";
+      text = translate(language, "bots.capabilities.where.default");
   }
   const reachable = [
-    reach.host ? "apps on this Mac" : null,
-    reach.browser ? "the in-app browser" : null,
-    reach.desktop ? "its own desktop" : null,
+    reach.host ? translate(language, "bots.capabilities.reach.host") : null,
+    reach.browser ? translate(language, "bots.capabilities.reach.browser") : null,
+    reach.desktop ? translate(language, "bots.capabilities.reach.desktop") : null,
   ].filter((entry): entry is string => Boolean(entry));
   const details = [
     reachable.length
-      ? `Can use ${reachable.join(", ")}.`
-      : "Can't use a computer or browser. Files, commands and services still work.",
+      ? translate(language, "bots.capabilities.canUse", { reachable: reachable.join(", ") })
+      : translate(language, "bots.capabilities.cannotUse"),
   ];
-  if (reach.handoff) details.push("Can ask you to take over a step.");
-  if (desktop?.group) details.push(`Shares its desktop with bots set to "${desktop.group}".`);
-  if (desktop?.network === "off") details.push("Its desktop has no network at all.");
-  else if (desktop) {
-    details.push("Its desktop reaches the internet, not this Mac or your local network.");
+  if (reach.handoff) details.push(translate(language, "bots.capabilities.handoff"));
+  if (desktop?.group) {
+    details.push(translate(language, "bots.capabilities.sharesDesktop", { group: desktop.group }));
+  }
+  if (desktop?.network === "off") {
+    details.push(translate(language, "bots.capabilities.desktopNoNetwork"));
+  } else if (desktop) {
+    details.push(translate(language, "bots.capabilities.desktopInternetOnly"));
   }
   if (computer) {
-    const where = computer.backend === "cua" ? "a Cua Space" : "its Docker or Podman computer";
+    const where =
+      computer.backend === "cua"
+        ? translate(language, "bots.capabilities.computerWhere.cua")
+        : translate(language, "bots.capabilities.computerWhere.docker");
     const lifetime =
-      computer.lifetime === "task" ? "a fresh one for each task" : "kept across its tasks";
-    text += " · all work in its computer";
-    details.push(`Commands, files and browsing run in ${where}, ${lifetime}.`);
+      computer.lifetime === "task"
+        ? translate(language, "bots.capabilities.computerLifetime.task")
+        : translate(language, "bots.capabilities.computerLifetime.persistent");
+    text += translate(language, "bots.capabilities.allWorkInComputer");
+    details.push(translate(language, "bots.capabilities.commandsRunIn", { where, lifetime }));
   }
-  return { id: "where", label: "Works on", summary: text, details };
+  return {
+    id: "where",
+    label: translate(language, "bots.capabilities.where.label"),
+    summary: text,
+    details,
+  };
 }
 
-function filesRow(summary: BotCapabilitySummary): BotCapabilityRow {
+function filesRow(summary: BotCapabilitySummary, language: SupportedLanguage): BotCapabilityRow {
   const { onItsOwn } = summary.files;
   if (onItsOwn === "workspace") {
     return {
       id: "files",
-      label: "Files",
-      summary: "Works in the project it's given, even on its own",
-      details: ["Schedules, check-ins and channel messages also use the project they were given."],
+      label: translate(language, "bots.capabilities.files.label"),
+      summary: translate(language, "bots.capabilities.files.workspaceSummary"),
+      details: [translate(language, "bots.capabilities.files.workspaceDetails")],
     };
   }
-  const folder = onItsOwn === "desktop_folder" ? "its desktop's work folder" : "its own folder";
+  const folder =
+    onItsOwn === "desktop_folder"
+      ? translate(language, "bots.capabilities.files.folderDesktop")
+      : translate(language, "bots.capabilities.files.folderOwn");
   return {
     id: "files",
-    label: "Files",
+    label: translate(language, "bots.capabilities.files.label"),
     summary: `Chats you start and its responsibilities use your project. Otherwise it uses ${folder}.`,
     details: [
       `Other schedules, check-ins and channel messages work in ${folder}, with shell commands sandboxed.`,
@@ -127,36 +185,54 @@ function filesRow(summary: BotCapabilitySummary): BotCapabilityRow {
   };
 }
 
-function serviceDetail(item: BotServiceCapability): string {
-  const use = SERVICE_USE_TEXT[item.use];
-  const limited = item.limited ? ", some actions turned off" : "";
-  const state = item.connected ? "" : " (set up, not connected)";
-  return `${item.label}${state}: ${use}${limited}`;
+function serviceDetail(item: BotServiceCapability, language: SupportedLanguage): string {
+  const use = translate(language, SERVICE_USE_KEYS[item.use]);
+  const limited = item.limited
+    ? translate(language, "bots.capabilities.service.limitedSuffix")
+    : "";
+  const state = item.connected ? "" : translate(language, "bots.capabilities.service.stateSuffix");
+  return translate(language, "bots.capabilities.service.detail", {
+    label: item.label,
+    state,
+    use,
+    limited,
+  });
 }
 
-function servicesRow(summary: BotCapabilitySummary): BotCapabilityRow {
+function servicesRow(summary: BotCapabilitySummary, language: SupportedLanguage): BotCapabilityRow {
   const { items, channels } = summary.services;
   const usable = items.filter((item) => item.use === "yes" || item.use === "chats_you_start_only");
   const chatOnly = usable.filter((item) => item.use === "chats_you_start_only").length;
-  let text = items.length === 0 ? "No services connected" : "None it can use";
+  let text =
+    items.length === 0
+      ? translate(language, "bots.capabilities.services.noneConnected")
+      : translate(language, "bots.capabilities.services.noneUsable");
   if (usable.length) {
     text = listWithMore(
       usable.map((item) => item.label),
       SERVICES_SHOWN,
     );
-    if (chatOnly) text += ` · ${chatOnly} only in chats you start`;
+    if (chatOnly) {
+      text += translate(language, "bots.capabilities.services.chatOnlySuffix", {
+        count: chatOnly,
+      });
+    }
   }
-  const details = items.map(serviceDetail);
+  const details = items.map((item) => serviceDetail(item, language));
   for (const channel of channels) {
     details.push(
       channel.link === "default"
-        ? `Messages from ${channel.label} go to this bot.`
-        : `${channel.label} can hand messages to this bot.`,
+        ? translate(language, "bots.capabilities.services.messageGoes", {
+            label: channel.label,
+          })
+        : translate(language, "bots.capabilities.services.messageHandoff", {
+            label: channel.label,
+          }),
     );
   }
   return {
     id: "services",
-    label: "Services",
+    label: translate(language, "bots.capabilities.services.label"),
     summary: text,
     details,
     unavailable: summary.partial.includes("services"),
@@ -170,86 +246,162 @@ function formatNextRun(at: number, now: number): string {
   return `${date.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
 }
 
-function schedulesRow(summary: BotCapabilitySummary, now: number): BotCapabilityRow {
+function schedulesRow(
+  summary: BotCapabilitySummary,
+  now: number,
+  language: SupportedLanguage,
+): BotCapabilityRow {
   const { runtime, scheduled, nextRunAt, responsibilities, checkIns } = summary.schedules;
   const parts: string[] = [];
-  if (responsibilities.active)
-    parts.push(plural(responsibilities.active, "responsibility", "responsibilities"));
-  if (scheduled) parts.push(`${scheduled} scheduled`);
-  if (checkIns.enabled) parts.push(`checks in every ${checkIns.everyMinutes ?? 15} min`);
-  if (nextRunAt) parts.push(`next run ${formatNextRun(nextRunAt, now)}`);
+  if (responsibilities.active) {
+    parts.push(
+      responsibilities.active === 1
+        ? translate(language, "bots.capabilities.schedules.responsibilities.one")
+        : translate(language, "bots.capabilities.schedules.responsibilities.many", {
+            count: responsibilities.active,
+          }),
+    );
+  }
+  if (scheduled) {
+    parts.push(translate(language, "bots.capabilities.schedules.scheduled", { count: scheduled }));
+  }
+  if (checkIns.enabled) {
+    parts.push(
+      translate(language, "bots.capabilities.schedules.checkIns", {
+        minutes: checkIns.everyMinutes ?? 15,
+      }),
+    );
+  }
+  if (nextRunAt) {
+    parts.push(
+      translate(language, "bots.capabilities.schedules.nextRun", {
+        time: formatNextRun(nextRunAt, now),
+      }),
+    );
+  }
   const details: string[] = [];
   if (responsibilities.paused) {
     details.push(
-      `${plural(responsibilities.paused, "responsibility", "responsibilities")} paused.`,
+      responsibilities.paused === 1
+        ? translate(language, "bots.capabilities.schedules.paused.one")
+        : translate(language, "bots.capabilities.schedules.paused.many", {
+            count: responsibilities.paused,
+          }),
     );
   }
   if (runtime !== "running") {
     details.push(
-      runtime === "disabled"
-        ? "Scheduling is turned off, so nothing runs on its own."
-        : "The scheduler isn't running, so nothing runs on its own right now.",
+      translate(
+        language,
+        runtime === "disabled"
+          ? "bots.capabilities.schedules.runtimeDisabled"
+          : "bots.capabilities.schedules.runtimeNotRunning",
+      ),
     );
   }
   if (checkIns.enabled && checkIns.nextAt) {
-    details.push(`Next check-in ${formatNextRun(checkIns.nextAt, now)}.`);
+    details.push(
+      translate(language, "bots.capabilities.schedules.nextCheckIn", {
+        time: formatNextRun(checkIns.nextAt, now),
+      }),
+    );
   }
   return {
     id: "schedules",
-    label: "Schedules",
-    summary: parts.length ? parts.join(" · ") : "Runs only when you ask",
+    label: translate(language, "bots.capabilities.schedules.label"),
+    summary: parts.length
+      ? parts.join(" · ")
+      : translate(language, "bots.capabilities.schedules.onlyWhenAsked"),
     details,
     unavailable: summary.partial.includes("schedules"),
   };
 }
 
-function memoryRow(summary: BotCapabilitySummary, savedOverride?: number): BotCapabilityRow {
+function memoryRow(
+  summary: BotCapabilitySummary,
+  language: SupportedLanguage,
+  savedOverride?: number,
+): BotCapabilityRow {
   const { available, recallPastChats } = summary.memory;
   const saved = savedOverride ?? summary.memory.saved;
-  const recall = recallPastChats ? "recalls its past chats" : "doesn't search past chats";
+  const recall = translate(
+    language,
+    recallPastChats ? "bots.capabilities.memory.recalls" : "bots.capabilities.memory.noRecall",
+  );
+  const savedText = !saved
+    ? translate(language, "bots.capabilities.memory.nothingSaved")
+    : saved === 1
+      ? translate(language, "bots.capabilities.memory.saved.one")
+      : translate(language, "bots.capabilities.memory.saved.many", { count: saved });
   return {
     id: "memory",
-    label: "Memory",
+    label: translate(language, "bots.capabilities.memory.label"),
     summary: !available
-      ? "Memory folder unavailable"
-      : `${saved ? plural(saved, "saved fact") : "Nothing saved yet"} · ${recall}`,
-    details: ["Its memory is its own: other bots and ordinary tasks never read it."],
+      ? translate(language, "bots.capabilities.memory.unavailable")
+      : translate(language, "bots.capabilities.memory.summary", {
+          saved: savedText,
+          recall,
+        }),
+    details: [translate(language, "bots.capabilities.memory.details")],
     unavailable: summary.partial.includes("memory"),
   };
 }
 
-function okRow(summary: BotCapabilitySummary): BotCapabilityRow {
-  const { mayDoAlone, inChats, needsOk, deniedTools, denyAll } = summary.safeguards;
+function okRow(summary: BotCapabilitySummary, language: SupportedLanguage): BotCapabilityRow {
+  const { inChats, needsOk, deniedTools, denyAll } = summary.safeguards;
   const kinds = CONSENT_ORDER.filter((kind) => needsOk.includes(kind));
-  const reasons = Array.from(new Set(kinds.map((kind) => EXPLICIT_CONSENT_LABELS[kind])));
+  const reasons = Array.from(new Set(kinds.map((kind) => translate(language, CONSENT_KEYS[kind]))));
   const head =
     inChats === "refuses"
-      ? "Never asks: steps that need your OK are refused"
-      : `Asks before ${listWithMore(reasons, CONSENT_SHOWN)}`;
+      ? translate(language, "bots.capabilities.ok.neverAsks")
+      : translate(language, "bots.capabilities.ok.asksBefore", {
+          reasons: listWithMore(reasons, CONSENT_SHOWN),
+        });
   const details: BotCapabilityDetail[] =
     inChats === "refuses"
-      ? [{ lead: "Its access never asks, so these are refused:", items: reasons }]
+      ? [
+          {
+            lead: translate(language, "bots.capabilities.ok.refusedLead"),
+            items: reasons,
+          },
+        ]
       : [
-          { lead: "In chats you start, it asks you first before:", items: reasons },
-          "A saved rule or a connector's own setting can allow some of these without asking.",
+          {
+            lead: translate(language, "bots.capabilities.ok.asksLead"),
+            items: reasons,
+          },
+          translate(language, "bots.capabilities.ok.savedRuleHint"),
         ];
   details.push(
-    "When it runs on its own (schedules, check-ins, channels), anything that needs your OK is refused. Slack and Teams owners can approve from a decision card.",
-    `May do alone: ${mayDoAlone.label}.`,
-    "It can't open credential stores in your home folder, such as .ssh and Keychains.",
-    "Saved browser passwords are filled in without the model seeing them.",
+    translate(language, "bots.capabilities.ok.selfRunHint"),
+    translate(language, "bots.capabilities.ok.mayDoAloneDetail", {
+      limit: localizedAccessLimit(summary, language, "detail"),
+    }),
+    translate(language, "bots.capabilities.ok.noCredentialStores"),
+    translate(language, "bots.capabilities.ok.savedPasswords"),
   );
   if (summary.where.worksOn === "own_desktop") {
     details.push(
-      `Its desktop has no admin rights, ${BOT_DESKTOP_LIMITS.memoryGb} GB of memory and ${BOT_DESKTOP_LIMITS.cpus} CPUs, and sees only its own folder.`,
+      translate(language, "bots.capabilities.ok.desktopLimits", {
+        memory: BOT_DESKTOP_LIMITS.memoryGb,
+        cpus: BOT_DESKTOP_LIMITS.cpus,
+      }),
     );
   }
-  if (denyAll) details.push("Every tool is turned off for this bot.");
-  else if (deniedTools.length) details.push(`Turned off for this bot: ${deniedTools.join(", ")}.`);
+  if (denyAll) {
+    details.push(translate(language, "bots.capabilities.ok.allToolsOff"));
+  } else if (deniedTools.length) {
+    details.push(
+      translate(language, "bots.capabilities.ok.toolsOff", { tools: deniedTools.join(", ") }),
+    );
+  }
   return {
     id: "ok",
-    label: "Needs your OK",
-    summary: `${head} · May do alone: ${mayDoAlone.id ? mayDoAlone.label : "No limit"}`,
+    label: translate(language, "bots.capabilities.ok.label"),
+    summary: translate(language, "bots.capabilities.ok.summary", {
+      head,
+      limit: localizedAccessLimit(summary, language, "summary"),
+    }),
     details,
     unavailable: summary.partial.includes("safeguards"),
   };
@@ -257,15 +409,16 @@ function okRow(summary: BotCapabilitySummary): BotCapabilityRow {
 
 export function botCapabilityRows(
   summary: BotCapabilitySummary,
-  options: { now?: number; memorySaved?: number } = {},
+  options: { now?: number; memorySaved?: number; language?: SupportedLanguage } = {},
 ): BotCapabilityRow[] {
   const now = options.now ?? Date.now();
+  const language = options.language ?? "en";
   return [
-    whereRow(summary),
-    filesRow(summary),
-    servicesRow(summary),
-    schedulesRow(summary, now),
-    memoryRow(summary, options.memorySaved),
-    okRow(summary),
+    whereRow(summary, language),
+    filesRow(summary, language),
+    servicesRow(summary, language),
+    schedulesRow(summary, now, language),
+    memoryRow(summary, language, options.memorySaved),
+    okRow(summary, language),
   ];
 }

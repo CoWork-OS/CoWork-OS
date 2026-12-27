@@ -11,6 +11,7 @@ import {
   PlayCircleIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react";
+import { useTranslation } from "../../i18n/useTranslation";
 import {
   formatHomeSessionTime,
   type HomeSessions,
@@ -18,21 +19,23 @@ import {
   type HomeWorkRow,
 } from "../../utils/home-sessions";
 import { formatHomeDate, homeGreeting } from "../../utils/home-today";
+import { localizeStatusLabel } from "../../utils/localized-status";
 import "./work-home.css";
 
 export function HomeHeading({ name, returning }: { name?: string; returning: boolean }) {
+  const { language, t } = useTranslation();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <header className="work-home-heading">
+    <header className="work-home-heading" lang={language}>
       <span className="work-home-mark" aria-hidden="true" />
       <div>
-        <p>{formatHomeDate(now)}</p>
+        <p>{formatHomeDate(now, language)}</p>
         <h1>
-          {returning || name?.trim() ? homeGreeting(now, name) : "What would you like to work on?"}
+          {returning || name?.trim() ? homeGreeting(now, name, language) : t("today.welcome")}
         </h1>
       </div>
     </header>
@@ -41,28 +44,10 @@ export function HomeHeading({ name, returning }: { name?: string; returning: boo
 
 // These starters are stable and editable. None requires a connection or starts a task.
 const starters = [
-  {
-    icon: ChartBarIcon,
-    title: "Analyze a spreadsheet",
-    detail: "Find changes and explain what drove them",
-    prompt:
-      "Compare the periods in the attached spreadsheet. Check the totals, explain the biggest changes and make a chart I can share.",
-  },
-  {
-    icon: FileTextIcon,
-    title: "Write a brief",
-    detail: "Turn rough notes into a decision",
-    prompt:
-      "Turn my notes into a one-page brief. Lead with the decision, compare the options and flag any missing evidence.\n\n",
-  },
-  {
-    icon: FolderOpenIcon,
-    title: "Organize a folder",
-    detail: "Review a plan before anything moves",
-    prompt:
-      "Look through this folder and suggest a clearer structure. Show me which files you would move or rename and wait for my approval before making changes.",
-  },
-];
+  { id: "spreadsheet", icon: ChartBarIcon },
+  { id: "brief", icon: FileTextIcon },
+  { id: "folder", icon: FolderOpenIcon },
+] as const;
 
 function WorkRow({
   row,
@@ -73,6 +58,7 @@ function WorkRow({
   onOpen: (taskId: string) => void;
   now: number;
 }) {
+  const { language, t } = useTranslation();
   const recent = "state" in row ? row : null;
   const Icon = recent
     ? recent.state === "active"
@@ -85,26 +71,37 @@ function WorkRow({
       : row.attention === "Response needed"
         ? ChatCircleTextIcon
         : PauseCircleIcon;
-  const label =
+  const rawLabel =
     recent?.state === "finished"
       ? (recent.file ?? recent.folder)
       : (recent?.label ?? row.attention);
-  const description = [row.title, recent?.folder, recent?.file, recent?.label ?? row.attention]
+  const label = rawLabel ? localizeStatusLabel(language, rawLabel) : rawLabel;
+  const description = [
+    row.title,
+    recent?.folder,
+    recent?.file,
+    localizeStatusLabel(language, recent?.label ?? row.attention),
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
     <button
       type="button"
       className="work-home-row"
+      lang={language}
       data-state={recent?.state ?? "waiting"}
       onClick={() => onOpen(row.id)}
-      title={`Open session · ${description}`}
-      aria-label={`Open session · ${description}`}
+      title={t("today.openSession", { description })}
+      aria-label={t("today.openSession", { description })}
     >
       <Icon aria-hidden="true" size={19} />
       <span className="work-home-title">{row.title}</span>
-      <span className="work-home-state">{label}</span>
-      <span className="work-home-time">{formatHomeSessionTime(row.updatedAt, now)}</span>
+      <span className="work-home-state" lang={language}>
+        {label}
+      </span>
+      <span className="work-home-time" lang={language}>
+        {formatHomeSessionTime(row.updatedAt, now, language)}
+      </span>
       <ArrowUpRightIcon aria-hidden="true" size={15} className="work-home-open" />
     </button>
   );
@@ -126,6 +123,7 @@ export function HomeWork({
   hasToday: boolean;
   hasDraft: boolean;
 }) {
+  const { language, t } = useTranslation();
   const [now, setNow] = useState(Date.now);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -136,16 +134,33 @@ export function HomeWork({
   const recent = sessions.recent;
   const empty = !hasToday && !waiting.length && !recent.length;
   const examples = (
-    <button type="button" className="work-home-link" onClick={onExamples}>
-      Browse examples
+    <button type="button" className="work-home-link" lang={language} onClick={onExamples}>
+      {t("today.browseExamples")}
     </button>
   );
+  const starterKeys = {
+    spreadsheet: {
+      title: "today.starters.spreadsheet.title",
+      detail: "today.starters.spreadsheet.detail",
+      prompt: "today.starters.spreadsheet.prompt",
+    },
+    brief: {
+      title: "today.starters.brief.title",
+      detail: "today.starters.brief.detail",
+      prompt: "today.starters.brief.prompt",
+    },
+    folder: {
+      title: "today.starters.folder.title",
+      detail: "today.starters.folder.detail",
+      prompt: "today.starters.folder.prompt",
+    },
+  } as const;
   return (
     <div className="work-home-activity">
       {waiting.length > 0 && (
-        <section aria-label="Needs you">
+        <section aria-label={t("today.needsYou")} lang={language}>
           <div className="work-home-section">
-            <h2>Needs you</h2>
+            <h2>{t("today.needsYou")}</h2>
             {waiting.length > 2 && (
               <button
                 type="button"
@@ -153,7 +168,7 @@ export function HomeWork({
                 aria-expanded={expanded}
                 onClick={() => setExpanded(!expanded)}
               >
-                {expanded ? "Show fewer" : "Show more"}
+                {expanded ? t("today.showFewer") : t("today.showMore")}
               </button>
             )}
             {!recent.length && waiting.length <= 2 && examples}
@@ -164,9 +179,9 @@ export function HomeWork({
         </section>
       )}
       {recent.length > 0 && (
-        <section aria-label="Recent work">
+        <section aria-label={t("today.recentWork")} lang={language}>
           <div className="work-home-section">
-            <h2>Recent work</h2>
+            <h2>{t("today.recentWork")}</h2>
             {examples}
           </div>
           {recent.map((row) => (
@@ -176,25 +191,31 @@ export function HomeWork({
       )}
       {!recent.length && (hasToday || waiting.length > 2 || (empty && hasDraft)) && examples}
       {empty && !hasDraft && (
-        <section aria-label="Start with a draft">
+        <section aria-label={t("today.startDraft")} lang={language}>
           <div className="work-home-section">
-            <h2>Start with a draft</h2>
+            <h2>{t("today.startDraft")}</h2>
             {examples}
           </div>
-          {starters.map(({ icon: Icon, title, detail, prompt }) => (
-            <button
-              type="button"
-              key={title}
-              className="work-home-row work-home-starter"
-              onClick={() => onDraft(prompt)}
-              title={prompt}
-            >
-              <Icon size={20} aria-hidden="true" />
-              <span className="work-home-title">{title}</span>
-              <span className="work-home-detail">{detail}</span>
-              <ArrowUpLeftIcon aria-hidden="true" size={16} />
-            </button>
-          ))}
+          {starters.map(({ id, icon: Icon }) => {
+            const keys = starterKeys[id];
+            const title = t(keys.title);
+            const detail = t(keys.detail);
+            const prompt = t(keys.prompt);
+            return (
+              <button
+                type="button"
+                key={id}
+                className="work-home-row work-home-starter"
+                onClick={() => onDraft(prompt)}
+                title={prompt}
+              >
+                <Icon size={20} aria-hidden="true" />
+                <span className="work-home-title">{title}</span>
+                <span className="work-home-detail">{detail}</span>
+                <ArrowUpLeftIcon aria-hidden="true" size={16} />
+              </button>
+            );
+          })}
         </section>
       )}
     </div>

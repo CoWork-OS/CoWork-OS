@@ -985,6 +985,9 @@ export default {
   "conversationPanel.selectionReply.dialogLabel":
     "Responder a {agentName} sobre el texto seleccionado",
   "conversationPanel.selectionReply.replyTo": "Responder a {agentName}",
+  "conversationPanel.selectionReply.actions": "Acciones para el texto seleccionado",
+  "conversationPanel.selectionReply.askInSideChat": "Preguntar en un chat lateral",
+  "conversationPanel.selectionReply.quote": "Citar",
   "conversationPanel.selectionReply.send": "Enviar respuesta",
   "conversationPanel.selectionReply.sendFailed":
     "No se pudo enviar la respuesta. Inténtalo de nuevo.",
@@ -1126,6 +1129,10 @@ export default {
     "Controles de modelo y razonamiento de {providerLabel} ({accessLabel})",
   "conversationPicker.reasoningEffort.changeModelAria":
     "Cambiar la fuente del modelo; actualmente {providerLabel}, {modelLabel}",
+  "conversationPicker.reasoningEffort.ownProgramTitle":
+    "Esta sesión se ejecuta en tu propio {program}{modelSuffix}",
+  "conversationPicker.reasoningEffort.ownProgramAria":
+    "Cambiar la fuente del modelo; actualmente {program}",
   "conversationPicker.reasoningEffort.depth": "Profundidad de razonamiento",
   "conversationPicker.accessKind.labels.account": "Cuenta",
   "conversationPicker.accessKind.labels.api": "API",

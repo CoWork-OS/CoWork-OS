@@ -1,4 +1,6 @@
 import type { TaskOutputSummary } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { getPrimaryOutputFileName } from "./task-outputs";
 
 export function shouldShowPersistentNeedsUserActionBanner(
@@ -39,16 +41,21 @@ export interface CompletionPanelDecision {
   markUnseenOutput: boolean;
 }
 
-export function buildCompletionOutputMessage(summary: TaskOutputSummary): string {
+export function buildCompletionOutputMessage(
+  summary: TaskOutputSummary,
+  language: SupportedLanguage = "en",
+): string {
   const primaryOutputName = getPrimaryOutputFileName(summary);
   if (summary.outputCount === 1) {
-    return primaryOutputName || "1 file created";
+    return primaryOutputName || translate(language, "home.files.createdOne");
   }
   if (primaryOutputName) {
     const more = summary.outputCount - 1;
-    return more === 1 ? `${primaryOutputName} + 1 more` : `${primaryOutputName} + ${more} more`;
+    return more === 1
+      ? translate(language, "home.files.moreOne", { name: primaryOutputName })
+      : translate(language, "home.files.moreMany", { name: primaryOutputName, count: more });
   }
-  return `${summary.outputCount} files created`;
+  return translate(language, "home.files.createdMany", { count: summary.outputCount });
 }
 
 export function shouldTrackUnseenCompletion(

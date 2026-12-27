@@ -12,6 +12,7 @@ import {
   buildHomeToday,
   cardForAttention,
   commitmentDueState,
+  formatHomeDate,
   homeCheckedLine,
   homeGreeting,
   homeStatusLine,
@@ -648,10 +649,22 @@ describe("commitmentDueState", () => {
 });
 
 describe("homeGreeting", () => {
+  it("uses the Spanish greetings without changing the user name", () => {
+    expect(homeGreeting(new Date(2026, 9, 12, 8), " Álex ", "es-ES")).toBe("Buenos días, Álex");
+    expect(homeGreeting(new Date(2026, 9, 12, 14), undefined, "es-ES")).toBe("Buenas tardes");
+    expect(homeGreeting(new Date(2026, 9, 12, 23), " ", "es-ES")).toBe("Buenas noches");
+  });
+
   it("follows the time of day and adds the name when known", () => {
     expect(homeGreeting(new Date(2026, 9, 12, 8), "Alex")).toBe("Good morning, Alex");
     expect(homeGreeting(new Date(2026, 9, 12, 14))).toBe("Good afternoon");
     expect(homeGreeting(new Date(2026, 9, 12, 23), " ")).toBe("Good evening");
+  });
+});
+
+describe("formatHomeDate", () => {
+  it("formats the date in Spanish when Spanish is selected", () => {
+    expect(formatHomeDate(new Date(2026, 9, 12, 9), "es-ES")).toBe("lunes, 12 de octubre");
   });
 });
 
@@ -725,6 +738,22 @@ describe("homeCheckedLine", () => {
   const at = new Date(2026, 9, 12, 9, 41).getTime();
   const clock = new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
+  it("reports checked and missing sources in Spanish without duplicates", () => {
+    expect(
+      homeCheckedLine(
+        {
+          checkedSources: ["approvals", "questions", "sessions", "commitments", "suggestions"],
+          failedSources: ["sessions", "calendar", "mail"],
+          checkedAt: at,
+        },
+        "es-ES",
+      ),
+    ).toBe(
+      "Fuentes consultadas (9:41): tus sesiones, tus compromisos y tus sugerencias. " +
+        "No se ha podido consultar tu calendario y tu correo, así que puede faltar información.",
+    );
+  });
+
   it("names each kind of source once, with the time", () => {
     expect(
       homeCheckedLine({
@@ -797,5 +826,141 @@ describe("morning prep on suggestion cards", () => {
 
   it("shows nothing about prep for a suggestion it didn't run", () => {
     expect(cardForAttention(suggestion("s3", true), NOW)?.prep).toBeUndefined();
+  });
+});
+
+describe("unknown attention states", () => {
+  it.each(["en", "es-ES"] as const)(
+    "keeps a constructor state literal through buildHomeToday in %s",
+    (language) => {
+      const unknown = item("session:constructor", {
+        kind: "session",
+        state: "constructor",
+        title: "Unknown state card",
+        taskId: "t-constructor",
+      });
+      const today = buildHomeToday({
+        attention: [unknown],
+        sessions: EMPTY_HOME_SESSIONS,
+        now: NOW,
+        language,
+      });
+      expect(today.needsYou).toHaveLength(1);
+      expect(today.needsYou[0]).toMatchObject({
+        id: "session:constructor",
+        state: "constructor",
+        title: "Unknown state card",
+      });
+    },
+  );
+
+  it("still translates known attention states in Spanish", () => {
+    const paused = item("session:paused", {
+      kind: "session",
+      state: "Paused",
+      title: "Paused session",
+      taskId: "t-paused",
+    });
+    const today = buildHomeToday({
+      attention: [paused],
+      sessions: EMPTY_HOME_SESSIONS,
+      now: NOW,
+      language: "es-ES",
+    });
+    expect(today.needsYou[0]).toMatchObject({ state: "En pausa" });
+  });
+});
+
+describe("Spanish Today cards and status lines", () => {
+  it("translates card chrome and keeps user titles and agent prompts", () => {
+    const card = cardForAttention(approval, NOW, "es-ES");
+    expect(card).toMatchObject({
+      source: "Ops bot",
+      state: "Aprobación necesaria",
+      title: "Run npm publish",
+      why: "Release is paused until you decide.",
+      chips: [
+        { kind: "origin", label: "Started by a schedule" },
+        { kind: "place", label: "Mac mini" },
+        { kind: "risk", label: "Riesgo alto" },
+      ],
+      primary: { label: "Revisar" },
+      secondary: { label: "Abrir sesión" },
+    });
+    const suggestionCard = cardForAttention(suggestion("s1", true), NOW, "es-ES");
+    expect(suggestionCard).toMatchObject({
+      source: "Seguimiento",
+      state: "Requiere tu atención",
+      title: "Suggestion s1",
+      primary: { label: "Empezar" },
+      secondary: { label: "Ahora no" },
+      preview: { label: "Se ejecutará", text: "Do s1" },
+    });
+    expect(suggestionCard?.more?.map((button) => button.label)).toEqual([
+      "Editar",
+      "Añadir como compromiso",
+      "Descartar",
+    ]);
+  });
+
+  it("localizes overdue commitment states and notes", () => {
+    const dueItem = item("commitment:c1", {
+      kind: "commitment",
+      state: "Commitment",
+      title: "Pay the invoice",
+      taskId: undefined,
+      origin: { kind: "you", label: "You started it" },
+      place: { kind: "local", label: "This device" },
+      ref: { type: "commitment", commitmentId: "mem-1" },
+      dueAt: NOW - 2 * HOUR,
+    });
+    const card = cardForAttention(dueItem, NOW, "es-ES");
+    expect(card).toMatchObject({
+      source: "Compromiso",
+      state: "Vencido",
+      title: "Pay the invoice",
+      why: "Dijiste que lo harías. Vencía a las 7:00.",
+      primary: { label: "Marcar como hecho" },
+      secondary: {
+        label: "Trabajar en ello",
+        action: {
+          type: "draft-prompt",
+          prompt: "Help me finish this commitment: Pay the invoice",
+        },
+      },
+    });
+  });
+
+  it("localizes the home status line and handled rows", () => {
+    const today = buildHomeToday({
+      attention: [approval],
+      sessions: EMPTY_HOME_SESSIONS,
+      now: NOW,
+      language: "es-ES",
+    });
+    expect(homeStatusLine(today, "es-ES")).toBe("1 cosa requiere tu atención.");
+    const handledToday = {
+      ...today,
+      handled: [{ id: "h1", title: "Morning inbox sweep", outcome: "Hecho", at: NOW }],
+    };
+    expect(homeStatusLine(handledToday, "es-ES")).toBe(
+      "1 cosa requiere tu atención. El resto está gestionado.",
+    );
+    expect(
+      homeStatusLine({ needsYou: [], idea: null, handled: handledToday.handled }, "es-ES"),
+    ).toBe("No necesitas hacer nada. El resto está gestionado.");
+    expect(homeGreeting(new Date(2026, 9, 12, 9, 0), "Nova", "es-ES")).toBe("Buenos días, Nova");
+    expect(
+      buildHomeToday({
+        attention: [],
+        sessions: {
+          needsYou: [],
+          handled: [{ id: "h1", title: "Morning inbox sweep", updatedAt: NOW - HOUR }],
+          recent: [],
+        },
+        now: NOW,
+        language: "es-ES",
+      }).handled[0],
+    ).toMatchObject({ title: "Morning inbox sweep", outcome: "Hecho" });
   });
 });

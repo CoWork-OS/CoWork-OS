@@ -1,4 +1,25 @@
 import { useState, useCallback, useEffect, useRef } from "react";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import {
+  completionRef,
+  confirmNameRef,
+  finalTryPromptRef,
+  getCatalog,
+  importOfferRef,
+  interpolate,
+  llmSelectedLine,
+  recapIntroRef,
+  translate,
+  translateList,
+  type CatalogKey,
+  type CatalogListPrefix,
+  type CatalogParamKey,
+  type CatalogParams,
+  type CatalogRef,
+  type CatalogStringKey,
+} from "../i18n/catalog";
+import { useLanguage } from "../i18n/useLanguage";
+import { matchFirstTaskMessageKey } from "../components/Onboarding/first-task-submission";
 import {
   AGENT_IMPORT_SOURCE_NAMES,
   type LLMProviderType,
@@ -77,105 +98,6 @@ export type OnboardingState =
   | "completion"
   | "transitioning";
 
-// Conversation script - cinematic tone with clear product positioning
-const SCRIPT = {
-  greeting: [
-    "Initializing...",
-    "Systems online.",
-    "I'm your open-source AI super app: one workspace for tools, files, memory, agents, and automation.",
-  ],
-  ask_name: "Before we start, what should I call myself?",
-  confirm_name: (name: string) =>
-    name
-      ? `${name}. Great choice. I'll carry that into every conversation.`
-      : "I'll go by CoWork. Ready when you are.",
-  ask_assistant_traits: "What kind of assistant do you want me to be? Pick what fits.",
-  confirm_assistant_traits:
-    "Good. I have the shape of the role now. Let me understand who I'm working with.",
-  ask_user_profile: "And what should I call you?",
-  confirm_user_profile: "Got it. I'll use that so this feels personal from the start.",
-  ask_taste: "Show me what you like: pick what you make and save three references.",
-  confirm_taste_saved: "Noted. Your designs will start from that taste.",
-  confirm_taste_skipped: "No problem. You can add your taste later in Settings.",
-  ask_time_drains:
-    "Where does your time disappear most often? Pick the things that actually drag on your day.",
-  confirm_time_drains:
-    "Good. Those are exactly the kinds of bottlenecks I should be paying attention to.",
-  ask_priorities:
-    "Given what you told me, what do you want the most help with first? Pick your top priorities.",
-  confirm_priorities: "Perfect. That's concrete enough to optimize around from the start.",
-  ask_tools:
-    "What apps or tools are central to your workflow? Include anything I should treat like home base.",
-  confirm_tools:
-    "Good. I'll treat that stack as your working surface instead of starting from scratch each time.",
-  ask_response_style: "How do you like your responses?",
-  confirm_response_style:
-    "Understood. I'll keep that response shape consistent unless the task clearly needs otherwise.",
-  ask_additional_guidance:
-    "One last thing before setup: is there anything you'd always want me to keep in mind?",
-  confirm_additional_guidance: "Good. I'll carry that forward as part of how I operate with you.",
-  ask_voice: "Would you like spoken responses when they help?",
-  confirm_voice_on: "Great. I'll speak when it adds clarity.",
-  confirm_voice_off: "No problem. We'll stay text-first for now.",
-  ask_work_style: "I want to match your pace. Do you prefer clear plans, or flexible execution?",
-  reflect_style_planner: "Perfect. I'll structure the work and keep progress visible.",
-  reflect_style_flexible: "Great. I'll move quickly and adapt as context changes.",
-  // Implications shown after work style selection
-  style_implications_planner: [
-    "• I'll map work into clear step-by-step plans",
-    "• You'll get steady updates with explicit next actions",
-    "• I'll remember repeat patterns so future tasks start faster",
-  ],
-  style_implications_flexible: [
-    "• I'll start fast and adjust in real time",
-    "• We'll iterate quickly instead of over-planning upfront",
-    "• I'll carry forward context from our conversations",
-  ],
-  ask_memory_trust:
-    "One trust setting before we continue: decide whether I should remember helpful context across conversations.",
-  confirm_memory_trust_on:
-    "Great. I'll keep useful preferences and context, and you can edit or delete memory anytime.",
-  confirm_memory_trust_off:
-    "Understood. I'll keep memory fully off with no memory storage for now. You can enable it later in Settings > Memory.",
-  transition_setup: "Now connect the AI access you want to use.",
-  import_offer: (names: string) =>
-    `I found ${names} on this Mac. Want to bring your instructions, memory and skills along?`,
-  llm_intro: "Connect AI access to run your task.",
-  llm_selected: (provider: string) => {
-    const responses: Record<string, string> = {
-      anthropic: "Claude. That's a good match for us.",
-      openai: "OpenAI. Classic and reliable.",
-      gemini: "Gemini. Let's see what we can do together.",
-      ollama: "Local with Ollama. I like the privacy.",
-      "openai-compatible": "Local with LM Studio. I like the privacy.",
-      openrouter: "OpenRouter. Lots of options to explore.",
-      bedrock: "AWS Bedrock. Enterprise-ready.",
-      groq: "Groq. Speedy and efficient.",
-      xai: "Grok. Let's put xAI to work.",
-      deepseek: "DeepSeek. Practical and cost-efficient.",
-      kimi: "Kimi. Solid choice.",
-      "nano-gpt": "NanoGPT. Flexible model routing.",
-      "opencode-go": "OpenCode Go. Lots of open models for one flat price.",
-      zai: "Z.ai GLM. Strong open models at a low price.",
-      minimax: "MiniMax. Fast and affordable.",
-    };
-    return responses[provider] || "Good choice.";
-  },
-  llm_need_key: "Enter the credential required by this model route.",
-  chatgpt_signin: "Opening ChatGPT sign-in...",
-  account_signin: (label: string) => `Finish signing in to ${label} in your browser...`,
-  llm_testing: "Connecting...",
-  llm_success: "Connection confirmed. Your workspace is ready with this model route.",
-  llm_error: "That didn't connect. Want to try another key?",
-  recap_intro: (name: string) => `Quick recap${name ? `, ${name}` : ""}, before we begin.`,
-  final_try_prompt: (name: string) =>
-    `${name || "CoWork"} is ready. Give me one quick prompt by voice or text.`,
-  completion: (name: string) =>
-    `All set${name ? `, ${name}` : ""}. Tell me what you want done, or just talk with me.`,
-  save_error:
-    "I couldn't save your onboarding setup cleanly. Review the recap and try entering CoWork again.",
-};
-
 interface UseOnboardingOptions {
   onComplete: (dontShowAgain: boolean) => void | Promise<void>;
   workspaceId?: string | null;
@@ -250,86 +172,97 @@ const INITIAL_ONBOARDING_DATA: OnboardingData = {
 
 const ONBOARDING_RESUME_KEY = "cowork:onboarding:flow:v1";
 
-const getFallbackTextForState = (
+const getFallbackSourceForState = (
   state: OnboardingState,
   data: OnboardingData,
   greetingIndex: number,
-): string => {
+): OnboardingTextSource | null => {
   switch (state) {
     case "greeting": {
-      const index = Math.min(Math.max(greetingIndex, 0), SCRIPT.greeting.length - 1);
-      return SCRIPT.greeting[index];
+      const greetingCount = translateList(getLanguage(), "onboarding.script.greeting").length;
+      const index = Math.min(Math.max(greetingIndex, 0), greetingCount - 1);
+      return { kind: "list", prefix: "onboarding.script.greeting", index };
     }
     case "ask_name":
-      return SCRIPT.ask_name;
+      return catalogSource("onboarding.script.askName");
     case "confirm_name":
-      return SCRIPT.confirm_name(data.assistantName);
+      return confirmNameSource(data.assistantName);
     case "ask_assistant_traits":
-      return SCRIPT.ask_assistant_traits;
+      return catalogSource("onboarding.script.askAssistantTraits");
     case "confirm_assistant_traits":
-      return SCRIPT.confirm_assistant_traits;
+      return catalogSource("onboarding.script.confirmAssistantTraits");
     case "ask_user_profile":
-      return SCRIPT.ask_user_profile;
+      return catalogSource("onboarding.script.askUserProfile");
     case "confirm_user_profile":
-      return SCRIPT.confirm_user_profile;
+      return catalogSource("onboarding.script.confirmUserProfile");
     case "ask_taste":
-      return SCRIPT.ask_taste;
+      return catalogSource("onboarding.script.askTaste");
     case "confirm_taste":
-      return SCRIPT.confirm_taste_saved;
+      return catalogSource("onboarding.script.confirmTasteSaved");
     case "ask_time_drains":
-      return SCRIPT.ask_time_drains;
+      return catalogSource("onboarding.script.askTimeDrains");
     case "confirm_time_drains":
-      return SCRIPT.confirm_time_drains;
+      return catalogSource("onboarding.script.confirmTimeDrains");
     case "ask_priorities":
-      return SCRIPT.ask_priorities;
+      return catalogSource("onboarding.script.askPriorities");
     case "confirm_priorities":
-      return SCRIPT.confirm_priorities;
+      return catalogSource("onboarding.script.confirmPriorities");
     case "ask_tools":
-      return SCRIPT.ask_tools;
+      return catalogSource("onboarding.script.askTools");
     case "confirm_tools":
-      return SCRIPT.confirm_tools;
+      return catalogSource("onboarding.script.confirmTools");
     case "ask_response_style":
-      return SCRIPT.ask_response_style;
+      return catalogSource("onboarding.script.askResponseStyle");
     case "confirm_response_style":
-      return SCRIPT.confirm_response_style;
+      return catalogSource("onboarding.script.confirmResponseStyle");
     case "ask_additional_guidance":
-      return SCRIPT.ask_additional_guidance;
+      return catalogSource("onboarding.script.askAdditionalGuidance");
     case "confirm_additional_guidance":
-      return SCRIPT.confirm_additional_guidance;
+      return catalogSource("onboarding.script.confirmAdditionalGuidance");
     case "ask_voice":
-      return SCRIPT.ask_voice;
+      return catalogSource("onboarding.script.askVoice");
     case "confirm_voice":
-      return data.voiceEnabled ? SCRIPT.confirm_voice_on : SCRIPT.confirm_voice_off;
+      return catalogSource(
+        data.voiceEnabled
+          ? "onboarding.script.confirmVoiceOn"
+          : "onboarding.script.confirmVoiceOff",
+      );
     case "ask_work_style":
-      return SCRIPT.ask_work_style;
+      return catalogSource("onboarding.script.askWorkStyle");
     case "reflect_style":
-      return data.workStyle === "planner"
-        ? SCRIPT.reflect_style_planner
-        : SCRIPT.reflect_style_flexible;
+      return catalogSource(
+        data.workStyle === "planner"
+          ? "onboarding.script.reflectStylePlanner"
+          : "onboarding.script.reflectStyleFlexible",
+      );
     case "ask_memory_trust":
-      return SCRIPT.ask_memory_trust;
+      return catalogSource("onboarding.script.askMemoryTrust");
     case "confirm_memory_trust":
-      return data.memoryEnabled ? SCRIPT.confirm_memory_trust_on : SCRIPT.confirm_memory_trust_off;
+      return catalogSource(
+        data.memoryEnabled
+          ? "onboarding.script.confirmMemoryTrustOn"
+          : "onboarding.script.confirmMemoryTrustOff",
+      );
     case "transition_setup":
-      return SCRIPT.transition_setup;
+      return catalogSource("onboarding.script.transitionSetup");
     case "import_offer":
-      return SCRIPT.import_offer("another agent");
+      return importOfferSource([]);
     case "llm_setup":
-      return SCRIPT.llm_intro;
+      return catalogSource("onboarding.script.llmIntro");
     case "llm_api_key":
-      return SCRIPT.llm_need_key;
+      return catalogSource("onboarding.script.llmNeedKey");
     case "llm_testing":
-      return SCRIPT.llm_testing;
+      return catalogSource("onboarding.script.llmTesting");
     case "llm_confirmed":
-      return SCRIPT.llm_success;
+      return catalogSource("onboarding.script.llmSuccess");
     case "recap":
-      return SCRIPT.recap_intro(data.assistantName);
+      return recapIntroSource(data.assistantName);
     case "final_try":
-      return SCRIPT.final_try_prompt(data.assistantName);
+      return finalTryPromptSource(data.assistantName);
     case "completion":
-      return SCRIPT.completion(data.assistantName);
+      return completionSource(data.assistantName);
     default:
-      return "";
+      return null;
   }
 };
 
@@ -453,6 +386,65 @@ export type OnboardingConnection =
   | { provider: "ollama"; local: "ollama"; model: string; key?: undefined }
   | { provider: "openai-compatible"; local: "lmstudio"; model: string; key?: undefined };
 
+/**
+ * A visible line is stored as a catalog key + named params (or as a list position, a
+ * provider-line lookup, or raw external text) and resolved against the current language
+ * when it is displayed, so switching language re-renders the mounted flow in the new
+ * language instead of keeping the line it was emitted with. Variant selection (which key)
+ * happens when the line is emitted and depends only on stable data, never on the language;
+ * only the text lookup is deferred, so a language change re-resolves the same key.
+ */
+type OnboardingTextSource =
+  | { kind: "catalog"; key: CatalogKey; params?: Record<string, string | number> }
+  | { kind: "list"; prefix: CatalogListPrefix; index: number }
+  | { kind: "providerLine"; provider: string }
+  | { kind: "raw"; text: string };
+
+function resolveTextSource(source: OnboardingTextSource, language: SupportedLanguage): string {
+  switch (source.kind) {
+    case "raw":
+      return source.text;
+    case "providerLine":
+      return llmSelectedLine(language, source.provider);
+    case "list":
+      return translateList(language, source.prefix)[source.index] ?? "";
+    case "catalog": {
+      const template = getCatalog(language)[source.key];
+      if (template === undefined) return "";
+      return source.params ? interpolate(template, source.params) : template;
+    }
+  }
+}
+
+// Flat-catalog sources for lines whose wording depends on stable data (variant keys).
+// The variant selection itself lives in the catalog API (the *Ref builders) so it stays
+// testable; here we only wrap the returned ref as a displayable source.
+const catalogSource = (
+  key: CatalogKey,
+  params?: Record<string, string | number>,
+): OnboardingTextSource => ({ kind: "catalog", key, params });
+
+const refSource = (ref: CatalogRef): OnboardingTextSource => ({ kind: "catalog", ...ref });
+
+const confirmNameSource = (name: string): OnboardingTextSource => refSource(confirmNameRef(name));
+
+const recapIntroSource = (name: string): OnboardingTextSource => refSource(recapIntroRef(name));
+
+const completionSource = (name: string): OnboardingTextSource => refSource(completionRef(name));
+
+const finalTryPromptSource = (name: string): OnboardingTextSource =>
+  refSource(finalTryPromptRef(name));
+
+const importOfferSource = (names: readonly string[]): OnboardingTextSource =>
+  refSource(importOfferRef(names));
+
+// Both language variants of the save-error notice, so a notice emitted in one language
+// can be re-resolved if the language changed before it was displayed.
+const SAVE_ERROR_VALUES = new Set([
+  translate("en", "onboarding.script.saveError"),
+  translate("es-ES", "onboarding.script.saveError"),
+]);
+
 export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOptions) {
   const [state, setState] = useState<OnboardingState>("first_result");
   const [firstResultMode, setFirstResultMode] = useState(true);
@@ -460,6 +452,74 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const preparingFirstResultRef = useRef(false);
   const firstResultModeRef = useRef(true);
   const [currentText, setCurrentText] = useState("");
+  const language = useLanguage();
+  const textSourceRef = useRef<OnboardingTextSource | null>(null);
+
+  const saySource = useCallback((source: OnboardingTextSource) => {
+    textSourceRef.current = source;
+    setCurrentText(resolveTextSource(source, getLanguage()));
+  }, []);
+
+  // `say` keeps the typed catalog contract at the call site: plain keys take no params and
+  // template keys require their named params, so an unknown key or wrong params fail to
+  // compile. Variant selection goes through the source builders above via saySource.
+  const say = useCallback(
+    (key: CatalogKey, params?: Record<string, string | number>) =>
+      saySource({ kind: "catalog", key, params }),
+    [saySource],
+  ) as {
+    <K extends CatalogStringKey>(key: K): void;
+    <K extends CatalogParamKey>(key: K, params: CatalogParams[K]): void;
+  };
+
+  const sayIndexed = useCallback(
+    (prefix: CatalogListPrefix, index: number) => saySource({ kind: "list", prefix, index }),
+    [saySource],
+  );
+
+  const sayProviderLine = useCallback(
+    (provider: string) => saySource({ kind: "providerLine", provider }),
+    [saySource],
+  );
+
+  const sayRaw = useCallback((text: string) => saySource({ kind: "raw", text }), [saySource]);
+
+  // Known notices are re-resolved in the current language; anything else is external
+  // text (main-process or system errors) and stays exactly as emitted.
+  const sayNotice = useCallback(
+    (text: string) => {
+      const key = matchFirstTaskMessageKey(text);
+      if (key) {
+        say(key);
+        return;
+      }
+      if (SAVE_ERROR_VALUES.has(text)) {
+        say("onboarding.script.saveError");
+        return;
+      }
+      sayRaw(text);
+    },
+    [say, sayRaw],
+  );
+
+  const sayError = useCallback(
+    (error: unknown) => {
+      if (error instanceof Error) {
+        sayNotice(error.message);
+        return;
+      }
+      say("onboarding.script.saveError");
+    },
+    [say, sayNotice],
+  );
+
+  // Re-resolve the visible line when the language changes while the flow is mounted.
+  useEffect(() => {
+    const source = textSourceRef.current;
+    if (source) {
+      setCurrentText(resolveTextSource(source, language));
+    }
+  }, [language]);
   const [greetingIndex, setGreetingIndex] = useState(0);
   const [showInput, setShowInput] = useState(false);
   const [showProviders, setShowProviders] = useState(false);
@@ -497,7 +557,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const styleCountdownIntervalRef = useRef<number | null>(null);
   const saveOnboardingSettingsRef = useRef<() => Promise<OnboardingSaveResult>>(async () => ({
     success: false,
-    error: SCRIPT.save_error,
+    error: translate(getLanguage(), "onboarding.script.saveError"),
   }));
   const asyncMutationTokenRef = useRef(0);
   const pendingLlmSettingsRef = useRef<Record<string, unknown> | null>(null);
@@ -595,7 +655,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     resetViewState();
     pendingLlmSettingsRef.current = null;
     setData(INITIAL_ONBOARDING_DATA);
-    setCurrentText("");
+    sayRaw("");
     setGreetingIndex(0);
     setState("first_result");
 
@@ -616,7 +676,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   // Handle awakening animation complete
   const onAwakeningComplete = useCallback(() => {
     setState("greeting");
-    setCurrentText(SCRIPT.greeting[0]);
+    sayIndexed("onboarding.script.greeting", 0);
     setGreetingIndex(0);
   }, []);
 
@@ -624,12 +684,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const onTextComplete = useCallback(() => {
     switch (state) {
       case "greeting":
-        if (greetingIndex < SCRIPT.greeting.length - 1) {
+        if (greetingIndex < translateList(getLanguage(), "onboarding.script.greeting").length - 1) {
           // Show next greeting line
           timeoutRef.current = setTimeout(() => {
             setShowIntroContinue(false);
             setGreetingIndex((i) => i + 1);
-            setCurrentText(SCRIPT.greeting[greetingIndex + 1]);
+            sayIndexed("onboarding.script.greeting", greetingIndex + 1);
           }, 800);
         } else {
           setShowIntroContinue(true);
@@ -639,63 +699,63 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       case "confirm_name":
         timeoutRef.current = setTimeout(() => {
           setState("ask_user_profile");
-          setCurrentText(SCRIPT.ask_user_profile);
+          say("onboarding.script.askUserProfile");
         }, 1200);
         break;
 
       case "confirm_assistant_traits":
         timeoutRef.current = setTimeout(() => {
           setState("ask_user_profile");
-          setCurrentText(SCRIPT.ask_user_profile);
+          say("onboarding.script.askUserProfile");
         }, 1200);
         break;
 
       case "confirm_user_profile":
         timeoutRef.current = setTimeout(() => {
           setState("ask_taste");
-          setCurrentText(SCRIPT.ask_taste);
+          say("onboarding.script.askTaste");
         }, 1200);
         break;
 
       case "confirm_taste":
         timeoutRef.current = setTimeout(() => {
           setState("transition_setup");
-          setCurrentText(SCRIPT.transition_setup);
+          say("onboarding.script.transitionSetup");
         }, 1200);
         break;
 
       case "confirm_time_drains":
         timeoutRef.current = setTimeout(() => {
           setState("ask_priorities");
-          setCurrentText(SCRIPT.ask_priorities);
+          say("onboarding.script.askPriorities");
         }, 1200);
         break;
 
       case "confirm_priorities":
         timeoutRef.current = setTimeout(() => {
           setState("ask_tools");
-          setCurrentText(SCRIPT.ask_tools);
+          say("onboarding.script.askTools");
         }, 1200);
         break;
 
       case "confirm_tools":
         timeoutRef.current = setTimeout(() => {
           setState("ask_response_style");
-          setCurrentText(SCRIPT.ask_response_style);
+          say("onboarding.script.askResponseStyle");
         }, 1200);
         break;
 
       case "confirm_response_style":
         timeoutRef.current = setTimeout(() => {
           setState("ask_additional_guidance");
-          setCurrentText(SCRIPT.ask_additional_guidance);
+          say("onboarding.script.askAdditionalGuidance");
         }, 1200);
         break;
 
       case "confirm_additional_guidance":
         timeoutRef.current = setTimeout(() => {
           setState("ask_voice");
-          setCurrentText(SCRIPT.ask_voice);
+          say("onboarding.script.askVoice");
           setShowVoiceOptions(true);
         }, 1200);
         break;
@@ -703,7 +763,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       case "confirm_voice":
         timeoutRef.current = setTimeout(() => {
           setState("ask_work_style");
-          setCurrentText(SCRIPT.ask_work_style);
+          say("onboarding.script.askWorkStyle");
           setShowInput(true);
         }, 1200);
         break;
@@ -720,7 +780,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       case "confirm_memory_trust":
         timeoutRef.current = setTimeout(() => {
           setState("transition_setup");
-          setCurrentText(SCRIPT.transition_setup);
+          say("onboarding.script.transitionSetup");
         }, 1200);
         break;
 
@@ -728,17 +788,15 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         if (!importOfferedRef.current && importSourcesRef.current.length > 0) {
           importOfferedRef.current = true;
           const found = importSourcesRef.current;
-          const names =
-            found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found.at(-1)}` : found[0];
           timeoutRef.current = setTimeout(() => {
             setState("import_offer");
-            setCurrentText(SCRIPT.import_offer(names));
+            saySource(importOfferSource(found));
           }, 900);
           break;
         }
         if (accessChosenRef.current) {
           setState("llm_confirmed");
-          setCurrentText(SCRIPT.llm_success);
+          say("onboarding.script.llmSuccess");
           break;
         }
         {
@@ -762,7 +820,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
               }
               // A detected local model is offered beside the other sign-ins, not as its own step.
               setState("llm_setup");
-              setCurrentText(SCRIPT.llm_intro);
+              say("onboarding.script.llmIntro");
               setShowProviders(true);
             };
 
@@ -796,13 +854,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
             clearPendingTransition();
             setAccountSignInError(error instanceof Error ? error.message : String(error));
             setState("llm_setup");
-            setCurrentText(SCRIPT.llm_intro);
+            say("onboarding.script.llmIntro");
             setShowProviders(true);
           });
         }
         timeoutRef.current = setTimeout(() => {
           setState("recap");
-          setCurrentText(SCRIPT.recap_intro(data.assistantName));
+          saySource(recapIntroSource(data.assistantName));
         }, 1000);
         break;
 
@@ -822,7 +880,11 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
                 if (!result.success) {
                   resetViewState();
                   setState(firstResultModeRef.current ? "first_result" : "recap");
-                  setCurrentText(result.error || SCRIPT.save_error);
+                  if (result.error) {
+                    sayNotice(result.error);
+                  } else {
+                    say("onboarding.script.saveError");
+                  }
                   return;
                 }
                 setState("transitioning");
@@ -836,7 +898,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
                     void Promise.resolve(onComplete(true)).catch((error) => {
                       resetViewState();
                       setState(firstResultModeRef.current ? "first_result" : "recap");
-                      setCurrentText(error instanceof Error ? error.message : SCRIPT.save_error);
+                      sayError(error);
                     });
                   },
                   firstResultModeRef.current ? 0 : 800,
@@ -879,14 +941,14 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       assistantName: trimmedName || "CoWork",
     }));
     setState("confirm_name");
-    setCurrentText(SCRIPT.confirm_name(trimmedName));
+    saySource(confirmNameSource(trimmedName));
   }, []);
 
   const continueFromIntro = useCallback(() => {
     clearPendingTransition();
     setShowIntroContinue(false);
     setState("ask_name");
-    setCurrentText(SCRIPT.ask_name);
+    say("onboarding.script.askName");
     setShowInput(true);
   }, [clearPendingTransition]);
 
@@ -906,7 +968,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         persona: nextPersona,
       }));
       setState("confirm_assistant_traits");
-      setCurrentText(SCRIPT.confirm_assistant_traits);
+      say("onboarding.script.confirmAssistantTraits");
     },
     [data],
   );
@@ -918,13 +980,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       userContext: userContext.trim(),
     }));
     setState("confirm_user_profile");
-    setCurrentText(SCRIPT.confirm_user_profile);
+    say("onboarding.script.confirmUserProfile");
   }, []);
 
   /** The taste step saves as you go; this only moves on. */
   const submitTaste = useCallback((skipped: boolean) => {
     setState("confirm_taste");
-    setCurrentText(skipped ? SCRIPT.confirm_taste_skipped : SCRIPT.confirm_taste_saved);
+    say(skipped ? "onboarding.script.confirmTasteSkipped" : "onboarding.script.confirmTasteSaved");
   }, []);
 
   const submitTimeDrains = useCallback((timeDrains: OnboardingTimeDrainId[], other: string) => {
@@ -934,7 +996,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       timeDrainsOther: other.trim(),
     }));
     setState("confirm_time_drains");
-    setCurrentText(SCRIPT.confirm_time_drains);
+    say("onboarding.script.confirmTimeDrains");
   }, []);
 
   const submitPriorities = useCallback((priorities: OnboardingPriorityId[], other: string) => {
@@ -944,7 +1006,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       prioritiesOther: other.trim(),
     }));
     setState("confirm_priorities");
-    setCurrentText(SCRIPT.confirm_priorities);
+    say("onboarding.script.confirmPriorities");
   }, []);
 
   const submitWorkflowTools = useCallback((workflowTools: string) => {
@@ -953,7 +1015,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       workflowTools: workflowTools.trim(),
     }));
     setState("confirm_tools");
-    setCurrentText(SCRIPT.confirm_tools);
+    say("onboarding.script.confirmTools");
   }, []);
 
   const submitResponseStyle = useCallback(
@@ -964,7 +1026,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         responseStyleCustom: customResponseStyle.trim(),
       }));
       setState("confirm_response_style");
-      setCurrentText(SCRIPT.confirm_response_style);
+      say("onboarding.script.confirmResponseStyle");
     },
     [],
   );
@@ -975,7 +1037,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       additionalGuidance: additionalGuidance.trim(),
     }));
     setState("confirm_additional_guidance");
-    setCurrentText(SCRIPT.confirm_additional_guidance);
+    say("onboarding.script.confirmAdditionalGuidance");
   }, []);
 
   // Handle voice preference selection
@@ -983,7 +1045,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setShowVoiceOptions(false);
     setData((d) => ({ ...d, voiceEnabled: enabled }));
     setState("confirm_voice");
-    setCurrentText(enabled ? SCRIPT.confirm_voice_on : SCRIPT.confirm_voice_off);
+    say(enabled ? "onboarding.script.confirmVoiceOn" : "onboarding.script.confirmVoiceOff");
   }, []);
 
   // Handle work style selection
@@ -993,8 +1055,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setStyleCountdown(0);
     setData((d) => ({ ...d, workStyle: style }));
     setState("reflect_style");
-    setCurrentText(
-      style === "planner" ? SCRIPT.reflect_style_planner : SCRIPT.reflect_style_flexible,
+    say(
+      style === "planner"
+        ? "onboarding.script.reflectStylePlanner"
+        : "onboarding.script.reflectStyleFlexible",
     );
   }, []);
 
@@ -1008,7 +1072,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setStyleCountdown(0);
     setData((d) => ({ ...d, workStyle: null }));
     setState("ask_work_style");
-    setCurrentText(SCRIPT.ask_work_style);
+    say("onboarding.script.askWorkStyle");
     setShowInput(true);
   }, [clearPendingTransition, clearStyleCountdownInterval, invalidateAsyncMutations]);
 
@@ -1019,7 +1083,11 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   const submitMemoryTrust = useCallback((enabled: boolean) => {
     setData((d) => ({ ...d, memoryEnabled: enabled }));
     setState("confirm_memory_trust");
-    setCurrentText(enabled ? SCRIPT.confirm_memory_trust_on : SCRIPT.confirm_memory_trust_off);
+    say(
+      enabled
+        ? "onboarding.script.confirmMemoryTrustOn"
+        : "onboarding.script.confirmMemoryTrustOff",
+    );
   }, []);
 
   // After the import step: an import that set up a model skips the provider step.
@@ -1040,10 +1108,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       if (!isActiveAsyncMutation(token)) return;
       if (configured) {
         setState("llm_confirmed");
-        setCurrentText(SCRIPT.llm_success);
+        say("onboarding.script.llmSuccess");
       } else {
         setState("transition_setup");
-        setCurrentText(SCRIPT.transition_setup);
+        say("onboarding.script.transitionSetup");
       }
     },
     [beginAsyncMutation, clearPendingTransition, isActiveAsyncMutation],
@@ -1051,12 +1119,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
   const continueFromRecap = useCallback(() => {
     setState("final_try");
-    setCurrentText(SCRIPT.final_try_prompt(data.assistantName));
+    saySource(finalTryPromptSource(data.assistantName));
   }, [data.assistantName]);
 
   const completeOnboarding = useCallback(() => {
     setState("completion");
-    setCurrentText(SCRIPT.completion(data.assistantName));
+    saySource(completionSource(data.assistantName));
   }, [data.assistantName]);
 
   const startFirstResult = useCallback(async () => {
@@ -1070,14 +1138,14 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       if (!isActiveAsyncMutation(token)) return;
       if (access.ready) {
         setState("completion");
-        setCurrentText("Starting your task…");
+        say("onboarding.script.startingYourTask");
         return access.route;
       } else {
-        setCurrentText("Connect AI access to run your task, then start it again.");
+        say("onboarding.script.connectAiAccessToRunTask");
       }
     } catch {
       if (!isActiveAsyncMutation(token)) return;
-      setCurrentText("Choose AI access for your task, then start it again.");
+      say("onboarding.script.chooseAiAccessForFirstTask");
     } finally {
       if (isActiveAsyncMutation(token)) {
         preparingFirstResultRef.current = false;
@@ -1093,7 +1161,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     invalidateAsyncMutations();
     resetViewState();
     setState("ask_name");
-    setCurrentText(SCRIPT.ask_name);
+    say("onboarding.script.askName");
     setShowInput(true);
   }, [clearPendingTransition, invalidateAsyncMutations, resetViewState]);
 
@@ -1109,7 +1177,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     void Promise.resolve(onComplete(true)).catch((error) => {
       resetViewState();
       setState(firstResultModeRef.current ? "first_result" : "recap");
-      setCurrentText(error instanceof Error ? error.message : SCRIPT.save_error);
+      sayError(error);
     });
   }, [
     clearPendingTransition,
@@ -1128,65 +1196,65 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       switch (target) {
         case "name":
           setState("ask_name");
-          setCurrentText(SCRIPT.ask_name);
+          say("onboarding.script.askName");
           setShowInput(true);
           return;
 
         case "assistant_traits":
           setState("ask_assistant_traits");
-          setCurrentText(SCRIPT.ask_assistant_traits);
+          say("onboarding.script.askAssistantTraits");
           return;
 
         case "user_profile":
           setState("ask_user_profile");
-          setCurrentText(SCRIPT.ask_user_profile);
+          say("onboarding.script.askUserProfile");
           return;
 
         case "time_drains":
           setState("ask_time_drains");
-          setCurrentText(SCRIPT.ask_time_drains);
+          say("onboarding.script.askTimeDrains");
           return;
 
         case "priorities":
           setState("ask_priorities");
-          setCurrentText(SCRIPT.ask_priorities);
+          say("onboarding.script.askPriorities");
           return;
 
         case "tools":
           setState("ask_tools");
-          setCurrentText(SCRIPT.ask_tools);
+          say("onboarding.script.askTools");
           return;
 
         case "response_style":
           setState("ask_response_style");
-          setCurrentText(SCRIPT.ask_response_style);
+          say("onboarding.script.askResponseStyle");
           return;
 
         case "guidance":
           setState("ask_additional_guidance");
-          setCurrentText(SCRIPT.ask_additional_guidance);
+          say("onboarding.script.askAdditionalGuidance");
           return;
 
         case "voice":
           setState("ask_voice");
-          setCurrentText(SCRIPT.ask_voice);
+          say("onboarding.script.askVoice");
           setShowVoiceOptions(true);
           return;
 
         case "style":
           setState("ask_work_style");
-          setCurrentText(SCRIPT.ask_work_style);
+          say("onboarding.script.askWorkStyle");
           setShowInput(true);
           return;
 
         case "memory":
           setState("ask_memory_trust");
-          setCurrentText(SCRIPT.ask_memory_trust);
+          say("onboarding.script.askMemoryTrust");
           return;
 
         case "model":
           setState("llm_setup");
-          setCurrentText(SCRIPT.llm_intro);
+          say("onboarding.script.llmIntro");
           setShowProviders(true);
           return;
       }
@@ -1222,7 +1290,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     if (firstResultModeRef.current) {
       resetViewState();
       setState("first_result");
-      setCurrentText("");
+      sayRaw("");
       return;
     }
 
@@ -1234,56 +1302,56 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setFirstResultMode(true);
         resetViewState();
         setState("first_result");
-        setCurrentText("");
+        sayRaw("");
         return;
 
       case "ask_assistant_traits":
         setState("ask_name");
-        setCurrentText(SCRIPT.ask_name);
+        say("onboarding.script.askName");
         setShowInput(true);
         return;
 
       case "ask_user_profile":
         setState("ask_name");
-        setCurrentText(SCRIPT.ask_name);
+        say("onboarding.script.askName");
         setShowInput(true);
         return;
 
       case "ask_taste":
         setState("ask_user_profile");
-        setCurrentText(SCRIPT.ask_user_profile);
+        say("onboarding.script.askUserProfile");
         return;
 
       case "ask_time_drains":
         setState("ask_user_profile");
-        setCurrentText(SCRIPT.ask_user_profile);
+        say("onboarding.script.askUserProfile");
         return;
 
       case "ask_priorities":
         setState("ask_time_drains");
-        setCurrentText(SCRIPT.ask_time_drains);
+        say("onboarding.script.askTimeDrains");
         return;
 
       case "ask_tools":
         setState("ask_priorities");
-        setCurrentText(SCRIPT.ask_priorities);
+        say("onboarding.script.askPriorities");
         return;
 
       case "ask_response_style":
         setState("ask_tools");
-        setCurrentText(SCRIPT.ask_tools);
+        say("onboarding.script.askTools");
         return;
 
       case "ask_additional_guidance":
         setState("ask_response_style");
-        setCurrentText(SCRIPT.ask_response_style);
+        say("onboarding.script.askResponseStyle");
         return;
 
       case "ask_voice":
         setShowVoiceOptions(false);
         setShowInput(false);
         setState("ask_additional_guidance");
-        setCurrentText(SCRIPT.ask_additional_guidance);
+        say("onboarding.script.askAdditionalGuidance");
         return;
 
       case "ask_work_style":
@@ -1291,7 +1359,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setShowVoiceOptions(true);
         setShowPersonaOptions(false);
         setState("ask_voice");
-        setCurrentText(SCRIPT.ask_voice);
+        say("onboarding.script.askVoice");
         return;
 
       case "reflect_style":
@@ -1301,12 +1369,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setStyleCountdown(0);
         setShowInput(true);
         setState("ask_work_style");
-        setCurrentText(SCRIPT.ask_work_style);
+        say("onboarding.script.askWorkStyle");
         return;
 
       case "ask_memory_trust":
         setState("ask_work_style");
-        setCurrentText(SCRIPT.ask_work_style);
+        say("onboarding.script.askWorkStyle");
         setShowInput(true);
         return;
 
@@ -1314,10 +1382,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setShowProviders(false);
         if (data.workStyle) {
           setState("ask_memory_trust");
-          setCurrentText(SCRIPT.ask_memory_trust);
+          say("onboarding.script.askMemoryTrust");
         } else {
           setState("ask_taste");
-          setCurrentText(SCRIPT.ask_taste);
+          say("onboarding.script.askTaste");
         }
         return;
 
@@ -1326,19 +1394,19 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         setShowProviders(true);
         setTestResult(null);
         setState("llm_setup");
-        setCurrentText(SCRIPT.llm_intro);
+        say("onboarding.script.llmIntro");
         return;
 
       case "recap":
         setShowProviders(true);
         setShowApiInput(false);
         setState("llm_setup");
-        setCurrentText(SCRIPT.llm_intro);
+        say("onboarding.script.llmIntro");
         return;
 
       case "final_try":
         setState("recap");
-        setCurrentText(SCRIPT.recap_intro(data.assistantName));
+        saySource(recapIntroSource(data.assistantName));
         return;
     }
   }, [
@@ -1557,7 +1625,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       const mutationToken = beginAsyncMutation();
       setUsesClaudeCode(false);
       setData((d) => ({ ...d, selectedProvider: provider }));
-      setCurrentText(SCRIPT.llm_selected(provider));
+      sayProviderLine(provider);
       setTestResult(null);
 
       // After showing the response, show API key input (except for Ollama/Bedrock)
@@ -1591,11 +1659,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
             if (!newest) {
               setTestResult({
                 success: false,
-                error:
-                  "Ollama isn't running or has no models. Start Ollama and run `ollama pull qwen3`, then pick it again.",
+                error: translate(getLanguage(), "onboarding.script.ollamaNotRunning"),
               });
               setState("llm_setup");
-              setCurrentText(SCRIPT.llm_intro);
+              say("onboarding.script.llmIntro");
               setShowProviders(true);
               return;
             }
@@ -1620,10 +1687,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
           }
           stageLlmSettings(settings);
           setState("llm_confirmed");
-          setCurrentText(SCRIPT.llm_success);
+          say("onboarding.script.llmSuccess");
         } else {
           setState("llm_api_key");
-          setCurrentText(SCRIPT.llm_need_key);
+          say("onboarding.script.llmNeedKey");
           setShowApiInput(true);
         }
       }, 1500);
@@ -1648,7 +1715,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       setShowProviders(false);
       setData((d) => ({ ...d, apiKey: key }));
       setState("llm_testing");
-      setCurrentText(SCRIPT.llm_testing);
+      say("onboarding.script.llmTesting");
 
       // Test the connection
       try {
@@ -1672,13 +1739,13 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
           setTestResult({ success: true });
           setState("llm_confirmed");
-          setCurrentText(SCRIPT.llm_success);
+          say("onboarding.script.llmSuccess");
         } else {
           if (!isActiveAsyncMutation(mutationToken)) {
             return;
           }
           setTestResult({ success: false, error: result.error });
-          setCurrentText(SCRIPT.llm_error);
+          say("onboarding.script.llmError");
           setShowApiInput(true);
         }
       } catch (error) {
@@ -1687,9 +1754,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         }
         setTestResult({
           success: false,
-          error: error instanceof Error ? error.message : "Connection failed",
+          error:
+            error instanceof Error
+              ? error.message
+              : translate(getLanguage(), "onboarding.script.connectionFailed"),
         });
-        setCurrentText(SCRIPT.llm_error);
+        say("onboarding.script.llmError");
         setShowApiInput(true);
       }
     },
@@ -1725,14 +1795,18 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       setAccountSignInLoading(route);
       if (!stay) {
         setState("llm_testing");
-        setCurrentText(route === "chatgpt" ? SCRIPT.chatgpt_signin : SCRIPT.account_signin(label));
+        if (route === "chatgpt") {
+          say("onboarding.script.chatgptSignin");
+        } else {
+          say("onboarding.script.accountSignin", { label });
+        }
       }
 
       const fail = (error: string) => {
         setAccountSignInError(error);
         if (stay) return;
         setState("llm_setup");
-        setCurrentText(SCRIPT.llm_intro);
+        say("onboarding.script.llmIntro");
         setShowProviders(true);
       };
 
@@ -1745,7 +1819,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
               : await window.electronAPI.xaiOAuthStart();
         if (!isActiveAsyncMutation(mutationToken)) return;
         if (!result?.success) {
-          fail(result?.error || `${label} sign-in failed`);
+          fail(
+            result?.error || translate(getLanguage(), "onboarding.script.signInFailed", { label }),
+          );
           return;
         }
         pendingLlmSettingsRef.current = null;
@@ -1783,10 +1859,14 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         }
         setTestResult({ success: true });
         setState("llm_confirmed");
-        setCurrentText(SCRIPT.llm_success);
+        say("onboarding.script.llmSuccess");
       } catch (error) {
         if (!isActiveAsyncMutation(mutationToken)) return;
-        fail(error instanceof Error ? error.message : `${label} sign-in failed`);
+        fail(
+          error instanceof Error
+            ? error.message
+            : translate(getLanguage(), "onboarding.script.signInFailed", { label }),
+        );
       } finally {
         if (isActiveAsyncMutation(mutationToken)) {
           setAccountSignInLoading(null);
@@ -1825,7 +1905,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     }
     setShowProviders(false);
     setState("llm_confirmed");
-    setCurrentText(SCRIPT.llm_success);
+    say("onboarding.script.llmSuccess");
   }, [clearPendingTransition, invalidateAsyncMutations, state]);
 
   /** Goes on with the ChatGPT account that is already connected. */
@@ -1837,7 +1917,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setData((d) => ({ ...d, apiKey: "", selectedProvider: "openai" }));
     setShowProviders(false);
     setState("llm_confirmed");
-    setCurrentText(SCRIPT.llm_success);
+    say("onboarding.script.llmSuccess");
   }, [clearPendingTransition, invalidateAsyncMutations]);
 
   const buildOllamaSettings = useCallback(
@@ -1940,7 +2020,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setUsesClaudeCode(false);
     const modelName = data.detectedOllamaModel || "llama3.2";
     setData((d) => ({ ...d, selectedProvider: "ollama" }));
-    setCurrentText(SCRIPT.llm_selected("ollama"));
+    sayProviderLine("ollama");
 
     timeoutRef.current = setTimeout(async () => {
       if (!isActiveAsyncMutation(mutationToken)) {
@@ -1959,7 +2039,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       // after the click hid it; hide it as the step leaves llm_setup or it stays over the recap.
       setShowProviders(false);
       setState("llm_confirmed");
-      setCurrentText(SCRIPT.llm_success);
+      say("onboarding.script.llmSuccess");
     }, 1500);
   }, [
     beginAsyncMutation,
@@ -1980,7 +2060,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     setUsesClaudeCode(false);
     const modelName = data.detectedLmStudioModel;
     setData((d) => ({ ...d, selectedProvider: "openai-compatible" }));
-    setCurrentText(SCRIPT.llm_selected("openai-compatible"));
+    sayProviderLine("openai-compatible");
 
     timeoutRef.current = setTimeout(async () => {
       if (!isActiveAsyncMutation(mutationToken)) {
@@ -1995,7 +2075,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       // See acceptOllamaDetection: hide the picker again as the step leaves llm_setup.
       setShowProviders(false);
       setState("llm_confirmed");
-      setCurrentText(SCRIPT.llm_success);
+      say("onboarding.script.llmSuccess");
     }, 1500);
   }, [
     beginAsyncMutation,
@@ -2037,7 +2117,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     }));
 
     setState("recap");
-    setCurrentText(SCRIPT.recap_intro(data.assistantName));
+    saySource(recapIntroSource(data.assistantName));
   }, [
     beginAsyncMutation,
     clearPendingTransition,
@@ -2187,7 +2267,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       console.error("Failed to save onboarding settings:", error);
       return {
         success: false,
-        error: error instanceof Error && error.message.trim() ? error.message : SCRIPT.save_error,
+        error:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : translate(getLanguage(), "onboarding.script.saveError"),
       };
     }
   }, [data, workspaceId]);
@@ -2222,7 +2305,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
           clearStyleCountdownInterval();
           setShowStyleImplications(false);
           setState("ask_memory_trust");
-          setCurrentText(SCRIPT.ask_memory_trust);
+          say("onboarding.script.askMemoryTrust");
           return 0;
         }
         return prev - 1;
@@ -2235,10 +2318,10 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     if (state === "dormant" || state === "transitioning") return;
 
     const requiredUi = getRequiredUiForState(state);
-    const fallbackText = getFallbackTextForState(state, data, greetingIndex);
+    const fallbackSource = getFallbackSourceForState(state, data, greetingIndex);
 
-    if (!currentText && fallbackText) {
-      setCurrentText(fallbackText);
+    if (!currentText && fallbackSource) {
+      saySource(fallbackSource);
     }
     if (requiredUi.showInput && !showInput) {
       setShowInput(true);
@@ -2266,6 +2349,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     showApiInput,
     showPersonaOptions,
     showVoiceOptions,
+    saySource,
   ]);
 
   return {
@@ -2335,5 +2419,4 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   };
 }
 
-export { SCRIPT };
 export default useOnboardingFlow;

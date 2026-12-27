@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { EventGateMode, EventGateSettings } from "../../shared/types";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { hasHostMethods } from "../host/browser-capabilities";
 
 const METHODS = [
@@ -36,7 +38,8 @@ export function useEventGateSettings(): {
         if (!cancelled) setSettings(value);
       })
       .catch(() => {
-        if (!cancelled) setError("Could not load event policies.");
+        if (!cancelled)
+          setError(translate(getLanguage(), "automation.eventGate.couldNotLoadPolicies"));
       });
     return () => {
       cancelled = true;
@@ -49,7 +52,11 @@ export function useEventGateSettings(): {
       setError(null);
       return true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save the change.");
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : translate(getLanguage(), "automation.eventGate.couldNotSaveChange"),
+      );
       return false;
     }
   }, []);

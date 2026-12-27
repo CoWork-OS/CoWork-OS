@@ -6,7 +6,9 @@ import {
   isLocalTaskNode,
   type AttentionItem,
 } from "../../shared/attention";
-import { getAccessProfileLabel } from "../../shared/access-profiles";
+import type { SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { localizedAccessProfileLabel } from "./access-profile-label";
 import { deriveCanonicalTaskStatus } from "../../shared/task-status";
 import type { AgentAutonomyLevel, Task } from "../../shared/types";
 
@@ -150,30 +152,30 @@ export interface TeamModel {
 
 const RECENT_LIMIT = 5;
 
-const AUTONOMY_LABEL: Record<AgentAutonomyLevel, string> = {
-  intern: "Intern",
-  specialist: "Specialist",
-  lead: "Lead",
+const AUTONOMY_LABEL_KEY: Record<AgentAutonomyLevel, CatalogStringKey> = {
+  intern: "team.model.autonomy.intern",
+  specialist: "team.model.autonomy.specialist",
+  lead: "team.model.autonomy.lead",
 };
 
-const TRIGGER_LABEL: Record<string, string> = {
-  schedule: "on a schedule",
-  api: "when called from the API",
-  connector_event: "on a connector event",
-  channel_event: "on a channel message",
-  mailbox_event: "when mail arrives",
-  github_event: "on a GitHub event",
-  manual: "when you start it",
+const TRIGGER_LABEL_KEY: Record<string, CatalogStringKey> = {
+  schedule: "team.model.trigger.schedule",
+  api: "team.model.trigger.api",
+  connector_event: "team.model.trigger.connectorEvent",
+  channel_event: "team.model.trigger.channelEvent",
+  mailbox_event: "team.model.trigger.mailboxEvent",
+  github_event: "team.model.trigger.githubEvent",
+  manual: "team.model.trigger.manual",
 };
 
-const CRON_STATUS_LABEL: Record<string, string> = {
-  ok: "Done",
-  partial_success: "Partly done",
-  needs_user_action: "Needs you",
-  error: "Failed",
-  skipped: "Skipped",
-  timeout: "Timed out",
-  cancelled: "Cancelled",
+const CRON_STATUS_LABEL_KEY: Record<string, CatalogStringKey> = {
+  ok: "team.model.cronStatus.ok",
+  partial_success: "team.model.cronStatus.partialSuccess",
+  needs_user_action: "team.model.cronStatus.needsUserAction",
+  error: "team.model.cronStatus.error",
+  skipped: "team.model.cronStatus.skipped",
+  timeout: "team.model.cronStatus.timeout",
+  cancelled: "team.model.cronStatus.cancelled",
 };
 
 function clip(text: string | undefined, max: number): string | undefined {
@@ -186,7 +188,7 @@ function clip(text: string | undefined, max: number): string | undefined {
 
 // Reuse the locale data across roles and run histories, but pick up time zone
 // changes on the next model build. Empty teams need no formatters.
-function createWhenFormatter(now: number) {
+function createWhenFormatter(now: number, language: SupportedLanguage) {
   const today = new Date(now).toDateString();
   let clock: Intl.DateTimeFormat | undefined;
   let day: Intl.DateTimeFormat | undefined;
@@ -197,7 +199,9 @@ function createWhenFormatter(now: number) {
     }
     clock ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
     const time = clock.format(date);
-    if (today === date.toDateString()) return `today ${time}`;
+    if (today === date.toDateString()) {
+      return translate(language, "team.model.todayAt", { time });
+    }
     day ??= new Intl.DateTimeFormat(undefined, {
       weekday: "short",
       month: "short",
@@ -208,39 +212,64 @@ function createWhenFormatter(now: number) {
 }
 
 /** "Every 15 minutes", "Once, Oct 14 9:00 AM", or the cron expression. */
-export function describeTeamSchedule(schedule: TeamSchedule): string {
+export function describeTeamSchedule(
+  schedule: TeamSchedule,
+  language: SupportedLanguage = "en",
+): string {
   switch (schedule.kind) {
     case "at":
-      return `Once, ${new Date(schedule.atMs).toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })}`;
+      return translate(language, "team.model.schedule.once", {
+        date: new Date(schedule.atMs).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }),
+      });
     case "every": {
-      const units: Array<[number, string]> = [
-        [86_400_000, "day"],
-        [3_600_000, "hour"],
-        [60_000, "minute"],
-      ];
-      for (const [size, unit] of units) {
+      const units = [
+        { size: 86_400_000, unit: "days" },
+        { size: 3_600_000, unit: "hours" },
+        { size: 60_000, unit: "minutes" },
+      ] as const;
+      for (const { size, unit } of units) {
         if (schedule.everyMs >= size) {
           const count = Math.round(schedule.everyMs / size);
-          return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+          if (count === 1) {
+            if (unit === "days") return translate(language, "team.model.schedule.everyDays.one");
+            if (unit === "hours") return translate(language, "team.model.schedule.everyHours.one");
+            return translate(language, "team.model.schedule.everyMinutes.one");
+          }
+          if (unit === "days") {
+            return translate(language, "team.model.schedule.everyDays.many", { count });
+          }
+          if (unit === "hours") {
+            return translate(language, "team.model.schedule.everyHours.many", { count });
+          }
+          return translate(language, "team.model.schedule.everyMinutes.many", { count });
         }
       }
-      return `Every ${Math.max(1, Math.round(schedule.everyMs / 1000))} seconds`;
+      return translate(language, "team.model.schedule.everySeconds", {
+        count: Math.max(1, Math.round(schedule.everyMs / 1000)),
+      });
     }
     case "cron":
-      return schedule.tz ? `Cron ${schedule.expr} (${schedule.tz})` : `Cron ${schedule.expr}`;
+      return schedule.tz
+        ? translate(language, "team.model.schedule.cronWithZone", {
+            expr: schedule.expr,
+            tz: schedule.tz,
+          })
+        : translate(language, "team.model.schedule.cron", { expr: schedule.expr });
   }
 }
 
-function taskStatusLabel(task: Task, waiting: boolean): string {
+function taskStatusLabel(task: Task, waiting: boolean, language: SupportedLanguage): string {
   const snapshot = { ...task, status: deriveCanonicalTaskStatus(task) };
   const outcome = classifyRunOutcome(snapshot);
   if (outcome.exitCode !== null) return outcome.label;
-  if (waiting && canRespondToTaskRequest(snapshot)) return "Needs you";
+  if (waiting && canRespondToTaskRequest(snapshot)) {
+    return translate(language, "team.model.needsYou");
+  }
   return classifyTaskActivity(task)?.label ?? outcome.label;
 }
 
@@ -254,10 +283,6 @@ function isBotRole(role: TeamRole): boolean {
   );
 }
 
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 export function buildTeamModel(input: {
   roles: readonly TeamRole[];
   cronJobs: readonly TeamCronJob[];
@@ -268,8 +293,10 @@ export function buildTeamModel(input: {
   workspaceNames: ReadonlyMap<string, string>;
   localLabel: string;
   now: number;
+  language?: SupportedLanguage;
 }): TeamModel {
-  const formatWhen = createWhenFormatter(input.now);
+  const language = input.language ?? "en";
+  const formatWhen = createWhenFormatter(input.now, language);
   const roots = input.tasks.filter((task) => !task.parentTaskId);
   const tasksById = new Map(input.tasks.map((task) => [task.id, task]));
   const attention = input.attention.filter((item) => {
@@ -304,7 +331,8 @@ export function buildTeamModel(input: {
       waitingByRole.set(roleId, waiting);
     }
   }
-  const project = (workspaceId: string) => input.workspaceNames.get(workspaceId) ?? "No project";
+  const project = (workspaceId: string) =>
+    input.workspaceNames.get(workspaceId) ?? translate(language, "team.model.noProject");
 
   const members: TeamMember[] = [];
 
@@ -325,39 +353,57 @@ export function buildTeamModel(input: {
     let state: TeamMemberState = "idle";
     // A Heartbeat check-in is not work; say which one happened last.
     let status = lastWorkAt
-      ? `Last active ${formatWhen(lastWorkAt)}`
+      ? translate(language, "team.model.status.lastActive", { when: formatWhen(lastWorkAt) })
       : lastCheckInAt
-        ? `Last checked in ${formatWhen(lastCheckInAt)}`
-        : "No work yet";
+        ? translate(language, "team.model.status.lastCheckedIn", {
+            when: formatWhen(lastCheckInAt),
+          })
+        : translate(language, "team.model.status.noWorkYet");
     if (role.autoPausedAt) {
       state = "off";
-      status = "Paused: monthly budget reached";
+      status = translate(language, "team.model.status.pausedBudget");
     } else if (waiting.length > 0) {
       state = "needs";
-      status = `Waiting on you · ${plural(waiting.length, "decision")}`;
+      status =
+        waiting.length === 1
+          ? translate(language, "team.model.status.waitingOnYou.one", { count: 1 })
+          : translate(language, "team.model.status.waitingOnYou.many", {
+              count: waiting.length,
+            });
     } else if (running) {
       state = "running";
-      status = `Running ${clip(running.title, 60) ?? "a session"}`;
+      status = translate(language, "team.model.status.running", {
+        title: clip(running.title, 60) ?? translate(language, "team.model.status.aSession"),
+      });
     } else if (role.heartbeatStatus === "running") {
       state = "running";
-      status = "Checking in now";
+      status = translate(language, "team.model.status.checkingInNow");
     }
 
     const facts: TeamMember["facts"] = [];
     if (role.autonomyLevel) {
       // The level sets check-in pacing and who leads shared work; it grants no access. What an
       // agent may do alone is its access limit, set in the panel.
-      facts.push({ label: "Seniority", value: AUTONOMY_LABEL[role.autonomyLevel] });
+      facts.push({
+        label: translate(language, "team.model.fact.seniority"),
+        value: translate(language, AUTONOMY_LABEL_KEY[role.autonomyLevel]),
+      });
     }
     if (role.heartbeatEnabled) {
       const minutes = role.pulseEveryMinutes || role.heartbeatIntervalMinutes || 15;
-      facts.push({ label: "Checks in", value: `Every ${plural(minutes, "minute")}` });
+      facts.push({
+        label: translate(language, "team.model.fact.checksIn"),
+        value:
+          minutes === 1
+            ? translate(language, "team.model.everyMinutes.one", { count: 1 })
+            : translate(language, "team.model.everyMinutes.many", { count: minutes }),
+      });
     }
 
     members.push({
       id: `role:${role.id}`,
       kind: bot ? "bot" : "agent",
-      kindLabel: bot ? "Bot" : "Agent",
+      kindLabel: translate(language, bot ? "team.model.kind.bot" : "team.model.kind.agent"),
       name: role.displayName || role.name,
       color: role.color,
       state,
@@ -368,8 +414,8 @@ export function buildTeamModel(input: {
       recent: roleTasks.slice(0, RECENT_LIMIT).map((task) => ({
         id: task.id,
         taskId: task.id,
-        title: clip(task.title, 90) ?? "Session",
-        statusLabel: taskStatusLabel(task, waitingByTask.has(task.id)),
+        title: clip(task.title, 90) ?? translate(language, "team.model.session"),
+        statusLabel: taskStatusLabel(task, waitingByTask.has(task.id), language),
         at: task.updatedAt || task.createdAt,
       })),
       open: { type: "bots" },
@@ -398,34 +444,46 @@ export function buildTeamModel(input: {
     }
     let state: TeamMemberState = "idle";
     let status = job.state.nextRunAtMs
-      ? `Next run ${formatWhen(job.state.nextRunAtMs)}`
-      : "No run scheduled";
+      ? translate(language, "team.model.status.nextRun", {
+          when: formatWhen(job.state.nextRunAtMs),
+        })
+      : translate(language, "team.model.status.noRunScheduled");
     if (!job.enabled) {
       state = "off";
-      status = "Paused";
+      status = translate(language, "team.model.status.paused");
     } else if (waiting.length > 0 || job.state.lastStatus === "needs_user_action") {
       state = "needs";
       status =
         waiting.length > 0
-          ? `Waiting on you · ${plural(waiting.length, "decision")}`
-          : "Last run needs you";
+          ? waiting.length === 1
+            ? translate(language, "team.model.status.waitingOnYou.one", { count: 1 })
+            : translate(language, "team.model.status.waitingOnYou.many", {
+                count: waiting.length,
+              })
+          : translate(language, "team.model.status.lastRunNeedsYou");
     } else if (job.state.runningAtMs) {
       state = "running";
-      status = "Running now";
+      status = translate(language, "team.model.status.runningNow");
     }
 
     const facts: TeamMember["facts"] = [
-      { label: "Runs", value: describeTeamSchedule(job.schedule) },
-      { label: "Project", value: project(job.workspaceId) },
-      { label: "May do alone", value: getAccessProfileLabel(job.accessProfileId) },
+      {
+        label: translate(language, "team.model.fact.runs"),
+        value: describeTeamSchedule(job.schedule, language),
+      },
+      { label: translate(language, "team.model.fact.project"), value: project(job.workspaceId) },
+      {
+        label: translate(language, "team.model.fact.mayDoAlone"),
+        value: localizedAccessProfileLabel(language, job.accessProfileId),
+      },
     ];
     const owner = job.assignedAgentRoleId ? agentNames.get(job.assignedAgentRoleId) : undefined;
-    if (owner) facts.push({ label: "Done by", value: owner });
+    if (owner) facts.push({ label: translate(language, "team.model.fact.doneBy"), value: owner });
 
     members.push({
       id: `cron:${job.id}`,
       kind: "schedule",
-      kindLabel: "Schedule",
+      kindLabel: translate(language, "team.model.kind.schedule"),
       name: job.name,
       state,
       status,
@@ -436,7 +494,9 @@ export function buildTeamModel(input: {
         id: `${job.id}:${entry.runAtMs}:${index}`,
         taskId: entry.taskId,
         title: formatWhen(entry.runAtMs),
-        statusLabel: CRON_STATUS_LABEL[entry.status] ?? entry.status,
+        statusLabel: CRON_STATUS_LABEL_KEY[entry.status]
+          ? translate(language, CRON_STATUS_LABEL_KEY[entry.status])
+          : entry.status,
         at: entry.runAtMs,
       })),
       open: { type: "schedules" },
@@ -449,21 +509,30 @@ export function buildTeamModel(input: {
   for (const routine of input.routines) {
     const triggers = (routine.triggers ?? []).filter((trigger) => trigger.enabled !== false);
     const when = [
-      ...new Set(triggers.map((trigger) => TRIGGER_LABEL[trigger.type] ?? "on an event")),
+      ...new Set(
+        triggers.map((trigger) =>
+          translate(language, TRIGGER_LABEL_KEY[trigger.type] ?? "team.model.trigger.default"),
+        ),
+      ),
     ];
     members.push({
       id: `routine:${routine.id}`,
       kind: "automation",
-      kindLabel: "Automation",
+      kindLabel: translate(language, "team.model.kind.automation"),
       name: routine.name,
       state: routine.enabled ? "idle" : "off",
       status: routine.enabled
         ? when.length > 0
-          ? `Runs ${when.join(", ")}`
-          : "Runs when you start it"
-        : "Off",
+          ? translate(language, "team.model.status.runsWhen", { when: when.join(", ") })
+          : translate(language, "team.model.status.runsOnStart")
+        : translate(language, "team.model.status.off"),
       description: clip(routine.description, 280),
-      facts: [{ label: "Project", value: project(routine.workspaceId) }],
+      facts: [
+        {
+          label: translate(language, "team.model.fact.project"),
+          value: project(routine.workspaceId),
+        },
+      ],
       waiting: [],
       recent: [],
       open: { type: "routine", routineId: routine.id },
@@ -502,7 +571,7 @@ export function buildTeamModel(input: {
       name: input.localLabel,
       local: true,
       online: true,
-      statusLabel: "This device",
+      statusLabel: translate(language, "team.model.device.thisDevice"),
       running: running(undefined),
       waiting: waiting(undefined),
     },
@@ -511,12 +580,12 @@ export function buildTeamModel(input: {
       .map((device) => {
         const online = device.status === "connected";
         const statusLabel = online
-          ? "Online"
+          ? translate(language, "team.model.device.online")
           : device.status === "disconnected"
-            ? "Offline"
+            ? translate(language, "team.model.device.offline")
             : device.status === "error"
-              ? "Connection problem"
-              : "Connecting";
+              ? translate(language, "team.model.device.connectionProblem")
+              : translate(language, "team.model.device.connecting");
         return {
           id: device.id,
           name: device.name,

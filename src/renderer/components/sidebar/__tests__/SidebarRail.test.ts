@@ -1,10 +1,17 @@
+import { SIDEBAR_DESTINATIONS } from "../sidebar-destinations";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { sidebarDestinationLabel, sidebarRailCopy } from "../../../i18n/sidebar-rail";
+import { useLanguage } from "../../../i18n/useLanguage";
 import { SidebarRail } from "../SidebarRail";
 import { SidebarStripItems } from "../SidebarStripItems";
 import type { SidebarRailProps } from "../SidebarRail";
+
+// The rail reads the language from useLanguage; static markup renders with the
+// mock's default ("en") unless a test sets another language.
+vi.mock("../../../i18n/useLanguage", () => ({ useLanguage: vi.fn(() => "en") }));
 
 function renderRail(props: Partial<SidebarRailProps> = {}) {
   return renderToStaticMarkup(
@@ -21,6 +28,7 @@ function renderRail(props: Partial<SidebarRailProps> = {}) {
 describe("SidebarRail", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.mocked(useLanguage).mockReturnValue("en");
   });
 
   it("renders fixed destinations, then More, then pinned items, with Settings last", () => {
@@ -155,5 +163,114 @@ describe("SidebarRail", () => {
     expect(markup).toMatch(/draggable="true"[^>]*aria-label="Home"/);
     expect(markup).not.toMatch(/draggable="true"[^>]*aria-label="More"/);
     expect(markup).not.toMatch(/draggable="true"[^>]*aria-label="Settings"/);
+  });
+});
+
+describe("SidebarRail in Spanish (es-ES)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(useLanguage).mockReturnValue("en");
+  });
+
+  it("translates the rail, keeping IDs, shortcuts and the More and Settings controls", () => {
+    vi.mocked(useLanguage).mockReturnValue("es-ES");
+    const markup = renderRail();
+    expect(markup).toContain('aria-label="Principal" lang="es-ES"');
+    const order = [
+      "Inicio",
+      "Bandeja de entrada",
+      "Bots",
+      "Automatizaciones",
+      "Más",
+      "Dispositivos",
+      "Ajustes",
+    ].map((label) => markup.indexOf(`aria-label="${label}"`));
+
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(markup).toMatch(/aria-label="Inicio"[^>]*data-tooltip="Inicio \(Ctrl\+1\)"/);
+    expect(markup).toMatch(/aria-label="Dispositivos"[^>]*data-tooltip="Dispositivos \(Ctrl\+5\)"/);
+    expect(markup).toMatch(/aria-label="Más"[^>]*data-tooltip="Más"/);
+    // Identifiers survive translation; "Bots" is spelled the same in Spanish.
+    expect(markup).toContain('data-destination="inbox"');
+    expect(markup).not.toContain('aria-label="Home"');
+    expect(markup).not.toContain('aria-label="Settings"');
+  });
+
+  it("translates the update item and the Settings update flag", () => {
+    vi.mocked(useLanguage).mockReturnValue("es-ES");
+    const update = renderRail({ updateAvailable: true, onViewUpdate: () => {} });
+    expect(update).toMatch(
+      /class="sidebar-rail-btn sidebar-rail-update"[^>]*aria-label="Actualización disponible"[\s\S]*aria-label="Ajustes"/,
+    );
+    expect(update).toContain(
+      'data-tooltip="Hay una actualización lista. Abre los ajustes de actualización"',
+    );
+
+    const flagged = renderRail({
+      updateAvailable: true,
+      updateSupported: false,
+      onViewUpdate: () => {},
+    });
+    expect(flagged).toContain('aria-label="Ajustes, actualización disponible"');
+    expect(flagged).toContain(
+      'data-tooltip="Hay una actualización disponible, pero necesita una versión más reciente de macOS"',
+    );
+  });
+
+  it("names every destination in Spanish, Git and macOS staying brands", () => {
+    const localized = Object.fromEntries(
+      SIDEBAR_DESTINATIONS.map((destination) => [
+        destination.id,
+        sidebarDestinationLabel(destination, "es-ES"),
+      ]),
+    );
+    expect(localized).toEqual({
+      home: "Inicio",
+      work: "Trabajo",
+      team: "Equipo",
+      inbox: "Bandeja de entrada",
+      agents: "Bots",
+      automations: "Automatizaciones",
+      library: "Biblioteca",
+      gitChanges: "Cambios de Git",
+      devices: "Dispositivos",
+      missionControl: "Centro de control",
+      build: "Crear",
+      projectPlan: "Plan del proyecto",
+      personalApps: "Aplicaciones personales",
+      addTools: "Añadir herramientas",
+    });
+  });
+
+  it("localizes the More menu controls and pluralizes the unread badge", () => {
+    // The menu rows (pin, unpin, reset) only render while the More menu is open,
+    // which static markup can't reach, so their copy is checked here.
+    const es = sidebarRailCopy["es-ES"];
+    expect(es.more).toBe("Más");
+    expect(es.moreDestinations).toBe("Más destinos");
+    expect(es.pinToSidebar("Dispositivos")).toBe("Fijar Dispositivos en la barra lateral");
+    expect(es.pin).toBe("Fijar a la barra lateral");
+    expect(es.unpin).toBe("Quitar de la barra lateral");
+    expect(es.resetOrder).toBe("Restablecer el orden de la barra lateral");
+    expect(es.unread(1)).toBe("1 mensaje sin leer");
+    expect(es.unread(3)).toBe("3 mensajes sin leer");
+  });
+
+  it("keeps the English copy identical to the original rail strings", () => {
+    const en = sidebarRailCopy.en;
+    expect(en.nav).toBe("Main");
+    expect(en.more).toBe("More");
+    expect(en.moreDestinations).toBe("More destinations");
+    expect(en.pinToSidebar("Devices")).toBe("Pin Devices to the sidebar");
+    expect(en.pin).toBe("Pin to sidebar");
+    expect(en.unpin).toBe("Unpin from sidebar");
+    expect(en.resetOrder).toBe("Reset sidebar order");
+    expect(en.updateAvailable).toBe("Update available");
+    expect(en.updateReady).toBe("An update is ready. Open update settings");
+    expect(en.updateNeedsNewerMacOs).toBe("An update is available but needs a newer macOS");
+    expect(en.settings).toBe("Settings");
+    expect(en.settingsWithUpdate).toBe("Settings, update available");
+    expect(en.unread(3)).toBe("3 unread");
   });
 });

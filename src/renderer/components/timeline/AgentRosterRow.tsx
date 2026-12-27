@@ -10,11 +10,17 @@
 import type { ReactNode } from "react";
 import { AgentGlyph, type AgentGlyphState } from "../AgentGlyph";
 import type { AgentGlyphSpec } from "../../utils/agent-glyphs";
-import {
-  formatAgentRosterLine,
-  stripAgentRoleSuffix,
-  type AgentRosterState,
-} from "../../../shared/subagent-presentation";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
+import { stripAgentRoleSuffix, type AgentRosterState } from "../../../shared/subagent-presentation";
+
+const ROSTER_STATE_KEYS: Record<AgentRosterState, CatalogStringKey> = {
+  working: "conversationFlow.agentRoster.working",
+  finished: "conversationFlow.agentRoster.finished",
+  review: "conversationFlow.agentRoster.review",
+  failed: "conversationFlow.agentRoster.failed",
+  stopped: "conversationFlow.agentRoster.stopped",
+};
 
 export interface AgentRosterEntry {
   id: string;
@@ -44,12 +50,33 @@ export function AgentRosterRow({
   onToggle,
   children,
 }: AgentRosterRowProps) {
+  const { language, t } = useTranslation();
   if (agents.length === 0) return null;
 
-  const rosterLine = formatAgentRosterLine({
-    names: agents.map((agent) => stripAgentRoleSuffix(agent.name)),
-    state,
-  });
+  const names = agents
+    .map((agent) => stripAgentRoleSuffix(agent.name).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const maxNamed = 2;
+  let list: string;
+  if (names.length === 0) {
+    list = t("conversationFlow.agentRoster.agentsFallback");
+  } else if (names.length <= maxNamed) {
+    list =
+      names.length === 1
+        ? names[0]
+        : language === "es-ES"
+          ? new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(names)
+          : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  } else {
+    const leading = names.slice(0, maxNamed);
+    const remaining = names.length - maxNamed;
+    const leadingText =
+      language === "es-ES"
+        ? new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(leading)
+        : leading.join(", ");
+    list = `${leadingText} ${t("conversationFlow.agentRoster.andMore", { count: remaining })}`;
+  }
+  const rosterLine = `${list} ${t(ROSTER_STATE_KEYS[state] ?? ROSTER_STATE_KEYS.working)}`;
   const visibleGlyphs = agents.slice(0, MAX_VISIBLE_GLYPHS);
 
   const content = (

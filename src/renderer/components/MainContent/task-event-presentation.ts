@@ -1,4 +1,5 @@
 import { runtimeNoticeDisplayText } from "../../../shared/runtime-notice-message";
+import { translate } from "../../i18n/catalog";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { stripBuildInstructions } from "../calm/build-task";
 import type { Task, TaskEvent, ExecutionMode } from "../../../shared/types";
@@ -14,6 +15,7 @@ import { deriveSlashCommandTaskTitle } from "../../utils/slash-command-title";
 import { formatTimelineActivityLabel } from "../../../shared/timeline-v2";
 import { formatUserFacingCompletionSummary } from "../../../shared/task-completion";
 import { TASK_TITLE_MAX_LENGTH, TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
+import type { SupportedLanguage } from "../../i18n";
 
 type Payload = Record<string, unknown>;
 
@@ -107,8 +109,9 @@ export const getAssistantBubbleStatusLabel = (
     | "verificationVerdict"
     | "failureClass"
   >,
-  blockedApprovalLabel = "Needs approval",
+  blockedApprovalLabel?: string,
   context?: { event: TaskEvent; events: TaskEvent[] },
+  language: SupportedLanguage = "en",
 ): string => {
   // A follow-up can be cancelled or paused before it produces any answer.
   // Its status must not relabel the last successful answer from an older turn.
@@ -122,13 +125,13 @@ export const getAssistantBubbleStatusLabel = (
   }
   if (task.terminalStatus === "awaiting_verification") return outcome.label;
   if (task.status === "paused" && task.awaitingUserInputReasonCode === "skill_parameters") {
-    return "Waiting for your skill answer";
+    return translate(language, "conversationFlow.waitingSkillAnswer");
   }
   if (task.status === "blocked") {
     if (task.terminalStatus === "awaiting_approval") {
-      return blockedApprovalLabel || "Needs approval";
+      return blockedApprovalLabel || translate(language, "conversationFlow.needsApproval");
     }
-    return "Waiting for your input";
+    return translate(language, "conversationFlow.waitingInput");
   }
   return "";
 };

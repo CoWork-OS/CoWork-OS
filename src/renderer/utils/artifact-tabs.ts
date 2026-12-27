@@ -1,3 +1,6 @@
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+
 /**
  * The files open in the side panel, as tabs. One file shows at a time; the tabs let you go back
  * to the others without finding them in the conversation again.
@@ -82,7 +85,5 @@ export function artifactTabLabels<T extends { path: string }>(
 export function confirmLeaveArtifact(filePath: string, hasUnsavedChanges: boolean): boolean {
   if (!hasUnsavedChanges) return true;
   const name = splitPath(filePath).at(-1) || filePath;
-  return window.confirm(
-    `Discard unsaved changes to "${name}"?\nCancel keeps it open so you can save your changes.`,
-  );
+  return window.confirm(translate(getLanguage(), "artifactViewer.confirmLeave", { name }));
 }

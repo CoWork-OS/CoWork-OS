@@ -3,6 +3,8 @@ import { X } from "lucide-react";
 import type { Task, TaskStatus } from "../../../shared/types";
 import type { TaskProposal, TaskProposalStartOptions } from "../../../shared/task-proposals";
 import type { TaskProposalAction } from "../../hooks/useTaskProposals";
+import type { Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { SuggestedTasksContext } from "./suggested-tasks-context";
 import {
@@ -81,24 +83,27 @@ function useStartedTaskStatuses(taskIds: string[]): Record<string, TaskStatus | 
   return statuses;
 }
 
-function describeStartedStatus(status: TaskStatus | undefined): { label: string; tone: string } {
+function describeStartedStatus(
+  status: TaskStatus | undefined,
+  t: Translator,
+): { label: string; tone: string } {
   switch (status) {
     case "completed":
-      return { label: "Done", tone: "done" };
+      return { label: t("conversationCard.suggestedTasks.status.done"), tone: "done" };
     case "failed":
-      return { label: "Failed", tone: "failed" };
+      return { label: t("conversationCard.suggestedTasks.status.failed"), tone: "failed" };
     case "cancelled":
-      return { label: "Stopped", tone: "muted" };
+      return { label: t("conversationCard.suggestedTasks.status.stopped"), tone: "muted" };
     case "paused":
     case "blocked":
-      return { label: "Needs you", tone: "attention" };
+      return { label: t("conversationCard.suggestedTasks.status.needsYou"), tone: "attention" };
     case "pending":
     case "queued":
-      return { label: "Queued", tone: "muted" };
+      return { label: t("conversationCard.suggestedTasks.status.queued"), tone: "muted" };
     case undefined:
-      return { label: "Started", tone: "muted" };
+      return { label: t("conversationCard.suggestedTasks.status.started"), tone: "muted" };
     default:
-      return { label: "Running", tone: "running" };
+      return { label: t("conversationCard.suggestedTasks.status.running"), tone: "running" };
   }
 }
 
@@ -154,6 +159,7 @@ export function SuggestedTasksCard({
   onDismiss,
   onOpenTask,
 }: SuggestedTasksCardProps) {
+  const { language, t } = useTranslation();
   const visible = useMemo(
     () =>
       proposals.filter(
@@ -174,10 +180,16 @@ export function SuggestedTasksCard({
   if (visible.length === 0) return null;
 
   return (
-    <section className="suggested-tasks" aria-label="Suggested tasks">
+    <section
+      className="suggested-tasks"
+      aria-label={t("conversationCard.suggestedTasks.regionAria")}
+      lang={language}
+    >
       <header className="suggested-tasks-header">
         <span className="suggested-tasks-heading">
-          {visible.length === 1 ? "Suggested task" : `${visible.length} suggested tasks`}
+          {visible.length === 1
+            ? t("conversationCard.suggestedTasks.headingOne")
+            : t("conversationCard.suggestedTasks.headingMany", { count: visible.length })}
         </span>
         {pending.length >= 2 && (
           <button
@@ -186,7 +198,7 @@ export function SuggestedTasksCard({
             disabled={anyBusy}
             onClick={() => onStartAll(pending.map((proposal) => proposal.id))}
           >
-            Start all
+            {t("conversationCard.suggestedTasks.startAll")}
           </button>
         )}
       </header>
@@ -264,6 +276,7 @@ function PendingRow({
   onDoHere?: () => void;
   onDismiss: () => void;
 }) {
+  const { t } = useTranslation();
   const optionsButtonRef = useRef<HTMLButtonElement>(null);
   const isBusy = Boolean(busy);
   return (
@@ -273,8 +286,10 @@ function PendingRow({
         <button
           type="button"
           className="suggested-task-dismiss"
-          aria-label={`Dismiss suggestion: ${proposal.title}`}
-          title="Dismiss"
+          aria-label={t("conversationCard.suggestedTasks.dismissAria", {
+            title: proposal.title,
+          })}
+          title={t("conversationCard.suggestedTasks.dismiss")}
           disabled={isBusy}
           onClick={onDismiss}
         >
@@ -285,13 +300,21 @@ function PendingRow({
         type="button"
         className={`suggested-task-summary ${expanded ? "expanded" : ""}`}
         aria-expanded={expanded}
-        title={expanded ? "Hide the full task" : "Show the full task"}
+        title={
+          expanded
+            ? t("conversationCard.suggestedTasks.collapseTitle")
+            : t("conversationCard.suggestedTasks.expandTitle")
+        }
         onClick={onToggleExpanded}
       >
         <span className="suggested-task-summary-text">{proposal.summary}</span>
       </button>
       {expanded && (
-        <div className="suggested-task-brief" role="region" aria-label="Full task">
+        <div
+          className="suggested-task-brief"
+          role="region"
+          aria-label={t("conversationCard.suggestedTasks.fullTaskAria")}
+        >
           {proposal.brief}
         </div>
       )}
@@ -311,7 +334,7 @@ function PendingRow({
             disabled={isBusy}
             onClick={onToggleOptions}
           >
-            Options
+            {t("conversationCard.suggestedTasks.options")}
           </button>
           {optionsOpen && (
             <SuggestedTaskOptionsPopover
@@ -332,7 +355,9 @@ function PendingRow({
               disabled={isBusy}
               onClick={onDoHere}
             >
-              {busy === "here" ? "Sending…" : "Do it here"}
+              {busy === "here"
+                ? t("conversationCard.suggestedTasks.sending")
+                : t("conversationCard.suggestedTasks.doItHere")}
             </button>
           )}
           <button
@@ -341,7 +366,9 @@ function PendingRow({
             disabled={isBusy}
             onClick={onStart}
           >
-            {busy === "start" ? "Starting…" : "Start"}
+            {busy === "start"
+              ? t("conversationCard.suggestedTasks.starting")
+              : t("conversationCard.suggestedTasks.start")}
           </button>
         </div>
       </div>
@@ -358,7 +385,8 @@ function StartedRow({
   status: TaskStatus | undefined;
   onOpenTask?: (taskId: string) => void;
 }) {
-  const { label, tone } = describeStartedStatus(status);
+  const { t } = useTranslation();
+  const { label, tone } = describeStartedStatus(status, t);
   const taskId = proposal.startedTaskId;
   return (
     <li className="suggested-task suggested-task-started">
@@ -367,7 +395,7 @@ function StartedRow({
       <span className={`suggested-task-status ${tone}`}>{label}</span>
       {taskId && onOpenTask && (
         <button type="button" className="suggested-task-open" onClick={() => onOpenTask(taskId)}>
-          Open
+          {t("conversationCard.suggestedTasks.open")}
         </button>
       )}
     </li>

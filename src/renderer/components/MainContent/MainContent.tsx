@@ -1,4 +1,6 @@
 import { messageMenuRef } from "./message-menu-source";
+import { useTranslation } from "../../i18n/useTranslation";
+import { translate } from "../../i18n/catalog";
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
 import {
@@ -10,6 +12,7 @@ import { isEventWaitMessage } from "../../../shared/event-wait-message";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
 import { groupCommandsByInsertIndex } from "./command-placement";
+import { localizedAccessProfileOptionLabel } from "../../utils/access-profile-label";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 import type { TaskStatusNotice } from "../TaskStatusStrip";
@@ -75,7 +78,6 @@ import type {
 import {
   BUILTIN_ACCESS_PROFILES,
   BUILTIN_ACCESS_PROFILE_IDS,
-  getAccessProfileLabel,
   getLegacyPermissionModeForAccessProfile,
   hasAccessProfileScope,
   isFullAccessProfile,
@@ -160,6 +162,9 @@ import {
 import { parseUserMessageAttachmentMetadata } from "../../../shared/user-message-attachments";
 import { useAgentContext } from "../../hooks/useAgentContext";
 import { useComposerPrediction } from "../../hooks/useComposerPredictions";
+import { conversationCopy } from "../../i18n/conversation";
+import type { SupportedLanguage } from "../../i18n";
+
 import { HomeHeading, HomeWork } from "./WorkHome";
 import { useVisualStyle } from "../../hooks/useIsCalmTheme";
 import { usePositionUpdates } from "../../hooks/usePositionUpdates";
@@ -437,7 +442,11 @@ import { LinkActionMenu } from "./LinkActionMenu";
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
 
 import { WorkspaceDropdownMenu } from "./WorkspaceDropdownMenu";
-import { getAccessProfilePresentation } from "./access-profile-presentation";
+import {
+  getAccessProfilePresentation,
+  getUnavailableAccessProfileNotice,
+  resolveSelectedAccessProfile,
+} from "./access-profile-presentation";
 import { getInlinePreviewKindForTaskEvent } from "./artifact-logic";
 import {
   composeMessageWithAttachments,
@@ -454,10 +463,10 @@ import { buildBotMascotLookup } from "./bot-earlier-conversations";
 import {
   CARDS_TO_SHOW,
   FOCUSED_CARD_POOL,
-  TASK_DOMAIN_HINT,
   TASK_DOMAIN_ICON,
-  TASK_DOMAIN_LABEL,
   TASK_DOMAIN_ORDER,
+  getTaskDomainHint,
+  getTaskDomainLabel,
   pickFocusedCards,
 } from "./focused-cards";
 
@@ -814,18 +823,22 @@ export function TaskSessionLineageFooter({
   task,
   onSelectTask,
   isBotConversation = false,
+  language = "en",
 }: {
   task: Task | null | undefined;
   onSelectTask?: (taskId: string | null) => void;
   isBotConversation?: boolean;
+  language?: SupportedLanguage;
 }) {
   const sourceTaskId = task?.branchFromTaskId?.trim();
   if (!sourceTaskId) return null;
 
-  const lineageLabel = isBotConversation ? "Previous bot conversation" : "Forked from conversation";
+  const lineageLabel = isBotConversation
+    ? translate(language, "conversation.lineage.previousBotConversation")
+    : translate(language, "conversation.lineage.forkedFrom");
   const sourceTitle = isBotConversation
-    ? "Open previous bot conversation"
-    : "Open source conversation";
+    ? translate(language, "conversation.lineage.openPreviousBot")
+    : translate(language, "conversation.lineage.openSource");
   const content = (
     <>
       <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -834,7 +847,11 @@ export function TaskSessionLineageFooter({
   );
 
   return (
-    <div className="session-lineage-footer" aria-label="Session lineage">
+    <div
+      className="session-lineage-footer"
+      aria-label={translate(language, "conversation.lineage.regionLabel")}
+      lang={language}
+    >
       <span className="session-lineage-footer-rule" aria-hidden="true" />
       {onSelectTask ? (
         <button
@@ -846,7 +863,10 @@ export function TaskSessionLineageFooter({
           {content}
         </button>
       ) : (
-        <span className="session-lineage-link static" title="Source conversation unavailable">
+        <span
+          className="session-lineage-link static"
+          title={translate(language, "conversation.lineage.sourceUnavailable")}
+        >
           {content}
         </span>
       )}
@@ -1094,6 +1114,8 @@ function MainContentComponent({
   headerPlacement = "inline",
   rightPanelOpen = false,
 }: MainContentProps) {
+  const { language: interfaceLanguage, t: translateUi } = useTranslation();
+  const conversation = conversationCopy[interfaceLanguage];
   const titleBarSlot = useTitleBarContextSlot(headerPlacement === "title-bar");
   recordRendererRender(
     "MainContent",
@@ -1159,8 +1181,9 @@ function MainContentComponent({
         task,
         workspace,
         isReplayMode,
+        language: interfaceLanguage,
       }),
-    [baseSharedTaskEventUi, isReplayMode, task, workspace],
+    [baseSharedTaskEventUi, interfaceLanguage, isReplayMode, task, workspace],
   );
   const statusTaskEventUi = useMemo(
     () =>
@@ -1172,8 +1195,9 @@ function MainContentComponent({
         verboseSteps: false,
         projectionMode: "inspect",
         isReplayMode,
+        language: interfaceLanguage,
       }),
-    [isReplayMode, rawEvents, sharedTaskEventUi, task, workspace],
+    [interfaceLanguage, isReplayMode, rawEvents, sharedTaskEventUi, task, workspace],
   );
   const [newActivityCount, setNewActivityCount] = useState(0);
   useEffect(() => {
@@ -1656,7 +1680,9 @@ function MainContentComponent({
         snapshot = selection ?? (await captureTaskConnectorSelection());
       } catch (error) {
         setAttachmentError(
-          error instanceof Error ? error.message : "Couldn’t load the draft. Try again.",
+          error instanceof Error
+            ? error.message
+            : translateUi("conversation.sendErrors.couldNotLoadDraft"),
         );
         return false;
       }
@@ -1693,6 +1719,7 @@ function MainContentComponent({
         attention: homeTodaySignals.attention,
         sessions: homeSessions,
         now: Date.now(),
+        language: interfaceLanguage,
         resolved: homeTodaySignals.resolved,
         actedRows: homeTodaySignals.actedRows,
       }),
@@ -1701,6 +1728,7 @@ function MainContentComponent({
       homeTodaySignals.attention,
       homeTodaySignals.resolved,
       homeTodaySignals.actedRows,
+      interfaceLanguage,
     ],
   );
 
@@ -1955,25 +1983,14 @@ function MainContentComponent({
       getAccessProfileIdForPermissionMode(task.agentConfig?.permissionMode))
     : permissionAccessMode;
   const [accessProfiles, setAccessProfiles] = useState<AccessProfileDefinition[]>([]);
-  const selectedAccessProfile = useMemo(() => {
-    const found = [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].find(
-      (profile) => profile.id === selectedProfileId,
-    );
-    if (found) return found;
-    if (selectedProfileId) {
-      return {
-        id: selectedProfileId,
-        label: "Unavailable access profile",
-        description: "This profile is no longer available.",
-        sandbox: "read-only" as const,
-        approval: "on-request" as const,
-        reviewer: "user" as const,
-        network: "disabled" as const,
-        shellAccess: false,
-      } satisfies AccessProfileDefinition;
-    }
-    return BUILTIN_ACCESS_PROFILES[0];
-  }, [accessProfiles, selectedProfileId]);
+  const { profile: selectedAccessProfile, available: selectedAccessProfileAvailable } = useMemo(
+    () =>
+      resolveSelectedAccessProfile(selectedProfileId, accessProfiles, {
+        label: translateUi("conversation.accessProfile.unavailableLabel"),
+        description: translateUi("conversation.accessProfile.unavailableDescription"),
+      }),
+    [accessProfiles, selectedProfileId, translateUi],
+  );
   // Suggested tasks the agent proposed in this task (propose_task), shown under each turn.
   const taskProposals = useTaskProposals(task?.id, events);
   const suggestedTaskOptionsContext = useMemo<SuggestedTaskOptionsContext>(
@@ -2010,21 +2027,29 @@ function MainContentComponent({
   const selectedAccessProfilePresentation = getAccessProfilePresentation(
     selectedAccessProfile,
     approvalPromptsEnabled,
+    interfaceLanguage,
   );
-  const selectedAccessProfileLabel = selectedAccessProfile.label;
+  const selectedAccessProfileLabel = localizedAccessProfileOptionLabel(
+    interfaceLanguage,
+    selectedAccessProfile,
+  );
   /** The same choices stay in the menu; with Claude Code they set its own permission mode. */
   const describeAccess = (profile: AccessProfileDefinition): string =>
     claudeCodeChosen || runsClaudeCode
       ? describeClaudeCodeAccess(profile)
       : agentName
         ? describeAgentAccess(agentName, profile)
-        : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
+        : getAccessProfilePresentation(profile, approvalPromptsEnabled, interfaceLanguage)
+            .description;
   const profileConstraintNotice = useMemo(() => {
-    const notices: string[] = [];
-    if (selectedProfileId && selectedAccessProfile.label === "Unavailable access profile") {
-      return "This access profile is unavailable; execution will remain paused until you choose a valid profile.";
-    }
+    const unavailableNotice = getUnavailableAccessProfileNotice(
+      selectedProfileId,
+      selectedAccessProfileAvailable,
+      interfaceLanguage,
+    );
+    if (unavailableNotice) return unavailableNotice;
 
+    const notices: string[] = [];
     if (selectedAccessProfilePresentation.notice) {
       notices.push(selectedAccessProfilePresentation.notice);
     }
@@ -2034,7 +2059,7 @@ function MainContentComponent({
       isFullAccessProfile(selectedAccessProfile) &&
       hasAccessProfileScope(selectedAccessProfile)
     ) {
-      notices.push("Scoped rules force this profile to use a sandboxed execution boundary.");
+      notices.push(translateUi("conversation.accessProfile.scopedSandboxNotice"));
     }
 
     const adminRuntime = adminRuntimePolicy;
@@ -2045,9 +2070,7 @@ function MainContentComponent({
       adminRuntime.allowedPermissionModes.length > 0 &&
       !adminRuntime.allowedPermissionModes.includes(selectedLegacyMode)
     ) {
-      notices.push(
-        "Administrator policy will constrain this profile to an allowed permission mode.",
-      );
+      notices.push(translateUi("conversation.accessProfile.adminModeNotice"));
     }
     if (
       selectedProfileId &&
@@ -2055,23 +2078,24 @@ function MainContentComponent({
       isFullAccessProfile(selectedAccessProfile) &&
       selectedAccessProfile.shellAccess !== false
     ) {
-      notices.push("Administrator policy requires sandboxing for shell commands.");
+      notices.push(translateUi("conversation.accessProfile.adminSandboxNotice"));
     }
     if (
       selectedProfileId &&
       selectedAccessProfile.network !== "disabled" &&
       adminRuntime?.network?.defaultAction === "deny"
     ) {
-      notices.push(
-        "Administrator policy denies network access unless a domain is explicitly allowed.",
-      );
+      notices.push(translateUi("conversation.accessProfile.adminNetworkNotice"));
     }
     return notices.length > 0 ? notices.join(" ") : null;
   }, [
     adminRuntimePolicy,
+    interfaceLanguage,
     selectedAccessProfile,
+    selectedAccessProfileAvailable,
     selectedAccessProfilePresentation.notice,
     selectedProfileId,
+    translateUi,
   ]);
   const [modeSuggestions, setModeSuggestions] = useState<ModeSuggestion[]>([]);
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
@@ -2103,8 +2127,10 @@ function MainContentComponent({
     conversationProjection?.state,
     taskStatusStripModel.state,
   );
-  const actionLabels = getConversationActionLabels(isBotConversation);
-  const menuLabel = isBotConversation ? "Bot options" : actionLabels.menu;
+  const actionLabels = getConversationActionLabels(isBotConversation, interfaceLanguage);
+  const menuLabel = isBotConversation
+    ? translateUi("conversation.actions.menuBot")
+    : actionLabels.menu;
   useEffect(() => {
     const openHistory = () => {
       if (isBotConversation) setShowBotHistory(true);
@@ -2705,9 +2731,9 @@ function MainContentComponent({
     return measureRendererPerf(
       "MainContent.parallelGroupProjection",
       rendererPerfLoggingEnabled,
-      () => buildParallelGroupProjection(events),
+      () => buildParallelGroupProjection(events, interfaceLanguage),
     );
-  }, [events, effectiveSharedTaskEventUi, rendererPerfLoggingEnabled]);
+  }, [events, effectiveSharedTaskEventUi, interfaceLanguage, rendererPerfLoggingEnabled]);
   // Compact mode lists each call in a tool batch as its own step ("Read Sidebar.tsx",
   // "Searched for X") instead of folding the batch into one parallel-group row.
   const { parallelGroupsByAnchorEventId, suppressedParallelEventIds } = useMemo(() => {
@@ -2812,7 +2838,7 @@ function MainContentComponent({
     () => isTaskWorking || isTurnAwaitingAnswer(task, events),
     [isTaskWorking, task, events],
   );
-  const followUpHold = getFollowUpHold(task);
+  const followUpHold = getFollowUpHold(task, interfaceLanguage);
   // Commands that navigate or create a separate task do not submit a follow-up.
   const composerHold = useMemo(() => {
     if (!followUpHold) return null;
@@ -2928,7 +2954,7 @@ function MainContentComponent({
         const description =
           (typeof step?.description === "string" && step.description) ||
           (typeof e.payload?.message === "string" && e.payload.message) ||
-          "Working";
+          translate(interfaceLanguage, "conversationFlow.activityLabels.working");
         return { id, description };
       }
       const effectiveType = getEffectiveTaskEventType(e);
@@ -2941,7 +2967,7 @@ function MainContentComponent({
       }
     }
     return null;
-  }, [task, events, isTaskWorking]);
+  }, [task, events, isTaskWorking, interfaceLanguage]);
 
   // Step feedback UI state
   const [stepFeedbackOpen, setStepFeedbackOpen] = useState(false);
@@ -2994,10 +3020,10 @@ function MainContentComponent({
         setMessageFeedbackMap((prev) => new Map(prev).set(payload.messageId, payload.decision));
       } catch (err) {
         console.error("[Feedback] Failed to submit message feedback:", err);
-        setHeaderActionError("Could not save your feedback. Please try again.");
+        setHeaderActionError(translateUi("conversation.headerErrors.couldNotSaveFeedback"));
       }
     },
-    [task?.id],
+    [task?.id, conversation],
   );
 
   // Close feedback panel when step changes
@@ -3017,12 +3043,12 @@ function MainContentComponent({
         setStepFeedbackOpen(false);
         setStepFeedbackText("");
       } catch {
-        setHeaderActionError("Could not send feedback for this step. The task may have moved on.");
+        setHeaderActionError(translateUi("conversation.headerErrors.couldNotSendFeedback"));
       } finally {
         setStepFeedbackSending(false);
       }
     },
-    [task, currentStep],
+    [task, currentStep, conversation],
   );
 
   const isTaskFinished =
@@ -3084,10 +3110,10 @@ function MainContentComponent({
       : null;
   const workDuration = persistedWorkDuration ?? liveWorkDuration;
   const workDurationLabel = initialTurnTiming.isWorking
-    ? `Working for ${liveWorkDuration}`
+    ? translateUi("conversationFlow.turnHeader.working", { duration: liveWorkDuration })
     : initialTurnTiming.isFinished
-      ? `Worked for ${workDuration}`
-      : "Activity";
+      ? translateUi("conversationFlow.turnHeader.worked", { duration: workDuration })
+      : translateUi("conversationFlow.actionBlock.activity");
 
   const continuationStatusChip = useMemo(() => {
     if (!task || !isTurnOpen) return null;
@@ -3997,15 +4023,19 @@ function MainContentComponent({
         }`}
         style={{ margin: 0 }}
         onClick={() => setOverflowSubmenu((current) => (current === "domain" ? null : "domain"))}
-        data-tooltip={TASK_DOMAIN_HINT[taskDomain]}
+        data-tooltip={getTaskDomainHint(taskDomain, interfaceLanguage)}
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={overflowSubmenu === "domain"}
         data-overflow-menu-item
+        lang={interfaceLanguage}
       >
         <span className="overflow-submenu-trigger-content">
           <span className="goal-mode-toggle-text">
-            <span className="goal-mode-label">Domain: {TASK_DOMAIN_LABEL[taskDomain]}</span>
+            <span className="goal-mode-label">
+              {translateUi("conversation.overflow.domainColon")}
+              {getTaskDomainLabel(taskDomain, interfaceLanguage)}
+            </span>
           </span>
           <svg
             width="14"
@@ -4028,12 +4058,19 @@ function MainContentComponent({
     if (overflowSubmenu === null) return null;
 
     return (
-      <div className="overflow-submenu-panel" role="menu" aria-label="Domain options">
+      <div
+        className="overflow-submenu-panel"
+        role="menu"
+        aria-label={translateUi("conversation.overflow.domainOptions")}
+        lang={interfaceLanguage}
+      >
         <div className="overflow-submenu-header">
-          <span className="overflow-submenu-title">Domain</span>
+          <span className="overflow-submenu-title">
+            {translateUi("conversation.overflow.domain")}
+          </span>
         </div>
         {TASK_DOMAIN_ORDER.map((value) => {
-          const label = TASK_DOMAIN_LABEL[value];
+          const label = getTaskDomainLabel(value, interfaceLanguage);
           const selected = taskDomain === value;
 
           return (
@@ -4151,7 +4188,7 @@ function MainContentComponent({
 
   const handleSkillParamSubmit = (values: SkillParameterFormValues) => {
     if (displayedInteractionMode.mode === "chat") {
-      setAttachmentError("Switch to Smart before running a skill. Your parameters have been kept.");
+      setAttachmentError(translateUi("conversation.sendErrors.switchToSmartSkill"));
       return;
     }
     const modalState = selectedSkillForParams;
@@ -4180,7 +4217,7 @@ function MainContentComponent({
 
   const handleSkillAskInChat = (values: SkillParameterFormValues) => {
     if (displayedInteractionMode.mode === "chat") {
-      setAttachmentError("Switch to Smart before running a skill. Your parameters have been kept.");
+      setAttachmentError(translateUi("conversation.sendErrors.switchToSmartSkill"));
       return;
     }
     const modalState = selectedSkillForParams;
@@ -4490,7 +4527,8 @@ function MainContentComponent({
   const handleSurfaceActionPrompt = useCallback(
     async (text: string, origin: SurfaceActionOrigin) => {
       if (followUpHold) throw new Error(followUpHold);
-      if (!task?.id || !permissionSettingsLoaded) throw new Error("No conversation to send to");
+      if (!task?.id || !permissionSettingsLoaded)
+        throw new Error(translateUi("conversation.sendErrors.noConversation"));
       const messageId =
         globalThis.crypto?.randomUUID?.() ||
         `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -4502,9 +4540,10 @@ function MainContentComponent({
         surfaceOrigin: origin,
         ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
       });
-      if (result === false) throw new Error("The message was not sent");
+      if (result === false) throw new Error(translateUi("conversation.sendErrors.notSent"));
     },
     [
+      conversation,
       followUpHold,
       onSendMessage,
       permissionSettingsLoaded,
@@ -4904,12 +4943,15 @@ function MainContentComponent({
         const result = typeof reader.result === "string" ? reader.result : "";
         const [, base64] = result.split(",");
         if (!base64) {
-          reject(new Error("Failed to read file data."));
+          reject(new Error(translateUi("conversation.attachments.failedReadFileData")));
           return;
         }
         resolve(base64);
       };
-      reader.onerror = () => reject(reader.error || new Error("Failed to read file data."));
+      reader.onerror = () =>
+        reject(
+          reader.error || new Error(translateUi("conversation.attachments.failedReadFileData")),
+        );
       reader.readAsDataURL(file);
     });
 
@@ -4926,7 +4968,9 @@ function MainContentComponent({
         const key = file.path || `${file.name}-${file.size}`;
         if (existingKeys.has(key)) continue;
         if (next.length >= MAX_ATTACHMENTS) {
-          reportAttachmentError(`You can attach up to ${MAX_ATTACHMENTS} files.`);
+          reportAttachmentError(
+            translateUi("conversation.attachments.maxFiles", { max: MAX_ATTACHMENTS }),
+          );
           break;
         }
         next.push({
@@ -4972,7 +5016,7 @@ function MainContentComponent({
     } catch (error) {
       if (!isCurrentOwner()) return;
       console.error("Failed to select files:", error);
-      reportAttachmentError("Failed to add attachments. Please try again.");
+      reportAttachmentError(translateUi("conversation.attachments.failedToAdd"));
     }
   };
 
@@ -5014,7 +5058,10 @@ function MainContentComponent({
               : candidate,
           ),
         );
-        if (!ref) reportAttachmentError(`Could not save ${attachment.name} for later.`);
+        if (!ref)
+          reportAttachmentError(
+            translateUi("conversation.attachments.couldNotSaveForLater", { name: attachment.name }),
+          );
       });
     }
   }, [
@@ -5109,7 +5156,7 @@ function MainContentComponent({
     } catch (error) {
       if (!isCurrentOwner()) return;
       console.error("Failed to handle dropped files:", error);
-      reportAttachmentError("Failed to attach dropped files.");
+      reportAttachmentError(translateUi("conversation.attachments.failedDroppedFiles"));
     }
   };
 
@@ -5130,9 +5177,7 @@ function MainContentComponent({
       if (!isLongPaste(text)) return;
       event.preventDefault();
       if (isTooLargeToPaste(text)) {
-        reportAttachmentError(
-          "That paste is too large to add. Save it as a file and attach the file instead.",
-        );
+        reportAttachmentError(translateUi("conversation.attachments.pasteTooLarge"));
         return;
       }
       const attachment = pastedTextAttachment(
@@ -5164,7 +5209,7 @@ function MainContentComponent({
     } catch (error) {
       if (!isCurrentOwner()) return;
       console.error("Failed to handle pasted files:", error);
-      reportAttachmentError("Failed to attach pasted files.");
+      reportAttachmentError(translateUi("conversation.attachments.failedPastedFiles"));
     }
   };
 
@@ -5239,7 +5284,7 @@ function MainContentComponent({
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
-      <div className="attachment-panel">
+      <div className="attachment-panel" lang={interfaceLanguage}>
         {attachmentError && (
           <TaskNotice tone="danger">
             <NoticeMessage title={attachmentError} role="alert" />
@@ -5247,7 +5292,10 @@ function MainContentComponent({
         )}
         {pastedTextNoticeActive && pastedTextNotice && (
           <TaskNotice tone="neutral" icon={<FileText />}>
-            <NoticeMessage title="Long paste added as a file" role="status">
+            <NoticeMessage
+              title={translateUi("conversation.attachments.longPasteAdded")}
+              role="status"
+            >
               <NoticeActions>
                 <button
                   type="button"
@@ -5264,7 +5312,7 @@ function MainContentComponent({
                     window.setTimeout(() => promptInputRef.current?.focus(), 0);
                   }}
                 >
-                  Put it in the message instead
+                  {translateUi("conversation.attachments.putInMessage")}
                 </button>
               </NoticeActions>
             </NoticeMessage>
@@ -5289,7 +5337,7 @@ function MainContentComponent({
   const importAttachmentsToWorkspace = async (): Promise<ImportedAttachment[]> => {
     if (pendingAttachments.length === 0) return [];
     if (!workspace) {
-      throw new Error("Select a workspace before attaching files.");
+      throw new Error(translateUi("conversation.attachments.selectWorkspaceFirst"));
     }
     const pathAttachments = pendingAttachments.filter(
       (attachment) => attachment.path && !attachment.dataBase64,
@@ -5328,7 +5376,7 @@ function MainContentComponent({
     const backgroundSend = backgroundSendRef.current;
     backgroundSendRef.current = false;
     if (!permissionSettingsLoaded) {
-      setAttachmentError("Loading access profiles. Try again in a moment.");
+      setAttachmentError(translateUi("conversation.attachments.loadingAccessProfiles"));
       return;
     }
     if (isUploadingAttachments || isPreparingMessage) {
@@ -5363,16 +5411,16 @@ function MainContentComponent({
       isChatActionShortcut(displayedInteractionMode, trimmedInput) &&
       appSlashCommand.shortcut?.action !== "clear"
     ) {
-      setAttachmentError(
-        "Switch to Smart before using action or skill shortcuts. Your message has been kept.",
-      );
+      setAttachmentError(translateUi("conversation.sendErrors.switchToSmartShortcuts"));
       return;
     }
 
     if (!trimmedInput && !hasAttachments) return;
     if (unavailableAttachments.length > 0) {
       setAttachmentError(
-        `Reattach ${unavailableAttachments[0]?.name || "the missing file"} before sending.`,
+        translateUi("conversation.attachments.reattachBeforeSending", {
+          name: unavailableAttachments[0]?.name || conversation.attachments.theMissingFile,
+        }),
       );
       return;
     }
@@ -5382,9 +5430,7 @@ function MainContentComponent({
       !hasAttachments
     ) {
       if (isBotConversation) {
-        setAttachmentError(
-          "Use New conversation to start a separate bot conversation; /clear is unavailable here.",
-        );
+        setAttachmentError(translateUi("conversation.sendErrors.clearUnavailableBot"));
         return;
       }
       pendingProgrammaticResizeRef.current = true;
@@ -5416,11 +5462,11 @@ function MainContentComponent({
       (explicitAppRequest && onOpenPersonalAppBuilder)
     ) {
       if (!onOpenPersonalAppBuilder || isBotConversation) {
-        setAttachmentError("Open My apps in the desktop app to build a personal app.");
+        setAttachmentError(translateUi("conversation.sendErrors.openMyApps"));
         return;
       }
       if (hasAttachments || selectedIntegrationMentions.length) {
-        setAttachmentError("Describe the app first. You can import records after installing it.");
+        setAttachmentError(translateUi("conversation.sendErrors.describeAppFirst"));
         return;
       }
       const request =
@@ -5450,11 +5496,11 @@ function MainContentComponent({
     const inboxAskQuery = extractInboxAskQuery(inputValue, integrationMentionSpans);
     if (inboxAskQuery !== null && onAskInbox) {
       if (hasAttachments) {
-        setAttachmentError("Inbox Agent Ask Inbox only accepts a text question.");
+        setAttachmentError(translateUi("conversation.sendErrors.inboxAskTextOnly"));
         return;
       }
       if (!inboxAskQuery) {
-        setAttachmentError("Add a question after @Inbox.");
+        setAttachmentError(translateUi("conversation.sendErrors.addQuestionAfterInbox"));
         return;
       }
       pendingProgrammaticResizeRef.current = true;
@@ -5478,11 +5524,11 @@ function MainContentComponent({
 
     if (appSlashCommand.matched && appSlashCommand.shortcut?.action === "side") {
       if (!task?.id || !onOpenSideChat) {
-        setAttachmentError("/side needs an active task to reference.");
+        setAttachmentError(translateUi("conversation.sendErrors.sideNeedsTask"));
         return;
       }
       if (hasAttachments) {
-        setAttachmentError("/side currently accepts text questions only.");
+        setAttachmentError(translateUi("conversation.sendErrors.sideTextOnly"));
         return;
       }
       const sideQuestion = String(appSlashCommand.args || "").trim();
@@ -5547,9 +5593,7 @@ function MainContentComponent({
       !onboardingSlashCommand.matched
     ) {
       if (hasAttachments) {
-        setAttachmentError(
-          "A background session takes text only. Send attachments here, or remove them first.",
-        );
+        setAttachmentError(translateUi("conversation.sendErrors.backgroundTextOnly"));
         return;
       }
       if (!trimmedInput) return;
@@ -5571,9 +5615,7 @@ function MainContentComponent({
       }).catch(() => false);
       if (!started) {
         setInputValue((current) => current || backgroundMessage);
-        setAttachmentError(
-          "Couldn't start the background session. Your message is back in the box.",
-        );
+        setAttachmentError(translateUi("conversation.sendErrors.backgroundStartFailed"));
       }
       return;
     }
@@ -5794,7 +5836,7 @@ function MainContentComponent({
       if (hasExtractionWarnings) {
         const warningList = composeResult.extractionWarnings.join(", ");
         setAttachmentError(
-          `I had trouble reading ${warningList}. They were attached, but I may not have had full content.`,
+          translateUi("conversation.attachments.extractionTrouble", { files: warningList }),
         );
       }
       const message = composeResult.message;
@@ -5810,7 +5852,7 @@ function MainContentComponent({
       if (goalSlashCommand.matched && goalSlashCommand.action === "start" && onCreateTask) {
         const objective = String(goalSlashCommand.objective || "").trim();
         if (!objective) {
-          setAttachmentError("Add the goal after /goal.");
+          setAttachmentError(translateUi("conversation.sendErrors.addGoalAfter"));
           sendFailed = true;
           return;
         }
@@ -5877,7 +5919,9 @@ function MainContentComponent({
         const promptText = message.trim();
         const hasTaskText = Boolean(appSlashCommand.args?.trim() || hasAttachments);
         if ((shortcut.action === "plan" || shortcut.action === "cost") && !hasTaskText) {
-          setAttachmentError(`Add the task after /${shortcut.name}.`);
+          setAttachmentError(
+            translateUi("conversation.sendErrors.addTaskAfter", { command: shortcut.name }),
+          );
           sendFailed = true;
           return;
         }
@@ -5885,7 +5929,7 @@ function MainContentComponent({
           shortcut.action === "review" &&
           (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id))
         ) {
-          setAttachmentError("/review requires a regular workspace folder.");
+          setAttachmentError(translateUi("conversation.sendErrors.reviewRequiresWorkspace"));
           sendFailed = true;
           return;
         }
@@ -5967,7 +6011,11 @@ function MainContentComponent({
         // Fresh task - create new task with optional autonomy enabled.
         const titleSource =
           trimmedInput ||
-          (pendingAttachments[0]?.name ? `Review ${pendingAttachments[0].name}` : "New task");
+          (pendingAttachments[0]?.name
+            ? translate(interfaceLanguage, "composer.reviewAttachmentTitle", {
+                name: pendingAttachments[0].name,
+              })
+            : translate(interfaceLanguage, "composer.newTaskTitle"));
         const title = buildTaskTitle(titleSource);
         const modeOptions: CreateTaskOptions = {
           executionMode,
@@ -6119,7 +6167,9 @@ function MainContentComponent({
             ) {
               setInputValue((current) => current || trimmedInput);
               reportAttachmentError(
-                error instanceof Error ? error.message : "Failed to send message.",
+                error instanceof Error
+                  ? error.message
+                  : translateUi("conversation.sendErrors.failedToSend"),
               );
             }
             if (pendingFollowUpSubmissionRef.current?.messageId === messageId) {
@@ -6186,7 +6236,10 @@ function MainContentComponent({
     } catch (error) {
       console.error("Failed to send message:", error);
       sendFailed = true;
-      const baseError = error instanceof Error ? error.message : "Failed to send message.";
+      const baseError =
+        error instanceof Error
+          ? error.message
+          : translateUi("conversation.sendErrors.failedToSend");
       reportAttachmentError(baseError);
     } finally {
       setIsUploadingAttachments(false);
@@ -6243,8 +6296,8 @@ function MainContentComponent({
       options.push({
         type: "everyone",
         id: "everyone",
-        label: "Everybody",
-        description: "Choose up to four active agents for this task",
+        label: translateUi("conversation.mentions.everybody"),
+        description: translateUi("conversation.mentions.everybodyDescription"),
         icon: "👥",
         color: "#64748b",
       });
@@ -6269,7 +6322,9 @@ function MainContentComponent({
         type: "agent",
         id: role.id,
         label: role.displayName,
-        description: newLocalWorkspaceId ? role.description : "Mention by name in this message",
+        description: newLocalWorkspaceId
+          ? role.description
+          : translateUi("conversation.mentions.mentionByName"),
         icon: role.icon,
         color: role.color,
       });
@@ -6280,11 +6335,12 @@ function MainContentComponent({
       currentTaskId: task?.id,
       query: mentionQuery,
       limit: query ? 6 : 4,
+      language: interfaceLanguage,
     }).map((session) => ({
       type: "session",
       id: session.id,
       label: session.title,
-      description: sessionMentionWhen(session.updatedAt),
+      description: sessionMentionWhen(session.updatedAt, Date.now(), interfaceLanguage),
     }));
 
     integrationMentionOptions
@@ -6330,6 +6386,8 @@ function MainContentComponent({
     normalizedIntegrationMentionIndex,
     mentionTasks,
     task?.id,
+    interfaceLanguage,
+    translateUi,
   ]);
 
   useEffect(() => {
@@ -6541,9 +6599,7 @@ function MainContentComponent({
       setModeSuggestions([]);
       if (option.shortcut.action === "clear") {
         if (isBotConversation) {
-          setAttachmentError(
-            "Use New conversation to start a separate bot conversation; /clear is unavailable here.",
-          );
+          setAttachmentError(translateUi("conversation.sendErrors.clearUnavailableBot"));
           return;
         }
         setInputValue("");
@@ -6722,21 +6778,30 @@ function MainContentComponent({
   const renderModeSuggestionBar = () => {
     if (modeSuggestions.length === 0 || suggestionsDismissed) return null;
     return (
-      <div className="mode-suggestion-bar">
+      <div className="mode-suggestion-bar" lang={interfaceLanguage}>
         {modeSuggestions.map((s) => (
           <button
             key={s.mode}
             className="mode-suggestion-pill"
             onClick={() => handleModeSuggestionClick(s)}
-            title={s.description}
+            title={
+              s.mode === "plan"
+                ? translateUi("conversation.composer.modePlanDescription")
+                : translateUi("conversation.composer.modeCollabDescription")
+            }
           >
-            Use {s.label}
+            {translateUi("conversation.composer.useMode", {
+              label:
+                s.mode === "plan"
+                  ? conversation.composer.modePlanLabel
+                  : conversation.composer.modeCollabLabel,
+            })}
           </button>
         ))}
         <button
           className="mode-suggestion-dismiss"
           onClick={() => setSuggestionsDismissed(true)}
-          title="Dismiss"
+          title={translateUi("conversation.composer.dismiss")}
         >
           <svg
             width="14"
@@ -6766,7 +6831,8 @@ function MainContentComponent({
     let optionIndex = 0;
     const renderOption = (option: MentionOption) => {
       const index = optionIndex++;
-      const displayLabel = option.type === "everyone" ? "Everybody" : option.label;
+      const displayLabel =
+        option.type === "everyone" ? translateUi("conversation.mentions.everybody") : option.label;
       const isIntegration = option.type === "integration" && option.integration;
       const optionMascot = option.type === "agent" ? resolveBotMascot(option.icon) : null;
       return (
@@ -6817,7 +6883,9 @@ function MainContentComponent({
       <div className="mention-autocomplete-dropdown" ref={mentionDropdownRef}>
         {agentOptions.length > 0 && (
           <div className="mention-autocomplete-section">
-            <div className="mention-autocomplete-section-label">Agents</div>
+            <div className="mention-autocomplete-section-label" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.mentionAgents")}
+            </div>
             <div className="mention-autocomplete-section-list">
               {agentOptions.map(renderOption)}
             </div>
@@ -6825,7 +6893,9 @@ function MainContentComponent({
         )}
         {integrationOptions.length > 0 && (
           <div className="mention-autocomplete-section">
-            <div className="mention-autocomplete-section-label">Integrations</div>
+            <div className="mention-autocomplete-section-label" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.mentionIntegrations")}
+            </div>
             <div className="mention-autocomplete-section-list">
               {integrationOptions.map(renderOption)}
             </div>
@@ -6833,13 +6903,17 @@ function MainContentComponent({
         )}
         {tabOptions.length > 0 && (
           <div className="mention-autocomplete-section">
-            <div className="mention-autocomplete-section-label">Open in the browser</div>
+            <div className="mention-autocomplete-section-label" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.mentionOpenInBrowser")}
+            </div>
             <div className="mention-autocomplete-section-list">{tabOptions.map(renderOption)}</div>
           </div>
         )}
         {sessionOptions.length > 0 && (
           <div className="mention-autocomplete-section">
-            <div className="mention-autocomplete-section-label">Sessions</div>
+            <div className="mention-autocomplete-section-label" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.mentionSessions")}
+            </div>
             <div className="mention-autocomplete-section-list">
               {sessionOptions.map(renderOption)}
             </div>
@@ -6959,14 +7033,17 @@ function MainContentComponent({
       const saved = await onReadDraftForSubmission?.();
       if (!isCurrentOwner()) return;
       if (inputValueRef.current || saved?.text || draftSnapshotRef.current?.text) {
-        if (!fromGallery || !window.confirm("Replace your current draft with this example?"))
+        if (
+          !fromGallery ||
+          !window.confirm(translateUi("conversation.sendErrors.replaceDraftConfirm"))
+        )
           return;
       }
       handleQuickAction(prompt);
       promptInputRef.current?.focus();
     } catch {
       if (isCurrentOwner())
-        setAttachmentError("Could not check the saved draft. Please try again.");
+        setAttachmentError(translateUi("conversation.sendErrors.couldNotCheckDraft"));
     }
   };
 
@@ -7056,14 +7133,19 @@ function MainContentComponent({
     );
     if (visibleSuggestions.length === 0) return null;
     return (
-      <section className="welcome-next-actions" aria-label="Next actions">
+      <section
+        className="welcome-next-actions"
+        aria-label={translateUi("conversation.welcome.nextActions")}
+      >
         <div className="welcome-next-actions-header">
-          <span className="welcome-next-actions-title">Next actions</span>
+          <span className="welcome-next-actions-title" lang={interfaceLanguage}>
+            {translateUi("conversation.welcome.nextActions")}
+          </span>
         </div>
         <div className="welcome-next-actions-list">
           {visibleSuggestions.map((suggestion) => {
             const Icon = iconForWelcomeAction(suggestion);
-            const actionLabel = labelForWelcomeAction(suggestion.action);
+            const actionLabel = labelForWelcomeAction(suggestion.action, interfaceLanguage);
             const title = [suggestion.title, suggestion.whyNow, suggestion.description]
               .concat(suggestion.evidence?.slice(0, 3) || [])
               .filter(Boolean)
@@ -7074,7 +7156,9 @@ function MainContentComponent({
               typeof suggestion.confidence === "number"
                 ? `${Math.round(suggestion.confidence * 100)}%`
                 : null,
-              suggestion.evidence?.length ? `${suggestion.evidence.length} signals` : null,
+              suggestion.evidence?.length
+                ? translateUi("conversation.welcome.signals", { count: suggestion.evidence.length })
+                : null,
             ].filter((value): value is string => Boolean(value));
             return (
               <div
@@ -7104,8 +7188,10 @@ function MainContentComponent({
                   type="button"
                   className="welcome-next-action-snooze"
                   onClick={(event) => handleSnoozeWelcomeTaskSuggestion(event, suggestion)}
-                  aria-label={`Snooze ${suggestion.title}`}
-                  title="Snooze for a day"
+                  aria-label={translateUi("conversation.welcome.snoozeAria", {
+                    title: suggestion.title,
+                  })}
+                  title={translateUi("conversation.welcome.snoozeTitle")}
                 >
                   <Clock size={14} aria-hidden="true" />
                 </button>
@@ -7113,8 +7199,10 @@ function MainContentComponent({
                   type="button"
                   className="welcome-next-action-dismiss"
                   onClick={(event) => handleDismissWelcomeTaskSuggestion(event, suggestion)}
-                  aria-label={`Dismiss ${suggestion.title}`}
-                  title="Dismiss"
+                  aria-label={translateUi("conversation.welcome.dismissAria", {
+                    title: suggestion.title,
+                  })}
+                  title={translateUi("conversation.welcome.dismissTitle")}
                 >
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -7138,9 +7226,13 @@ function MainContentComponent({
   const renderVaultEntryGroup = useCallback(
     (title: string, entries: LlmWikiVaultEntry[], emptyLabel: string) => (
       <div className="vault-browser-group">
-        <div className="vault-browser-group-title">{title}</div>
+        <div className="vault-browser-group-title" lang={interfaceLanguage}>
+          {title}
+        </div>
         {entries.length === 0 ? (
-          <div className="vault-browser-empty">{emptyLabel}</div>
+          <div className="vault-browser-empty" lang={interfaceLanguage}>
+            {emptyLabel}
+          </div>
         ) : (
           <div className="vault-browser-list">
             {entries.map((entry) => (
@@ -7162,7 +7254,7 @@ function MainContentComponent({
         )}
       </div>
     ),
-    [formatVaultUpdatedAt],
+    [formatVaultUpdatedAt, interfaceLanguage],
   );
 
   const renderLlmWikiVaultPanel = () => {
@@ -7180,117 +7272,146 @@ function MainContentComponent({
       ) || summary?.rootFiles.find((entry) => entry.path.endsWith("index.md"));
 
     return (
-      <section className="vault-browser-panel" aria-label="Research vault">
+      <section
+        className="vault-browser-panel"
+        aria-label={translateUi("conversation.welcome.vaultAria")}
+      >
         <div className="vault-browser-header">
           <div>
-            <div className="vault-browser-kicker">Research vault</div>
+            <div className="vault-browser-kicker" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.vaultKicker")}
+            </div>
             <h2 className="vault-browser-heading">{summary?.displayPath || "research/wiki"}</h2>
-            <p className="vault-browser-copy">
-              Durable markdown notes, immutable raw captures, and generated outputs that stay in the
-              workspace.
+            <p className="vault-browser-copy" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.vaultCopy")}
             </p>
           </div>
           <div className="vault-browser-actions">
             <button
               type="button"
               className="vault-browser-action"
+              lang={interfaceLanguage}
               onClick={() => handleQuickAction(LLM_WIKI_GUI_PROMPT)}
             >
-              Ingest
+              {translateUi("conversation.welcome.vaultIngest")}
             </button>
             <button
               type="button"
               className="vault-browser-action"
+              lang={interfaceLanguage}
               onClick={() => handleQuickAction(LLM_WIKI_QUERY_GUI_PROMPT)}
             >
-              Query
+              {translateUi("conversation.welcome.vaultQuery")}
             </button>
             <button
               type="button"
               className="vault-browser-action"
+              lang={interfaceLanguage}
               onClick={() => handleQuickAction(LLM_WIKI_AUDIT_GUI_PROMPT)}
             >
-              Audit
+              {translateUi("conversation.welcome.vaultAudit")}
             </button>
             <button
               type="button"
               className="vault-browser-action"
+              lang={interfaceLanguage}
               onClick={() => handleQuickAction(LLM_WIKI_EXPLORE_GUI_PROMPT)}
             >
-              Explore
+              {translateUi("conversation.welcome.vaultExplore")}
             </button>
             <button
               type="button"
               className="vault-browser-action"
+              lang={interfaceLanguage}
               onClick={() => handleQuickAction(LLM_WIKI_BRIEF_GUI_PROMPT)}
             >
-              Brief
+              {translateUi("conversation.welcome.vaultBrief")}
             </button>
             {rootIndexFile && (
               <button
                 type="button"
                 className="vault-browser-action vault-browser-action-secondary"
+                lang={interfaceLanguage}
                 onClick={() => setViewerFilePath(rootIndexFile.path)}
               >
-                Open index
+                {translateUi("conversation.welcome.vaultOpenIndex")}
               </button>
             )}
           </div>
         </div>
 
         {llmWikiVaultLoading ? (
-          <div className="vault-browser-loading">Loading vault summary...</div>
+          <div className="vault-browser-loading" lang={interfaceLanguage}>
+            {translateUi("conversation.welcome.vaultLoading")}
+          </div>
         ) : summary?.exists ? (
           <>
-            <div className="vault-browser-stats" role="list" aria-label="Vault stats">
+            <div
+              className="vault-browser-stats"
+              role="list"
+              aria-label={translateUi("conversation.welcome.vaultStatsAria")}
+            >
               <div className="vault-browser-stat" role="listitem">
                 <span className="vault-browser-stat-value">{summary.counts.pages}</span>
-                <span className="vault-browser-stat-label">pages</span>
+                <span className="vault-browser-stat-label" lang={interfaceLanguage}>
+                  {translateUi("conversation.welcome.vaultPages")}
+                </span>
               </div>
               <div className="vault-browser-stat" role="listitem">
                 <span className="vault-browser-stat-value">{summary.counts.queries}</span>
-                <span className="vault-browser-stat-label">queries</span>
+                <span className="vault-browser-stat-label" lang={interfaceLanguage}>
+                  {translateUi("conversation.welcome.vaultQueries")}
+                </span>
               </div>
               <div className="vault-browser-stat" role="listitem">
                 <span className="vault-browser-stat-value">{summary.counts.rawSources}</span>
-                <span className="vault-browser-stat-label">raw sources</span>
+                <span className="vault-browser-stat-label" lang={interfaceLanguage}>
+                  {translateUi("conversation.welcome.vaultRawSources")}
+                </span>
               </div>
               <div className="vault-browser-stat" role="listitem">
                 <span className="vault-browser-stat-value">{summary.counts.outputs}</span>
-                <span className="vault-browser-stat-label">outputs</span>
+                <span className="vault-browser-stat-label" lang={interfaceLanguage}>
+                  {translateUi("conversation.welcome.vaultOutputs")}
+                </span>
               </div>
             </div>
 
             <div className="vault-browser-groups">
               {renderVaultEntryGroup(
-                "Core files",
+                translateUi("conversation.welcome.vaultCoreFiles"),
                 summary.rootFiles,
-                "Initialize the vault to create index, inbox, log, and schema files.",
+                translateUi("conversation.welcome.vaultCoreFilesEmpty"),
               )}
-              {renderVaultEntryGroup("Recent notes", summary.recentPages, "No durable notes yet.")}
               {renderVaultEntryGroup(
-                "Recent queries",
+                translateUi("conversation.welcome.vaultRecentNotes"),
+                summary.recentPages,
+                translateUi("conversation.welcome.vaultRecentNotesEmpty"),
+              )}
+              {renderVaultEntryGroup(
+                translateUi("conversation.welcome.vaultRecentQueries"),
                 summary.recentQueries,
-                "No filed queries yet.",
+                translateUi("conversation.welcome.vaultRecentQueriesEmpty"),
               )}
               {renderVaultEntryGroup(
-                "Recent outputs",
+                translateUi("conversation.welcome.vaultRecentOutputs"),
                 summary.recentOutputs,
-                "No slide decks or charts yet.",
+                translateUi("conversation.welcome.vaultRecentOutputsEmpty"),
               )}
               {renderVaultEntryGroup(
-                "Recent raw captures",
+                translateUi("conversation.welcome.vaultRecentRaw"),
                 summary.recentRawSources,
-                "No raw source captures yet.",
+                translateUi("conversation.welcome.vaultRecentRawEmpty"),
               )}
             </div>
           </>
         ) : (
           <div className="vault-browser-empty-state">
-            <div className="vault-browser-empty-title">No research vault yet</div>
-            <div className="vault-browser-empty-copy">
-              Start with a normal prompt. CoWork will create the vault in this workspace and keep it
-              durable.
+            <div className="vault-browser-empty-title" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.vaultEmptyTitle")}
+            </div>
+            <div className="vault-browser-empty-copy" lang={interfaceLanguage}>
+              {translateUi("conversation.welcome.vaultEmptyCopy")}
             </div>
           </div>
         )}
@@ -7578,7 +7699,7 @@ function MainContentComponent({
       await promptForText({
         title: actionLabels.rename,
         defaultValue: task.title,
-        confirmLabel: "Rename",
+        confirmLabel: translateUi("conversation.actions.renameConfirm"),
       })
     )?.trim();
     if (!nextTitle || nextTitle === task.title) return;
@@ -7587,11 +7708,12 @@ function MainContentComponent({
       await onTasksChanged?.();
     } catch (error) {
       console.error("Failed to rename task from header:", error);
-      setHeaderActionError("Could not rename. Please try again.");
+      setHeaderActionError(translateUi("conversation.headerErrors.couldNotRename"));
     }
   }, [
     actionLabels.rename,
     closeTaskHeaderMenu,
+    conversation,
     onTasksChanged,
     remoteSession,
     task,
@@ -7621,12 +7743,15 @@ function MainContentComponent({
       console.error("Failed to archive task from header:", error);
       setHeaderActionError(
         error instanceof Error && ipcErrorMessage(error)
-          ? `Could not archive: ${ipcErrorMessage(error)}`
-          : "Could not archive. Please try again.",
+          ? translateUi("conversation.headerErrors.couldNotArchiveWithReason", {
+              reason: ipcErrorMessage(error),
+            })
+          : translateUi("conversation.headerErrors.couldNotArchive"),
       );
     }
   }, [
     closeTaskHeaderMenu,
+    conversation,
     onSelectTask,
     onTasksChanged,
     remoteSession,
@@ -7654,10 +7779,13 @@ function MainContentComponent({
       }
     } catch (error) {
       console.error("Failed to fork task session from header:", error);
-      setHeaderActionError(ipcErrorMessage(error) || "Could not fork this task. Please try again.");
+      setHeaderActionError(
+        ipcErrorMessage(error) || translateUi("conversation.headerErrors.couldNotFork"),
+      );
     }
   }, [
     closeTaskHeaderMenu,
+    conversation,
     onSelectTask,
     onTasksChanged,
     remoteSession,
@@ -7725,32 +7853,32 @@ function MainContentComponent({
     onOpenBrowserWorkbenchSidebar();
   }, [closeTaskHeaderMenu, onOpenBrowserWorkbenchSidebar, remoteSession, task, workspace?.path]);
   const taskHeaderOpenBrowserUnavailableReason = remoteSession
-    ? "The browser workbench is unavailable for remote tasks."
+    ? translateUi("conversation.actions.browserUnavailableRemote")
     : !workspace?.path
-      ? "Select a workspace before opening the browser."
+      ? translateUi("conversation.actions.selectWorkspaceBeforeBrowser")
       : !onOpenBrowserWorkbenchSidebar
-        ? (getHostCapabilityReason("browser.interactive") ??
-          "The browser workbench is unavailable for this task.")
+        ? (getHostCapabilityReason("browser.interactive", interfaceLanguage) ??
+          translateUi("conversation.actions.browserUnavailableTask"))
         : undefined;
   const taskHeaderTaskMutationUnavailableReason =
     window.coworkBrowserHost === true && workspace?.permissions.write !== true
-      ? "This workspace is read-only."
+      ? translateUi("conversation.actions.workspaceReadOnly")
       : undefined;
   const taskHeaderForkUnavailableReason = remoteSession
-    ? "Forking is unavailable for remote tasks."
+    ? translateUi("conversation.actions.forkingUnavailableRemote")
     : (taskHeaderTaskMutationUnavailableReason ??
       (!hasHostMethod("forkTaskSession")
-        ? (getHostCapabilityReason("tasks.create") ??
-          "Forking is not available on this browser host.")
+        ? (getHostCapabilityReason("tasks.create", interfaceLanguage) ??
+          translateUi("conversation.actions.forkingUnavailableHost"))
         : undefined));
   const taskHeaderRoutineUnavailableReason = remoteSession
-    ? "Routines are unavailable for remote tasks."
+    ? translateUi("conversation.actions.routinesUnavailableRemote")
     : !workspace?.id
-      ? "Select a workspace before creating a routine."
+      ? translateUi("conversation.actions.selectWorkspaceBeforeRoutine")
       : (taskHeaderTaskMutationUnavailableReason ??
         (!hasHostMethod("createRoutine")
-          ? (getHostCapabilityReason("automation.manage") ??
-            "Routine creation is not available on this browser host.")
+          ? (getHostCapabilityReason("automation.manage", interfaceLanguage) ??
+            translateUi("conversation.actions.routineCreationUnavailableHost"))
           : undefined));
 
   // The same actions as the "…" menu, offered in the command menu (Cmd/Ctrl+K) while this
@@ -7846,7 +7974,7 @@ function MainContentComponent({
   const canMutateSessionFromMenu = !remoteSession && !taskHeaderTaskMutationUnavailableReason;
   const sessionCommands = useMemo<SessionCommand[]>(() => {
     if (!sessionCommandTaskId) return [];
-    const labels = getConversationActionLabels(isBotConversation);
+    const labels = getConversationActionLabels(isBotConversation, interfaceLanguage);
     const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
     const run = (name: keyof typeof sessionCommandRunnersRef.current) => () => {
       void sessionCommandRunnersRef.current[name]();
@@ -7854,7 +7982,7 @@ function MainContentComponent({
     const commands: SessionCommand[] = [
       {
         id: "session-find",
-        title: "Find in session",
+        title: translateUi("conversation.commands.findInSession"),
         keywords: ["search", "find", "messages", "transcript"],
         shortcut: isMac ? "⌘F" : "Ctrl+F",
         run: requestSessionFind,
@@ -7886,7 +8014,7 @@ function MainContentComponent({
       if (onOpenSideChat) {
         commands.push({
           id: "session-side-chat",
-          title: "Open side chat",
+          title: translateUi("conversation.actions.openSideChat"),
           keywords: ["side", "ask", "question", "session"],
           run: run("sideChat"),
         });
@@ -7895,7 +8023,7 @@ function MainContentComponent({
     if (!taskHeaderRoutineUnavailableReason) {
       commands.push({
         id: "session-routine",
-        title: "Create routine from this session",
+        title: translateUi("conversation.commands.createRoutineFromSession"),
         keywords: ["automation", "schedule", "repeat", "routine"],
         run: run("routine"),
       });
@@ -7903,7 +8031,7 @@ function MainContentComponent({
     commands.push(
       {
         id: "session-copy-markdown",
-        title: "Copy session as Markdown",
+        title: translateUi("conversation.commands.copySessionAsMarkdown"),
         keywords: ["export", "transcript", "clipboard"],
         run: run("copyMarkdown"),
       },
@@ -7917,7 +8045,7 @@ function MainContentComponent({
     if (!isBotConversation && taskWorkingDirectory) {
       commands.push({
         id: "session-copy-directory",
-        title: "Copy working directory",
+        title: translateUi("conversation.actions.copyWorkingDirectory"),
         keywords: ["path", "folder", "cwd", "clipboard"],
         run: run("copyDirectory"),
       });
@@ -7925,7 +8053,7 @@ function MainContentComponent({
     if (sessionHasDiagnostics) {
       commands.push({
         id: "session-diagnostics",
-        title: "Show session diagnostics",
+        title: translateUi("conversation.commands.showSessionDiagnostics"),
         keywords: ["error", "failed", "report", "bug", "issue", "debug"],
         run: requestTaskDiagnostics,
       });
@@ -7945,6 +8073,8 @@ function MainContentComponent({
     return commands;
   }, [
     canMutateSessionFromMenu,
+    conversation,
+    interfaceLanguage,
     isBotConversation,
     onOpenSideChat,
     sessionCommandPinned,
@@ -8257,7 +8387,7 @@ function MainContentComponent({
     isFullAccess: selectedProfileId === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     options: [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].map((profile) => ({
       id: profile.id,
-      label: profile.label || getAccessProfileLabel(profile.id),
+      label: localizedAccessProfileOptionLabel(interfaceLanguage, profile),
       description: describeAccess(profile),
       danger: profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     })),
@@ -8274,10 +8404,11 @@ function MainContentComponent({
         className={`overflow-menu-btn ${showOverflowMenu ? "active" : ""}`}
         onClick={() => setShowOverflowMenu(!showOverflowMenu)}
         onKeyDown={handleOverflowButtonKeyDown}
-        title="More options"
-        aria-label="More options"
+        title={translateUi("conversation.composer.moreOptions")}
+        aria-label={translateUi("conversation.composer.moreOptions")}
         aria-haspopup="menu"
         aria-expanded={showOverflowMenu}
+        lang={interfaceLanguage}
       >
         <svg
           width="16"
@@ -8296,7 +8427,8 @@ function MainContentComponent({
         <div
           className="overflow-menu-dropdown"
           role="menu"
-          aria-label="More options"
+          aria-label={translateUi("conversation.composer.moreOptions")}
+          lang={interfaceLanguage}
           onKeyDown={handleOverflowMenuKeyDown}
         >
           <div className="overflow-menu-item" role="none">
@@ -8307,14 +8439,16 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setAutonomousModeSelection(!autonomousModeEnabled);
               }}
-              data-tooltip="Runs without asking for approval"
+              data-tooltip={translateUi("conversation.overflow.autonomousTooltip")}
               role="menuitemcheckbox"
               aria-checked={autonomousModeEnabled}
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Autonomous</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.overflow.autonomous")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${autonomousModeEnabled ? "on" : ""}`}
@@ -8333,7 +8467,7 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setClarifyingCheckinsEnabled(!clarifyingCheckinsEnabled);
               }}
-              data-tooltip="Allow optional clarification pauses during this task"
+              data-tooltip={translateUi("conversation.overflow.checkInsTooltip")}
               role="menuitemcheckbox"
               aria-checked={clarifyingCheckinsEnabled}
               disabled={autonomousModeEnabled}
@@ -8341,7 +8475,9 @@ function MainContentComponent({
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Check-ins</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.composer.checkIns")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${clarifyingCheckinsEnabled ? "on" : ""}`}
@@ -8360,14 +8496,16 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setCollaborativeModeSelection(!collaborativeModeEnabled);
               }}
-              data-tooltip="Multiple agents share perspectives"
+              data-tooltip={translateUi("conversation.overflow.collabTooltip")}
               role="menuitemcheckbox"
               aria-checked={collaborativeModeEnabled}
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Collab</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.composer.collab")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${collaborativeModeEnabled ? "on" : ""}`}
@@ -8387,14 +8525,16 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setVerificationAgentEnabled(!verificationAgentEnabled);
               }}
-              data-tooltip="Double-checks results before finishing"
+              data-tooltip={translateUi("conversation.overflow.verifyTooltip")}
               role="menuitemcheckbox"
               aria-checked={verificationAgentEnabled}
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Verify</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.overflow.verify")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${verificationAgentEnabled ? "on" : ""}`}
@@ -8413,14 +8553,16 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setChronicleEnabledForTask(!chronicleEnabledForTask);
               }}
-              data-tooltip="Allow Chronicle screen context for this task"
+              data-tooltip={translateUi("conversation.overflow.chronicleTooltip")}
               role="menuitemcheckbox"
               aria-checked={chronicleEnabledForTask}
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Chronicle</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.overflow.chronicle")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${chronicleEnabledForTask ? "on" : ""}`}
@@ -8438,14 +8580,16 @@ function MainContentComponent({
                 setOverflowSubmenu(null);
                 setTemporarySession(!temporarySession);
               }}
-              data-tooltip="No memory or Chronicle, and the session is deleted once you leave it"
+              data-tooltip={translateUi("conversation.overflow.temporaryTooltip")}
               role="menuitemcheckbox"
               aria-checked={temporarySession}
               data-overflow-menu-item
             >
               <span className="goal-mode-toggle-switch-content">
                 <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Temporary</span>
+                  <span className="goal-mode-label">
+                    {translateUi("conversation.composer.temporary")}
+                  </span>
                 </span>
                 <span
                   className={`goal-mode-switch-track ${temporarySession ? "on" : ""}`}
@@ -8566,8 +8710,12 @@ function MainContentComponent({
                 {uiDensity !== "focused" && (
                   <div className="cli-commands-header">
                     <span className="cli-prompt">&gt;</span>
-                    <span className="terminal-only">QUICK START</span>
-                    <span className="modern-only">Quick start</span>
+                    <span className="terminal-only" lang={interfaceLanguage}>
+                      {translateUi("conversation.welcome.quickStartTerminal")}
+                    </span>
+                    <span className="modern-only" lang={interfaceLanguage}>
+                      {translateUi("conversation.welcome.quickStart")}
+                    </span>
                   </div>
                 )}
                 {uiDensity === "focused" ? (
@@ -8607,15 +8755,19 @@ function MainContentComponent({
                           "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
                         )
                       }
-                      title="Let's sort and tidy up the workspace"
+                      title={translateUi("conversation.welcome.quickOrganizeDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="📁"
                         icon={<FolderIcon size={22} />}
                       />
-                      <span className="quick-start-title">Organize files</span>
-                      <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickOrganizeTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickOrganizeDesc")}
+                      </span>
                     </button>
                     <button
                       className="quick-start-card"
@@ -8624,16 +8776,18 @@ function MainContentComponent({
                           "Let's write a document together. I'll describe what I need and we can create it.",
                         )
                       }
-                      title="Co-create reports, summaries, or notes"
+                      title={translateUi("conversation.welcome.quickWriteDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="📝"
                         icon={<EditIcon size={22} />}
                       />
-                      <span className="quick-start-title">Write together</span>
-                      <span className="quick-start-desc">
-                        Co-create reports, summaries, or notes
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickWriteTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickWriteDesc")}
                       </span>
                     </button>
                     <button
@@ -8643,16 +8797,18 @@ function MainContentComponent({
                           "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
                         )
                       }
-                      title="Work through spreadsheets or data files"
+                      title={translateUi("conversation.welcome.quickAnalyzeDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="📊"
                         icon={<ChartIcon size={22} />}
                       />
-                      <span className="quick-start-title">Analyze data</span>
-                      <span className="quick-start-desc">
-                        Work through spreadsheets or data files
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickAnalyzeTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickAnalyzeDesc")}
                       </span>
                     </button>
                     <button
@@ -8662,15 +8818,19 @@ function MainContentComponent({
                           "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
                         )
                       }
-                      title="Build documentation for the project"
+                      title={translateUi("conversation.welcome.quickDocsDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="📖"
                         icon={<BookIcon size={22} />}
                       />
-                      <span className="quick-start-title">Generate docs</span>
-                      <span className="quick-start-desc">Build documentation for the project</span>
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickDocsTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickDocsDesc")}
+                      </span>
                     </button>
                     <button
                       className="quick-start-card"
@@ -8679,16 +8839,18 @@ function MainContentComponent({
                           "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
                         )
                       }
-                      title="Analyze a market and find opportunities"
+                      title={translateUi("conversation.welcome.quickResearchDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="🏁"
                         icon={<SearchIcon size={22} />}
                       />
-                      <span className="quick-start-title">Research competitors</span>
-                      <span className="quick-start-desc">
-                        Analyze a market and find opportunities
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickResearchTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickResearchDesc")}
                       </span>
                     </button>
                     <button
@@ -8698,16 +8860,18 @@ function MainContentComponent({
                           "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
                         )
                       }
-                      title="Market size, competitors, and a go/no-go call"
+                      title={translateUi("conversation.welcome.quickValidateDesc")}
                     >
                       <ThemeIcon
                         className="quick-start-icon"
                         emoji="💡"
                         icon={<ZapIcon size={22} />}
                       />
-                      <span className="quick-start-title">Validate an idea</span>
-                      <span className="quick-start-desc">
-                        Market size, competitors, and a go/no-go call
+                      <span className="quick-start-title" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickValidateTitle")}
+                      </span>
+                      <span className="quick-start-desc" lang={interfaceLanguage}>
+                        {translateUi("conversation.welcome.quickValidateDesc")}
                       </span>
                     </button>
                   </div>
@@ -8752,12 +8916,16 @@ function MainContentComponent({
                     (isTerminal ? (
                       <TypewriterPlaceholder phrases={placeholderPlaylist} />
                     ) : (
-                      <span className="work-home-placeholder" aria-hidden="true">
+                      <span
+                        className="work-home-placeholder"
+                        aria-hidden="true"
+                        lang={interfaceLanguage}
+                      >
                         {displayedInteractionMode.mode === "chat"
-                          ? "Ask a question or share an idea…"
+                          ? translateUi("composer.askOrShare")
                           : displayedInteractionMode.executionOverride === "plan"
-                            ? "What would you like to plan?"
-                            : "Describe a task, drop files or type / for skills…"}
+                            ? translateUi("composer.planPlaceholder")
+                            : translateUi("composer.taskPlaceholder")}
                       </span>
                     ))}
                   <PromptComposerInput
@@ -8769,7 +8937,8 @@ function MainContentComponent({
                     }`}
                     value={inputValue}
                     mentions={integrationMentionSpans}
-                    ariaLabel="Message"
+                    lang={interfaceLanguage}
+                    ariaLabel={translateUi("composer.messageInput")}
                     onChange={handleInputChange}
                     onKeyDown={handleKeyDown}
                     onPaste={handlePaste}
@@ -8813,10 +8982,11 @@ function MainContentComponent({
                     disabled={isUploadingAttachments || !hasHostMethod("selectFiles")}
                     title={
                       !hasHostMethod("selectFiles")
-                        ? "File uploads are unavailable on this host"
-                        : "Add files"
+                        ? translateUi("conversation.attachments.fileUploadsUnavailable")
+                        : translateUi("conversation.attachments.addFiles")
                     }
-                    aria-label="Add files"
+                    aria-label={translateUi("conversation.attachments.addFiles")}
+                    lang={interfaceLanguage}
                   >
                     <Plus size={24} aria-hidden="true" />
                   </button>
@@ -8868,7 +9038,12 @@ function MainContentComponent({
                       onClick={() => setShowPermissionDropdown((open) => !open)}
                       aria-haspopup="menu"
                       aria-expanded={showPermissionDropdown}
-                      aria-label={`Permission access mode: ${selectedAccessProfileLabel}`}
+                      aria-label={translateUi(
+                        "conversation.accessProfile.permissionAccessModeAria",
+                        {
+                          profile: selectedAccessProfileLabel,
+                        },
+                      )}
                       title={
                         profileConstraintNotice
                           ? `${selectedAccessProfileLabel} — ${profileConstraintNotice}`
@@ -8887,7 +9062,8 @@ function MainContentComponent({
                       <div
                         className="permission-access-dropdown"
                         role="menu"
-                        aria-label="Permission access profiles"
+                        aria-label={translateUi("conversation.composer.permissionAccessProfiles")}
+                        lang={interfaceLanguage}
                       >
                         {BUILTIN_ACCESS_PROFILES.map((profile) => {
                           return (
@@ -8911,14 +9087,16 @@ function MainContentComponent({
                               )}
                               <span className="permission-access-option-copy">
                                 <span className="permission-access-option-title">
-                                  {profile.label}
+                                  {localizedAccessProfileOptionLabel(interfaceLanguage, profile)}
                                 </span>
                               </span>
                             </button>
                           );
                         })}
                         {accessProfiles.length > 0 && (
-                          <div className="permission-access-custom-label">Custom profiles</div>
+                          <div className="permission-access-custom-label">
+                            {translateUi("conversation.composer.customProfiles")}
+                          </div>
                         )}
                         {accessProfiles.map((profile) => {
                           return (
@@ -8938,7 +9116,7 @@ function MainContentComponent({
                               <SlidersHorizontal size={16} aria-hidden="true" />
                               <span className="permission-access-option-copy">
                                 <span className="permission-access-option-title">
-                                  {profile.label || getAccessProfileLabel(profile.id)}
+                                  {localizedAccessProfileOptionLabel(interfaceLanguage, profile)}
                                 </span>
                               </span>
                             </button>
@@ -8956,7 +9134,7 @@ function MainContentComponent({
                           <SlidersHorizontal size={16} aria-hidden="true" />
                           <span className="permission-access-option-copy">
                             <span className="permission-access-option-title">
-                              Configure custom profiles
+                              {translateUi("conversation.composer.configureCustomProfiles")}
                             </span>
                           </span>
                         </button>
@@ -8985,8 +9163,9 @@ function MainContentComponent({
                             </svg>
                             <span>
                               {workspace?.isTemp || isTempWorkspaceId(workspace?.id)
-                                ? "Work in a folder"
-                                : workspace?.name || "Work in a folder"}
+                                ? translateUi("conversation.composer.workInFolder")
+                                : workspace?.name ||
+                                  translateUi("conversation.composer.workInFolder")}
                             </span>
                             <svg
                               width="12"
@@ -9028,13 +9207,16 @@ function MainContentComponent({
                       {(collaborativeModeEnabled || clarifyingCheckinsEnabled) && (
                         <button
                           className="active-mode-badge"
-                          title="Click to reset mode"
+                          title={translateUi("conversation.composer.clickToResetMode")}
+                          lang={interfaceLanguage}
                           onClick={() => {
                             setCollaborativeModeEnabled(false);
                             setClarifyingCheckinsEnabled(false);
                           }}
                         >
-                          {clarifyingCheckinsEnabled ? "Check-ins" : "Collab"}
+                          {clarifyingCheckinsEnabled
+                            ? translateUi("conversation.composer.checkIns")
+                            : translateUi("conversation.composer.collab")}
                           <svg
                             width="10"
                             height="10"
@@ -9056,13 +9238,14 @@ function MainContentComponent({
                         disabled={isBrowserHost || voiceInput.state === "processing"}
                         title={
                           isBrowserHost
-                            ? "Voice input is available in the desktop app"
+                            ? translateUi("conversation.composer.voiceAvailableDesktop")
                             : voiceInput.state === "idle"
-                              ? "Start voice input"
+                              ? translateUi("conversation.composer.startVoiceInput")
                               : voiceInput.state === "recording"
-                                ? "Stop recording"
-                                : "Processing..."
+                                ? translateUi("conversation.composer.stopRecording")
+                                : translateUi("conversation.composer.processing")
                         }
+                        lang={interfaceLanguage}
                       >
                         {voiceInput.state === "processing" ? (
                           <svg
@@ -9102,8 +9285,9 @@ function MainContentComponent({
                           isUploadingAttachments ||
                           isPreparingMessage
                         }
-                        aria-label="Send message"
-                        title="Send message"
+                        aria-label={translateUi("composer.sendMessage")}
+                        title={translateUi("composer.sendMessage")}
+                        lang={interfaceLanguage}
                       >
                         <ArrowUp size={16} aria-hidden="true" />
                       </button>
@@ -9116,13 +9300,16 @@ function MainContentComponent({
                         <button
                           className={`skills-menu-btn ${showSkillsMenu ? "active" : ""}`}
                           onClick={() => setShowSkillsMenu(!showSkillsMenu)}
-                          title="Skills"
+                          title={translateUi("conversation.skills.label")}
+                          lang={interfaceLanguage}
                         >
                           <span>/</span>
                         </button>
                         {showSkillsMenu && (
-                          <div className="skills-dropdown">
-                            <div className="skills-dropdown-header">Custom Skills</div>
+                          <div className="skills-dropdown" lang={interfaceLanguage}>
+                            <div className="skills-dropdown-header">
+                              {translateUi("conversation.skills.customSkills")}
+                            </div>
                             <div className="skills-dropdown-search">
                               <svg
                                 width="14"
@@ -9137,7 +9324,7 @@ function MainContentComponent({
                               </svg>
                               <input
                                 type="text"
-                                placeholder="Search skills..."
+                                placeholder={translateUi("conversation.skills.search")}
                                 value={skillsSearchQuery}
                                 onChange={(e) => setSkillsSearchQuery(e.target.value)}
                                 autoFocus
@@ -9165,11 +9352,15 @@ function MainContentComponent({
                                 </div>
                               ) : (
                                 <div className="skills-dropdown-empty">
-                                  No skills match "{skillsSearchQuery}"
+                                  {translateUi("conversation.skills.noMatch", {
+                                    query: skillsSearchQuery,
+                                  })}
                                 </div>
                               )
                             ) : (
-                              <div className="skills-dropdown-empty">No custom skills yet.</div>
+                              <div className="skills-dropdown-empty">
+                                {translateUi("conversation.skills.empty")}
+                              </div>
                             )}
                             <div className="skills-dropdown-footer">
                               <button
@@ -9191,7 +9382,7 @@ function MainContentComponent({
                                   <line x1="12" y1="5" x2="12" y2="19" />
                                   <line x1="5" y1="12" x2="19" y2="12" />
                                 </svg>
-                                <span>Create New Skill</span>
+                                <span>{translateUi("conversation.skills.createNew")}</span>
                               </button>
                             </div>
                           </div>
@@ -9203,13 +9394,14 @@ function MainContentComponent({
                         disabled={isBrowserHost || voiceInput.state === "processing"}
                         title={
                           isBrowserHost
-                            ? "Voice input is available in the desktop app"
+                            ? translateUi("conversation.composer.voiceAvailableDesktop")
                             : voiceInput.state === "idle"
-                              ? "Start voice input"
+                              ? translateUi("conversation.composer.startVoiceInput")
                               : voiceInput.state === "recording"
-                                ? "Stop recording"
-                                : "Processing..."
+                                ? translateUi("conversation.composer.stopRecording")
+                                : translateUi("conversation.composer.processing")
                         }
+                        lang={interfaceLanguage}
                       >
                         {voiceInput.state === "processing" ? (
                           <svg
@@ -9249,8 +9441,9 @@ function MainContentComponent({
                           isUploadingAttachments ||
                           isPreparingMessage
                         }
-                        aria-label="Send message"
-                        title="Send message"
+                        aria-label={translateUi("composer.sendMessage")}
+                        title={translateUi("composer.sendMessage")}
+                        lang={interfaceLanguage}
                       >
                         <ArrowUp size={16} aria-hidden="true" />
                       </button>
@@ -9275,15 +9468,15 @@ function MainContentComponent({
                     aria-expanded={showWorkspaceDropdown}
                     title={
                       isBrowserHost
-                        ? workspace?.name || "Select project"
-                        : getWorkspaceStatusFolderLabel(workspace)
+                        ? workspace?.name || translateUi("conversation.composer.selectProject")
+                        : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)
                     }
                   >
                     <FolderIcon size={15} />
                     <span className="calm-folder-label">
                       {isBrowserHost
-                        ? workspace?.name || "Select project"
-                        : getWorkspaceStatusFolderLabel(workspace)}
+                        ? workspace?.name || translateUi("conversation.composer.selectProject")
+                        : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)}
                     </span>
                     <ChevronDown size={12} aria-hidden="true" />
                   </button>
@@ -9314,15 +9507,15 @@ function MainContentComponent({
                       aria-expanded={showWorkspaceDropdown}
                       title={
                         isBrowserHost
-                          ? workspace?.name || "Select project"
-                          : getWorkspaceStatusFolderLabel(workspace)
+                          ? workspace?.name || translateUi("conversation.composer.selectProject")
+                          : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)
                       }
                     >
                       <FolderIcon size={14} aria-hidden="true" />
                       <span className="input-status-workspace-path">
                         {isBrowserHost
-                          ? workspace?.name || "Select project"
-                          : getWorkspaceStatusFolderLabel(workspace)}
+                          ? workspace?.name || translateUi("conversation.composer.selectProject")
+                          : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)}
                       </span>
                     </button>
                     {showWorkspaceDropdown && (
@@ -9363,21 +9556,23 @@ function MainContentComponent({
                         setShowModeDropdown(false);
                         setShowDomainDropdown((v) => !v);
                       }}
-                      title={TASK_DOMAIN_HINT[taskDomain]}
+                      title={getTaskDomainHint(taskDomain, interfaceLanguage)}
                       aria-haspopup="listbox"
                       aria-expanded={showDomainDropdown}
+                      lang={interfaceLanguage}
                     >
                       {(() => {
                         const Icon = TASK_DOMAIN_ICON[taskDomain];
                         return <Icon size={14} aria-hidden />;
                       })()}
-                      {TASK_DOMAIN_LABEL[taskDomain]}
+                      {getTaskDomainLabel(taskDomain, interfaceLanguage)}
                     </button>
                     {showDomainDropdown && (
                       <div
                         className="input-status-domain-dropdown"
                         role="listbox"
-                        aria-label="Task domain"
+                        aria-label={translateUi("conversation.composer.taskDomain")}
+                        lang={interfaceLanguage}
                       >
                         {TASK_DOMAIN_ORDER.map((value) => {
                           const Icon = TASK_DOMAIN_ICON[value];
@@ -9394,7 +9589,7 @@ function MainContentComponent({
                               aria-selected={taskDomain === value}
                             >
                               <Icon size={14} aria-hidden />
-                              {TASK_DOMAIN_LABEL[value]}
+                              {getTaskDomainLabel(value, interfaceLanguage)}
                             </button>
                           );
                         })}
@@ -9406,23 +9601,27 @@ function MainContentComponent({
                     className={`input-status-temporary${temporarySession ? " active" : ""}`}
                     aria-pressed={temporarySession}
                     onClick={() => setTemporarySession(!temporarySession)}
-                    title="Temporary: no memory or Chronicle, and the session is deleted once you leave it"
+                    title={translateUi("conversation.composer.temporaryTitle")}
+                    lang={interfaceLanguage}
                   >
                     <Hourglass size={13} aria-hidden="true" />
-                    <span>Temporary</span>
+                    <span>{translateUi("conversation.composer.temporary")}</span>
                   </button>
                   <div className="skills-menu-container" ref={skillsMenuRef}>
                     <button
                       className={`input-status-skills ${showSkillsMenu ? "active" : ""}`}
                       onClick={() => setShowSkillsMenu(!showSkillsMenu)}
-                      title="Skills"
+                      title={translateUi("conversation.skills.label")}
+                      lang={interfaceLanguage}
                     >
                       <span>/</span>
-                      <span>Skills</span>
+                      <span>{translateUi("conversation.skills.label")}</span>
                     </button>
                     {showSkillsMenu && (
-                      <div className="skills-dropdown">
-                        <div className="skills-dropdown-header">Custom Skills</div>
+                      <div className="skills-dropdown" lang={interfaceLanguage}>
+                        <div className="skills-dropdown-header">
+                          {translateUi("conversation.skills.customSkills")}
+                        </div>
                         <div className="skills-dropdown-search">
                           <svg
                             width="14"
@@ -9437,7 +9636,7 @@ function MainContentComponent({
                           </svg>
                           <input
                             type="text"
-                            placeholder="Search skills..."
+                            placeholder={translateUi("conversation.skills.search")}
                             value={skillsSearchQuery}
                             onChange={(e) => setSkillsSearchQuery(e.target.value)}
                             autoFocus
@@ -9465,11 +9664,15 @@ function MainContentComponent({
                             </div>
                           ) : (
                             <div className="skills-dropdown-empty">
-                              No skills match "{skillsSearchQuery}"
+                              {translateUi("conversation.skills.noMatch", {
+                                query: skillsSearchQuery,
+                              })}
                             </div>
                           )
                         ) : (
-                          <div className="skills-dropdown-empty">No custom skills yet.</div>
+                          <div className="skills-dropdown-empty">
+                            {translateUi("conversation.skills.empty")}
+                          </div>
                         )}
                         <div className="skills-dropdown-footer">
                           <button
@@ -9491,7 +9694,7 @@ function MainContentComponent({
                               <line x1="12" y1="5" x2="12" y2="19" />
                               <line x1="5" y1="12" x2="19" y2="12" />
                             </svg>
-                            Create New Skill
+                            {translateUi("conversation.skills.createNew")}
                           </button>
                         </div>
                       </div>
@@ -9534,14 +9737,9 @@ function MainContentComponent({
                 onOpenLink={(url) => void window.electronAPI.openExternal(url).catch(() => {})}
                 feedEnabled={todayFeedEnabled}
                 checkedLine={
-                  todayFeedEnabled
-                    ? homeCheckedLine({
-                        checkedSources: homeTodaySignals.checkedSources,
-                        failedSources: homeTodaySignals.failedSources,
-                        checkedAt: homeTodaySignals.checkedAt,
-                      })
-                    : null
+                  todayFeedEnabled ? homeCheckedLine(homeTodaySignals, interfaceLanguage) : null
                 }
+                checkedLineLanguage={interfaceLanguage}
                 onStartInBackground={async (title, prompt) => {
                   if (!onCreateTask) return null;
                   let createdId: string | null = null;
@@ -9571,9 +9769,10 @@ function MainContentComponent({
               <button
                 type="button"
                 className="use-cases-link use-cases-welcome-link"
+                lang={interfaceLanguage}
                 onClick={() => setUseCasesOpen(true)}
               >
-                See how people use CoWork OS
+                {translateUi("conversation.welcome.useCasesLink")}
               </button>
             )}
           </div>
@@ -9581,9 +9780,8 @@ function MainContentComponent({
 
         {/* Suggestion hint in focused mode */}
         {uiDensity === "focused" && isTerminal && (
-          <p className="welcome-hint">
-            Try: &quot;Help me organize my project files&quot; or &quot;Write a summary report
-            about...&quot;
+          <p className="welcome-hint" lang={interfaceLanguage}>
+            {translateUi("conversation.welcome.focusedHint")}
           </p>
         )}
 
@@ -9798,18 +9996,24 @@ function MainContentComponent({
           <NoticeMessage
             className="task-status-banner-blocked"
             title={
-              isBotHandoffWaiting
-                ? "Waiting on a teammate"
-                : awaitingApproval
-                  ? "Blocked - needs approval"
-                  : task.terminalStatus === "awaiting_verification"
-                    ? "Verifying before completion"
-                    : "Blocked - waiting on you"
+              <span lang={interfaceLanguage}>
+                {isBotHandoffWaiting
+                  ? translateUi("conversation.banners.waitingOnTeammate")
+                  : awaitingApproval
+                    ? translateUi("conversation.banners.blockedNeedsApproval")
+                    : task.terminalStatus === "awaiting_verification"
+                      ? translateUi("conversation.banners.verifyingBeforeCompletion")
+                      : translateUi("conversation.banners.blockedWaitingOnYou")}
+              </span>
             }
             detail={
-              isBotHandoffWaiting
-                ? "The conversation will continue when the teammate replies."
-                : awaitingApproval && latestApprovalEvent?.payload?.approval?.description
+              isBotHandoffWaiting ? (
+                <span lang={interfaceLanguage}>
+                  {translateUi("conversation.banners.teammateRepliesDetail")}
+                </span>
+              ) : (
+                awaitingApproval && latestApprovalEvent?.payload?.approval?.description
+              )
             }
           />
         ),
@@ -9919,11 +10123,12 @@ function MainContentComponent({
               type="button"
               className="main-header-parent-thread-btn"
               onClick={() => onSelectTask(task.parentTaskId || task.branchFromTaskId || null)}
-              title="Back to parent thread"
-              aria-label="Back to parent thread"
+              title={translateUi("conversation.actions.backToParentThread")}
+              aria-label={translateUi("conversation.actions.backToParentThread")}
+              lang={interfaceLanguage}
             >
               <MessageCircle size={14} strokeWidth={1.5} />
-              <span>Parent thread</span>
+              <span>{translateUi("conversation.actions.parentThread")}</span>
             </button>
           )}
           <div className="main-header-title-group">
@@ -9933,8 +10138,9 @@ function MainContentComponent({
                 className="bot-conversation-identity"
                 disabled={Boolean(remoteSession) || !task?.assignedAgentRoleId}
                 onClick={() => setShowBotProfile(true)}
-                title="Edit bot"
-                aria-label={`Edit bot ${botName}`}
+                title={translateUi("conversation.actions.editBot")}
+                aria-label={translateUi("conversation.actions.editBotNamed", { name: botName })}
+                lang={interfaceLanguage}
               >
                 <span
                   className={`bot-conversation-identity-avatar${botMascot ? " bot-conversation-identity-avatar-mascot" : ""}`}
@@ -9948,7 +10154,7 @@ function MainContentComponent({
                 </span>
                 <span className="bot-conversation-identity-copy">
                   <strong>{botName}</strong>
-                  <small>Bot</small>
+                  <small>{translateUi("conversation.actions.bot")}</small>
                 </span>
               </button>
             )}
@@ -10005,6 +10211,7 @@ function MainContentComponent({
                     className="main-header-task-menu"
                     role="menu"
                     aria-label={menuLabel}
+                    lang={interfaceLanguage}
                     onClick={(event) => event.stopPropagation()}
                   >
                     {isBotConversation ? (
@@ -10020,7 +10227,7 @@ function MainContentComponent({
                           }}
                         >
                           <BotGlyph size={17} weight="regular" />
-                          <span>Edit bot</span>
+                          <span>{translateUi("conversation.actions.editBot")}</span>
                         </button>
                         <button
                           type="button"
@@ -10033,7 +10240,7 @@ function MainContentComponent({
                           }}
                         >
                           <Plus size={17} aria-hidden="true" />
-                          <span>New conversation</span>
+                          <span>{translateUi("conversation.actions.newConversation")}</span>
                         </button>
                         <button
                           type="button"
@@ -10046,7 +10253,7 @@ function MainContentComponent({
                           aria-expanded={showBotHistory}
                         >
                           <History size={17} aria-hidden="true" />
-                          <span>Conversation history</span>
+                          <span>{translateUi("conversation.actions.conversationHistory")}</span>
                         </button>
                         <button
                           type="button"
@@ -10060,7 +10267,7 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("toggleTaskPin")
-                              ? "Pinning is not available on this browser host."
+                              ? translateUi("conversation.actions.pinningUnavailableHost")
                               : undefined)
                           }
                           onClick={handleTaskHeaderPin}
@@ -10084,7 +10291,7 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("renameTask")
-                              ? "Renaming is not available on this browser host."
+                              ? translateUi("conversation.actions.renamingUnavailableHost")
                               : undefined)
                           }
                           onClick={handleTaskHeaderRename}
@@ -10105,9 +10312,9 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("archiveTask")
-                              ? "Archiving is not available on this browser host."
+                              ? translateUi("conversation.actions.archivingUnavailableHost")
                               : taskHeaderArchiveBlockedByRunningWork
-                                ? "Stop this session or let it finish before archiving it."
+                                ? translateUi("conversation.actions.stopBeforeArchiving")
                                 : undefined)
                           }
                           onClick={handleTaskHeaderArchive}
@@ -10130,7 +10337,7 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("toggleTaskPin")
-                              ? "Pinning is not available on this browser host."
+                              ? translateUi("conversation.actions.pinningUnavailableHost")
                               : undefined)
                           }
                           onClick={handleTaskHeaderPin}
@@ -10154,7 +10361,7 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("renameTask")
-                              ? "Renaming is not available on this browser host."
+                              ? translateUi("conversation.actions.renamingUnavailableHost")
                               : undefined)
                           }
                           onClick={handleTaskHeaderRename}
@@ -10175,9 +10382,9 @@ function MainContentComponent({
                           title={
                             taskHeaderTaskMutationUnavailableReason ??
                             (!hasHostMethod("archiveTask")
-                              ? "Archiving is not available on this browser host."
+                              ? translateUi("conversation.actions.archivingUnavailableHost")
                               : taskHeaderArchiveBlockedByRunningWork
-                                ? "Stop this session or let it finish before archiving it."
+                                ? translateUi("conversation.actions.stopBeforeArchiving")
                                 : undefined)
                           }
                           onClick={handleTaskHeaderArchive}
@@ -10203,7 +10410,7 @@ function MainContentComponent({
                           }}
                         >
                           <ListTree size={17} aria-hidden="true" />
-                          <span>Save as skill</span>
+                          <span>{translateUi("conversation.actions.saveAsSkill")}</span>
                         </button>
                       )}
                     <button
@@ -10216,13 +10423,15 @@ function MainContentComponent({
                       title={taskHeaderOpenBrowserUnavailableReason}
                       aria-label={
                         taskHeaderOpenBrowserUnavailableReason
-                          ? `Open browser unavailable. ${taskHeaderOpenBrowserUnavailableReason}`
-                          : "Open browser"
+                          ? translateUi("conversation.actions.openBrowserUnavailable", {
+                              reason: taskHeaderOpenBrowserUnavailableReason,
+                            })
+                          : translateUi("conversation.actions.openBrowser")
                       }
                       onClick={handleTaskHeaderOpenBrowser}
                     >
                       <Globe size={17} aria-hidden="true" />
-                      <span>Open browser</span>
+                      <span>{translateUi("conversation.actions.openBrowser")}</span>
                     </button>
                     {!remoteSession && workspace?.path && !onOpenBrowserWorkbenchSidebar && (
                       <div className="main-header-task-menu-note" role="note">
@@ -10242,7 +10451,7 @@ function MainContentComponent({
                           }}
                         >
                           <Folder size={17} aria-hidden="true" />
-                          <span>Copy working directory</span>
+                          <span>{translateUi("conversation.actions.copyWorkingDirectory")}</span>
                         </button>
                         <button
                           type="button"
@@ -10283,7 +10492,7 @@ function MainContentComponent({
                       }}
                     >
                       <ClipboardCopy size={17} aria-hidden="true" />
-                      <span>Copy as Markdown</span>
+                      <span>{translateUi("conversation.actions.copyAsMarkdown")}</span>
                     </button>
                     {sessionHasDiagnostics && (
                       <button
@@ -10296,7 +10505,7 @@ function MainContentComponent({
                         }}
                       >
                         <Bug size={17} aria-hidden="true" />
-                        <span>Session diagnostics…</span>
+                        <span>{translateUi("conversation.actions.sessionDiagnostics")}</span>
                       </button>
                     )}
                     {/* Turns you bookmarked in this session: jump back to one. */}
@@ -10307,7 +10516,9 @@ function MainContentComponent({
                           type="button"
                           className="main-header-task-menu-item"
                           role="menuitem"
-                          title={`Jump to: ${bookmark.label}`}
+                          title={translateUi("conversation.actions.jumpTo", {
+                            label: bookmark.label,
+                          })}
                           onClick={() => {
                             closeTaskHeaderMenu();
                             if (task) requestJumpToTurn(task.id, bookmark.eventId);
@@ -10327,7 +10538,10 @@ function MainContentComponent({
                           title={taskHeaderForkUnavailableReason}
                           aria-label={
                             taskHeaderForkUnavailableReason
-                              ? `${actionLabels.fork} unavailable. ${taskHeaderForkUnavailableReason}`
+                              ? translateUi("conversation.actions.unavailableSuffix", {
+                                  action: actionLabels.fork,
+                                  reason: taskHeaderForkUnavailableReason,
+                                })
                               : actionLabels.fork
                           }
                           onClick={handleTaskHeaderFork}
@@ -10344,13 +10558,15 @@ function MainContentComponent({
                             title={taskHeaderForkUnavailableReason}
                             aria-label={
                               taskHeaderForkUnavailableReason
-                                ? `Open side chat unavailable. ${taskHeaderForkUnavailableReason}`
-                                : "Open side chat"
+                                ? translateUi("conversation.actions.openSideChatUnavailable", {
+                                    reason: taskHeaderForkUnavailableReason,
+                                  })
+                                : translateUi("conversation.actions.openSideChat")
                             }
                             onClick={handleTaskHeaderSideChat}
                           >
                             <MessageCircle size={17} aria-hidden="true" />
-                            <span>Open side chat</span>
+                            <span>{translateUi("conversation.actions.openSideChat")}</span>
                           </button>
                         )}
                       </>
@@ -10365,7 +10581,10 @@ function MainContentComponent({
                           title={taskHeaderForkUnavailableReason}
                           aria-label={
                             taskHeaderForkUnavailableReason
-                              ? `${actionLabels.fork} unavailable. ${taskHeaderForkUnavailableReason}`
+                              ? translateUi("conversation.actions.unavailableSuffix", {
+                                  action: actionLabels.fork,
+                                  reason: taskHeaderForkUnavailableReason,
+                                })
                               : actionLabels.fork
                           }
                           onClick={handleTaskHeaderFork}
@@ -10382,13 +10601,15 @@ function MainContentComponent({
                             title={taskHeaderForkUnavailableReason}
                             aria-label={
                               taskHeaderForkUnavailableReason
-                                ? `Open side chat unavailable. ${taskHeaderForkUnavailableReason}`
-                                : "Open side chat"
+                                ? translateUi("conversation.actions.openSideChatUnavailable", {
+                                    reason: taskHeaderForkUnavailableReason,
+                                  })
+                                : translateUi("conversation.actions.openSideChat")
                             }
                             onClick={handleTaskHeaderSideChat}
                           >
                             <MessageCircle size={17} aria-hidden="true" />
-                            <span>Open side chat</span>
+                            <span>{translateUi("conversation.actions.openSideChat")}</span>
                           </button>
                         )}
                       </>
@@ -10406,13 +10627,15 @@ function MainContentComponent({
                       title={taskHeaderRoutineUnavailableReason}
                       aria-label={
                         taskHeaderRoutineUnavailableReason
-                          ? `Create routine unavailable. ${taskHeaderRoutineUnavailableReason}`
-                          : "Create routine"
+                          ? translateUi("conversation.actions.createRoutineUnavailable", {
+                              reason: taskHeaderRoutineUnavailableReason,
+                            })
+                          : translateUi("conversation.actions.createRoutineLabel")
                       }
                       onClick={handleTaskHeaderAddAutomation}
                     >
                       <Clock size={17} aria-hidden="true" />
-                      <span>Create routine...</span>
+                      <span>{translateUi("conversation.actions.createRoutine")}</span>
                     </button>
                     {taskHeaderRoutineUnavailableReason && (
                       <div className="main-header-task-menu-note" role="note">
@@ -10433,7 +10656,7 @@ function MainContentComponent({
                           }}
                         >
                           <ListTree size={17} aria-hidden="true" />
-                          <span>Verbose timeline</span>
+                          <span>{translateUi("conversation.actions.verboseTimeline")}</span>
                           {verboseSteps && (
                             <CheckIcon
                               className="main-header-task-menu-check"
@@ -10453,7 +10676,7 @@ function MainContentComponent({
                           }}
                         >
                           <Code size={17} aria-hidden="true" />
-                          <span>Expand code previews</span>
+                          <span>{translateUi("conversation.actions.expandCodePreviews")}</span>
                           {codePreviewsExpanded && (
                             <CheckIcon
                               className="main-header-task-menu-check"
@@ -10477,7 +10700,7 @@ function MainContentComponent({
                               }}
                             >
                               <Play size={17} aria-hidden="true" />
-                              <span>Replay session</span>
+                              <span>{translateUi("conversation.actions.replaySession")}</span>
                             </button>
                           )}
                         {replayControls?.isReplayMode && !replayControls.areControlsVisible && (
@@ -10491,7 +10714,7 @@ function MainContentComponent({
                             }}
                           >
                             <SlidersHorizontal size={17} aria-hidden="true" />
-                            <span>Show replay controls</span>
+                            <span>{translateUi("conversation.actions.showReplayControls")}</span>
                           </button>
                         )}
                       </>
@@ -10507,7 +10730,7 @@ function MainContentComponent({
                         }}
                       >
                         <FileText size={17} aria-hidden="true" />
-                        <span>View outputs</span>
+                        <span>{translateUi("conversation.actions.viewOutputs")}</span>
                       </button>
                     )}
                     {isBotConversation && (
@@ -10520,11 +10743,15 @@ function MainContentComponent({
                         onClick={() => setShowBotAdvanced((open) => !open)}
                       >
                         <SlidersHorizontal size={17} aria-hidden="true" />
-                        <span>Advanced</span>
+                        <span>{translateUi("conversation.actions.advanced")}</span>
                       </button>
                     )}
                     {isBotConversation && showBotAdvanced && (
-                      <div id="bot-advanced-actions" role="group" aria-label="Advanced actions">
+                      <div
+                        id="bot-advanced-actions"
+                        role="group"
+                        aria-label={translateUi("conversation.actions.advancedActions")}
+                      >
                         <button
                           type="button"
                           className="main-header-task-menu-item"
@@ -10536,7 +10763,7 @@ function MainContentComponent({
                           }}
                         >
                           <Folder size={17} aria-hidden="true" />
-                          <span>Copy working directory</span>
+                          <span>{translateUi("conversation.actions.copyWorkingDirectory")}</span>
                         </button>
                         <button
                           type="button"
@@ -10580,10 +10807,10 @@ function MainContentComponent({
         nextAction={nextActionScope}
       >
         {onReturnToLatestMessages && (
-          <div className="message-search-context-banner">
-            <span>Showing messages around this result</span>
+          <div className="message-search-context-banner" lang={interfaceLanguage}>
+            <span>{translateUi("conversation.searchJump.showingAround")}</span>
             <button type="button" onClick={onReturnToLatestMessages}>
-              Return to latest
+              {translateUi("conversation.searchJump.returnToLatest")}
             </button>
           </div>
         )}
@@ -10674,8 +10901,8 @@ function MainContentComponent({
               (legalWorkflowInvocation.kind === "demand-intake" ? (
                 <Suspense
                   fallback={
-                    <div className="input-request-card" role="status">
-                      Loading questions…
+                    <div className="input-request-card" role="status" lang={interfaceLanguage}>
+                      {translateUi("conversation.loading.questions")}
                     </div>
                   }
                 >
@@ -10691,8 +10918,8 @@ function MainContentComponent({
               ) : (
                 <Suspense
                   fallback={
-                    <div className="input-request-card" role="status">
-                      Loading questions…
+                    <div className="input-request-card" role="status" lang={interfaceLanguage}>
+                      {translateUi("conversation.loading.questions")}
                     </div>
                   }
                 >
@@ -10718,6 +10945,7 @@ function MainContentComponent({
             {researchWorkflowEnabled && (
               <div
                 className="research-mode-badge"
+                lang={interfaceLanguage}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -10733,7 +10961,7 @@ function MainContentComponent({
                 }}
               >
                 <span style={{ fontSize: "0.65rem" }}>&#9679;</span>
-                Research mode
+                {translateUi("conversation.loading.researchMode")}
               </div>
             )}
 
@@ -10751,8 +10979,8 @@ function MainContentComponent({
                         aria-expanded={transcriptMode !== "delivery"}
                         title={
                           transcriptMode === "delivery"
-                            ? "Show full timeline"
-                            : "Show only final output"
+                            ? translateUi("conversation.loading.showFullTimeline")
+                            : translateUi("conversation.loading.showOnlyFinalOutput")
                         }
                       >
                         <span>{workDurationLabel}</span>
@@ -10772,7 +11000,8 @@ function MainContentComponent({
                     {isTurnOpen && continuationStatusChip && (
                       <span
                         className="header-continuation-chip"
-                        title="Adaptive continuation status"
+                        title={translateUi("conversation.loading.adaptiveContinuationStatus")}
+                        lang={interfaceLanguage}
                       >
                         <span>{continuationStatusChip.window}</span>
                         {continuationStatusChip.progress && (
@@ -10809,8 +11038,8 @@ function MainContentComponent({
             ) : null}
             <Suspense
               fallback={
-                <div className="task-conversation-loading" role="status">
-                  Loading conversation…
+                <div className="task-conversation-loading" role="status" lang={interfaceLanguage}>
+                  {translateUi("conversation.loading.conversation")}
                 </div>
               }
             >
@@ -10819,7 +11048,11 @@ function MainContentComponent({
             {task?.agentConfig?.goalMode && <GoalEvidencePanel goal={task.agentConfig.goalMode} />}
             {/* A bot's earlier conversations scroll in above instead. */}
             {!isBotConversation && (
-              <TaskSessionLineageFooter task={task} onSelectTask={onSelectTask} />
+              <TaskSessionLineageFooter
+                task={task}
+                onSelectTask={onSelectTask}
+                language={interfaceLanguage}
+              />
             )}
           </div>
         </div>
@@ -10865,8 +11098,9 @@ function MainContentComponent({
                   setPinnedToLatest(true);
                 }
               }}
-              title="Scroll to bottom"
-              aria-label="Scroll to bottom"
+              title={translateUi("conversation.composer.scrollToBottom")}
+              aria-label={translateUi("conversation.composer.scrollToBottom")}
+              lang={interfaceLanguage}
             >
               <svg
                 viewBox="0 0 16 16"
@@ -10983,8 +11217,13 @@ function MainContentComponent({
               leading={isBuildTaskView ? <BuildStripBadge /> : undefined}
               actions={
                 stopPausedTask ? (
-                  <button type="button" className="task-status-strip-stop" onClick={stopPausedTask}>
-                    Stop task
+                  <button
+                    type="button"
+                    className="task-status-strip-stop"
+                    onClick={stopPausedTask}
+                    lang={interfaceLanguage}
+                  >
+                    {translateUi("conversation.composer.stopTask")}
                   </button>
                 ) : (isBuildTaskView && (buildChangedPaths.size > 0 || buildPreviewPath)) ||
                   showSubAgentsStripButton ? (
@@ -11094,8 +11333,9 @@ function MainContentComponent({
                   setQuotedAssistantMessage(null);
                   recordDraftMutation(onDraftPatch?.({ quotedAssistantMessage: undefined }));
                 }}
-                title="Remove quoted message"
-                aria-label="Remove quoted message"
+                title={translateUi("conversation.composer.removeQuotedMessage")}
+                aria-label={translateUi("conversation.composer.removeQuotedMessage")}
+                lang={interfaceLanguage}
               >
                 <svg
                   width="14"
@@ -11117,10 +11357,11 @@ function MainContentComponent({
               disabled={isUploadingAttachments || !hasHostMethod("selectFiles")}
               title={
                 !hasHostMethod("selectFiles")
-                  ? "File uploads are unavailable on this host"
-                  : "Attach files"
+                  ? translateUi("conversation.attachments.fileUploadsUnavailable")
+                  : translateUi("conversation.attachments.attachFiles")
               }
-              aria-label="Attach files"
+              aria-label={translateUi("conversation.attachments.attachFiles")}
+              lang={interfaceLanguage}
             >
               <Plus size={24} aria-hidden="true" />
             </button>
@@ -11148,23 +11389,26 @@ function MainContentComponent({
                 className="input-field input-textarea"
                 placeholder={
                   composerHold
-                    ? "Draft a follow-up…"
+                    ? translateUi("composer.draftFollowUp")
                     : showsRunningSendHint
                       ? runningSendPlaceholder({
                           mode: runningSendMode,
                           isMac: isMacPlatform,
                         })
                       : isBotConversation
-                        ? `Message ${botName}`
+                        ? translateUi("composer.messageBot", { botName })
                         : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
-                          ? "Reply to continue…"
+                          ? translateUi("composer.replyToContinue")
                           : !isTaskWorking && !remoteSession
-                            ? "Ask a follow-up…"
-                            : agentContext.getMessage("placeholderActive")
+                            ? translateUi("composer.askFollowUp")
+                            : interfaceLanguage === "en"
+                              ? agentContext.getMessage("placeholderActive")
+                              : translateUi("composer.activePlaceholder")
                 }
                 value={inputValue}
                 mentions={integrationMentionSpans}
-                ariaLabel="Message"
+                lang={interfaceLanguage}
+                ariaLabel={translateUi("composer.messageInput")}
                 prediction={composerPrediction.prediction}
                 onDismissPrediction={composerPrediction.dismiss}
                 onChange={(...args) => {
@@ -11204,15 +11448,16 @@ function MainContentComponent({
                 disabled={isBrowserHost || voiceInput.state === "processing" || talkMode.isActive}
                 title={
                   isBrowserHost
-                    ? "Voice input is available in the desktop app"
+                    ? translateUi("conversation.composer.voiceAvailableDesktop")
                     : talkMode.isActive
-                      ? "Talk Mode active"
+                      ? translateUi("conversation.composer.talkModeActive")
                       : voiceInput.state === "idle"
-                        ? "Start voice input"
+                        ? translateUi("conversation.composer.startVoiceInput")
                         : voiceInput.state === "recording"
-                          ? "Stop recording"
-                          : "Processing..."
+                          ? translateUi("conversation.composer.stopRecording")
+                          : translateUi("conversation.composer.processing")
                 }
+                lang={interfaceLanguage}
               >
                 {voiceInput.state === "processing" ? (
                   <svg
@@ -11245,8 +11490,9 @@ function MainContentComponent({
                   <button
                     className="stop-btn-simple"
                     onClick={onStopTask}
-                    aria-label="Stop task"
-                    title="Stop task"
+                    aria-label={translateUi("conversation.composer.stopTask")}
+                    title={translateUi("conversation.composer.stopTask")}
+                    lang={interfaceLanguage}
                   >
                     <span className="stop-btn-glyph" aria-hidden="true" />
                   </button>
@@ -11261,8 +11507,9 @@ function MainContentComponent({
                     isUploadingAttachments ||
                     isPreparingMessage
                   }
-                  aria-label="Send message"
-                  title={composerHold ?? "Send message"}
+                  aria-label={translateUi("composer.sendMessage")}
+                  title={composerHold ?? translateUi("composer.sendMessage")}
+                  lang={interfaceLanguage}
                 >
                   <ArrowUp size={16} aria-hidden="true" />
                 </button>
@@ -11270,7 +11517,7 @@ function MainContentComponent({
             </div>
           </div>
           {composerHold && (
-            <div className="composer-follow-up-hold" role="status">
+            <div className="composer-follow-up-hold" role="status" lang={interfaceLanguage}>
               {composerHold}
             </div>
           )}
@@ -11297,7 +11544,10 @@ function MainContentComponent({
                     className="folder-selector"
                     onClick={handleWorkspaceDropdownToggle}
                     disabled={isWorkspaceLocked}
-                    title={workspace?.path || "Select a workspace folder"}
+                    title={
+                      workspace?.path || translateUi("conversation.composer.selectWorkspaceFolder")
+                    }
+                    lang={interfaceLanguage}
                   >
                     <svg
                       width="14"
@@ -11311,8 +11561,8 @@ function MainContentComponent({
                     </svg>
                     <span>
                       {workspace?.isTemp || isTempWorkspaceId(workspace?.id)
-                        ? "Work in a folder"
-                        : workspace?.name || "Work in a folder"}
+                        ? translateUi("conversation.composer.workInFolder")
+                        : workspace?.name || translateUi("conversation.composer.workInFolder")}
                     </span>
                     <svg
                       width="12"
@@ -11343,12 +11593,14 @@ function MainContentComponent({
               </>
             )}
             {!composerHold && (
-              <span className="keyboard-hint">
+              <span className="keyboard-hint" lang={interfaceLanguage}>
                 {isPreparingMessage ? (
-                  <span>Preparing your message...</span>
+                  <span>{translateUi("conversation.composer.preparingMessage")}</span>
                 ) : (
                   <span>
-                    <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line
+                    <kbd>Enter</kbd> {translateUi("conversation.composer.enterToSend")}{" "}
+                    <kbd>Shift+Enter</kbd>{" "}
+                    {translateUi("conversation.composer.shiftEnterForNewLine")}
                   </span>
                 )}
               </span>
@@ -11363,15 +11615,15 @@ function MainContentComponent({
               disabled={isWorkspaceLocked}
               title={
                 isBrowserHost
-                  ? workspace?.name || "Select project"
-                  : getWorkspaceStatusFolderLabel(workspace)
+                  ? workspace?.name || translateUi("conversation.composer.selectProject")
+                  : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)
               }
             >
               <FolderIcon size={14} aria-hidden="true" />
               <span className="input-status-workspace-path">
                 {isBrowserHost
-                  ? workspace?.name || "Select project"
-                  : getWorkspaceStatusFolderLabel(workspace)}
+                  ? workspace?.name || translateUi("conversation.composer.selectProject")
+                  : getWorkspaceStatusFolderLabel(workspace, interfaceLanguage)}
               </span>
             </button>
           </div>
@@ -11401,21 +11653,23 @@ function MainContentComponent({
                   setShowModeDropdown(false);
                   setShowDomainDropdown((v) => !v);
                 }}
-                title={TASK_DOMAIN_HINT[taskDomain]}
+                title={getTaskDomainHint(taskDomain, interfaceLanguage)}
                 aria-haspopup="listbox"
                 aria-expanded={showDomainDropdown}
+                lang={interfaceLanguage}
               >
                 {(() => {
                   const Icon = TASK_DOMAIN_ICON[taskDomain];
                   return <Icon size={14} aria-hidden />;
                 })()}
-                {TASK_DOMAIN_LABEL[taskDomain]}
+                {getTaskDomainLabel(taskDomain, interfaceLanguage)}
               </button>
               {showDomainDropdown && (
                 <div
                   className="input-status-domain-dropdown"
                   role="listbox"
-                  aria-label="Task domain"
+                  aria-label={translateUi("conversation.composer.taskDomain")}
+                  lang={interfaceLanguage}
                 >
                   {TASK_DOMAIN_ORDER.map((value) => {
                     const Icon = TASK_DOMAIN_ICON[value];
@@ -11432,7 +11686,7 @@ function MainContentComponent({
                         aria-selected={taskDomain === value}
                       >
                         <Icon size={14} aria-hidden />
-                        {TASK_DOMAIN_LABEL[value]}
+                        {getTaskDomainLabel(value, interfaceLanguage)}
                       </button>
                     );
                   })}
@@ -11441,7 +11695,11 @@ function MainContentComponent({
             </div>
           </div>
         </div>
-        <div className="footer-disclaimer">{agentContext.getMessage("disclaimer")}</div>
+        <div className="footer-disclaimer" lang={interfaceLanguage}>
+          {interfaceLanguage === "en"
+            ? agentContext.getMessage("disclaimer")
+            : translateUi("conversation.composer.disclaimer")}
+        </div>
       </div>
 
       {showTaskDiagnostics && task && (
@@ -11464,13 +11722,13 @@ function MainContentComponent({
               await onTasksChanged?.();
               const triggers = Array.isArray(routine?.triggers) ? routine.triggers : [];
               const triggerSummary = triggers.some((trigger: Any) => trigger?.type === "schedule")
-                ? "scheduled and manual triggers"
-                : "manual trigger";
+                ? translateUi("conversation.banners.triggerScheduledAndManual")
+                : translateUi("conversation.banners.triggerManual");
               if (task) {
                 setRoutineCreationNotice({
                   taskId: task.id,
                   routineId: String(routine.id || ""),
-                  name: String(routine.name || "Routine"),
+                  name: String(routine.name || translateUi("conversation.banners.routineFallback")),
                   triggerSummary,
                 });
               }

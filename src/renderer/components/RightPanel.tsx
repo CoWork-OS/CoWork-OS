@@ -1,5 +1,6 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { localizeOutcomeFollowUp, localizeStatusLabel } from "../utils/localized-status";
 import { describeAgentStatus } from "../utils/agent-lifecycle-rows";
 import { hasHostMethod } from "../host/browser-capabilities";
 import {
@@ -91,6 +92,8 @@ import { resolveAgentDisplayName } from "../utils/agent-lifecycle-rows";
 import { scrollBehavior } from "../utils/motion";
 import { buildWorkspaceScope, type WorkspaceScope } from "../../shared/workspace-scope";
 import { withConnectorOff } from "../../shared/connectors-off";
+import { useTranslation } from "../i18n/useTranslation";
+import type { Translator } from "../i18n/catalog";
 import "./right-panel.css";
 import "./right-panel-sections.css";
 
@@ -175,21 +178,32 @@ function getFileExtension(path: string): string {
   return fileName.slice(dotIndex + 1).toLowerCase();
 }
 
-function getFileTypeIcon(path: string): { Icon: ComponentType<LucideProps>; label: string } {
-  if (path.endsWith("/") || path.endsWith("\\")) return { Icon: FolderOpen, label: "Folder" };
+function getFileTypeIcon(
+  path: string,
+  t: Translator,
+): { Icon: ComponentType<LucideProps>; label: string } {
+  if (path.endsWith("/") || path.endsWith("\\"))
+    return { Icon: FolderOpen, label: t("rightPanel.fileType.folder") };
   const extension = getFileExtension(path);
-  if (extension === "json" || extension === "jsonl") return { Icon: Braces, label: "JSON file" };
+  if (extension === "json" || extension === "jsonl")
+    return { Icon: Braces, label: t("rightPanel.fileType.json") };
   if (SPREADSHEET_FILE_EXTENSIONS.has(extension))
-    return { Icon: FileSpreadsheet, label: "Spreadsheet file" };
-  if (IMAGE_FILE_EXTENSIONS.has(extension)) return { Icon: FileImage, label: "Image file" };
+    return { Icon: FileSpreadsheet, label: t("rightPanel.fileType.spreadsheet") };
+  if (IMAGE_FILE_EXTENSIONS.has(extension))
+    return { Icon: FileImage, label: t("rightPanel.fileType.image") };
   if (PRESENTATION_FILE_EXTENSIONS.has(extension))
-    return { Icon: Presentation, label: "Presentation file" };
-  if (VIDEO_FILE_EXTENSIONS.has(extension)) return { Icon: Film, label: "Video file" };
-  if (AUDIO_FILE_EXTENSIONS.has(extension)) return { Icon: Music, label: "Audio file" };
-  if (ARCHIVE_FILE_EXTENSIONS.has(extension)) return { Icon: Archive, label: "Archive file" };
-  if (CODE_FILE_EXTENSIONS.has(extension)) return { Icon: FileCode2, label: "Code file" };
-  if (TEXT_FILE_EXTENSIONS.has(extension)) return { Icon: FileText, label: "Text file" };
-  return { Icon: FileIcon, label: "File" };
+    return { Icon: Presentation, label: t("rightPanel.fileType.presentation") };
+  if (VIDEO_FILE_EXTENSIONS.has(extension))
+    return { Icon: Film, label: t("rightPanel.fileType.video") };
+  if (AUDIO_FILE_EXTENSIONS.has(extension))
+    return { Icon: Music, label: t("rightPanel.fileType.audio") };
+  if (ARCHIVE_FILE_EXTENSIONS.has(extension))
+    return { Icon: Archive, label: t("rightPanel.fileType.archive") };
+  if (CODE_FILE_EXTENSIONS.has(extension))
+    return { Icon: FileCode2, label: t("rightPanel.fileType.code") };
+  if (TEXT_FILE_EXTENSIONS.has(extension))
+    return { Icon: FileText, label: t("rightPanel.fileType.text") };
+  return { Icon: FileIcon, label: t("rightPanel.fileType.file") };
 }
 
 /**
@@ -317,8 +331,9 @@ function formatRightPanelDuration(ms: number): string {
   return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
 }
 
-function formatCost(value: number, costKnown = true): string {
-  if (!costKnown) return value > 0 ? `${formatCost(value)}+` : "Unknown";
+function formatCost(value: number, costKnown: boolean, t: Translator): string {
+  if (!costKnown)
+    return value > 0 ? `${formatCost(value, true, t)}+` : t("rightPanel.cost.unknown");
   if (!Number.isFinite(value) || value <= 0) return "$0";
   if (value < 0.01) return `$${value.toFixed(4)}`;
   if (value < 1) return `$${value.toFixed(3)}`;
@@ -430,60 +445,65 @@ const CostSection = memo(function CostSection({
   finished: boolean;
   toggleSection: () => void;
 }) {
+  const { language, t } = useTranslation();
   if (!visible) return null;
-  const spent = formatCost(summary.cost, summary.costKnown);
+  const spent = formatCost(summary.cost, summary.costKnown, t);
   const capText =
     summary.costLimit !== null
-      ? `${formatCost(summary.costLimit)} ${summary.costLimitSource === "task" ? "task budget" : "cap"}`
+      ? `${formatCost(summary.costLimit, true, t)} ${summary.costLimitSource === "task" ? t("rightPanel.cost.taskBudget") : t("rightPanel.cost.cap")}`
       : null;
   const ratio =
     summary.costLimit && summary.costLimit > 0 ? Math.min(1, summary.cost / summary.costLimit) : 0;
   return (
     <div className="right-panel-section cli-section">
       <RightPanelSectionHeader
-        title={finished ? "Cost receipt" : "Cost"}
-        terminalTitle="COST"
+        title={finished ? t("rightPanel.cost.titleReceipt") : t("rightPanel.cost.title")}
+        terminalTitle={t("rightPanel.cost.titleTerminal")}
         expanded={expanded}
         onToggle={toggleSection}
       >
         <span className="cli-section-meta">
-          {summary.hasUsage ? spent : estimate ? `~${formatCost(estimate.medianCost)}` : "—"}
+          {summary.hasUsage
+            ? spent
+            : estimate
+              ? `~${formatCost(estimate.medianCost, true, t)}`
+              : "—"}
         </span>
       </RightPanelSectionHeader>
       {expanded && (
         <div className="cli-section-content">
           {summary.hasUsage ? (
-            <div className="collab-agents-stat-grid" aria-label="Task cost">
+            <div className="collab-agents-stat-grid" aria-label={t("rightPanel.cost.taskCostAria")}>
               <div>
-                <span>{finished ? "Total" : "Spent so far"}</span>
+                <span lang={language}>
+                  {finished ? t("rightPanel.cost.total") : t("rightPanel.cost.spentSoFar")}
+                </span>
                 <strong
                   title={
                     summary.costKnown
-                      ? "Estimated from the model price list."
-                      : "Some models used here have no known price, so the real cost is higher."
+                      ? t("rightPanel.cost.estimatedTitle")
+                      : t("rightPanel.cost.unknownPriceTitle")
                   }
                 >
                   {spent}
                 </strong>
               </div>
               <div>
-                <span>Limit</span>
+                <span lang={language}>{t("rightPanel.cost.limit")}</span>
                 <strong
                   title={
-                    summary.costLimitSource === "none"
-                      ? "No cost cap applies (turned off, or a subscription route)."
-                      : undefined
+                    summary.costLimitSource === "none" ? t("rightPanel.cost.noCapTitle") : undefined
                   }
                 >
-                  {capText ?? "None"}
+                  {capText ?? t("rightPanel.cost.none")}
                 </strong>
               </div>
               <div>
-                <span>Input</span>
+                <span lang={language}>{t("rightPanel.cost.input")}</span>
                 <strong>{formatCompactNumber(summary.inputTokens)}</strong>
               </div>
               <div>
-                <span>Output</span>
+                <span lang={language}>{t("rightPanel.cost.output")}</span>
                 <strong>{formatCompactNumber(summary.outputTokens)}</strong>
               </div>
             </div>
@@ -491,7 +511,7 @@ const CostSection = memo(function CostSection({
           {summary.costLimit !== null && summary.hasUsage ? (
             <div
               role="meter"
-              aria-label="Share of cost cap used"
+              aria-label={t("rightPanel.cost.capMeterAria")}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(ratio * 100)}
@@ -514,14 +534,23 @@ const CostSection = memo(function CostSection({
             </div>
           ) : null}
           {estimate && !finished ? (
-            <p style={{ marginTop: 8, fontSize: 12, color: "var(--color-text-muted)" }}>
-              Typical task on this model: ~{formatCost(estimate.medianCost)} (90% under{" "}
-              {formatCost(estimate.p90Cost)}), based on your last {estimate.sampleSize} tasks.
+            <p
+              style={{ marginTop: 8, fontSize: 12, color: "var(--color-text-muted)" }}
+              lang={language}
+            >
+              {t("rightPanel.cost.typicalTask", {
+                median: formatCost(estimate.medianCost, true, t),
+                p90: formatCost(estimate.p90Cost, true, t),
+                count: estimate.sampleSize,
+              })}
             </p>
           ) : null}
           {!summary.hasUsage && !estimate ? (
-            <p style={{ marginTop: 8, fontSize: 12, color: "var(--color-text-muted)" }}>
-              No usage yet.
+            <p
+              style={{ marginTop: 8, fontSize: 12, color: "var(--color-text-muted)" }}
+              lang={language}
+            >
+              {t("rightPanel.cost.noUsage")}
             </p>
           ) : null}
         </div>
@@ -560,7 +589,7 @@ function getCollaborativeAgentTotals(
       return {
         task,
         statusKind,
-        statusLabel: recovered ? "Retried" : describeAgentStatus(task).label,
+        statusLabel: describeAgentStatus(task).label,
         recovered,
         eventCount: taskEvents.length,
         toolCallCount: taskEvents.filter(
@@ -848,6 +877,7 @@ const ProgressSectionContent = memo(
     rendererPerfLoggingEnabled: boolean;
     getStatusIndicator: (status: string) => React.ReactNode;
   }) {
+    const { language, t } = useTranslation();
     recordRendererRender("RightPanel.section", "progress", rendererPerfLoggingEnabled);
     if (!expanded) return null;
     const visiblePlanSteps = getVisibleProgressSteps(planSteps);
@@ -858,7 +888,8 @@ const ProgressSectionContent = memo(
             {visiblePlanSteps.map((step, index) => {
               const displayDescription = step.isOverflow
                 ? step.hiddenLabel || step.description
-                : humanizeStepDescription(step.description) || `Step ${index + 1}`;
+                : humanizeStepDescription(step.description) ||
+                  t("rightPanel.progress.stepFallback", { index: index + 1 });
               return (
                 <div
                   key={step.id || index}
@@ -880,16 +911,20 @@ const ProgressSectionContent = memo(
         ) : (
           <div className="cli-empty-state">
             <div className={`cli-status-badge ${taskOutcomeTone || ""}`}>
-              <span className="terminal-only">{(taskOutcomeLabel || "Ready").toUpperCase()}</span>
-              <span className="modern-only">{taskOutcomeLabel || "Ready"}</span>
+              <span className="terminal-only">
+                {(taskOutcomeLabel || t("rightPanel.progress.ready")).toUpperCase()}
+              </span>
+              <span className="modern-only" lang={language}>
+                {taskOutcomeLabel || t("rightPanel.progress.ready")}
+              </span>
             </div>
             <p className="cli-hint">
               <span className="terminal-only">{fallbackActivityText || emptyHintText}</span>
-              <span className="modern-only">
+              <span className="modern-only" lang={language}>
                 {fallbackActivityText ||
                   (hasActiveChildren
-                    ? "Sub-task is still working..."
-                    : "Standing by when you are ready.")}
+                    ? t("rightPanel.progress.subTaskWorkingHint")
+                    : t("rightPanel.progress.standbyHint"))}
               </span>
             </p>
           </div>
@@ -937,10 +972,11 @@ const ProgressSection = memo(
     rendererPerfLoggingEnabled: boolean;
     getStatusIndicator: (status: string) => React.ReactNode;
   }) {
+    const { t } = useTranslation();
     return (
       <div className="right-panel-section cli-section">
         <RightPanelSectionHeader
-          title="Progress"
+          title={t("rightPanel.progress.title")}
           terminalTitle={progressTitleText}
           expanded={expanded}
           onToggle={toggleSection}
@@ -1002,13 +1038,14 @@ const ChecklistSection = memo(
     getStatusIndicator: (status: string) => React.ReactNode;
     getChecklistStatusLabel: (status: string) => string;
   }) {
+    const { language, t } = useTranslation();
     if (!visible || !checklistState) return null;
     recordRendererRender("RightPanel.section", "checklist", rendererPerfLoggingEnabled);
     return (
       <div className="right-panel-section cli-section">
         <RightPanelSectionHeader
-          title="Checklist"
-          terminalTitle="CHECKLIST"
+          title={t("rightPanel.checklist.title")}
+          terminalTitle={t("rightPanel.checklist.titleTerminal")}
           expanded={expanded}
           onToggle={toggleSection}
         />
@@ -1028,7 +1065,12 @@ const ChecklistSection = memo(
                   </span>
                   <span className="cli-progress-text" title={item.title}>
                     {item.title}
-                    {item.kind === "verification" ? " [Verification]" : ""}
+                    {item.kind === "verification"
+                      ? ` ${t("rightPanel.checklist.verificationTag")}`
+                      : ""}
+                  </span>
+                  <span className="cli-context-key" lang={language}>
+                    {getChecklistStatusLabel(item.status)}
                   </span>
                 </div>
               ))}
@@ -1036,12 +1078,10 @@ const ChecklistSection = memo(
             {checklistState.verificationNudgeNeeded && (
               <p className="cli-hint">
                 <span className="terminal-only">
-                  {checklistState.nudgeReason ||
-                    "Add and run a verification checklist item before finishing."}
+                  {checklistState.nudgeReason || t("rightPanel.checklist.nudgeFallback")}
                 </span>
-                <span className="modern-only">
-                  {checklistState.nudgeReason ||
-                    "Add and run a verification checklist item before finishing."}
+                <span className="modern-only" lang={language}>
+                  {checklistState.nudgeReason || t("rightPanel.checklist.nudgeFallback")}
                 </span>
               </p>
             )}
@@ -1092,6 +1132,7 @@ const FolderSection = memo(
     rendererPerfLoggingEnabled: boolean;
     getFileActionSymbol: (action: FileInfo["action"]) => string;
   }) {
+    const { t } = useTranslation();
     const { openFileActionMenuAt, menu: fileActionMenu } = useFileActionMenu({
       workspacePath: workspace?.path,
       onOpenInPanel: onOpenFile,
@@ -1101,11 +1142,14 @@ const FolderSection = memo(
     recordRendererRender("RightPanel.section", "folder", rendererPerfLoggingEnabled);
     const shownFiles = showAll ? files : files.slice(0, FILES_SHOWN);
     const fileCount = files.length || outputSummary?.outputCount || 0;
-    const fileCountLabel = `${fileCount} file${fileCount === 1 ? "" : "s"}`;
+    const fileCountLabel =
+      fileCount === 1
+        ? t("rightPanel.files.countOne", { count: fileCount })
+        : t("rightPanel.files.countMany", { count: fileCount });
     return (
       <div className="right-panel-section cli-section">
         <RightPanelSectionHeader
-          title="Files"
+          title={t("rightPanel.files.title")}
           terminalTitle={filesTitleText}
           expanded={expanded}
           onToggle={toggleSection}
@@ -1120,7 +1164,7 @@ const FolderSection = memo(
           <div className="cli-section-content">
             <div className="cli-file-list">
               {shownFiles.map((file, index) => {
-                const { Icon, label } = getFileTypeIcon(file.path);
+                const { Icon, label } = getFileTypeIcon(file.path, t);
                 return (
                   <div
                     key={`${file.path}-${index}`}
@@ -1149,8 +1193,10 @@ const FolderSection = memo(
                     <button
                       type="button"
                       className="cli-file-more"
-                      aria-label={`More actions for ${fileLabels.get(file.path) ?? file.path}`}
-                      title="Open with another app, show in Finder…"
+                      aria-label={t("rightPanel.files.moreActionsAria", {
+                        name: fileLabels.get(file.path) ?? file.path,
+                      })}
+                      title={t("rightPanel.files.moreActionsTitle")}
                       onClick={(event) => {
                         event.stopPropagation();
                         openFileActionMenuAt(event.currentTarget, file.path);
@@ -1221,6 +1267,7 @@ const CollaborativeAgentsSection = memo(
     sectionRef?: React.Ref<HTMLDivElement>;
     rendererPerfLoggingEnabled?: boolean;
   }) {
+    const { language, t } = useTranslation();
     recordRendererRender(
       "CollaborativeAgentsSection",
       `visible:${visible}:expanded:${expanded}`,
@@ -1235,19 +1282,38 @@ const CollaborativeAgentsSection = memo(
     const openAgent = onOpenAgent ?? onSelectTask;
     const totalTokens = totals.inputTokens + totals.outputTokens;
     const rosterCounts = [
-      totals.running > 0 ? `${totals.running} running` : null,
-      totals.pending > 0 ? `${totals.pending} pending` : null,
-      totals.completed > 0 ? `${totals.completed} done` : null,
-      totals.warning > 0 ? `${totals.warning} warning` : null,
-      totals.failed > 0 ? `${totals.failed} failed` : null,
+      totals.running > 0
+        ? t("rightPanel.subagents.count.running", { count: totals.running })
+        : null,
+      totals.pending > 0
+        ? t("rightPanel.subagents.count.pending", { count: totals.pending })
+        : null,
+      totals.completed > 0
+        ? t("rightPanel.subagents.count.done", { count: totals.completed })
+        : null,
+      totals.warning > 0
+        ? t("rightPanel.subagents.count.warning", { count: totals.warning })
+        : null,
+      totals.failed > 0 ? t("rightPanel.subagents.count.failed", { count: totals.failed }) : null,
     ].filter((count): count is string => Boolean(count));
-    const rosterSummary = rosterCounts.length > 0 ? rosterCounts : [`${totals.total} agents`];
+    const rosterSummary =
+      rosterCounts.length > 0
+        ? rosterCounts
+        : [t("rightPanel.subagents.count.agents", { count: totals.total })];
     const statusSummary = [
-      totals.completed > 0 ? `${totals.completed} done` : null,
-      totals.warning > 0 ? `${totals.warning} warning` : null,
-      totals.failed > 0 ? `${totals.failed} failed` : null,
-      totals.running > 0 ? `${totals.running} running` : null,
-      totals.pending > 0 ? `${totals.pending} pending` : null,
+      totals.completed > 0
+        ? t("rightPanel.subagents.count.done", { count: totals.completed })
+        : null,
+      totals.warning > 0
+        ? t("rightPanel.subagents.count.warning", { count: totals.warning })
+        : null,
+      totals.failed > 0 ? t("rightPanel.subagents.count.failed", { count: totals.failed }) : null,
+      totals.running > 0
+        ? t("rightPanel.subagents.count.running", { count: totals.running })
+        : null,
+      totals.pending > 0
+        ? t("rightPanel.subagents.count.pending", { count: totals.pending })
+        : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -1258,8 +1324,8 @@ const CollaborativeAgentsSection = memo(
         className="right-panel-section cli-section collaborative-agents-section"
       >
         <RightPanelSectionHeader
-          title="Subagents"
-          terminalTitle="SUBAGENTS"
+          title={t("rightPanel.subagents.title")}
+          terminalTitle={t("rightPanel.subagents.titleTerminal")}
           expanded={expanded}
           onToggle={toggleSection}
         >
@@ -1292,40 +1358,41 @@ const CollaborativeAgentsSection = memo(
             {statsEnabled ? (
               <div className="collab-agents-summary-card">
                 <div className="collab-agents-summary-head">
-                  <strong>{totals.total} background agents</strong>
-                  <span>{statusSummary || "No status yet"}</span>
+                  <strong lang={language}>
+                    {t("rightPanel.subagents.backgroundAgents", { count: totals.total })}
+                  </strong>
+                  <span lang={language}>{statusSummary || t("rightPanel.subagents.noStatus")}</span>
                 </div>
-                <div className="collab-agents-stat-grid" aria-label="Sub-agent totals">
+                <div
+                  className="collab-agents-stat-grid"
+                  aria-label={t("rightPanel.subagents.totalsAria")}
+                >
                   <div>
-                    <span>Runtime</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.runtime")}</span>
                     <strong>{formatRightPanelDuration(totals.wallDurationMs)}</strong>
                   </div>
                   <div>
-                    <span>Events</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.events")}</span>
                     <strong>{formatCompactNumber(totals.eventCount)}</strong>
                   </div>
                   <div>
-                    <span>Tools</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.tools")}</span>
                     <strong>{formatCompactNumber(totals.toolCallCount)}</strong>
                   </div>
                   <div>
-                    <span>LLM calls</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.llmCalls")}</span>
                     <strong>{formatCompactNumber(totals.llmCallCount)}</strong>
                   </div>
                   <div>
-                    <span>Tokens</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.tokens")}</span>
                     <strong>{formatCompactNumber(totalTokens)}</strong>
                   </div>
                   <div>
-                    <span>Cost</span>
+                    <span lang={language}>{t("rightPanel.subagents.stat.cost")}</span>
                     <strong
-                      title={
-                        totals.costKnown
-                          ? undefined
-                          : "Some models used here have no known price, so the real cost is higher."
-                      }
+                      title={totals.costKnown ? undefined : t("rightPanel.cost.unknownPriceTitle")}
                     >
-                      {totals.hasUsage ? formatCost(totals.cost, totals.costKnown) : "—"}
+                      {totals.hasUsage ? formatCost(totals.cost, totals.costKnown, t) : "—"}
                     </strong>
                   </div>
                 </div>
@@ -1345,19 +1412,25 @@ const CollaborativeAgentsSection = memo(
                       <span className="collab-agent-summary-title" title={row.task.title}>
                         {resolveAgentDisplayName(
                           stripInlineMarkdownFormatting(
-                            row.task.title || row.task.prompt || "Sub agent",
+                            row.task.title ||
+                              row.task.prompt ||
+                              t("rightPanel.subagents.defaultName"),
                           ),
                         )}
                       </span>
                       {statsEnabled ? (
-                        <span className="collab-agent-summary-meta">
-                          {formatRightPanelDuration(row.durationMs)} ·{" "}
-                          {formatCompactNumber(row.toolCallCount)} tools ·{" "}
-                          {formatCompactNumber(row.usage.inputTokens + row.usage.outputTokens)} tok
+                        <span className="collab-agent-summary-meta" lang={language}>
+                          {t("rightPanel.subagents.rowMeta", {
+                            duration: formatRightPanelDuration(row.durationMs),
+                            tools: formatCompactNumber(row.toolCallCount),
+                            tokens: formatCompactNumber(
+                              row.usage.inputTokens + row.usage.outputTokens,
+                            ),
+                          })}
                         </span>
                       ) : null}
                       <span className={`collab-agent-summary-status ${row.statusKind}`}>
-                        {row.statusLabel}
+                        {row.recovered ? t("rightPanel.subagents.retried") : row.statusLabel}
                       </span>
                     </>
                   );
@@ -1367,7 +1440,7 @@ const CollaborativeAgentsSection = memo(
                       type="button"
                       className={`collab-agent-summary-row ${row.statusKind}`}
                       onClick={() => openAgent?.(row.task.id)}
-                      title="Open this agent"
+                      title={t("rightPanel.subagents.openAgentTitle")}
                     >
                       {content}
                     </button>
@@ -1421,6 +1494,7 @@ function RightPanelComponent({
   inFlight = EMPTY_IN_FLIGHT,
   header = null,
 }: RightPanelProps) {
+  const { language, t } = useTranslation();
   recordRendererRender(
     "RightPanel",
     task?.id ? `task:${task.id}` : "task:none",
@@ -1545,7 +1619,10 @@ function RightPanelComponent({
   const outcome = task && classifyRunOutcome(task);
   const badge = task && describeAgentStatus(task);
   const childWorking = outcome?.successful && hasActiveChildren;
-  const taskOutcomeLabel = childWorking || badge?.label === "Working" ? "Working..." : badge?.label;
+  const taskOutcomeLabel =
+    childWorking || badge?.label === "Working"
+      ? t("rightPanel.progress.working")
+      : localizeStatusLabel(language, badge?.label);
   const taskOutcomeTone =
     childWorking || badge?.tone === "running"
       ? "active"
@@ -1554,7 +1631,10 @@ function RightPanelComponent({
         : badge?.tone === "failed"
           ? "blocked"
           : badge?.tone;
-  const guidance = task && outcome ? describeOutcomeFollowUp(task, outcome) : "";
+  const guidance =
+    task && outcome
+      ? localizeOutcomeFollowUp(language, describeOutcomeFollowUp(task, outcome))
+      : "";
   const progressMaterialSignature = useMemo(
     () =>
       getProgressSectionMaterialSignature({
@@ -2050,10 +2130,11 @@ function RightPanelComponent({
     const pendingChecklistItem = stableChecklistState?.items.find(
       (item) => item.status === "pending",
     );
-    if (pendingChecklistItem) return `Up next: ${pendingChecklistItem.title}`;
+    if (pendingChecklistItem)
+      return t("rightPanel.progress.upNext", { title: pendingChecklistItem.title });
 
     return null;
-  }, [sharedTaskEventUi?.latestVisibleTaskEvent, stableChecklistState]);
+  }, [sharedTaskEventUi?.latestVisibleTaskEvent, stableChecklistState, t]);
 
   // Get status indicator (terminal vs modern)
   const getStatusIndicator = (status: string) => {
@@ -2177,13 +2258,13 @@ function RightPanelComponent({
   const getChecklistStatusLabel = (status: string) => {
     switch (status) {
       case "in_progress":
-        return "In progress";
+        return t("rightPanel.checklist.status.inProgress");
       case "completed":
-        return "Completed";
+        return t("rightPanel.checklist.status.completed");
       case "blocked":
-        return "Blocked";
+        return t("rightPanel.checklist.status.blocked");
       default:
-        return "Pending";
+        return t("rightPanel.checklist.status.pending");
     }
   };
 
@@ -2318,7 +2399,9 @@ function RightPanelComponent({
         </span>
         <span className="cli-footer-text">
           <span className="terminal-only">{agentContext.getUiCopy("rightFooterText")}</span>
-          <span className="modern-only">Local work only</span>
+          <span className="modern-only" lang={language}>
+            {t("rightPanel.footer.localOnly")}
+          </span>
         </span>
       </div>
 

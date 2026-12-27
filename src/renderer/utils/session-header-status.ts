@@ -1,5 +1,7 @@
 import type { Task } from "../../shared/types";
 import { getSidebarSessionActivity, withAttentionOverlay } from "./sidebar-session-state";
+import type { SupportedLanguage } from "../i18n";
+import { conversationCopy } from "../i18n/conversation";
 
 export interface SessionHeaderStatus {
   /** The sidebar row's state word for this session, e.g. "Running" or "Approval needed". */
@@ -60,14 +62,17 @@ export function getSessionHeaderStatus({
 }
 
 /** "3 agents", "1 agent". */
-export function formatSessionHeaderAgentCount(total: number): string {
-  return `${total} ${total === 1 ? "agent" : "agents"}`;
+export function formatSessionHeaderAgentCount(
+  total: number,
+  language: SupportedLanguage = "en",
+): string {
+  return conversationCopy[language].sessionHeader.agentCount(total);
 }
 
 /** The count control's accessible label and tooltip. */
-export function describeSessionHeaderAgents(agents: { total: number; running: number }): string {
-  const noun = agents.total === 1 ? "subagent" : "subagents";
-  const running = agents.running > 0 ? `, ${agents.running} running` : "";
-  const them = agents.total === 1 ? "it" : "them";
-  return `${agents.total} ${noun}${running}. Show ${them} in the side panel`;
+export function describeSessionHeaderAgents(
+  agents: { total: number; running: number },
+  language: SupportedLanguage = "en",
+): string {
+  return conversationCopy[language].sessionHeader.agentsDescription(agents.total, agents.running);
 }

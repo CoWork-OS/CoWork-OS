@@ -1,6 +1,8 @@
+import { translate } from "../i18n/catalog";
 import { isTempWorkspaceId, type Task } from "../../shared/types";
 import type { CreateTaskOptions } from "../components/MainContent/main-content-types";
 import { isBotConversationSeedPrompt } from "../../shared/bot-messages";
+import type { SupportedLanguage } from "../i18n";
 
 /** Cross-component signal used by the bot details rail to reveal inline history. */
 export const BOT_CONVERSATION_HISTORY_OPEN_EVENT = "cowork:bot-conversation-history-open";
@@ -150,17 +152,28 @@ export function createBotConversationOptions(agentRoleId: string): CreateTaskOpt
   };
 }
 
-export function getConversationActionLabels(botConversation: boolean) {
-  const noun = botConversation ? "conversation" : "task";
+export function getConversationActionLabels(
+  botConversation: boolean,
+  language: SupportedLanguage = "en",
+) {
+  const noun = botConversation
+    ? translate(language, "conversation.actions.nounConversation")
+    : translate(language, "conversation.actions.nounTask");
   return {
-    menu: botConversation ? "Bot options" : "Task actions",
-    pin: `Pin ${noun}`,
-    unpin: `Unpin ${noun}`,
-    rename: `Rename ${noun}`,
-    archive: `Archive ${noun}`,
-    copyId: `Copy ${noun} ID`,
-    copyLink: botConversation ? "Copy conversation link" : "Copy deeplink",
-    fork: botConversation ? "Branch conversation" : "Fork session",
+    menu: botConversation
+      ? translate(language, "conversation.actions.menuBot")
+      : translate(language, "conversation.actions.menuTask"),
+    pin: translate(language, "conversation.actions.pin", { noun }),
+    unpin: translate(language, "conversation.actions.unpin", { noun }),
+    rename: translate(language, "conversation.actions.rename", { noun }),
+    archive: translate(language, "conversation.actions.archive", { noun }),
+    copyId: translate(language, "conversation.actions.copyId", { noun }),
+    copyLink: botConversation
+      ? translate(language, "conversation.actions.copyLinkBot")
+      : translate(language, "conversation.actions.copyLinkTask"),
+    fork: botConversation
+      ? translate(language, "conversation.actions.forkBot")
+      : translate(language, "conversation.actions.forkTask"),
   };
 }
 

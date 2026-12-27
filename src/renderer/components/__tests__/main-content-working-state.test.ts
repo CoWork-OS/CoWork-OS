@@ -663,7 +663,9 @@ describe("sidechat session forking", () => {
 
     expect(mainContentSource).toContain("onOpenSideChat({ taskId: task.id })");
     expect(mainContentSource).toContain("<span>{actionLabels.fork}</span>");
-    expect(mainContentSource).toContain("<span>Open side chat</span>");
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.openSideChat")}</span>',
+    );
     expect(mainContentSource).toContain('branchLabel: "fork"');
     expect(mainContentSource).toContain("initialMessage: sideQuestion");
     expect(appSource).toContain("sideChat: true");
@@ -680,16 +682,25 @@ describe("bot transcript surface", () => {
     const mainContentSource = readFileSync(mainContentPath, "utf8");
     const appSource = readFileSync(appPath, "utf8");
 
-    expect(mainContentSource).toContain('const menuLabel = isBotConversation ? "Bot options"');
-    expect(mainContentSource).toContain("<span>Edit bot</span>");
+    expect(mainContentSource).toContain("const menuLabel = isBotConversation");
+    expect(mainContentSource).toContain("conversation.actions.menuBot");
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.editBot")}</span>',
+    );
     // The bot header is just the identity chip; there is no breadcrumb tail.
     expect(mainContentSource).not.toContain("bot-conversation-header-context");
     const conversationFlowSource = readFileSync(conversationFlowPath, "utf8");
     expect(conversationFlowSource).toMatch(/onForkTaskSessionFromEvent &&\s*!isBotConversation/);
     expect(conversationFlowSource).toMatch(/onForkTaskSession:\s*isBotConversation/);
-    expect(mainContentSource).toContain("<span>New conversation</span>");
-    expect(mainContentSource).toContain("<span>Conversation history</span>");
-    expect(mainContentSource).toContain("<span>Copy as Markdown</span>");
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.newConversation")}</span>',
+    );
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.conversationHistory")}</span>',
+    );
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.copyAsMarkdown")}</span>',
+    );
     expect(mainContentSource).toContain("<BotConversationHistory");
     expect(mainContentSource).not.toContain("Bot chats keep one continuous transcript");
     expect(appSource).toContain("botConversationTasks");
@@ -718,7 +729,10 @@ describe("bot transcript surface", () => {
 
     expect(mainContentSource).toContain("parseAgentMessageProtocolResult(messageText)");
     expect(mainContentSource).toContain("agent-outbound-message-receipt");
-    expect(mainContentSource).toContain("Agent message ${agentMessageProtocolReceipt.label");
+    expect(mainContentSource).toContain(
+      'translateUi("conversationFlow.messageReceipt.outboundAria", {',
+    );
+    expect(mainContentSource).toContain("status: agentMessageProtocolReceipt.label.toLowerCase()");
   });
 
   it("keeps collaboration context inside the transcript and attributes bot replies", () => {
@@ -752,10 +766,8 @@ describe("bot transcript surface", () => {
       "conversationProjection?: BotConversationProjection | null",
     );
     expect(mainContentSource).toContain("const isBotHandoffWaiting =");
-    expect(mainContentSource).toContain("Waiting on a teammate");
-    expect(mainContentSource).toContain(
-      "The conversation will continue when the teammate replies.",
-    );
+    expect(mainContentSource).toContain("conversation.banners.waitingOnTeammate");
+    expect(mainContentSource).toContain("conversation.banners.teammateRepliesDetail");
     expect(mainContentSource).toContain("conversationProjection={conversationProjection}");
     expect(appSource).toContain("conversationProjection={botConversationProjection}");
   });
@@ -766,8 +778,12 @@ describe("task header browser action", () => {
     const mainContentSource = readFileSync(mainContentPath, "utf8");
     const appSource = readFileSync(appPath, "utf8");
 
-    expect(mainContentSource).toContain("<span>Open browser</span>");
-    expect(mainContentSource).toContain('getHostCapabilityReason("browser.interactive")');
+    expect(mainContentSource).toContain(
+      '<span>{translateUi("conversation.actions.openBrowser")}</span>',
+    );
+    expect(mainContentSource).toContain(
+      'getHostCapabilityReason("browser.interactive", interfaceLanguage)',
+    );
     expect(mainContentSource).toContain("main-header-task-menu-note");
     expect(mainContentSource).toContain("onOpenBrowserWorkbenchSidebar()");
     expect(appSource).toContain("openEmptyBrowserWorkbenchSidebar");

@@ -1,4 +1,6 @@
+import { translate } from "../i18n/catalog";
 import type { RunningSendMode } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
 
 /**
  * What Enter does with a message sent while the agent is working. "steer" hands it to the
@@ -47,4 +49,26 @@ export function shouldWaitForTurn(input: {
 /** What the empty message box says while the agent works: what the other Enter does. */
 export function runningSendPlaceholder(input: { mode: RunningSendMode; isMac: boolean }): string {
   return `${input.isMac ? "⌘↵" : "Ctrl+Enter"} to ${input.mode === "steer" ? "queue" : "steer"}`;
+}
+
+/**
+ * The composer's hint while the agent works, such as
+ * "Enter steers now · ⌘Enter sends after this run · ⌘⇧Enter runs in the background".
+ */
+export function runningSendHint(
+  mode: RunningSendMode,
+  isMac: boolean,
+  background = false,
+  language: SupportedLanguage = "en",
+): string {
+  const alternate = isMac ? "⌘Enter" : "Ctrl+Enter";
+  const steer = translate(language, "conversation.runningSend.steersNow");
+  const queue = translate(language, "conversation.runningSend.sendsAfterRun");
+  const hint =
+    mode === "queue"
+      ? `Enter ${queue} · ${alternate} ${steer}`
+      : `Enter ${steer} · ${alternate} ${queue}`;
+  return background
+    ? `${hint} · ${isMac ? "⌘⇧Enter" : "Ctrl+Shift+Enter"} ${translate(language, "conversation.runningSend.runsInBackground")}`
+    : hint;
 }

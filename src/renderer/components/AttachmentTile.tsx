@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { ImageLightbox } from "./ImageLightbox";
@@ -115,6 +116,8 @@ async function renderPdfFirstPage(dataBase64: string): Promise<string | null> {
  * is available, or a colored file-type badge otherwise.
  */
 export function AttachmentTile({ attachment, onRemove, disabled }: AttachmentTileProps) {
+  const { language, t } = useTranslation();
+
   const { name, size, mimeType, dataBase64, thumbnailDataUrl } = attachment;
   const kind = getFileKind(name, mimeType);
   const ext = getExtension(name);
@@ -156,8 +159,9 @@ export function AttachmentTile({ attachment, onRemove, disabled }: AttachmentTil
         onRemove();
       }}
       disabled={disabled}
-      title="Remove attachment"
-      aria-label={`Remove ${name}`}
+      title={t("conversationPanel.attachmentTile.remove")}
+      aria-label={t("conversationPanel.attachmentTile.removeNamed", { name })}
+      lang={language}
     >
       <X size={11} strokeWidth={2.5} aria-hidden="true" />
     </button>
@@ -172,7 +176,10 @@ export function AttachmentTile({ attachment, onRemove, disabled }: AttachmentTil
           className="attachment-tile-image-button"
           onClick={() => canExpand && setLightboxOpen(true)}
           disabled={!canExpand}
-          aria-label={canExpand ? `Preview ${name}` : name}
+          aria-label={
+            canExpand ? t("conversationPanel.attachmentTile.previewNamed", { name }) : name
+          }
+          lang={language}
         >
           <img src={previewSrc} alt={name} draggable={false} />
         </button>

@@ -152,8 +152,7 @@ export type UiCopyKey =
   | "mentionEmpty"
   | "mentionUser"
   | "mentionUnknownAgent"
-  | "fileLoading"
-  | "canvasLoading";
+  | "fileLoading";
 
 const UI_COPY: Record<UiCopyKey, string> = {
   taskViewEmptyTitle: "No session selected",
@@ -269,7 +268,6 @@ const UI_COPY: Record<UiCopyKey, string> = {
   mentionUser: "User",
   mentionUnknownAgent: "Unknown Agent",
   fileLoading: "Loading file...",
-  canvasLoading: "Loading canvas...",
 };
 
 const PERSONA_UI_OVERRIDES: Partial<Record<PersonaId, Partial<Record<UiCopyKey, string>>>> = {
@@ -374,7 +372,6 @@ const PERSONA_UI_OVERRIDES: Partial<Record<PersonaId, Partial<Record<UiCopyKey, 
     mentionUser: "User",
     mentionUnknownAgent: "Unknown agent",
     fileLoading: "Opening file...",
-    canvasLoading: "Preparing canvas...",
   },
 };
 

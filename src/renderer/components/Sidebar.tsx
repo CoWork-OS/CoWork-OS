@@ -1,4 +1,5 @@
 import { SIDEBAR_WORKSPACE_SETTINGS_KEY } from "../utils/sidebar-shown-projects";
+import { useTranslation } from "../i18n/useTranslation";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
 import {
@@ -77,7 +78,6 @@ import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
 import { isActiveTaskStatus, isIdleFork } from "../../shared/task-status";
-import { formatCount } from "../utils/plural";
 import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
@@ -97,6 +97,9 @@ import {
 import { deriveSlashCommandTaskTitle } from "../utils/slash-command-title";
 import { BotsPane, type BotRole } from "./BotsPane";
 import { useIsCalmTheme } from "../hooks/useIsCalmTheme";
+import { sidebarCopy } from "../i18n/sidebar";
+import { sidebarDestinationLabel } from "../i18n/sidebar-rail";
+
 import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
 import { bindMenuKeyboard, useMenuKeyboard } from "./calm/useMenuKeyboard";
 import type { SidebarDestinationId, SidebarPanelTab } from "./sidebar/sidebar-destinations";
@@ -106,14 +109,7 @@ import { BOT_PROFILE_DELETED_EVENT, BOT_PROFILE_UPDATED_EVENT } from "./BotProfi
 import type { BotConversationRosterProjection } from "../../shared/bot-lifecycle";
 
 const SIDEBAR_ITEM_HEIGHT = 32;
-const SESSION_STATE_FILTERS = [
-  ["all", "All"],
-  ["running", "Running"],
-  ["needs-you", "Needs you"],
-] as const satisfies ReadonlyArray<readonly [SidebarSessionFilter, string]>;
-const SESSION_STATE_FILTER_LABELS: Record<SidebarSessionFilter, string> = Object.fromEntries(
-  SESSION_STATE_FILTERS,
-) as Record<SidebarSessionFilter, string>;
+const SESSION_STATE_FILTERS = ["all", "running", "needs-you"] as const;
 const SIDEBAR_DATE_HEADER_HEIGHT = 40;
 // How long "Session archived · Undo" stays after archiving from the sidebar.
 const ARCHIVE_UNDO_MS = 8000;
@@ -214,17 +210,6 @@ export type SessionMode =
   | "think"
   | "video";
 
-const SESSION_MODE_META: Record<SessionMode, { label: string; shortLabel: string; color: string }> =
-  {
-    standard: { label: "Standard", shortLabel: "STD", color: "standard" },
-    autonomous: { label: "Autonomous", shortLabel: "AUTO", color: "autonomous" },
-    collab: { label: "Collaborative", shortLabel: "COLLAB", color: "collab" },
-    multitask: { label: "Multitask", shortLabel: "MULTI", color: "collab" },
-    scheduled: { label: "Scheduled", shortLabel: "SCHED", color: "scheduled" },
-    think: { label: "Think", shortLabel: "THINK", color: "think" },
-    video: { label: "Video", shortLabel: "VID", color: "video" },
-  };
-
 /** Derive the primary session mode from task metadata */
 export function getSessionMode(task: Task): SessionMode {
   if (task.agentConfig?.videoGenerationMode || task.agentConfig?.taskDomain === "media")
@@ -251,7 +236,6 @@ const ACTIVE_SESSION_STATUSES: ReadonlySet<Task["status"]> = new Set([
   "interrupted",
 ]);
 const AWAITING_SESSION_STATUSES: ReadonlySet<Task["status"]> = new Set(["paused", "blocked"]);
-const ARCHIVE_RUNNING_HINT = "Stop this session or let it finish before archiving it.";
 
 export function isActiveSessionStatus(status: Task["status"]): boolean {
   return ACTIVE_SESSION_STATUSES.has(status);
@@ -1053,9 +1037,35 @@ function SidebarComponent({
   const browserAction = (methods: string[], action: (() => void) | undefined, label: string) =>
     hasHostMethods(...methods) && action
       ? action
-      : () =>
-          setBrowserNotice(`${label} requires a host service that is unavailable in this session.`);
+      : () => setBrowserNotice(copy.misc.hostServiceNotice(label));
   const isCalm = useIsCalmTheme();
+  const { language, t: translateUi } = useTranslation();
+  const sessionEntry = {
+    newSession: translateUi("sessionEntry.newSession"),
+    newBot: translateUi("sessionEntry.newBot"),
+    newBuild: translateUi("sessionEntry.newBuild"),
+    organizeProjects: translateUi("sessionEntry.organizeProjects"),
+    newProject: translateUi("sessionEntry.newProject"),
+    addProject: translateUi("sessionEntry.addProject"),
+    addFolder: translateUi("sessionEntry.addFolder"),
+    addFolderError: translateUi("sessionEntry.addFolderError"),
+    createProject: translateUi("sessionEntry.createProject"),
+    createProjectError: translateUi("sessionEntry.createProjectError"),
+    createProjectDescription: translateUi("sessionEntry.createProjectDescription"),
+    projectName: translateUi("sessionEntry.projectName"),
+    chooseFolder: translateUi("sessionEntry.chooseFolder"),
+    cancel: translateUi("sessionEntry.cancel"),
+    creating: translateUi("sessionEntry.creating"),
+    newSessionIn: (workspaceName: string) =>
+      translateUi("sessionEntry.newSessionIn", { workspaceName }),
+  };
+  const copy = sidebarCopy[language];
+  // Group keys stay English in the row model (they double as stored collapse keys);
+  // only their display text is localized.
+  const groupLabel = (key: string): string => copy.groupLabels[key] ?? key;
+  // Activity labels come from shared helpers in English; map the known ones and let
+  // dynamic labels (device names, agent names) pass through.
+  const activityLabel = (label: string): string => copy.activityLabels[label] ?? label;
   const [menuOpenTaskId, setMenuOpenTaskId] = useState<string | null>(null);
   const [taskMenuPosition, setTaskMenuPosition] = useState({ top: 0, left: 0 });
   const [renameTaskId, setRenameTaskId] = useState<string | null>(null);
@@ -1094,7 +1104,7 @@ function SidebarComponent({
     new Set(),
   );
   const [workspaceSectionMenuOpen, setWorkspaceSectionMenuOpen] = useState(false);
-  const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
+  const [workspaceActionError, setWorkspaceActionError] = useState<React.ReactNode>(null);
   // Automated sessions folder is collapsed by default to keep the sidebar clean
   const [automatedFolderCollapsed, setAutomatedFolderCollapsed] = useState(true);
   const pinActionErrorTimeoutRef = useRef<number | null>(null);
@@ -1272,11 +1282,16 @@ function SidebarComponent({
       }));
       setWorkspaceActionError(null);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not add that folder.";
+      const message =
+        error instanceof Error ? (
+          error.message
+        ) : (
+          <span lang={language}>{sessionEntry.addFolderError}</span>
+        );
       console.error("Failed to add sidebar workspace:", error);
       setWorkspaceActionError(message);
     }
-  }, [updateWorkspaceNavSettings, isBrowserHost]);
+  }, [updateWorkspaceNavSettings, isBrowserHost, language, sessionEntry]);
 
   // A browser session picks an existing host folder through the host folder
   // picker, which returns that folder's workspace (added when it is new).
@@ -1301,10 +1316,14 @@ function SidebarComponent({
       setWorkspaceActionError(null);
     } catch (error) {
       setWorkspaceActionError(
-        error instanceof Error ? error.message : "Could not add that folder.",
+        error instanceof Error ? (
+          error.message
+        ) : (
+          <span lang={language}>{sessionEntry.addFolderError}</span>
+        ),
       );
     }
-  }, [updateWorkspaceNavSettings]);
+  }, [updateWorkspaceNavSettings, language, sessionEntry]);
 
   const handleAddAllWorkspaces = useCallback(() => {
     const workspaceIds = knownSidebarWorkspaces
@@ -1405,9 +1424,9 @@ function SidebarComponent({
       const currentLabel = getWorkspaceLabel(candidate);
       const nextLabel = (
         await promptForText({
-          title: "Rename project",
+          title: translateUi("sidebar.workspaceMenu.renameProject"),
           defaultValue: currentLabel,
-          confirmLabel: "Rename",
+          confirmLabel: translateUi("sidebar.workspaceMenu.renameConfirm"),
         })
       )?.trim();
       if (!nextLabel || nextLabel === currentLabel) return;
@@ -1416,20 +1435,24 @@ function SidebarComponent({
         labels: { ...current.labels, [candidate.id]: nextLabel },
       }));
     },
-    [getWorkspaceLabel, updateWorkspaceNavSettings],
+    [getWorkspaceLabel, updateWorkspaceNavSettings, copy.workspaceMenu],
   );
 
-  const handleRevealWorkspace = useCallback(async (candidate: Workspace) => {
-    setWorkspaceMenuOpenId(null);
-    if (!window.electronAPI?.showInFinder) return;
-    try {
-      await window.electronAPI.showInFinder(".", candidate.path);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not reveal that folder.";
-      console.error("Failed to reveal sidebar workspace:", error);
-      setWorkspaceActionError(message);
-    }
-  }, []);
+  const handleRevealWorkspace = useCallback(
+    async (candidate: Workspace) => {
+      setWorkspaceMenuOpenId(null);
+      if (!window.electronAPI?.showInFinder) return;
+      try {
+        await window.electronAPI.showInFinder(".", candidate.path);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : translateUi("sidebar.workspaceMenu.revealError");
+        console.error("Failed to reveal sidebar workspace:", error);
+        setWorkspaceActionError(message);
+      }
+    },
+    [translateUi("sidebar.workspaceMenu.revealError")],
+  );
 
   const handleArchiveWorkspace = useCallback(
     async (workspaceId: string) => {
@@ -1442,13 +1465,11 @@ function SidebarComponent({
           const result = await window.electronAPI.archiveWorkspaceSessions(workspaceId);
           const skipped = result?.skippedRunning ?? 0;
           if (skipped > 0) {
-            setWorkspaceActionError(
-              `${formatCount(skipped, "running session")} stayed in the list. Archive ${skipped === 1 ? "it" : "them"} when finished.`,
-            );
+            setWorkspaceActionError(copy.workspaceMenu.archiveSkipped(skipped));
           }
         } catch (error) {
           console.error("Failed to archive project sessions:", error);
-          setWorkspaceActionError("Project sessions could not be archived.");
+          setWorkspaceActionError(translateUi("sidebar.workspaceMenu.archiveError"));
         }
       } else {
         const taskIds = tasks
@@ -1460,7 +1481,7 @@ function SidebarComponent({
           taskIds.map((taskId) => window.electronAPI.archiveTask(taskId)),
         );
         if (results.some((result) => result.status === "rejected")) {
-          setWorkspaceActionError("Some project sessions could not be archived.");
+          setWorkspaceActionError(translateUi("sidebar.workspaceMenu.archiveSomeError"));
         }
       }
       if (tasks.some((task) => task.workspaceId === workspaceId && task.id === selectedTaskId)) {
@@ -1468,7 +1489,7 @@ function SidebarComponent({
       }
       onTasksChanged();
     },
-    [onSelectTask, onTasksChanged, selectedTaskId, tasks],
+    [onSelectTask, onTasksChanged, selectedTaskId, tasks, copy.workspaceMenu],
   );
 
   const handleRemoveWorkspace = useCallback(
@@ -1518,7 +1539,9 @@ function SidebarComponent({
       }
       setAgentRoles(map);
     } catch (error) {
-      setBotsError(error instanceof Error ? error.message : "Could not load bots.");
+      setBotsError(
+        error instanceof Error ? error.message : translateUi("sidebar.errors.loadBotsError"),
+      );
     } finally {
       setIsLoadingBots(false);
     }
@@ -2376,7 +2399,7 @@ function SidebarComponent({
       onTasksChanged();
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Unable to update pin state. Please try again.";
+        error instanceof Error ? error.message : translateUi("sidebar.errors.pinError");
       console.error("Failed to toggle pin:", error);
       setPinActionError(message);
       if (pinActionErrorTimeoutRef.current !== null) {
@@ -2439,7 +2462,7 @@ function SidebarComponent({
       const message =
         error instanceof Error
           ? ipcErrorMessage(error)
-          : "Unable to archive session. Please try again.";
+          : translateUi("sidebar.errors.archiveError");
       console.error("Failed to archive task:", error);
       setArchiveActionError(message);
       if (pinActionErrorTimeoutRef.current !== null) {
@@ -2468,7 +2491,7 @@ function SidebarComponent({
     } catch (error) {
       console.error("Failed to undo archive:", error);
       setArchiveUndo(null);
-      setArchiveActionError("Could not undo. Find the session under Archived sessions.");
+      setArchiveActionError(translateUi("sidebar.archiveUndo.undoError"));
       if (pinActionErrorTimeoutRef.current !== null) {
         window.clearTimeout(pinActionErrorTimeoutRef.current);
       }
@@ -2626,7 +2649,7 @@ function SidebarComponent({
     }
     if (task.agentType === "parallel") {
       return (
-        <span title="Parallel agent">
+        <span title={translateUi("sidebar.sessionRow.parallelAgent")} lang={language}>
           <Workflow
             className="cli-subagent-icon cli-subagent-icon-parallel"
             size={14}
@@ -2651,14 +2674,14 @@ function SidebarComponent({
   // the roster, a build on Build, otherwise a session.
   const primaryAction: { kind: "session" | "build" | "bot"; label: string; onClick: () => void } =
     !isDevicesActive && visibleSidebarTab === "bots"
-      ? { kind: "bot", label: "New bot", onClick: () => setBotCreateOpen(true) }
+      ? { kind: "bot", label: sessionEntry.newBot, onClick: () => setBotCreateOpen(true) }
       : activeDestinationId === "build"
         ? {
             kind: "build",
-            label: "New build",
+            label: sessionEntry.newBuild,
             onClick: () => window.dispatchEvent(new Event(BUILD_FOCUS_COMPOSER_EVENT)),
           }
-        : { kind: "session", label: "New session", onClick: handleNewTask };
+        : { kind: "session", label: sessionEntry.newSession, onClick: handleNewTask };
 
   const navigateDevicesSection = useCallback(
     (section: "overview" | "tasks" | "devices" | "apps" | "storage" | "alerts") => {
@@ -2742,7 +2765,8 @@ function SidebarComponent({
           aria-haspopup="menu"
           aria-expanded={menuOpenTaskId === task.id}
           aria-controls={`task-menu-${task.id}`}
-          aria-label={`Session actions for ${sessionTitle}`}
+          aria-label={translateUi("sidebar.sessionMenu.actionsFor", { sessionTitle })}
+          lang={language}
           onClick={(e) => handleMenuToggle(e, task.id)}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" && menuOpenTaskId !== task.id) {
@@ -2769,7 +2793,8 @@ function SidebarComponent({
               ref={menuRef}
               style={taskMenuPosition}
               role="menu"
-              aria-label="Session actions"
+              aria-label={translateUi("sidebar.sessionMenu.actionsLabel")}
+              lang={language}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >
@@ -2786,7 +2811,7 @@ function SidebarComponent({
                   }}
                 >
                   <AppWindow size={16} />
-                  <span>Open in new tab</span>
+                  <span>{translateUi("sidebar.sessionMenu.openInNewTab")}</span>
                 </button>
               )}
               <button
@@ -2798,7 +2823,7 @@ function SidebarComponent({
                 onClick={(event) => handleRenameClick(event, task)}
               >
                 <Pencil size={16} />
-                <span>Rename</span>
+                <span>{translateUi("sidebar.sessionMenu.rename")}</span>
               </button>
               <button
                 type="button"
@@ -2809,7 +2834,11 @@ function SidebarComponent({
                 onClick={(event) => void handlePinClick(event, task)}
               >
                 {task.pinned ? <PinOff size={16} /> : <Pin size={16} />}
-                <span>{task.pinned ? "Unpin" : "Pin"}</span>
+                <span>
+                  {task.pinned
+                    ? translateUi("sidebar.sessionMenu.unpin")
+                    : translateUi("sidebar.sessionMenu.pin")}
+                </span>
               </button>
               {!task.pinned && !task.parentTaskId && (
                 <SessionSectionMenuItems
@@ -2839,11 +2868,15 @@ function SidebarComponent({
                 role="menuitem"
                 data-menu-option="archive"
                 disabled={!hasHostMethod("archiveTask") || archiveBlockedByRunningWork}
-                title={archiveBlockedByRunningWork ? ARCHIVE_RUNNING_HINT : undefined}
+                title={
+                  archiveBlockedByRunningWork
+                    ? translateUi("sidebar.sessionMenu.archiveRunningHint")
+                    : undefined
+                }
                 onClick={(event) => void handleArchiveClick(event, task.id)}
               >
                 <Archive size={16} />
-                <span>Archive</span>
+                <span>{translateUi("sidebar.sessionMenu.archive")}</span>
               </button>
             </div>,
             document.body,
@@ -2877,7 +2910,9 @@ function SidebarComponent({
             "--cli-task-depth": depth,
           } as React.CSSProperties
         }
-        title={taskMode && taskMode !== "standard" ? SESSION_MODE_META[taskMode].label : undefined}
+        title={
+          taskMode && taskMode !== "standard" ? copy.sessionRow.modeLabels[taskMode] : undefined
+        }
       >
         {/* Tree connector for sub-agents */}
         {depth > 0 && <span className="cli-tree-prefix">{treePrefix}</span>}
@@ -2909,7 +2944,11 @@ function SidebarComponent({
         </span>
 
         {task.pinned && (
-          <span className="cli-task-pinned" title="Pinned">
+          <span
+            className="cli-task-pinned"
+            title={translateUi("sidebar.sessionRow.pinnedTitle")}
+            lang={language}
+          >
             📌
           </span>
         )}
@@ -2922,8 +2961,9 @@ function SidebarComponent({
           <span
             className="cli-task-speculative-badge"
             role="img"
-            aria-label="Speculative fix"
-            title="Speculative fix: a background run that stays silent unless it confirms a small fix"
+            aria-label={translateUi("sidebar.sessionRow.speculativeFix")}
+            title={translateUi("sidebar.sessionRow.speculativeFixHint")}
+            lang={language}
           >
             <FlaskConical size={11} strokeWidth={2.2} aria-hidden="true" />
           </span>
@@ -3012,15 +3052,17 @@ function SidebarComponent({
               )}
               {hasChildren &&
                 (() => {
-                  const subagentLabel = `Multi-agent session with ${children.length} sub-agent${
-                    children.length === 1 ? "" : "s"
-                  }`;
+                  const subagentLabel = copy.sessionRow.multiAgent(children.length);
                   // One compact control marks the session as multi-agent and
                   // expands it; while a search or filter forces the tree open
                   // it is a plain marker.
                   if (hasSessionSearch || hasSessionStateFilter) {
                     return (
-                      <span className="cli-task-subagent-count" title={subagentLabel}>
+                      <span
+                        className="cli-task-subagent-count"
+                        title={subagentLabel}
+                        lang={language}
+                      >
                         <Users size={12} strokeWidth={2} aria-hidden="true" />
                         {children.length}
                       </span>
@@ -3030,10 +3072,11 @@ function SidebarComponent({
                     <button
                       type="button"
                       className="cli-task-subagent-count cli-subagent-toggle"
+                      lang={language}
                       onClick={(e) => toggleCollapse(e, task.id)}
                       aria-expanded={!isCollapsed}
-                      aria-label={`${isCollapsed ? "Show" : "Hide"} subagents. ${subagentLabel}`}
-                      title={`${subagentLabel}. ${isCollapsed ? "Expand" : "Collapse"}`}
+                      aria-label={copy.sessionRow.toggleSubagents(isCollapsed, subagentLabel)}
+                      title={copy.sessionRow.toggleSubagentsTitle(isCollapsed, subagentLabel)}
                     >
                       <Users size={12} strokeWidth={2} aria-hidden="true" />
                       {children.length}
@@ -3053,8 +3096,9 @@ function SidebarComponent({
                 {isAutomatedTask && (
                   <span
                     className="cli-task-automation-icon"
-                    title="Automated task"
-                    aria-label="Automated task"
+                    title={translateUi("sidebar.sessionRow.automatedTask")}
+                    aria-label={translateUi("sidebar.sessionRow.automatedTask")}
+                    lang={language}
                   >
                     <Repeat2 size={13} strokeWidth={2} />
                   </span>
@@ -3064,8 +3108,8 @@ function SidebarComponent({
             </div>
           )}
           {activity && !activityBesideTitle && renameTaskId !== task.id && (
-            <div className={`cli-task-activity ${activity.category ?? "queued"}`}>
-              {activity.label}
+            <div className={`cli-task-activity ${activity.category ?? "queued"}`} lang={language}>
+              {activityLabel(activity.label)}
             </div>
           )}
           {resultSnippet && renameTaskId !== task.id && (
@@ -3087,7 +3131,10 @@ function SidebarComponent({
       <div
         className="task-item-menu sidebar-workspace-menu"
         role="menu"
-        aria-label={`${getWorkspaceLabel(candidate)} project actions`}
+        aria-label={translateUi("sidebar.workspaceMenu.actionsLabel", {
+          label: getWorkspaceLabel(candidate),
+        })}
+        lang={language}
         onClick={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -3104,7 +3151,7 @@ function SidebarComponent({
               }}
             >
               <SquarePen size={16} aria-hidden="true" />
-              <span>New session</span>
+              <span>{translateUi("sidebar.workspaceMenu.newSession")}</span>
             </button>
             <div className="sidebar-workspace-menu-separator" role="separator" />
           </>
@@ -3118,7 +3165,11 @@ function SidebarComponent({
           onClick={() => handleToggleWorkspacePin(workspaceId)}
         >
           {isPinned ? <PinOff size={16} /> : <Pin size={16} />}
-          <span>{isPinned ? "Unpin" : "Pin"}</span>
+          <span>
+            {isPinned
+              ? translateUi("sidebar.workspaceMenu.unpin")
+              : translateUi("sidebar.workspaceMenu.pin")}
+          </span>
         </button>
         <button
           type="button"
@@ -3128,7 +3179,7 @@ function SidebarComponent({
           onClick={() => void handleEditWorkspace(candidate)}
         >
           <Pencil size={16} />
-          <span>Edit</span>
+          <span>{translateUi("sidebar.workspaceMenu.edit")}</span>
         </button>
         {onOpenWorkspacePlan && !candidate.isTemp && !isTempWorkspaceId(candidate.id) && (
           <button
@@ -3142,7 +3193,7 @@ function SidebarComponent({
             }}
           >
             <ListChecks size={16} />
-            <span>Plan work</span>
+            <span>{translateUi("sidebar.workspaceMenu.planWork")}</span>
           </button>
         )}
         <div className="sidebar-workspace-menu-separator" role="separator" />
@@ -3152,10 +3203,10 @@ function SidebarComponent({
           role="menuitem"
           data-menu-option="section"
           disabled
-          title="Sections are not available for folders yet"
+          title={translateUi("sidebar.workspaceMenu.sectionHint")}
         >
           <ListTree size={16} />
-          <span>Section</span>
+          <span>{translateUi("sidebar.workspaceMenu.section")}</span>
           <ChevronRight size={15} className="sidebar-workspace-menu-chevron" />
         </button>
         <button
@@ -3164,11 +3215,11 @@ function SidebarComponent({
           role="menuitem"
           data-menu-option="reveal"
           disabled={isBrowserHost}
-          title={isBrowserHost ? "Open host folders from the desktop app" : undefined}
+          title={isBrowserHost ? translateUi("sidebar.workspaceMenu.revealHostHint") : undefined}
           onClick={() => void handleRevealWorkspace(candidate)}
         >
           <FolderOpen size={16} />
-          <span>Reveal in Finder</span>
+          <span>{translateUi("sidebar.workspaceMenu.revealInFinder")}</span>
         </button>
         <button
           type="button"
@@ -3176,10 +3227,10 @@ function SidebarComponent({
           role="menuitem"
           data-menu-option="worktree"
           disabled
-          title="Permanent worktrees are created from a session's worktree controls"
+          title={translateUi("sidebar.workspaceMenu.worktreeHint")}
         >
           <GitBranch size={16} />
-          <span>Create permanent worktree</span>
+          <span>{translateUi("sidebar.workspaceMenu.createPermanentWorktree")}</span>
         </button>
         <div className="sidebar-workspace-menu-separator" role="separator" />
         <button
@@ -3191,7 +3242,7 @@ function SidebarComponent({
           onClick={() => void handleArchiveWorkspace(workspaceId)}
         >
           <Archive size={16} />
-          <span>Archive chats</span>
+          <span>{translateUi("sidebar.workspaceMenu.archiveChats")}</span>
         </button>
         <div className="sidebar-workspace-menu-separator" role="separator" />
         <button
@@ -3202,7 +3253,7 @@ function SidebarComponent({
           onClick={() => handleRemoveWorkspace(workspaceId)}
         >
           <X size={16} />
-          <span>Remove project</span>
+          <span>{translateUi("sidebar.workspaceMenu.removeProject")}</span>
         </button>
       </div>
     );
@@ -3221,25 +3272,31 @@ function SidebarComponent({
 
   const renderSidebarVirtualRow = (row: SidebarVirtualRow): React.ReactNode => {
     if (row.kind === "date-header") {
+      const label = groupLabel(row.label);
       if (row.expanded === undefined) {
-        return <div className="sidebar-date-group">{row.label}</div>;
+        return (
+          <div className="sidebar-date-group" lang={language}>
+            {label}
+          </div>
+        );
       }
       const filtering = hasSessionSearch || hasSessionStateFilter;
       return (
         <button
           type="button"
           className="sidebar-date-group sidebar-date-group-toggle"
-          aria-label={`${row.label} sessions`}
+          lang={language}
+          aria-label={translateUi("sidebar.dateHeader.sessionsAria", { label })}
           aria-expanded={row.expanded}
           disabled={filtering}
           title={
             filtering
-              ? "Groups stay open while searching or filtering sessions"
-              : `${row.expanded ? "Collapse" : "Expand"} ${row.label} sessions`
+              ? translateUi("sidebar.dateHeader.groupsStayOpen")
+              : copy.dateHeader.toggleTitle(row.expanded, label)
           }
           onClick={() => handleToggleRecentGroup(row.label)}
         >
-          <span>{row.label}</span>
+          <span>{label}</span>
           {row.expanded ? (
             <ChevronDown size={12} aria-hidden="true" />
           ) : (
@@ -3279,8 +3336,9 @@ function SidebarComponent({
         <div
           ref={row.action === "add-workspace" ? workspaceSectionMenuRef : undefined}
           className="sidebar-navigation-section-header"
+          lang={language}
         >
-          <span>{row.label}</span>
+          <span>{groupLabel(row.label)}</span>
           {row.count !== undefined && (
             <span className="sidebar-navigation-section-count">{row.count}</span>
           )}
@@ -3294,8 +3352,9 @@ function SidebarComponent({
                   setWorkspaceMenuOpenId(null);
                   setWorkspaceSectionMenuOpen((current) => !current);
                 }}
-                title="Organize projects"
-                aria-label="Organize projects"
+                lang={language}
+                title={sessionEntry.organizeProjects}
+                aria-label={sessionEntry.organizeProjects}
                 aria-haspopup="menu"
                 aria-expanded={workspaceSectionMenuOpen}
               >
@@ -3309,7 +3368,8 @@ function SidebarComponent({
                 <div
                   className="task-item-menu sidebar-workspace-section-menu"
                   role="menu"
-                  aria-label="Project sidebar actions"
+                  aria-label={translateUi("sidebar.projectsMenu.actionsLabel")}
+                  lang={language}
                   onClick={(event) => event.stopPropagation()}
                   onMouseDown={(event) => event.stopPropagation()}
                 >
@@ -3318,6 +3378,7 @@ function SidebarComponent({
                     className="sidebar-workspace-menu-option"
                     role="menuitem"
                     data-menu-option="add-folder"
+                    lang={language}
                     disabled={!hasHostMethod("createWorkspace")}
                     onClick={() => {
                       setWorkspaceSectionMenuOpen(false);
@@ -3325,7 +3386,7 @@ function SidebarComponent({
                     }}
                   >
                     <Folder size={16} />
-                    <span>New project</span>
+                    <span>{sessionEntry.newProject}</span>
                   </button>
                   <button
                     type="button"
@@ -3335,7 +3396,7 @@ function SidebarComponent({
                     onClick={handleAddAllWorkspaces}
                   >
                     <ListTree size={16} />
-                    <span>Add all worked-on projects</span>
+                    <span>{translateUi("sidebar.projectsMenu.addAll")}</span>
                   </button>
                   <div className="sidebar-workspace-menu-separator" role="separator" />
                   <button
@@ -3347,7 +3408,7 @@ function SidebarComponent({
                     disabled={sidebarWorkspaceIds.size === 0}
                   >
                     <X size={16} />
-                    <span>Remove all projects from sidebar</span>
+                    <span>{translateUi("sidebar.projectsMenu.removeAll")}</span>
                   </button>
                 </div>
               )}
@@ -3361,27 +3422,29 @@ function SidebarComponent({
         <button
           type="button"
           className="sidebar-panel-row sidebar-add-folder"
+          lang={language}
           disabled={!hasHostMethods("createWorkspace", "listWorkspaces")}
           onClick={() => void handleAddWorkspace()}
         >
           <Folder size={16} aria-hidden="true" />
-          {isBrowserHost ? "Add project" : "Add folder"}
+          {isBrowserHost ? sessionEntry.addProject : sessionEntry.addFolder}
         </button>
       );
     }
     if (row.kind === "workspace-session-action") {
       const label = row.expanded
-        ? "Show less"
+        ? translateUi("sidebar.workspaceRow.showLess")
         : row.remainingCount > 0
-          ? `Show more (${row.remainingCount})`
-          : "Show more";
+          ? translateUi("sidebar.workspaceRow.showMoreCount", { count: row.remainingCount })
+          : translateUi("sidebar.workspaceRow.showMore");
       return (
         <button
           type="button"
           className="sidebar-workspace-session-action"
+          lang={language}
           onClick={() => handleToggleWorkspaceSessionList(row.workspaceId)}
           aria-expanded={row.expanded}
-          aria-label={`${label} sessions`}
+          aria-label={translateUi("sidebar.workspaceRow.sessionsAria", { label })}
         >
           <span>{label}</span>
         </button>
@@ -3414,7 +3477,11 @@ function SidebarComponent({
               </span>
               <span className="sidebar-workspace-label">{row.label}</span>
               {row.current && (
-                <span className="sidebar-workspace-current-dot" aria-label="Current project" />
+                <span
+                  className="sidebar-workspace-current-dot"
+                  aria-label={translateUi("sidebar.workspaceRow.currentProject")}
+                  lang={language}
+                />
               )}
             </button>
             <div
@@ -3425,8 +3492,9 @@ function SidebarComponent({
                 <button
                   type="button"
                   className="sidebar-project-new"
-                  title={`New session in ${row.label}`}
-                  aria-label={`New session in ${row.label}`}
+                  lang={language}
+                  title={sessionEntry.newSessionIn(row.label)}
+                  aria-label={sessionEntry.newSessionIn(row.label)}
                   onClick={() => {
                     setWorkspaceMenuOpenId(null);
                     onNewProjectSession(project);
@@ -3440,7 +3508,8 @@ function SidebarComponent({
                 className="sidebar-workspace-more"
                 aria-haspopup="menu"
                 aria-expanded={workspaceMenuOpen}
-                aria-label={`Project actions for ${row.label}`}
+                aria-label={translateUi("sidebar.workspaceRow.actionsFor", { label: row.label })}
+                lang={language}
                 onClick={(event) => {
                   event.stopPropagation();
                   setMenuOpenTaskId(null);
@@ -3462,18 +3531,21 @@ function SidebarComponent({
       );
     }
     if (row.kind === "work-link") {
-      const more = `${row.hidden.toLocaleString("en-US")} more ${row.hidden === 1 ? "session" : "sessions"}`;
+      const more = copy.workLink.moreSessions(row.hidden);
       return (
         <button
           type="button"
           className={`sidebar-work-link${row.active ? " active" : ""}`}
+          lang={language}
           onClick={() => onNavigate?.("work")}
           aria-current={row.active ? "page" : undefined}
-          aria-label={`All work${row.hidden > 0 ? `, ${more}` : ""}${row.needsYou ? ", some need you" : ""}`}
+          aria-label={copy.workLink.ariaLabel(row.hidden, more, row.needsYou)}
         >
           <Layers size={15} aria-hidden="true" />
           <span className="sidebar-work-link-copy">
-            <span className="sidebar-work-link-label">All work</span>
+            <span className="sidebar-work-link-label">
+              {translateUi("sidebar.workLink.allWork")}
+            </span>
             {row.hidden > 0 && <span className="sidebar-work-link-summary">{more}</span>}
           </span>
           {row.needsYou && (
@@ -3495,15 +3567,20 @@ function SidebarComponent({
         <button
           type="button"
           className={`task-list-load-more ${row.loading ? "loading" : "idle"}`}
+          lang={language}
           onClick={row.loading ? undefined : onLoadMoreTasks}
           disabled={row.loading || !onLoadMoreTasks}
           aria-busy={row.loading}
         >
           <span className="terminal-only">
-            {row.loading ? "loading more..." : "load more sessions"}
+            {row.loading
+              ? translateUi("sidebar.loadMore.loadingTerminal")
+              : translateUi("sidebar.loadMore.idleTerminal")}
           </span>
           <span className="modern-only">
-            {row.loading ? "Loading more sessions..." : "Load more sessions"}
+            {row.loading
+              ? translateUi("sidebar.loadMore.loadingModern")
+              : translateUi("sidebar.loadMore.idleModern")}
           </span>
         </button>
       );
@@ -3521,9 +3598,13 @@ function SidebarComponent({
   return (
     <div className={`sidebar cli-sidebar sidebar-panel${isCalm ? " calm-sidebar" : ""}`}>
       {browserNotice && (
-        <div className="sidebar-browser-host-notice" role="status">
+        <div className="sidebar-browser-host-notice" role="status" lang={language}>
           <span>{browserNotice}</span>
-          <button type="button" aria-label="Dismiss notice" onClick={() => setBrowserNotice(null)}>
+          <button
+            type="button"
+            aria-label={translateUi("sidebar.misc.dismissNotice")}
+            onClick={() => setBrowserNotice(null)}
+          >
             <X size={14} />
           </button>
         </div>
@@ -3537,7 +3618,8 @@ function SidebarComponent({
             className="modal-content"
             role="dialog"
             aria-modal="true"
-            aria-label="Create project"
+            lang={language}
+            aria-label={sessionEntry.createProject}
             onClick={(event) => event.stopPropagation()}
             onSubmit={async (event) => {
               event.preventDefault();
@@ -3571,17 +3653,21 @@ function SidebarComponent({
                 setNewWorkspaceName(null);
               } catch (error) {
                 setWorkspaceActionError(
-                  error instanceof Error ? error.message : "Could not create project",
+                  error instanceof Error ? (
+                    error.message
+                  ) : (
+                    <span lang={language}>{sessionEntry.createProjectError}</span>
+                  ),
                 );
               } finally {
                 setCreatingWorkspace(false);
               }
             }}
           >
-            <h2>Create project</h2>
-            <p>Your host will create a folder for this project.</p>
+            <h2>{sessionEntry.createProject}</h2>
+            <p>{sessionEntry.createProjectDescription}</p>
             <label>
-              Project name
+              {sessionEntry.projectName}
               <input
                 autoFocus
                 required
@@ -3598,7 +3684,7 @@ function SidebarComponent({
                   disabled={creatingWorkspace}
                   onClick={() => void handleChooseHostFolder()}
                 >
-                  Choose existing folder…
+                  {sessionEntry.chooseFolder}
                 </button>
               )}
               <button
@@ -3606,10 +3692,10 @@ function SidebarComponent({
                 disabled={creatingWorkspace}
                 onClick={() => setNewWorkspaceName(null)}
               >
-                Cancel
+                {sessionEntry.cancel}
               </button>
               <button type="submit" disabled={creatingWorkspace || !newWorkspaceName.trim()}>
-                {creatingWorkspace ? "Creating…" : "Create project"}
+                {creatingWorkspace ? sessionEntry.creating : sessionEntry.createProject}
               </button>
             </div>
           </form>
@@ -3627,7 +3713,8 @@ function SidebarComponent({
         <div
           className="calm-segmented sidebar-panel-segments"
           role="tablist"
-          aria-label="Workspace"
+          aria-label={translateUi("sidebar.misc.workspaceTablist")}
+          lang={language}
         >
           {CALM_PANEL_SEGMENTS.map((segment) => (
             <button
@@ -3638,13 +3725,17 @@ function SidebarComponent({
               className={activeDestinationId === segment.id ? "active" : ""}
               onClick={() => onNavigate(segment.id)}
             >
-              {segment.label}
+              {sidebarDestinationLabel(segment, language)}
             </button>
           ))}
         </div>
       )}
       {Boolean(pinnedPersonalApps?.length) && (
-        <nav className="sidebar-app-pins" aria-label="Pinned personal apps">
+        <nav
+          className="sidebar-app-pins"
+          aria-label={translateUi("sidebar.misc.pinnedApps")}
+          lang={language}
+        >
           {pinnedPersonalApps?.map((app) => (
             <button
               type="button"
@@ -3664,7 +3755,8 @@ function SidebarComponent({
           className="sidebar-panel-row sidebar-panel-new"
           onClick={primaryAction.onClick}
           data-action={primaryAction.kind}
-          aria-label={primaryAction.kind === "session" ? "New session" : primaryAction.label}
+          aria-label={primaryAction.label}
+          lang={language}
         >
           <span className="sidebar-panel-new-badge" aria-hidden="true">
             {isCalm && primaryAction.kind === "session" ? (
@@ -3678,7 +3770,7 @@ function SidebarComponent({
       </div>
 
       {isDevicesActive ? (
-        <div className="devices-sidebar-panel">
+        <div className="devices-sidebar-panel" lang={language}>
           <div className="devices-sidebar-header">
             <div className="devices-sidebar-home">
               <button
@@ -3689,7 +3781,7 @@ function SidebarComponent({
                 <span className="devices-sidebar-home-icon">
                   <Server size={14} />
                 </span>
-                <span>Fleet Home</span>
+                <span>{translateUi("sidebar.devices.fleetHome")}</span>
                 <span className="devices-sidebar-home-count">{remoteDeviceIds.size}</span>
               </button>
             </div>
@@ -3700,7 +3792,7 @@ function SidebarComponent({
                 onClick={() => triggerDevicesAction("pairing")}
               >
                 <Server size={14} />
-                <span>Pair remote</span>
+                <span>{translateUi("sidebar.devices.pairRemote")}</span>
                 <strong>+</strong>
               </button>
               <button
@@ -3709,7 +3801,7 @@ function SidebarComponent({
                 onClick={() => navigateDevicesSection("alerts")}
               >
                 <Bell size={14} />
-                <span>Attention queue</span>
+                <span>{translateUi("sidebar.devices.attentionQueue")}</span>
                 <strong>{remoteAttentionCount}</strong>
               </button>
               <button
@@ -3718,7 +3810,7 @@ function SidebarComponent({
                 onClick={() => navigateDevicesSection("apps")}
               >
                 <AppWindow size={14} />
-                <span>Setup inbox</span>
+                <span>{translateUi("sidebar.devices.setupInbox")}</span>
               </button>
               <button
                 type="button"
@@ -3726,19 +3818,19 @@ function SidebarComponent({
                 onClick={() => navigateDevicesSection("storage")}
               >
                 <HardDrive size={14} />
-                <span>Isolation check</span>
+                <span>{translateUi("sidebar.devices.isolationCheck")}</span>
               </button>
             </div>
           </div>
 
           <div className="devices-sidebar-subhead">
-            <span>Observer</span>
+            <span>{translateUi("sidebar.devices.observer")}</span>
             <button
               type="button"
               className="devices-sidebar-sort"
               onClick={() => navigateDevicesSection("alerts")}
             >
-              Attention {remoteAttentionCount > 0 ? `(${remoteAttentionCount})` : ""}
+              {copy.devices.attention(remoteAttentionCount)}
             </button>
           </div>
 
@@ -3749,17 +3841,19 @@ function SidebarComponent({
               type="button"
               className="devices-sidebar-item"
               onClick={() => navigateDevicesSection("tasks")}
-              title="Launch and supervise work happening on paired remotes."
+              title={translateUi("sidebar.devices.executionLaneHint")}
             >
               <span className="devices-sidebar-item-icon" aria-hidden="true">
                 <Rows3 size={15} />
               </span>
               <span className="devices-sidebar-item-copy">
-                <span className="devices-sidebar-item-label">Execution lane</span>
+                <span className="devices-sidebar-item-label">
+                  {translateUi("sidebar.devices.executionLane")}
+                </span>
                 <span className="devices-sidebar-item-status">
                   {remoteTasks.length > 0
-                    ? `${remoteTasks.length} remote ${remoteTasks.length === 1 ? "run" : "runs"} in view`
-                    : "No remote runs yet"}
+                    ? copy.devices.remoteRunsInView(remoteTasks.length)
+                    : translateUi("sidebar.devices.noRemoteRuns")}
                 </span>
               </span>
             </button>
@@ -3767,17 +3861,19 @@ function SidebarComponent({
               type="button"
               className="devices-sidebar-item"
               onClick={() => triggerDevicesAction("pairing")}
-              title="Separate work, personal, archive, or automation machines without mixing disks."
+              title={translateUi("sidebar.devices.fleetShapeHint")}
             >
               <span className="devices-sidebar-item-icon" aria-hidden="true">
                 <Server size={15} />
               </span>
               <span className="devices-sidebar-item-copy">
-                <span className="devices-sidebar-item-label">Fleet shape</span>
+                <span className="devices-sidebar-item-label">
+                  {translateUi("sidebar.devices.fleetShape")}
+                </span>
                 <span className="devices-sidebar-item-status">
                   {remoteDeviceIds.size > 0
-                    ? `${remoteDeviceIds.size} ${remoteDeviceIds.size === 1 ? "remote" : "remotes"} paired or active`
-                    : "Start with your first remote"}
+                    ? copy.devices.remotesPairedOrActive(remoteDeviceIds.size)
+                    : translateUi("sidebar.devices.startWithFirstRemote")}
                 </span>
               </span>
             </button>
@@ -3785,17 +3881,19 @@ function SidebarComponent({
               type="button"
               className="devices-sidebar-item"
               onClick={() => navigateDevicesSection("alerts")}
-              title="Approvals, failed app connections, and offline remotes surface here."
+              title={translateUi("sidebar.devices.observerFeedHint")}
             >
               <span className="devices-sidebar-item-icon" aria-hidden="true">
                 <Bell size={15} />
               </span>
               <span className="devices-sidebar-item-copy">
-                <span className="devices-sidebar-item-label">Observer feed</span>
+                <span className="devices-sidebar-item-label">
+                  {translateUi("sidebar.devices.observerFeed")}
+                </span>
                 <span className="devices-sidebar-item-status">
                   {remoteAttentionCount > 0
-                    ? `${remoteAttentionCount} ${remoteAttentionCount === 1 ? "issue" : "issues"} waiting`
-                    : "Observer is quiet"}
+                    ? copy.devices.issuesWaiting(remoteAttentionCount)
+                    : translateUi("sidebar.devices.observerQuiet")}
                 </span>
               </span>
               {remoteAttentionCount > 0 && (
@@ -3833,7 +3931,7 @@ function SidebarComponent({
               onOpenAgents={browserAction(
                 ["listManagedAgents", "listManagedSessions"],
                 onOpenAgents,
-                "Agents",
+                translateUi("sidebar.misc.agentsLabel"),
               )}
               onBotCreated={handleBotCreated}
               createOpen={botCreateOpen}
@@ -3869,14 +3967,14 @@ function SidebarComponent({
                   </div>
                 )}
                 {archiveUndo && (
-                  <div className="sidebar-archive-undo" role="status">
-                    <span>Session archived</span>
+                  <div className="sidebar-archive-undo" role="status" lang={language}>
+                    <span>{translateUi("sidebar.archiveUndo.archived")}</span>
                     <button
                       type="button"
                       onClick={() => void handleUndoArchive()}
                       disabled={undoingArchive}
                     >
-                      Undo
+                      {translateUi("sidebar.archiveUndo.undo")}
                     </button>
                   </div>
                 )}
@@ -3889,18 +3987,19 @@ function SidebarComponent({
                     <input
                       ref={sessionSearchInputRef}
                       type="search"
-                      aria-label="Search sessions"
+                      lang={language}
+                      aria-label={translateUi("sidebar.search.label")}
                       placeholder={
                         showArchivedSessions
-                          ? "Search archived"
+                          ? translateUi("sidebar.search.placeholderArchived")
                           : isCalm
-                            ? "Search sessions"
-                            : "Filter sessions"
+                            ? translateUi("sidebar.search.label")
+                            : translateUi("sidebar.search.placeholderFilter")
                       }
                       title={
                         hasMoreTasks
-                          ? "Search loaded sessions by title, prompt, or ID. Load older sessions to search more history."
-                          : "Search sessions by title, prompt, or ID"
+                          ? translateUi("sidebar.search.titleLimited")
+                          : translateUi("sidebar.search.titleFull")
                       }
                       value={sessionSearch}
                       onChange={(event) => setSessionSearch(event.target.value)}
@@ -3915,11 +4014,14 @@ function SidebarComponent({
                       <button
                         type="button"
                         className="sidebar-search-state-chip"
+                        lang={language}
                         onClick={() => setSessionStateFilter("all")}
-                        aria-label={`Clear filter: ${SESSION_STATE_FILTER_LABELS[sessionStateFilter]}`}
-                        title="Show all sessions"
+                        aria-label={translateUi("sidebar.search.clearFilter", {
+                          label: copy.stateFilters[sessionStateFilter],
+                        })}
+                        title={translateUi("sidebar.search.showAll")}
                       >
-                        <span>{SESSION_STATE_FILTER_LABELS[sessionStateFilter]}</span>
+                        <span>{copy.stateFilters[sessionStateFilter]}</span>
                         <X size={11} strokeWidth={2.4} aria-hidden="true" />
                       </button>
                     )}
@@ -3927,10 +4029,15 @@ function SidebarComponent({
                       <button
                         type="button"
                         className={`sidebar-panel-icon-btn sidebar-search-filter-btn${showSessionFilters || showArchivedSessions ? " active" : ""}`}
+                        lang={language}
                         onClick={() => setShowSessionFilters((value) => !value)}
                         aria-pressed={showSessionFilters}
-                        aria-label="Filter sessions"
-                        title="Filter sessions"
+                        aria-label={
+                          isCalm && sessionStateCounts["needs-you"] > 0
+                            ? copy.search.filterNeedsYou(sessionStateCounts["needs-you"])
+                            : translateUi("sidebar.search.filterLabel")
+                        }
+                        title={translateUi("sidebar.search.filterLabel")}
                       >
                         <ListFilter size={16} strokeWidth={1.9} />
                       </button>
@@ -3942,7 +4049,8 @@ function SidebarComponent({
                 <div
                   className="sidebar-session-state-filters"
                   role="group"
-                  aria-label="Session status"
+                  aria-label={translateUi("sidebar.search.statusGroup")}
+                  lang={language}
                   hidden={
                     isCalm ||
                     showArchivedSessions ||
@@ -3952,7 +4060,7 @@ function SidebarComponent({
                       !hasSessionSearch)
                   }
                 >
-                  {SESSION_STATE_FILTERS.map(([filter, label]) => (
+                  {SESSION_STATE_FILTERS.map((filter) => (
                     <button
                       key={filter}
                       type="button"
@@ -3961,11 +4069,14 @@ function SidebarComponent({
                       onClick={() => setSessionStateFilter(filter)}
                       title={
                         hasSessionSearch && filter !== "all"
-                          ? `${label} sessions matching "${sessionSearch.trim()}"`
+                          ? translateUi("sidebar.search.matchesTitle", {
+                              label: copy.stateFilters[filter],
+                              query: sessionSearch.trim(),
+                            })
                           : undefined
                       }
                     >
-                      <span>{label}</span>
+                      <span>{copy.stateFilters[filter]}</span>
                       {filter !== "all" && (
                         <span
                           className={`sidebar-session-state-count${sessionStateCounts[filter] === 0 ? " is-zero" : ""}`}
@@ -3981,17 +4092,21 @@ function SidebarComponent({
                     or a running session hidden by an old query reads as
                     "Running 0". */}
                 {hasSessionSearch && (
-                  <div className="sidebar-session-search-scope" role="status">
-                    <span>Showing matches for “{sessionSearch.trim()}”</span>
+                  <div className="sidebar-session-search-scope" role="status" lang={language}>
+                    <span>
+                      {translateUi("sidebar.search.showingMatches", {
+                        query: sessionSearch.trim(),
+                      })}
+                    </span>
                     <button
                       type="button"
-                      aria-label="Clear session search"
+                      aria-label={translateUi("sidebar.search.clearSearchLabel")}
                       onClick={() => {
                         setSessionSearch("");
                         sessionSearchInputRef.current?.focus();
                       }}
                     >
-                      Clear
+                      {translateUi("sidebar.search.clear")}
                     </button>
                   </div>
                 )}
@@ -3999,14 +4114,14 @@ function SidebarComponent({
                 {/* Stopped sessions are only hidden in focused density; every
                     density can open the archived sessions. */}
                 {sessionFilterPanelAvailable && showSessionFilters && (
-                  <div className="sidebar-session-filter-panel">
+                  <div className="sidebar-session-filter-panel" lang={language}>
                     {isCalm && (
                       <div
                         className="sidebar-session-filter-status"
                         role="group"
-                        aria-label="Session status"
+                        aria-label={translateUi("sidebar.search.statusGroup")}
                       >
-                        {SESSION_STATE_FILTERS.map(([filter, label]) => (
+                        {SESSION_STATE_FILTERS.map((filter) => (
                           <button
                             key={filter}
                             type="button"
@@ -4017,7 +4132,7 @@ function SidebarComponent({
                               setShowSessionFilters(false);
                             }}
                           >
-                            <span>{label}</span>
+                            <span>{copy.stateFilters[filter]}</span>
                             {filter !== "all" && sessionStateCounts[filter] > 0 && (
                               <span className="sidebar-session-state-count">
                                 {sessionStateCounts[filter]}
@@ -4035,7 +4150,7 @@ function SidebarComponent({
                         aria-pressed={showFailedSessions}
                         disabled={failedSessionCount === 0}
                       >
-                        <span>Show stopped sessions</span>
+                        <span>{translateUi("sidebar.filters.showStopped")}</span>
                         {failedSessionCount > 0 && <span>{failedSessionCount}</span>}
                       </button>
                     )}
@@ -4047,9 +4162,9 @@ function SidebarComponent({
                         setShowSessionFilters(false);
                       }}
                       aria-pressed={groupByActivity}
-                      title="Sessions that need you first, then by day across projects, with each result"
+                      title={translateUi("sidebar.filters.groupByActivityHint")}
                     >
-                      <span>Group by activity</span>
+                      <span>{translateUi("sidebar.filters.groupByActivity")}</span>
                     </button>
                     {canShowArchivedSessions && (
                       <button
@@ -4061,7 +4176,7 @@ function SidebarComponent({
                         }}
                         aria-pressed={showArchivedSessions}
                       >
-                        <span>Archived</span>
+                        <span>{translateUi("sidebar.filters.archived")}</span>
                       </button>
                     )}
                   </div>
@@ -4091,26 +4206,30 @@ function SidebarComponent({
               >
                 <>
                   {!hasSessionResults && (hasSessionSearch || hasSessionStateFilter) && (
-                    <div className="sidebar-session-filter-empty" role="status">
+                    <div className="sidebar-session-filter-empty" role="status" lang={language}>
                       <p>
                         {hasSessionSearch
-                          ? "No matching sessions"
+                          ? translateUi("sidebar.empty.noMatching")
                           : sessionStateFilter === "running"
-                            ? "No running sessions"
-                            : "No sessions need you"}
+                            ? translateUi("sidebar.empty.noRunning")
+                            : translateUi("sidebar.empty.noNeedsYou")}
                       </p>
                       <span>
                         {hasMoreTasks
-                          ? "Load older sessions to search more history."
+                          ? translateUi("sidebar.empty.loadOlder")
                           : hasSessionSearch
-                            ? "Try a different title, prompt, or session ID."
-                            : "Choose All to see your other sessions."}
+                            ? translateUi("sidebar.empty.tryDifferent")
+                            : translateUi("sidebar.empty.chooseAll")}
                       </span>
                     </div>
                   )}
                   {sidebarVirtualRows.length === 0 ? (
                     isLoadingSessions && !hasSessionSearch && !hasSessionStateFilter ? (
-                      <div className="sidebar-session-skeleton" aria-label="Loading sessions">
+                      <div
+                        className="sidebar-session-skeleton"
+                        aria-label={translateUi("sidebar.empty.loadingSessions")}
+                        lang={language}
+                      >
                         <span className="sidebar-session-skeleton-line" />
                         <span className="sidebar-session-skeleton-line" />
                         <span className="sidebar-session-skeleton-line" />
@@ -4118,19 +4237,24 @@ function SidebarComponent({
                     ) : hasSessionSearch || hasSessionStateFilter || hasSessionResults ? null : (
                       <div
                         className={`sidebar-empty cli-empty ${uiDensity === "focused" ? "sidebar-empty-focused" : ""}`}
+                        lang={language}
                       >
-                        <pre className="cli-tree terminal-only">{`├── (no sessions yet)
+                        <pre className="cli-tree terminal-only">{`├── ${translateUi("sidebar.empty.noSessionsYet")}
 └── ...`}</pre>
                         {uiDensity === "focused" ? (
                           <div className="sidebar-empty-message">
                             <EyeOff size={32} style={{ opacity: 0.3 }} />
-                            <p>Your conversations will appear here</p>
-                            <span>Start a new session to get going</span>
+                            <p>{translateUi("sidebar.empty.conversationsAppear")}</p>
+                            <span>{translateUi("sidebar.empty.startToGetGoing")}</span>
                           </div>
                         ) : (
                           <p className="cli-hint">
-                            <span className="terminal-only"># start a new session above</span>
-                            <span className="modern-only">Start a new session to begin</span>
+                            <span className="terminal-only">
+                              {translateUi("sidebar.empty.startAbove")}
+                            </span>
+                            <span className="modern-only">
+                              {translateUi("sidebar.empty.startToBegin")}
+                            </span>
                           </p>
                         )}
                       </div>
@@ -4196,7 +4320,11 @@ function SidebarComponent({
               <SidebarNotices onStartNewSession={handleNewTask} workspaceId={workspace?.id} />
 
               {showAutomatedDrawer && (
-                <section className="sidebar-automated-section" aria-label="Automated sessions">
+                <section
+                  className="sidebar-automated-section"
+                  aria-label={translateUi("sidebar.automated.label")}
+                  lang={language}
+                >
                   <button
                     type="button"
                     className="automated-folder-header"
@@ -4206,20 +4334,24 @@ function SidebarComponent({
                   >
                     <Workflow className="automated-folder-icon" size={16} aria-hidden="true" />
                     <span className="automated-folder-copy">
-                      <span className="automated-folder-label">Automated sessions</span>
+                      <span className="automated-folder-label">
+                        {translateUi("sidebar.automated.label")}
+                      </span>
                       <span className="automated-folder-summary">
                         {automatedStateCounts.running > 0 || automatedStateCounts["needs-you"] > 0
                           ? [
                               automatedStateCounts.running > 0
-                                ? `${automatedStateCounts.running} running`
+                                ? translateUi("sidebar.automated.runningCount", {
+                                    count: automatedStateCounts.running,
+                                  })
                                 : "",
                               automatedStateCounts["needs-you"] > 0
-                                ? `${automatedStateCounts["needs-you"]} needs you`
+                                ? copy.automated.needsYouCount(automatedStateCounts["needs-you"])
                                 : "",
                             ]
                               .filter(Boolean)
                               .join(" · ")
-                          : `${automatedStateCounts.all} ${automatedStateCounts.all === 1 ? "session" : "sessions"}`}
+                          : copy.automated.sessionCount(automatedStateCounts.all)}
                       </span>
                     </span>
                     {automatedStateCounts["needs-you"] > 0 && (

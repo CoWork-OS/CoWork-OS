@@ -265,7 +265,7 @@ export interface CatalogParams {
   "sidebar.workspaceRow.showMoreCount": { count: number };
   "sidebar.workspaceRow.sessionsAria": { label: string };
   "sidebar.workLink.moreSessions.one": { count: number };
-  "sidebar.workLink.moreSessions.many": { count: number };
+  "sidebar.workLink.moreSessions.many": { count: string };
   "sidebar.workLink.ariaLabel.withMore.needsAttention": { more: string };
   "sidebar.workLink.ariaLabel.withMore.noAttention": { more: string };
   "sidebar.automated.runningCount": { count: number };
@@ -568,6 +568,8 @@ export interface CatalogParams {
   "conversationPanel.messageUi.attachedImages.many": { count: number };
   "conversationPanel.messageUi.imageFallback": { index: number };
   "conversationPicker.reasoningEffort.controlsAria": { accessLabel: string; providerLabel: string };
+  "conversationPicker.reasoningEffort.ownProgramTitle": { program: string; modelSuffix: string };
+  "conversationPicker.reasoningEffort.ownProgramAria": { program: string };
   "conversationPicker.reasoningEffort.changeModelAria": {
     modelLabel: string;
     providerLabel: string;

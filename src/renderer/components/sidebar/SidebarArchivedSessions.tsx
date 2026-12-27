@@ -1,7 +1,10 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArchiveRestore, ChevronLeft } from "lucide-react";
 import type { Task, Workspace } from "../../../shared/types";
 import { isTempWorkspaceId } from "../../../shared/types";
+import { sidebarCopy, type SidebarCopy } from "../../i18n/sidebar";
+
 import "./sidebar-archived.css";
 
 /** Number of archive task rows revealed at a time. */
@@ -37,12 +40,16 @@ export function collapseArchivedSessions(tasks: readonly Task[]): Task[] {
 }
 
 /** When a session was archived, short enough for the row's second line. */
-export function formatArchivedAt(archivedAt: number | undefined, now = Date.now()): string {
-  return createArchiveFormatter(now)(archivedAt);
+export function formatArchivedAt(
+  archivedAt: number | undefined,
+  now = Date.now(),
+  copy: SidebarCopy["archived"] = sidebarCopy.en.archived,
+): string {
+  return createArchiveFormatter(now, copy)(archivedAt);
 }
 
 // All rows share a clock and at most two locale formatters per render.
-function createArchiveFormatter(now: number) {
+function createArchiveFormatter(now: number, copy: SidebarCopy["archived"]) {
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
@@ -52,9 +59,9 @@ function createArchiveFormatter(now: number) {
   return (archivedAt: number | undefined): string => {
     if (!archivedAt) return "";
     const elapsed = Math.max(0, now - archivedAt);
-    if (elapsed < minute) return "just now";
-    if (elapsed < hour) return `${Math.floor(elapsed / minute)} min ago`;
-    if (elapsed < day) return `${Math.floor(elapsed / hour)} h ago`;
+    if (elapsed < minute) return copy.justNow;
+    if (elapsed < hour) return copy.minAgo(Math.floor(elapsed / minute));
+    if (elapsed < day) return copy.hourAgo(Math.floor(elapsed / hour));
     const date = new Date(archivedAt);
     try {
       if (date.getFullYear() === year) {
@@ -123,24 +130,26 @@ export function SidebarArchivedSessionsView({
     () => new Map(workspaces.map((workspace) => [workspace.id, workspace.name])),
     [workspaces],
   );
+  const { language, t } = useTranslation();
+  const copy = sidebarCopy[language].archived;
   const rows = sessions
     .map((task) => ({ task, title: titleFor(task) }))
     .filter(({ task, title }) => matchesArchivedSearch(task, title, normalizedSearch));
-  const archivedAtLabel = createArchiveFormatter(Date.now());
+  const archivedAtLabel = createArchiveFormatter(Date.now(), copy);
 
   return (
-    <section className="sidebar-archived" aria-label="Archived sessions">
+    <section className="sidebar-archived" aria-label={t("sidebar.archived.label")} lang={language}>
       <div className="sidebar-archived-header">
         <button
           type="button"
           className="sidebar-archived-back"
           onClick={onClose}
-          aria-label="Back to sessions"
-          title="Back to sessions"
+          aria-label={t("sidebar.archived.backToSessions")}
+          title={t("sidebar.archived.backToSessions")}
         >
           <ChevronLeft size={16} strokeWidth={2} aria-hidden="true" />
         </button>
-        <h2 className="sidebar-archived-title">Archived sessions</h2>
+        <h2 className="sidebar-archived-title">{t("sidebar.archived.title")}</h2>
         {!loading && sessions.length > 0 && (
           <span className="sidebar-archived-count">
             {sessions.length}
@@ -151,9 +160,9 @@ export function SidebarArchivedSessionsView({
 
       {restored && (
         <div className="sidebar-archived-status" role="status">
-          <span>“{restored.title}” is back in your sessions.</span>
+          <span>{t("sidebar.archived.restoredMessage", { title: restored.title })}</span>
           <button type="button" onClick={() => onOpenRestored(restored.taskId)}>
-            Open
+            {t("sidebar.archived.open")}
           </button>
         </div>
       )}
@@ -164,7 +173,7 @@ export function SidebarArchivedSessionsView({
       )}
 
       {loading ? (
-        <div className="sidebar-session-skeleton" aria-label="Loading archived sessions">
+        <div className="sidebar-session-skeleton" aria-label={t("sidebar.archived.loadingLabel")}>
           <span className="sidebar-session-skeleton-line" />
           <span className="sidebar-session-skeleton-line" />
           <span className="sidebar-session-skeleton-line" />
@@ -174,15 +183,15 @@ export function SidebarArchivedSessionsView({
           <div className="sidebar-session-filter-empty" role="status">
             <p>
               {normalizedSearch && sessions.length > 0
-                ? "No matching archived sessions"
-                : "No archived sessions"}
+                ? t("sidebar.archived.noMatching")
+                : t("sidebar.archived.noArchived")}
             </p>
             <span>
               {hasMore
-                ? "Load older archived sessions to search more history."
+                ? t("sidebar.archived.loadOlderHint")
                 : normalizedSearch && sessions.length > 0
-                  ? "Try a different title or session ID."
-                  : "Sessions you archive stay here until you unarchive them."}
+                  ? t("sidebar.archived.tryDifferent")
+                  : t("sidebar.archived.stayHere")}
             </span>
           </div>
         )
@@ -205,7 +214,11 @@ export function SidebarArchivedSessionsView({
                   {meta && (
                     <span
                       className="sidebar-archived-row-meta"
-                      title={archivedWhen ? `Archived ${archivedWhen}` : undefined}
+                      title={
+                        archivedWhen
+                          ? t("sidebar.archived.archivedAtTitle", { when: archivedWhen })
+                          : undefined
+                      }
                     >
                       {meta}
                     </span>
@@ -216,9 +229,11 @@ export function SidebarArchivedSessionsView({
                   className="sidebar-archived-row-action"
                   onClick={() => onUnarchive(task)}
                   disabled={restoringTaskId !== null || loadingMore}
-                  aria-label={`Unarchive ${title}`}
+                  aria-label={t("sidebar.archived.unarchiveLabel", { title })}
                   aria-busy={restoring || undefined}
-                  title={restoring ? "Restoring…" : "Unarchive"}
+                  title={
+                    restoring ? t("sidebar.archived.restoring") : t("sidebar.archived.unarchive")
+                  }
                 >
                   <ArchiveRestore size={16} strokeWidth={1.9} aria-hidden="true" />
                 </button>
@@ -234,7 +249,7 @@ export function SidebarArchivedSessionsView({
           disabled={loadingMore || restoringTaskId !== null}
           onClick={onLoadMore}
         >
-          {loadingMore ? "Loading older archived sessions…" : "Load older archived sessions"}
+          {loadingMore ? t("sidebar.archived.loadingMore") : t("sidebar.archived.loadMore")}
         </button>
       )}
     </section>
@@ -269,6 +284,8 @@ export function SidebarArchivedSessions({
   const [restored, setRestored] = useState<{ taskId: string; title: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const { language, t } = useTranslation();
+  const copy = sidebarCopy[language].archived;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -277,36 +294,39 @@ export function SidebarArchivedSessions({
     };
   }, []);
 
-  const load = useCallback(async (limit = ARCHIVED_SESSION_LOAD) => {
-    const listSidebarTasks = window.electronAPI?.listSidebarTasks;
-    if (!listSidebarTasks) {
-      setLoading(false);
-      setLoadError("Archived sessions are not available here.");
-      return;
-    }
-    const setPending = limit === ARCHIVED_SESSION_LOAD ? setLoading : setLoadingMore;
-    setPending(true);
-    setLoadError(null);
-    try {
-      const page = (await listSidebarTasks({
-        // Re-read the visible prefix so a session restored between requests cannot shift the next page.
-        limit: limit + 1,
-        offset: 0,
-        archivedSessionsOnly: true,
-        excludeBotConversations: true,
-        excludeSources: ARCHIVED_EXCLUDED_SOURCES,
-      })) as Task[];
-      if (!mountedRef.current) return;
-      setLoadedLimit(limit);
-      setHasMore(page.length > limit);
-      setSessions(collapseArchivedSessions(page.slice(0, limit)));
-    } catch (error) {
-      console.error("Failed to load archived sessions:", error);
-      if (mountedRef.current) setLoadError("Archived sessions could not be loaded.");
-    } finally {
-      if (mountedRef.current) setPending(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (limit = ARCHIVED_SESSION_LOAD) => {
+      const listSidebarTasks = window.electronAPI?.listSidebarTasks;
+      if (!listSidebarTasks) {
+        setLoading(false);
+        setLoadError(t("sidebar.archived.notAvailable"));
+        return;
+      }
+      const setPending = limit === ARCHIVED_SESSION_LOAD ? setLoading : setLoadingMore;
+      setPending(true);
+      setLoadError(null);
+      try {
+        const page = (await listSidebarTasks({
+          // Re-read the visible prefix so a session restored between requests cannot shift the next page.
+          limit: limit + 1,
+          offset: 0,
+          archivedSessionsOnly: true,
+          excludeBotConversations: true,
+          excludeSources: ARCHIVED_EXCLUDED_SOURCES,
+        })) as Task[];
+        if (!mountedRef.current) return;
+        setLoadedLimit(limit);
+        setHasMore(page.length > limit);
+        setSessions(collapseArchivedSessions(page.slice(0, limit)));
+      } catch (error) {
+        console.error("Failed to load archived sessions:", error);
+        if (mountedRef.current) setLoadError(t("sidebar.archived.loadError"));
+      } finally {
+        if (mountedRef.current) setPending(false);
+      }
+    },
+    [copy],
+  );
 
   useEffect(() => {
     void load();
@@ -333,15 +353,15 @@ export function SidebarArchivedSessions({
         if (mountedRef.current) {
           setActionError(
             error instanceof Error && error.message
-              ? `Could not unarchive: ${error.message}`
-              : "Could not unarchive that session.",
+              ? t("sidebar.archived.unarchiveErrorWithMessage", { message: error.message })
+              : t("sidebar.archived.unarchiveError"),
           );
         }
       } finally {
         if (mountedRef.current) setRestoringTaskId(null);
       }
     },
-    [onUnarchived, restoringTaskId, titleFor],
+    [onUnarchived, restoringTaskId, titleFor, copy],
   );
 
   return (

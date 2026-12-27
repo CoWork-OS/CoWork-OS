@@ -51,6 +51,24 @@ describe("CommandMenu", () => {
     expect(html).not.toContain("Voice Mode");
   });
 
+  it("marks the translated option without changing the language of other rows", () => {
+    const html = render({
+      actions: [
+        {
+          id: "new-session",
+          title: "Nueva sesión",
+          language: "es-ES",
+          shortcut: "⌘N",
+          action: { type: "new-session" },
+        },
+      ],
+    });
+    expect(html).toMatch(
+      /data-item-id="action:new-session" role="option" lang="es-ES"[^>]*>[\s\S]*?Nueva sesión[\s\S]*?⌘N<\/kbd>/,
+    );
+    expect(html).toContain('data-item-id="session:t1" role="option" aria-selected=');
+  });
+
   it("opens on the Shortcuts scope with each shortcut's keys", () => {
     const html = render({
       initialScope: "shortcuts",

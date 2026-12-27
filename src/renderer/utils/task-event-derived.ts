@@ -56,6 +56,7 @@ import {
   deriveTaskStatusStrip,
 } from "./task-status-projection";
 import { deriveRunStops, wasCutOff, type RunStop } from "./run-stops";
+import type { SupportedLanguage } from "../i18n";
 
 export type RendererEventVisibility = "live" | "inspect-only" | "debug-only";
 
@@ -157,6 +158,7 @@ export interface DeriveSharedTaskEventUiStateParams {
   projectionMode?: "live" | "inspect";
   liveWindowSize?: number;
   isReplayMode?: boolean;
+  language?: SupportedLanguage;
 }
 
 const DEFAULT_LIVE_PROJECTION_WINDOW_SIZE = 160;
@@ -1201,7 +1203,8 @@ export function deriveSharedTaskEventUiState(
   }
 
   const dedupedLiveEvents = filterAdjacentDuplicateTimelineFailures(liveEvents);
-  const parallelGroupProjection = buildParallelGroupProjection(botConversationEvents);
+  const language = params.language ?? "en";
+  const parallelGroupProjection = buildParallelGroupProjection(botConversationEvents, language);
   const suppressedParallelEventIds = parallelGroupProjection.suppressedEventIds;
   const toolCallPairing = deriveToolCallPairing(dedupedLiveEvents, suppressedParallelEventIds);
   const baseTimelineItems = deriveBaseTimelineItems(dedupedLiveEvents);
@@ -1228,6 +1231,7 @@ export function deriveSharedTaskEventUiState(
     planSteps,
     task: params.task,
     isReplayMode: params.isReplayMode,
+    language,
   });
   const outcomeMetrics = deriveTaskImpactMetrics({
     events: statusProjectionEvents,
@@ -1242,6 +1246,7 @@ export function deriveSharedTaskEventUiState(
     outcomeMetrics,
     outputSummary,
     retryEvents: params.rawEvents,
+    language,
   });
 
   return {
@@ -1290,6 +1295,7 @@ export function reconcileBotConversationSharedTaskEventUi(
     task: Task | null | undefined;
     workspace?: Workspace | null;
     isReplayMode?: boolean;
+    language?: SupportedLanguage;
   },
 ): SharedTaskEventUiState | null {
   if (!shared || params.task?.agentConfig?.botConversation !== true) {
@@ -1303,5 +1309,6 @@ export function reconcileBotConversationSharedTaskEventUi(
     verboseSteps: false,
     projectionMode: shared.projectionMode,
     isReplayMode: params.isReplayMode,
+    language: params.language,
   });
 }

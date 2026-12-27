@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useEffect, useState } from "react";
 import { usePictureRecall, usePreviewFileReader } from "../../utils/preview-files";
 import { createVideoObjectUrl } from "../../utils/videoPlayback";
@@ -7,6 +8,8 @@ import {
   type ShownPicture,
 } from "../../utils/shown-pictures";
 import type { GeneratedImageCard } from "./artifact-logic";
+import { conversationFlowCopy } from "../../i18n/conversation-flow";
+
 import { getOutputTileLabel, getVisibleOutputStripItems } from "./output-strip-logic";
 import "./output-thumbnail-strip.css";
 
@@ -122,6 +125,7 @@ function OutputStripTile({
 }) {
   const kind = item.kind === "video" ? "video" : "image";
   const [thumbnail, markFailed] = useOutputThumbnail(item.path, workspacePath, kind);
+  const { language, t } = useTranslation();
   const label = getOutputTileLabel(item.sourcePath ?? item.path);
 
   return (
@@ -132,7 +136,7 @@ function OutputStripTile({
         data-status={thumbnail.status}
         data-kind={kind}
         title={item.sourcePath ?? item.path}
-        aria-label={`Open ${label}`}
+        aria-label={t("conversationFlow.outputStrip.openLabel", { label })}
         onClick={() => onOpen(item.path)}
       >
         <span className="output-strip-thumb">
@@ -162,7 +166,9 @@ function OutputStripTile({
             />
           )}
           {thumbnail.status === "failed" && (
-            <span className="output-strip-failed">Preview unavailable</span>
+            <span className="output-strip-failed" lang={language}>
+              {t("conversationFlow.outputStrip.previewUnavailable")}
+            </span>
           )}
           {kind === "video" && <PlayGlyph />}
         </span>
@@ -193,14 +199,16 @@ export function OutputThumbnailStrip({
   onOpen,
 }: OutputThumbnailStripProps) {
   const { visible, hiddenCount } = getVisibleOutputStripItems(items, expanded);
+  const { language } = useTranslation();
+  const copy = conversationFlowCopy[language].outputStrip;
   const pictures = items.some((item) => item.seen);
-  const noun = `${pictures ? "picture" : "generated output"}${items.length === 1 ? "" : "s"}`;
+  const noun = `picture${items.length === 1 ? "" : "s"}`;
   const hiddenNoun = `${pictures ? "picture" : "output"}${hiddenCount === 1 ? "" : "s"}`;
 
   return (
     <ul
       className={`output-strip${pictures ? " output-strip-pictures" : ""}`}
-      aria-label={`${items.length} ${noun}`}
+      aria-label={pictures ? `${items.length} ${noun}` : copy.generatedAria(items.length)}
     >
       {hiddenCount > 0 && (
         <li className="output-strip-item">

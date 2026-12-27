@@ -3,6 +3,8 @@ import { Sparkles, Code, BookOpen, Settings, PenLine, LayoutGrid, Film } from "l
 import type { LucideIcon } from "lucide-react";
 import type { FocusedCard } from "./main-content-types";
 import { LLM_WIKI_GUI_PROMPT, LLM_WIKI_EXPLORE_GUI_PROMPT } from "../../../shared/starter-missions";
+import type { SupportedLanguage } from "../../i18n";
+import { conversationCopy } from "../../i18n/conversation";
 
 export const TASK_DOMAIN_ORDER: TaskDomain[] = [
   "auto",
@@ -40,6 +42,16 @@ export const TASK_DOMAIN_ICON: Record<TaskDomain, LucideIcon> = {
   general: LayoutGrid,
   media: Film,
 };
+
+/** Localized domain label for the composer's domain picker; the constants above stay English. */
+export function getTaskDomainLabel(value: TaskDomain, language: SupportedLanguage = "en"): string {
+  return conversationCopy[language].domains.labels[value];
+}
+
+/** Localized domain hint for the composer's domain picker; the constants above stay English. */
+export function getTaskDomainHint(value: TaskDomain, language: SupportedLanguage = "en"): string {
+  return conversationCopy[language].domains.hints[value];
+}
 
 export const FOCUSED_CARD_POOL: FocusedCard[] = [
   // --- Task starters ---

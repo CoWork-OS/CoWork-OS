@@ -15,6 +15,7 @@ export interface ConfirmDialogProps {
   children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
+  lang?: string;
 }
 
 const stopPropagation = (event: SyntheticEvent) => event.stopPropagation();
@@ -32,6 +33,7 @@ export function ConfirmDialog({
   children,
   onConfirm,
   onCancel,
+  lang,
 }: ConfirmDialogProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -43,6 +45,7 @@ export function ConfirmDialog({
     <div
       className="confirm-dialog-overlay"
       role="presentation"
+      lang={lang}
       onMouseDown={(event) => {
         event.stopPropagation();
         onCancel();

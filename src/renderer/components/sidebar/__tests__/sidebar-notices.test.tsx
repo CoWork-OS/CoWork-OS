@@ -5,6 +5,8 @@ import {
   hasComposerPredictionAvailable,
   markComposerPredictionAvailable,
 } from "../../../hooks/useComposerPredictions";
+import { sidebarCopy } from "../../../i18n/sidebar";
+import { useLanguage } from "../../../i18n/useLanguage";
 import {
   orderDeck,
   recordSeenSidebarNotices,
@@ -12,6 +14,8 @@ import {
   SIDEBAR_NOTICES,
   SidebarNotices,
 } from "../SidebarNotices";
+
+vi.mock("../../../i18n/useLanguage", () => ({ useLanguage: vi.fn(() => "en") }));
 
 const predictionNotice = SIDEBAR_NOTICES.find((notice) => notice.id === "composer-predictions-v1")!;
 const seenKey = "cowork.sidebarNotices.seen";
@@ -196,5 +200,72 @@ describe("file deletion disabled notice (#609)", () => {
     events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
     notice.onActivate({ openUseCasesFallback: vi.fn() });
     expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "system" });
+  });
+});
+
+describe("notices copy in en and es-ES", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  });
+
+  afterEach(() => {
+    vi.mocked(useLanguage).mockReturnValue("en");
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the English card copy identical to the SIDEBAR_NOTICES registry", () => {
+    const cards = sidebarCopy.en.notices.cards;
+    for (const notice of SIDEBAR_NOTICES) {
+      const card = cards[notice.id];
+      expect(card, notice.id).toBeDefined();
+      expect(card.label).toBe(notice.label);
+      expect(card.title).toBe(notice.title);
+      expect(card.description).toBe(notice.description);
+      expect(card.cta).toBe(notice.cta);
+    }
+  });
+
+  it("has a translated card for every registry id", () => {
+    const cards = sidebarCopy["es-ES"].notices.cards;
+    for (const notice of SIDEBAR_NOTICES) {
+      expect(cards[notice.id], notice.id).toBeDefined();
+      expect(cards[notice.id].label).toBeTruthy();
+      expect(cards[notice.id].title).toBeTruthy();
+      expect(cards[notice.id].description).toBeTruthy();
+    }
+  });
+
+  it("renders the chrome and cards in English by default", () => {
+    const markup = renderToStaticMarkup(createElement(SidebarNotices));
+    expect(markup).toContain('lang="en"');
+    expect(markup).toContain('aria-label="Notifications"');
+    expect(markup).toContain(">What’s new</span>");
+    expect(markup).toContain(">New</span>");
+    expect(markup).toContain('title="Dismiss"');
+    expect(markup).toContain('aria-label="Dismiss: New: 3D models with Meshy"');
+    expect(markup).toContain('aria-roledescription="Swipeable card"');
+    expect(markup).toContain('aria-label="Notices"');
+    expect(markup).toContain(">Explore<");
+    expect(markup).toContain("3D models with Meshy");
+  });
+
+  it("renders the chrome and cards in Spanish", () => {
+    vi.mocked(useLanguage).mockReturnValue("es-ES");
+    const markup = renderToStaticMarkup(createElement(SidebarNotices));
+    expect(markup).toContain('lang="es-ES"');
+    expect(markup).toContain('aria-label="Notificaciones"');
+    expect(markup).toContain(">Novedades</span>");
+    expect(markup).toContain(">Nuevo</span>");
+    expect(markup).toContain('title="Descartar"');
+    expect(markup).toContain('aria-label="Descartar: Nuevo: Modelos 3D con Meshy"');
+    expect(markup).toContain('aria-roledescription="Tarjeta deslizable"');
+    expect(markup).toContain('aria-label="Avisos"');
+    expect(markup).toContain('aria-label="Mostrar aviso 2 de 2: Mira cómo usa la gente CoWork OS"');
+    expect(markup).toContain("Aviso 1 de 2: Nuevo: Modelos 3D con Meshy");
+    expect(markup).toContain(">Explorar<");
+    expect(markup).toContain("Pide un recurso de juego");
+    expect(markup).not.toContain('aria-label="Notifications"');
+    expect(markup).not.toContain("What’s new");
   });
 });

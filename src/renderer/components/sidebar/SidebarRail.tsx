@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import {
   Suspense,
   lazy,
@@ -13,6 +14,12 @@ import {
 import { CircleArrowUp, Ellipsis, Pin, PinOff, Plus, RotateCcw, Settings } from "lucide-react";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import { useInboxUnreadCount } from "../../hooks/useInboxUnreadCount";
+import {
+  sidebarDestinationLabel,
+  sidebarRailCopy,
+  type SidebarRailCopy,
+} from "../../i18n/sidebar-rail";
+
 import { useDismissable } from "../calm/useDismissable";
 import { useMenuKeyboard } from "../calm/useMenuKeyboard";
 import {
@@ -122,6 +129,8 @@ function railShortcut(index: number, mac: boolean): RailShortcut {
 
 function RailButton({
   destination,
+  label,
+  copy,
   active,
   badge = 0,
   shortcut,
@@ -135,6 +144,9 @@ function RailButton({
   onKeyboardMove,
 }: {
   destination: SidebarDestination;
+  /** The destination's name in the current language. */
+  label: string;
+  copy: SidebarRailCopy;
   active: boolean;
   badge?: number;
   shortcut?: RailShortcut;
@@ -147,7 +159,6 @@ function RailButton({
   onDragEnd: () => void;
   onKeyboardMove: (delta: -1 | 1) => void;
 }) {
-  const name = destination.label;
   return (
     <button
       type="button"
@@ -167,9 +178,9 @@ function RailButton({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
       aria-current={active ? "page" : undefined}
-      aria-label={badge > 0 ? `${name}, ${badge} unread` : name}
+      aria-label={badge > 0 ? `${label}, ${copy.unread(badge)}` : label}
       aria-keyshortcuts={shortcut?.keys}
-      data-tooltip={shortcut ? `${name} (${shortcut.label})` : name}
+      data-tooltip={shortcut ? `${label} (${shortcut.label})` : label}
       data-destination={destination.id}
     >
       <RailItemContent
@@ -196,6 +207,8 @@ function SidebarRailComponent({
   initialRailOrder,
 }: SidebarRailProps) {
   const isCalm = useIsCalmTheme();
+  const { language, t } = useTranslation();
+  const copy = sidebarRailCopy[language];
   const isBrowserHost = typeof window !== "undefined" && window.coworkBrowserHost === true;
   const inboxUnreadCount = useInboxUnreadCount(workspaceId);
   const [pinnedIds, setPinnedIds] = useState<SidebarDestinationId[]>(
@@ -347,16 +360,22 @@ function SidebarRailComponent({
   const showUpdateItem = updateAvailable && updateSupported && Boolean(onViewUpdate);
   const flagSettings = updateAvailable && !showUpdateItem;
 
+  /** Destination names in the current language; English keeps `destination.label`. */
+  const destinationName = (destination: SidebarDestination) =>
+    sidebarDestinationLabel(destination, language);
+
   return (
     <nav
       className={`sidebar-rail${strip ? " sidebar-rail-strip" : ""}`}
-      aria-label="Main"
+      aria-label={t("sidebarRail.nav")}
+      lang={language}
       ref={navRef}
     >
       {strip && (
         <button
           type="button"
           className="sidebar-rail-btn sidebar-strip-new"
+          lang="en"
           onClick={strip.onNewSession}
           aria-label="New session"
           data-tooltip={mac ? "New session (⌘N)" : "New session"}
@@ -373,6 +392,8 @@ function SidebarRailComponent({
         <RailButton
           key={destination.id}
           destination={destination}
+          label={destinationName(destination)}
+          copy={copy}
           active={destination.id === highlightedId}
           badge={badgeFor(destination.id)}
           shortcut={shortcutFor(destination.id)}
@@ -389,8 +410,8 @@ function SidebarRailComponent({
             onClick={() => setMoreOpen((open) => !open)}
             aria-haspopup="menu"
             aria-expanded={moreOpen}
-            aria-label="More"
-            data-tooltip={moreOpen ? undefined : "More"}
+            aria-label={t("sidebarRail.more")}
+            data-tooltip={moreOpen ? undefined : t("sidebarRail.more")}
           >
             <RailItemContent icon={Ellipsis} active={activeIsHiddenInMore} />
           </button>
@@ -398,7 +419,7 @@ function SidebarRailComponent({
             <div
               className="task-item-menu sidebar-workspace-menu sidebar-rail-menu"
               role="menu"
-              aria-label="More destinations"
+              aria-label={t("sidebarRail.moreDestinations")}
             >
               {layout.more.map((destination) => {
                 const Icon = destination.icon;
@@ -415,7 +436,7 @@ function SidebarRailComponent({
                       }}
                     >
                       <Icon size={16} />
-                      <span>{destination.label}</span>
+                      <span>{destinationName(destination)}</span>
                     </button>
                     <button
                       type="button"
@@ -423,8 +444,10 @@ function SidebarRailComponent({
                       className={`sidebar-rail-pin${pinned ? " pinned" : ""}`}
                       onClick={() => handleTogglePin(destination.id)}
                       aria-checked={pinned}
-                      aria-label={`Pin ${destination.label} to the sidebar`}
-                      title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+                      aria-label={t("sidebarRail.pinToSidebar", {
+                        label: destinationName(destination),
+                      })}
+                      title={pinned ? t("sidebarRail.unpin") : t("sidebarRail.pin")}
                     >
                       {pinned ? <PinOff size={14} /> : <Pin size={14} />}
                     </button>
@@ -441,7 +464,7 @@ function SidebarRailComponent({
                     onClick={resetRailOrder}
                   >
                     <RotateCcw size={16} />
-                    <span>Reset sidebar order</span>
+                    <span>{t("sidebarRail.resetOrder")}</span>
                   </button>
                 </>
               )}
@@ -457,6 +480,8 @@ function SidebarRailComponent({
             <RailButton
               key={destination.id}
               destination={destination}
+              label={destinationName(destination)}
+              copy={copy}
               active={destination.id === highlightedId}
               badge={badgeFor(destination.id)}
               shortcut={shortcutFor(destination.id)}
@@ -480,8 +505,8 @@ function SidebarRailComponent({
           type="button"
           className="sidebar-rail-btn sidebar-rail-update"
           onClick={onViewUpdate}
-          aria-label="Update available"
-          data-tooltip="An update is ready. Open update settings"
+          aria-label={t("sidebarRail.updateAvailable")}
+          data-tooltip={t("sidebarRail.updateReady")}
         >
           <RailItemContent icon={CircleArrowUp} />
         </button>
@@ -492,13 +517,13 @@ function SidebarRailComponent({
         className={`sidebar-rail-btn${settingsActive ? " active" : ""}`}
         onClick={onOpenSettings}
         aria-current={settingsActive ? "page" : undefined}
-        aria-label={flagSettings ? "Settings, update available" : "Settings"}
+        aria-label={flagSettings ? t("sidebarRail.settingsWithUpdate") : t("sidebarRail.settings")}
         data-tooltip={
           flagSettings
             ? updateSupported
-              ? "Update available"
-              : "An update is available but needs a newer macOS"
-            : "Settings"
+              ? t("sidebarRail.updateAvailable")
+              : t("sidebarRail.updateNeedsNewerMacOs")
+            : t("sidebarRail.settings")
         }
       >
         <RailItemContent

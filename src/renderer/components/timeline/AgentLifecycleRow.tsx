@@ -11,6 +11,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { Task } from "../../../shared/types";
 import { buildSpawnInstructionsPreview } from "../../../shared/subagent-presentation";
+import { useTranslation } from "../../i18n/useTranslation";
 import { AgentGlyph } from "../AgentGlyph";
 import { AgentRosterRow, type AgentRosterEntry } from "./AgentRosterRow";
 import { getAgentGlyphForSeed, type AgentGlyphSpec } from "../../utils/agent-glyphs";
@@ -52,6 +53,7 @@ export function AgentLifecycleRow({
   onOpenAgent,
   defaultExpanded = false,
 }: AgentLifecycleRowProps) {
+  const { language, t } = useTranslation();
   const [expanded, setExpanded] = useState(defaultExpanded);
   if (tasks.length === 0) return null;
 
@@ -75,7 +77,7 @@ export function AgentLifecycleRow({
       >
         <ul className="agent-lifecycle-list">
           {tasks.map((task) => {
-            const status = describeAgentStatus(task);
+            const status = describeAgentStatus(task, language);
             const detail = getAgentDetail(task, phase);
             const body = (
               <>
@@ -103,7 +105,9 @@ export function AgentLifecycleRow({
                     type="button"
                     className="agent-lifecycle-item"
                     onClick={() => onOpenAgent(task.id)}
-                    title={`Open ${resolveAgentDisplayName(task.title)}`}
+                    title={t("conversationFlow.timeline.openAgentNamed", {
+                      name: resolveAgentDisplayName(task.title),
+                    })}
                   >
                     {body}
                   </button>

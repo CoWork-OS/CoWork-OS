@@ -1,18 +1,20 @@
 import { useState } from "react";
 import type { ApprovalRequest } from "../../shared/types";
+import type { Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
-function shortAccessLevel(level: unknown): string {
-  if (level === "full_control") return "Full control";
-  if (level === "click_only") return "Click only";
-  if (level === "view_only") return "View only";
+function shortAccessLevel(level: unknown, t: Translator): string {
+  if (level === "full_control") return t("settings.computerUse.fullControl");
+  if (level === "click_only") return t("settings.computerUse.clickOnly");
+  if (level === "view_only") return t("settings.computerUse.viewOnly");
   return "";
 }
 
-function formatAccessLevel(level: unknown): string {
-  if (level === "full_control") return "Full control (click, type, keys)";
-  if (level === "click_only") return "Click only (no typing)";
-  if (level === "view_only") return "View only (screenshot & hover)";
-  return String(level ?? "unknown");
+function formatAccessLevel(level: unknown, t: Translator): string {
+  if (level === "full_control") return t("settings.computerUse.fullControlDetail");
+  if (level === "click_only") return t("settings.computerUse.clickOnlyDetail");
+  if (level === "view_only") return t("settings.computerUse.viewOnlyDetail");
+  return level == null ? t("settings.computerUse.approvalUnknown") : String(level);
 }
 
 export function isComputerUseAppGrantApproval(approval: ApprovalRequest): boolean {
@@ -35,6 +37,7 @@ export function ComputerUseApprovalDialog({
   onAllowSession,
   onDeny,
 }: ComputerUseApprovalDialogProps) {
+  const { t, language } = useTranslation();
   const [detailsOpen, setDetailsOpen] = useState(false);
   if (!isComputerUseAppGrantApproval(approval)) {
     return null;
@@ -49,13 +52,21 @@ export function ComputerUseApprovalDialog({
     sentinelWarning?: string;
   };
 
-  const title = d.appName ? `Let CoWork use ${d.appName}?` : "Let CoWork use this app?";
-  const summary = [shortAccessLevel(d.requestedLevel), "this session only"]
+  const title = d.appName
+    ? t("settings.computerUse.approvalTitleWithApp", { name: d.appName })
+    : t("settings.computerUse.approvalTitleGeneric");
+  const summary = [shortAccessLevel(d.requestedLevel, t), t("settings.computerUse.thisSessionOnly")]
     .filter(Boolean)
     .join(" · ");
 
   return (
-    <div className="session-approval-overlay" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className="session-approval-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      lang={language}
+    >
       <div className="session-approval-card session-approval-card--minimal session-approval-card--computer-use">
         <h3 className="session-approval-title">{title}</h3>
         <div className="session-approval-meta">
@@ -66,7 +77,9 @@ export function ComputerUseApprovalDialog({
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen((open) => !open)}
           >
-            {detailsOpen ? "Hide details" : "Details"}
+            {detailsOpen
+              ? t("settings.computerUse.hideDetails")
+              : t("settings.computerUse.details")}
           </button>
         </div>
 
@@ -79,7 +92,7 @@ export function ComputerUseApprovalDialog({
           <dl className="session-approval-details">
             {d.bundleId ? (
               <>
-                <dt>Bundle ID</dt>
+                <dt>{t("settings.computerUse.bundleId")}</dt>
                 <dd>
                   <code className="session-approval-code">{d.bundleId}</code>
                 </dd>
@@ -87,34 +100,35 @@ export function ComputerUseApprovalDialog({
             ) : null}
             {d.requestedLevel ? (
               <>
-                <dt>Requested access</dt>
-                <dd>{formatAccessLevel(d.requestedLevel)}</dd>
+                <dt>{t("settings.computerUse.requestedAccess")}</dt>
+                <dd>{formatAccessLevel(d.requestedLevel, t)}</dd>
               </>
             ) : null}
             {d.riskClass ? (
               <>
-                <dt>Category</dt>
+                <dt>{t("settings.computerUse.category")}</dt>
                 <dd>{d.riskClass.replace(/_/g, " ")}</dd>
               </>
             ) : null}
             {d.reason ? (
               <>
-                <dt>Why</dt>
+                <dt>{t("settings.computerUse.why")}</dt>
                 <dd>{d.reason}</dd>
               </>
             ) : null}
           </dl>
           <p className="session-approval-footer-hint">
-            Press <kbd className="session-approval-kbd">Esc</kbd> during control to stop.
+            {t("settings.computerUse.escLead")} <kbd className="session-approval-kbd">Esc</kbd>{" "}
+            {t("settings.computerUse.escTail")}
           </p>
         </div>
 
         <div className="session-approval-actions">
           <button type="button" className="session-approval-btn-deny" onClick={onDeny}>
-            Deny
+            {t("settings.computerUse.deny")}
           </button>
           <button type="button" className="session-approval-btn-allow" onClick={onAllowSession}>
-            Allow for this session
+            {t("settings.computerUse.allowSession")}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { ChevronDown } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { useTaskDuration } from "../../hooks/useTaskDuration";
 import { AnimatedDisclosure } from "./AnimatedDisclosure";
 import { VirtualizedActivityList } from "./VirtualizedActivityList";
@@ -100,6 +101,7 @@ export function ActionBlock({
   compactLabel,
   children,
 }: ActionBlockProps) {
+  const { t } = useTranslation();
   const headerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -113,21 +115,33 @@ export function ActionBlock({
   );
   const durationLabel =
     isActive && !replay && hasLiveStartTimestamp ? liveDurationLabel : formatDurationMs(durationMs);
-  const primaryLabel = isActive ? "Working" : summary;
+  const primaryLabel = isActive ? t("conversationFlow.activityLabels.working") : summary;
   const compactSummary = compactLabel?.trim() || "";
+  const genericLabels = new Set(
+    [
+      "working",
+      "thinking",
+      "activity",
+      "activity complete",
+      t("conversationFlow.activityLabels.working"),
+      t("conversationFlow.actionBlock.thinking"),
+      t("conversationFlow.actionBlock.activity"),
+      t("conversationFlow.activityLabels.activityComplete"),
+    ].map(normalizeHeaderLabel),
+  );
   const usefulLastStepLabel =
     lastStepLabel &&
     !isToolBatchLabel(lastStepLabel) &&
-    !["working", "thinking", "activity", "activity complete"].includes(
-      normalizeHeaderLabel(lastStepLabel),
-    )
+    !genericLabels.has(normalizeHeaderLabel(lastStepLabel))
       ? lastStepLabel
       : "";
   const minimalLabel =
     (isActive && usefulLastStepLabel) ||
     (!isActive && compactSummary) ||
     usefulLastStepLabel ||
-    (isActive ? "Thinking" : summary || "Activity");
+    (isActive
+      ? t("conversationFlow.actionBlock.thinking")
+      : summary || t("conversationFlow.actionBlock.activity"));
   // The header pairs a bold state label with a muted "latest activity" label. When the
   // latest activity resolves to the same text (a running block whose newest event has no
   // better label than "Working"), rendering both just repeats the state twice.
@@ -217,7 +231,22 @@ export function ActionBlock({
               {durationLabel ? (
                 <span
                   className="action-block-meta"
-                  title={`Duration: ${durationLabel}; ${stepCount} activities, ${toolCallCount} tool calls, ${formatTokenCount(outputTokens)} output tokens`}
+                  title={t("conversationFlow.actionBlock.durationTitle", {
+                    duration: durationLabel,
+                    activities:
+                      stepCount === 1
+                        ? t("conversationFlow.actionBlock.activities.one", { count: stepCount })
+                        : t("conversationFlow.actionBlock.activities.many", { count: stepCount }),
+                    toolCalls:
+                      toolCallCount === 1
+                        ? t("conversationFlow.actionBlock.toolCalls.one", {
+                            count: toolCallCount,
+                          })
+                        : t("conversationFlow.actionBlock.toolCalls.many", {
+                            count: toolCallCount,
+                          }),
+                    outputTokens: formatTokenCount(outputTokens),
+                  })}
                 >
                   {durationLabel}
                 </span>

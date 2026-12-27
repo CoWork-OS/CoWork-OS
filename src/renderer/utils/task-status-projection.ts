@@ -1,3 +1,4 @@
+import { translate } from "../i18n/catalog";
 import {
   AWAITING_EVENT_REASON,
   classifyRunOutcome,
@@ -24,9 +25,12 @@ import {
   isToolBatchLabel,
 } from "../../shared/timeline-v2";
 import { isVerificationStepDescription } from "../../shared/plan-utils";
+import { localizeOutcomeFollowUp } from "./localized-status";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 import { findLatestActivityEvent } from "./task-event-visibility";
 import { friendlyToolLaneCompletedLabel, friendlyToolRunningLabel } from "./timeline-tool-labels";
+import type { SupportedLanguage } from "../i18n";
+import { readsAsInProgressLabel } from "../i18n/conversation-flow";
 import { selectTaskStatusMetricSlots } from "./task-impact-metrics";
 import { deriveApprovalEventState } from "./approval-event-state";
 import { isTaskActivelyWorking } from "./task-working-state";
@@ -307,23 +311,37 @@ export function labelsAreEquivalent(a: string | undefined, b: string | undefined
 const UNNAMED_ACTIVITY = "Activity complete";
 
 /** A group's label, or undefined when it says nothing and the reader is better off without it. */
-export function namedActivityLabel(label: string | undefined): string | undefined {
-  return label && label !== UNNAMED_ACTIVITY ? label : undefined;
+export function namedActivityLabel(
+  label: string | undefined,
+  language?: SupportedLanguage,
+): string | undefined {
+  if (!label || label === UNNAMED_ACTIVITY) return undefined;
+  if (
+    language &&
+    label === translate(language, "conversationFlow.activityLabels.activityComplete")
+  ) {
+    return undefined;
+  }
+  return label;
 }
 
 /** The newest thing a finished group did that has a name. */
-function finishedActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
-  const label = activityLabel(latest, false);
-  if (label !== UNNAMED_ACTIVITY) return label;
+function finishedActivityLabel(
+  latest: TaskEvent,
+  events: TaskEvent[],
+  language: SupportedLanguage,
+): string {
+  const label = activityLabel(latest, false, language);
+  if (namedActivityLabel(label, language)) return label;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const earlier = findLatestActivityEvent([events[index]]);
-    const name = earlier && namedActivityLabel(activityLabel(earlier, false));
+    const name = earlier && namedActivityLabel(activityLabel(earlier, false, language), language);
     if (name) return name;
   }
   return label;
 }
 
-function activityLabel(event: TaskEvent, running: boolean): string {
+function activityLabel(event: TaskEvent, running: boolean, language: SupportedLanguage): string {
   const payload = asObject(event.payload);
   const step = asObject(payload.step);
   const type = getEffectiveTaskEventType(event);
@@ -338,23 +356,36 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   }
   if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
     const tool = typeof payload.tool === "string" ? payload.tool : undefined;
-    if (type === "tool_call") return friendlyToolRunningLabel(tool);
+    if (type === "tool_call") return friendlyToolRunningLabel(tool, language);
     if (isSubAgentStillRunning(tool, payload.result)) return SUB_AGENT_STILL_RUNNING_LABEL;
-    return friendlyToolLaneCompletedLabel(tool, type === "tool_error" || eventIsFailure(event));
+    return friendlyToolLaneCompletedLabel(
+      tool,
+      type === "tool_error" || eventIsFailure(event),
+      language,
+    );
   }
-  if (type === "approval_requested") return "Waiting for approval";
-  if (type === "approval_denied") return "Approval denied";
-  if (type === "approval_granted") return "Approval granted";
-  if (type === "input_request_created") return "Waiting for input";
-  if (type === "verification_started") return "Checking results";
-  if (type === "verification_passed") return "Verification passed";
-  if (type === "verification_failed") return "Verification failed";
+  if (type === "approval_requested")
+    return translate(language, "conversationFlow.activityLabels.waitingForApproval");
+  if (type === "approval_denied")
+    return translate(language, "conversationFlow.timeline.approvalDenied");
+  if (type === "approval_granted")
+    return translate(language, "conversationFlow.timeline.approvalGranted");
+  if (type === "input_request_created")
+    return translate(language, "conversationFlow.activityLabels.waitingForInputLabel");
+  if (type === "verification_started")
+    return translate(language, "conversationFlow.activityLabels.checkingResults");
+  if (type === "verification_passed")
+    return translate(language, "conversationFlow.activityLabels.verificationPassed");
+  if (type === "verification_failed")
+    return translate(language, "conversationFlow.activityLabels.verificationFailed");
   if (type === "error" || type === "step_failed" || event.type === "timeline_error") {
-    return "An activity failed";
+    return translate(language, "conversationFlow.activityLabels.activityFailed");
   }
   return (
     inferTimelineSubStageLabel(type as TaskEvent["type"]) ||
-    (running ? "Working" : UNNAMED_ACTIVITY)
+    (running
+      ? translate(language, "conversationFlow.activityLabels.working")
+      : translate(language, "conversationFlow.activityLabels.activityComplete"))
   );
 }
 
@@ -362,9 +393,13 @@ function activityLabel(event: TaskEvent, running: boolean): string {
  * What happens now, while the task works. After a finished tool that is not the tool any more:
  * another one that still runs, or else the model, which has the turn.
  */
-function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+function currentActivityLabel(
+  latest: TaskEvent,
+  events: TaskEvent[],
+  language: SupportedLanguage,
+): string {
   if (getEffectiveTaskEventType(latest) !== "tool_result" || eventIsFailure(latest)) {
-    return activityLabel(latest, true);
+    return activityLabel(latest, true, language);
   }
   const callId = (event: TaskEvent) => {
     const { toolUseId, callId: id } = asObject(event.payload);
@@ -378,7 +413,7 @@ function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
     const id = callId(event);
     if (!id) continue;
     if (type === "tool_result" || type === "tool_error") finished.add(id);
-    else if (type === "tool_call" && !finished.has(id)) return activityLabel(event, true);
+    else if (type === "tool_call" && !finished.has(id)) return activityLabel(event, true, language);
   }
   return "Thinking";
 }
@@ -424,7 +459,10 @@ export function deriveActivityGroups(args: {
   planSteps: PlanStep[];
   task?: Task | null;
   isReplayMode?: boolean;
+  language?: SupportedLanguage;
 }): ActivityGroupViewModel[] {
+  const language = args.language ?? "en";
+
   const blocks = args.timelineItems.filter(
     (item): item is ActivityBlockSource => item.kind === "action_block",
   );
@@ -491,20 +529,20 @@ export function deriveActivityGroups(args: {
     }
     const summary =
       status === "running"
-        ? "Working"
+        ? translate(language, "conversationFlow.activityLabels.working")
         : status === "failed"
-          ? "Activity failed"
+          ? translate(language, "conversationFlow.activityLabels.activityFailedLabel")
           : status === "blocked"
-            ? "Waiting"
-            : stepLabel || UNNAMED_ACTIVITY;
+            ? translate(language, "conversationFlow.activityLabels.waiting")
+            : stepLabel || translate(language, "conversationFlow.activityLabels.activityComplete");
     return {
       id: block.blockId,
       status,
       summary,
       latestActivityLabel: latestEvent
         ? status === "running"
-          ? currentActivityLabel(latestEvent, block.events)
-          : finishedActivityLabel(latestEvent, block.events)
+          ? currentActivityLabel(latestEvent, block.events, language)
+          : finishedActivityLabel(latestEvent, block.events, language)
         : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
       startedAt: block.events[0]?.timestamp ?? block.timestamp,
@@ -539,8 +577,8 @@ export function deriveActivityGroups(args: {
   const fallbackLabel =
     // Without a group the finished step shows nowhere else, so it keeps its name.
     latestGroup && taskWorking && !args.isReplayMode
-      ? currentActivityLabel(fallbackEvent, fallbackEvents)
-      : activityLabel(fallbackEvent, taskWorking);
+      ? currentActivityLabel(fallbackEvent, fallbackEvents, language)
+      : activityLabel(fallbackEvent, taskWorking, language);
   if (latestGroup) {
     latestGroup.latestActivityLabel = fallbackLabel;
     latestGroup.activityIds = Array.from(new Set([...latestGroup.activityIds, fallbackEvent.id]));
@@ -557,7 +595,11 @@ export function deriveActivityGroups(args: {
     {
       id: `activity-fallback:${fallbackEvent.taskId}`,
       status,
-      summary: failed ? "Activity failed" : status === "running" ? "Working" : fallbackLabel,
+      summary: failed
+        ? translate(language, "conversationFlow.activityLabels.activityFailedLabel")
+        : status === "running"
+          ? translate(language, "conversationFlow.activityLabels.working")
+          : fallbackLabel,
       latestActivityLabel: fallbackLabel,
       activityIds: [fallbackEvent.id],
       startedAt: fallbackEvent.timestamp,
@@ -574,6 +616,7 @@ function humanizeIdentifier(value: string): string {
 function deriveBlockingState(
   approval: TaskEvent | undefined,
   input: TaskEvent | undefined,
+  language: SupportedLanguage,
 ): {
   state: "approval" | "input";
   label: string;
@@ -589,7 +632,7 @@ function deriveBlockingState(
           ? payload.type
           : typeof payload.tool === "string"
             ? payload.tool
-            : "Approval required";
+            : translate(language, "conversationFlow.activityLabels.approvalRequired");
     return { state: "approval", label: humanizeIdentifier(kind), eventId: approval.id };
   }
   if (input) {
@@ -600,10 +643,12 @@ function deriveBlockingState(
         ? request.question
         : typeof payload.question === "string"
           ? payload.question
-          : "Your response is required";
+          : translate(language, "conversationFlow.activityLabels.yourResponseRequired");
     return {
       state: "input",
-      label: formatTimelineActivityLabel(question, 64) || "Your response is required",
+      label:
+        formatTimelineActivityLabel(question, 64) ||
+        translate(language, "conversationFlow.activityLabels.yourResponseRequired"),
       eventId: input.id,
     };
   }
@@ -631,25 +676,9 @@ function toneForState(state: TaskStatusStripState): TaskStatusStripViewModel["to
   return "neutral";
 }
 
-// Stage labels that describe work in progress. Next to "Paused" or "Cancelled" they
-// read as if the task were still running ("Paused · Applying fixes").
-const IN_PROGRESS_STAGE_LABELS = new Set([
-  "Working",
-  "Planning the approach",
-  "Working on your request",
-  "Checking results",
-  "Applying fixes",
-  "Preparing final response",
-]);
-
-/**
- * Activity labels are written for a running task: stage names and step starts turned into
- * "-ing" verbs ("Writing a short summary"). Next to Completed or Paused they read as still
- * running.
- */
-function readsAsInProgress(label: string): boolean {
-  return IN_PROGRESS_STAGE_LABELS.has(label) || /^[A-Za-z]+ing\b/.test(label);
-}
+// Stage labels that describe work in progress, and the "-ing"/gerund detection, live in
+// i18n/conversation-flow.ts (readsAsInProgressLabel) so both languages classify their own
+// labels. Next to "Paused" or "Cancelled" a running-sounding label reads as still running.
 
 // Anything after a retry that shows the model answered or the run moved on.
 const MODEL_PROGRESS_EVENT_TYPES = new Set([
@@ -696,7 +725,10 @@ function liveActivityLabel(events: TaskEvent[]): string | undefined {
  * While the latest model call is being retried and nothing has answered since, say so:
  * otherwise a failing provider shows only "Thinking" for minutes.
  */
-export function deriveModelRetryLabel(events: TaskEvent[]): string | undefined {
+export function deriveModelRetryLabel(
+  events: TaskEvent[],
+  language: SupportedLanguage = "en",
+): string | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const type = getEffectiveTaskEventType(events[index]);
     if (MODEL_PROGRESS_EVENT_TYPES.has(type)) return undefined;
@@ -707,13 +739,17 @@ export function deriveModelRetryLabel(events: TaskEvent[]): string | undefined {
     // A rate limit or an overloaded provider is answering, just not yet with a result.
     const problem =
       payload.providerReason === "rate_limited"
-        ? "Model provider is rate-limiting requests"
+        ? translate(language, "conversationFlow.activityLabels.providerRateLimited")
         : payload.providerReason === "overloaded"
-          ? "Model provider is overloaded"
-          : "Model provider isn't responding";
+          ? translate(language, "conversationFlow.activityLabels.providerOverloaded")
+          : translate(language, "conversationFlow.activityLabels.providerNotResponding");
     return attempt > 0 && max > 0
-      ? `${problem}. Retrying (${attempt} of ${max})`
-      : `${problem}. Retrying`;
+      ? translate(language, "conversationFlow.activityLabels.retryingAttempt", {
+          problem,
+          attempt,
+          max,
+        })
+      : translate(language, "conversationFlow.activityLabels.retrying", { problem });
   }
   return undefined;
 }
@@ -741,13 +777,18 @@ function latestProviderRetryNotice(events: TaskEvent[]): RegExpExecArray | null 
 function taskProviderRetryLabel(
   task: Task | null | undefined,
   events: TaskEvent[],
+  language: SupportedLanguage,
 ): string | undefined {
   if (task?.status !== "queued") return undefined;
   const match =
     (typeof task.error === "string" ? TASK_PROVIDER_RETRY_RE.exec(task.error.trim()) : null) ??
     latestProviderRetryNotice(events);
   if (!match) return undefined;
-  return `Model provider error. Trying again in ${match[3]}s (retry ${match[1]} of ${match[2]})`;
+  return translate(language, "conversationFlow.activityLabels.providerErrorRetry", {
+    seconds: match[3],
+    attempt: match[1],
+    max: match[2],
+  });
 }
 
 /** What a task that paused until an event arrives is waiting for. */
@@ -773,7 +814,9 @@ export function deriveTaskStatusStrip(args: {
   outputSummary: TaskOutputSummary | null;
   /** Full event history to look for a pending model retry in; defaults to `events`. */
   retryEvents?: TaskEvent[];
+  language?: SupportedLanguage;
 }): TaskStatusStripViewModel {
+  const language = args.language ?? "en";
   const outcome = args.task ? classifyRunOutcome(args.task) : undefined;
   const stopped = !!outcome && outcome.exitCode !== null;
   const automaticWait =
@@ -800,21 +843,37 @@ export function deriveTaskStatusStrip(args: {
     if (type === "approval_requested") hasApprovalRequest = true;
     if (type === "input_request_created") input = event;
     if (type === "input_request_resolved" || type === "input_request_dismissed") input = undefined;
-    if (type === "verification_passed") verificationLabel = "Verification passed";
-    if (type === "verification_failed") verificationLabel = "Verification failed";
-    if (type === "verification_started") verificationLabel = "Verification in progress";
-    if (type === "verification_pending_user_action") verificationLabel = "Verification needs input";
+    if (type === "verification_passed")
+      verificationLabel = translate(language, "conversationFlow.activityLabels.verificationPassed");
+    if (type === "verification_failed")
+      verificationLabel = translate(language, "conversationFlow.activityLabels.verificationFailed");
+    if (type === "verification_started")
+      verificationLabel = translate(
+        language,
+        "conversationFlow.activityLabels.verificationInProgress",
+      );
+    if (type === "verification_pending_user_action")
+      verificationLabel = translate(
+        language,
+        "conversationFlow.activityLabels.verificationNeedsInput",
+      );
   }
   const approval = hasApprovalRequest
     ? deriveApprovalEventState(args.events).pendingRequests.at(-1)
     : undefined;
-  const blocking = deriveBlockingState(approval, input);
+  const blocking = deriveBlockingState(approval, input, language);
   let state = automaticWait ? ("working" as const) : stripState(args.task);
   if (outcome?.kind === "failed" || outcome?.kind === "verification_failed") state = "failed";
   const guidance =
-    outcome && stopped && args.task ? describeOutcomeFollowUp(args.task, outcome) : "";
+    outcome && stopped && args.task
+      ? localizeOutcomeFollowUp(language, describeOutcomeFollowUp(args.task, outcome))
+      : "";
   // A task queued to rerun after a provider error is still the user's running work.
-  const taskRetryLabel = taskProviderRetryLabel(args.task, args.retryEvents ?? args.events);
+  const taskRetryLabel = taskProviderRetryLabel(
+    args.task,
+    args.retryEvents ?? args.events,
+    language,
+  );
   if (taskRetryLabel) state = "working";
   if (blocking?.state === "approval") state = "waiting_for_approval";
   if (blocking?.state === "input") state = "waiting_for_input";
@@ -853,22 +912,34 @@ export function deriveTaskStatusStrip(args: {
     state === "waiting_for_input" ||
     (state === "completed" && recentlyCompleted);
 
-  let primaryLabel = "Working";
+  let primaryLabel = translate(language, "conversationFlow.activityLabels.working");
   if (outcome && (stopped || automaticWait)) primaryLabel = outcome.label;
-  else if (state === "waiting_for_approval") primaryLabel = "Needs approval";
-  else if (state === "waiting_for_input") primaryLabel = "Needs your input";
-  else if (state === "failed") primaryLabel = "Failed";
-  else if (state === "cancelled") primaryLabel = "Cancelled";
-  else if (state === "paused") primaryLabel = "Paused";
-  else if (state === "blocked") primaryLabel = "Blocked";
-  else if (state === "completed") primaryLabel = "Completed";
+  else if (state === "waiting_for_approval")
+    primaryLabel = translate(language, "conversationFlow.needsApproval");
+  else if (state === "waiting_for_input")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.waitingForInputLabel");
+  else if (state === "failed")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.failed");
+  else if (state === "cancelled")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.cancelled");
+  else if (state === "paused")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.paused");
+  else if (state === "blocked")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.blocked");
+  else if (state === "completed")
+    primaryLabel = translate(language, "conversationFlow.activityLabels.completed");
   else if (totalPlanSteps > 0 && ordinalIndex >= 0) {
-    primaryLabel = `Step ${ordinalIndex + 1} / ${totalPlanSteps}`;
+    primaryLabel = translate(language, "conversationFlow.activityLabels.stepOrdinal", {
+      index: ordinalIndex + 1,
+      total: totalPlanSteps,
+    });
   }
 
   const retryLabel =
     taskRetryLabel ??
-    (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
+    (state === "working"
+      ? deriveModelRetryLabel(args.retryEvents ?? args.events, language)
+      : undefined);
   const activityLabel =
     !retryLabel && state === "working"
       ? liveActivityLabel(args.retryEvents ?? args.events)
@@ -883,7 +954,7 @@ export function deriveTaskStatusStrip(args: {
     else if (
       groupLabel &&
       !labelsAreEquivalent(groupLabel, primaryLabel) &&
-      (state === "working" || !readsAsInProgress(groupLabel))
+      (state === "working" || !readsAsInProgressLabel(groupLabel, language))
     ) {
       phaseLabel = groupLabel;
     } else if (

@@ -1,6 +1,8 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import type { Task } from "../../shared/types";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { getSidebarSessionTitle, shouldShowTaskInSidebarSessions } from "../components/Sidebar";
 import { withAttentionOverlay } from "./sidebar-session-state";
 import { getPrimaryOutputFileName, resolveTaskOutputSummaryFromTask } from "./task-outputs";
@@ -129,16 +131,21 @@ export function sameHomeSessions(a: HomeSessions, b: HomeSessions): boolean {
   );
 }
 
-export function formatHomeSessionTime(timestamp: number, now: number): string {
+export function formatHomeSessionTime(
+  timestamp: number,
+  now: number,
+  language: SupportedLanguage = "en",
+): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return "";
   const diffMs = Math.max(0, now - timestamp);
   const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 1) return "Now";
+  if (minutes < 1) return translate(language, "today.time.now");
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h`;
   const date = new Date(timestamp);
   const days = Math.floor(hours / 24);
-  if (days < 7) return date.toLocaleDateString(undefined, { weekday: "short" });
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const locale = language === "es-ES" ? language : undefined;
+  if (days < 7) return date.toLocaleDateString(locale, { weekday: "short" });
+  return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }

@@ -1,6 +1,8 @@
 import { useCallback, useState } from "react";
 import type { AttentionItem, AttentionSourceName } from "../../shared/attention";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import type { HomeTodayHandledRow } from "../utils/home-today";
 import { useAttentionSnapshot } from "./useAttentionSnapshot";
 
@@ -9,23 +11,27 @@ const SNOOZE_MS = 24 * 60 * 60 * 1000;
 /** What a calendar card's action did; `message` says why it didn't go through. */
 export type CalendarCardResult = { ok: true } | { ok: false; message: string };
 
-const CALENDAR_UNAVAILABLE: CalendarCardResult = {
-  ok: false,
-  message: "Calendar actions aren't available here.",
-};
+function calendarUnavailable(): CalendarCardResult {
+  return {
+    ok: false,
+    message: translate(getLanguage(), "today.errors.calendarUnavailable"),
+  };
+}
 
 /** What a reply-draft card's action did; `sendAfter` is when a queued reply goes out. */
 export type MailDraftResult = { ok: true; sendAfter?: number } | { ok: false; message: string };
 
-const MAIL_UNAVAILABLE: MailDraftResult = {
-  ok: false,
-  message: "Reply drafts aren't available here.",
-};
+function mailUnavailable(): MailDraftResult {
+  return {
+    ok: false,
+    message: translate(getLanguage(), "today.errors.mailUnavailable"),
+  };
+}
 
 function mailResult(
   outcome: { ok: true; sendAfter?: number } | { ok: false; message: string } | undefined,
 ): MailDraftResult {
-  if (!outcome) return MAIL_UNAVAILABLE;
+  if (!outcome) return mailUnavailable();
   return outcome.ok
     ? { ok: true, ...(outcome.sendAfter ? { sendAfter: outcome.sendAfter } : {}) }
     : { ok: false, message: outcome.message };
@@ -164,7 +170,10 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
     const result = await window.electronAPI.undoMemoryChange({ workspaceId, id: changeId });
     return result?.success
       ? ({ ok: true } as const)
-      : ({ ok: false, error: result?.error || "It could not be undone." } as const);
+      : ({
+          ok: false,
+          error: result?.error || translate(getLanguage(), "today.errors.undoFailedDefault"),
+        } as const);
   }, []);
 
   const answerQuestion = useCallback(
@@ -181,7 +190,7 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
 
   const acceptCalendarProposal = useCallback(async (proposalId: string) => {
     const api = window.electronAPI;
-    if (typeof api.acceptCalendarProposal !== "function") return CALENDAR_UNAVAILABLE;
+    if (typeof api.acceptCalendarProposal !== "function") return calendarUnavailable();
     const outcome = await api.acceptCalendarProposal(proposalId);
     return outcome.ok ? ({ ok: true } as const) : { ok: false as const, message: outcome.message };
   }, []);
@@ -196,7 +205,7 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
   const holdCalendarTimeForSuggestion = useCallback(
     async (hold: { workspaceId: string; suggestionId: string; start: number; end: number }) => {
       const api = window.electronAPI;
-      if (typeof api.holdCalendarTimeForSuggestion !== "function") return CALENDAR_UNAVAILABLE;
+      if (typeof api.holdCalendarTimeForSuggestion !== "function") return calendarUnavailable();
       const outcome = await api.holdCalendarTimeForSuggestion(hold);
       return outcome.ok
         ? ({ ok: true } as const)
@@ -207,19 +216,19 @@ export function useHomeTodaySignals(enabled: boolean): HomeTodaySignals {
 
   const sendMailReplyDraft = useCallback(async (draftId: string) => {
     const api = window.electronAPI;
-    if (typeof api.sendMailReplyDraft !== "function") return MAIL_UNAVAILABLE;
+    if (typeof api.sendMailReplyDraft !== "function") return mailUnavailable();
     return mailResult(await api.sendMailReplyDraft(draftId));
   }, []);
 
   const undoMailReplyDraftSend = useCallback(async (draftId: string) => {
     const api = window.electronAPI;
-    if (typeof api.undoMailReplyDraftSend !== "function") return MAIL_UNAVAILABLE;
+    if (typeof api.undoMailReplyDraftSend !== "function") return mailUnavailable();
     return mailResult(await api.undoMailReplyDraftSend(draftId));
   }, []);
 
   const discardMailReplyDraft = useCallback(async (draftId: string) => {
     const api = window.electronAPI;
-    if (typeof api.discardMailReplyDraft !== "function") return MAIL_UNAVAILABLE;
+    if (typeof api.discardMailReplyDraft !== "function") return mailUnavailable();
     return mailResult(await api.discardMailReplyDraft(draftId));
   }, []);
 

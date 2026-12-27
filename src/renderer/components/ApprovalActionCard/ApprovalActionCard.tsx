@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { memo, type ReactNode } from "react";
 import { CalendarDays, Check, MapPin, Users, X } from "lucide-react";
 import {
@@ -6,6 +7,8 @@ import {
   formatActionCardWhen,
   type ApprovalActionCard as ApprovalActionCardData,
 } from "../../../shared/approval-action-card";
+import { conversationCardCopy } from "../../i18n/conversation-cards";
+
 import "./approval-action-card.css";
 
 type ApprovalActionCardProps = {
@@ -17,12 +20,6 @@ type ApprovalActionCardProps = {
   reply?: string;
   /** Extra controls under the event (Details, Reply instead) while pending. */
   footer?: ReactNode;
-};
-
-const OPERATION_EYEBROW: Record<ApprovalActionCardData["operation"], string> = {
-  create: "New event",
-  update: "Event change",
-  delete: "Delete event",
 };
 
 /** Initials for an attendee chip: "Sophie Laurent" → "SL", "sophie@x.com" → "S". */
@@ -45,6 +42,8 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({
   reply,
   footer,
 }: ApprovalActionCardProps) {
+  const { language, t } = useTranslation();
+  const copy = conversationCardCopy[language].approvalCard;
   const when = formatActionCardWhen(card);
   const attendeeCount = card.attendees.length + card.attendeesOmitted;
   const isDelete = card.operation === "delete";
@@ -53,14 +52,14 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({
       className="approval-action-card"
       data-state={state}
       data-operation={card.operation}
-      aria-label={`${OPERATION_EYEBROW[card.operation]}: ${card.title}`}
+      aria-label={`${copy.eyebrow[card.operation]}: ${card.title}`}
     >
       <header className="approval-action-card-header">
         <span className="approval-action-card-icon" aria-hidden="true">
           <CalendarDays size={15} strokeWidth={1.8} />
         </span>
         <span className="approval-action-card-eyebrow">
-          {OPERATION_EYEBROW[card.operation]} · {actionCardProviderLabel(card)}
+          {copy.eyebrow[card.operation]} · {actionCardProviderLabel(card)}
           {card.calendar ? ` · ${card.calendar}` : ""}
         </span>
       </header>
@@ -79,7 +78,7 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({
         {attendeeCount > 0 && (
           <div className="approval-action-card-attendees">
             <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-            <ul aria-label={`${attendeeCount} ${attendeeCount === 1 ? "attendee" : "attendees"}`}>
+            <ul aria-label={copy.attendeesAria(attendeeCount)}>
               {card.attendees.map((attendee, index) => (
                 <li key={`${attendee}-${index}`} title={attendee}>
                   <span className="approval-action-card-avatar" aria-hidden="true">
@@ -89,7 +88,11 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({
                 </li>
               ))}
               {card.attendeesOmitted > 0 && (
-                <li className="approval-action-card-more">+{card.attendeesOmitted} more</li>
+                <li className="approval-action-card-more" lang={language}>
+                  {t("conversationCard.approvalCard.moreAttendees", {
+                    count: card.attendeesOmitted,
+                  })}
+                </li>
               )}
             </ul>
           </div>

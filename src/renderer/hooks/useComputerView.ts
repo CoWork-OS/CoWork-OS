@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ComputerViewState } from "../../shared/computer-view";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 /** A task's computer as the bot's panel shows it: latest frame, status, and take-over. */
 export function useComputerView(taskId: string | undefined, enabled = true) {
@@ -40,7 +42,11 @@ export function useComputerView(taskId: string | undefined, enabled = true) {
           setState(next as ComputerViewState);
         }
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "Could not change who has control.");
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : translate(getLanguage(), "bots.computer.error.control"),
+        );
       } finally {
         setBusy(false);
       }

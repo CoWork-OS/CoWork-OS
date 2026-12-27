@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import type { Components } from "react-markdown";
 import { memo, useState, useRef, useCallback, Suspense, useLayoutEffect } from "react";
 import { Check, Copy, GitFork, LoaderCircle, Quote, Square, Volume2 } from "lucide-react";
@@ -11,6 +12,8 @@ import {
   type UserMessageAttachmentMetadata,
 } from "../../../shared/user-message-attachments";
 import { InlineImagePreview } from "../InlineImagePreview";
+import { conversationPanelCopy } from "../../i18n/conversation-panels";
+
 import {
   COLLAPSED_USER_BUBBLE_MAX_HEIGHT,
   COLLAPSED_USER_BUBBLE_MIN_HEIGHT,
@@ -34,10 +37,13 @@ export const UserMessageImageGallery = memo(function UserMessageImageGallery({
   workspacePath?: string;
   onOpenViewer?: (path: string) => void;
 }) {
+  const { language, t } = useTranslation();
   const imageAttachments = attachments.filter((attachment) =>
     isImageAttachmentMimeType(attachment.mimeType),
   );
   if (imageAttachments.length === 0) return null;
+
+  const copy = conversationPanelCopy[language].messageUi;
 
   const layout =
     imageAttachments.length === 1
@@ -50,12 +56,12 @@ export const UserMessageImageGallery = memo(function UserMessageImageGallery({
     <div
       className={`user-message-image-gallery user-message-image-gallery-${layout}`}
       role="group"
-      aria-label={`${imageAttachments.length} attached image${
-        imageAttachments.length === 1 ? "" : "s"
-      }`}
+      aria-label={copy.attachedImages(imageAttachments.length)}
     >
       {imageAttachments.map((attachment, index) => {
-        const label = attachment.filename || `Image ${index + 1}`;
+        const label =
+          attachment.filename ||
+          t("conversationPanel.messageUi.imageFallback", { index: index + 1 });
         const key = `${attachment.filePath || attachment.filename || "image"}-${index}`;
 
         if (attachment.filePath && workspacePath) {
@@ -223,6 +229,7 @@ export function isLastAssistantMessageEvent(
 // Copy button for user and assistant messages
 export const MessageCopyButton = memo(function MessageCopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const { t } = useTranslation();
 
   const handleCopy = async () => {
     try {
@@ -234,7 +241,9 @@ export const MessageCopyButton = memo(function MessageCopyButton({ text }: { tex
     }
   };
 
-  const label = copied ? "Copied" : "Copy message";
+  const label = copied
+    ? t("conversationPanel.messageUi.copied")
+    : t("conversationPanel.messageUi.copyMessage");
   return (
     <button
       type="button"
@@ -257,13 +266,15 @@ export const MessageQuoteButton = memo(function MessageQuoteButton({
 }: {
   onQuote: () => void;
 }) {
+  const { t } = useTranslation();
+  const label = t("conversationPanel.messageUi.quoteMessage");
   return (
     <button
       type="button"
       className="message-action-btn message-quote-btn"
       onClick={onQuote}
-      title="Quote this message"
-      aria-label="Quote this message"
+      title={label}
+      aria-label={label}
     >
       <Quote size={15} strokeWidth={1.75} aria-hidden="true" />
     </button>
@@ -275,13 +286,15 @@ export const MessageForkButton = memo(function MessageForkButton({
 }: {
   onFork: () => void;
 }) {
+  const { t } = useTranslation();
+  const label = t("conversationPanel.messageUi.forkMessage");
   return (
     <button
       type="button"
       className="message-action-btn message-fork-btn"
       onClick={onFork}
-      title="Fork from this message"
-      aria-label="Fork from this message"
+      title={label}
+      aria-label={label}
     >
       <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
     </button>
@@ -349,6 +362,7 @@ export function CollapsibleUserBubble({
   const [quoteFolds, setQuoteFolds] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const quoteRef = useRef<HTMLSpanElement>(null);
+  const { language, t } = useTranslation();
 
   const measure = useCallback(() => {
     const node = contentRef.current;
@@ -419,8 +433,10 @@ export function CollapsibleUserBubble({
         {actions}
       </div>
       {needsCollapse && (
-        <button className="user-bubble-expand-btn" onClick={toggleExpanded}>
-          {collapsed ? "Show more" : "Show less"}
+        <button className="user-bubble-expand-btn" lang={language} onClick={toggleExpanded}>
+          {collapsed
+            ? t("conversationPanel.messageUi.showMore")
+            : t("conversationPanel.messageUi.showLess")}
         </button>
       )}
     </>
@@ -465,6 +481,7 @@ export const MessageSpeakButton = memo(function MessageSpeakButton({
 }) {
   const [speaking, setSpeaking] = useState(false);
   const [loading, setLoading] = useState(false);
+  const { t } = useTranslation();
 
   const handleClick = async () => {
     if (!voiceEnabled) return;
@@ -538,7 +555,11 @@ export const MessageSpeakButton = memo(function MessageSpeakButton({
 
   if (!voiceEnabled) return null;
 
-  const label = speaking ? "Stop speaking" : loading ? "Loading…" : "Read aloud";
+  const label = speaking
+    ? t("conversationPanel.messageUi.stopSpeaking")
+    : loading
+      ? t("conversationPanel.messageUi.loading")
+      : t("conversationPanel.messageUi.readAloud");
   return (
     <button
       type="button"

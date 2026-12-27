@@ -1,4 +1,6 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { useLayoutEffect, useRef, type RefObject } from "react";
+
 import { SESSION_FIND_PROMPT_KEY } from "../../utils/session-find";
 import { transcriptSearchPassages, type TranscriptSearchJump } from "./transcript-search-jump";
 
@@ -58,6 +60,7 @@ export function useTranscriptSearchJump({
   onResult?: (requestId: number, found: boolean) => void;
   onDismiss?: () => void;
 }) {
+  const { language, t } = useTranslation();
   const reported = useRef<number | null>(null);
   const focusedRequest = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -139,7 +142,7 @@ export function useTranscriptSearchJump({
       target.dataset.transcriptSearchHit = jump.eventId;
       target.tabIndex = -1;
       target.setAttribute("role", "group");
-      target.setAttribute("aria-label", "Selected conversation search result");
+      target.setAttribute("aria-label", t("conversation.searchJump.selectedResultAria"));
       target.addEventListener("keydown", dismiss);
       if (target instanceof HTMLDetailsElement && reported.current !== jump.requestId)
         target.open = true;
@@ -188,5 +191,5 @@ export function useTranscriptSearchJump({
         globalThis.CSS?.highlights?.delete(PASSAGE_HIGHLIGHT);
       }
     };
-  }, [containerRef, jump, rowKey, rowMounted, virtualized]);
+  }, [containerRef, jump, language, rowKey, rowMounted, virtualized]);
 }

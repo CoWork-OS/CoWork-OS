@@ -1,3 +1,4 @@
+import { useTranslation } from "../../i18n/useTranslation";
 import { formatTokenCount, type ContextUsage } from "../../utils/context-usage";
 
 const RADIUS = 6;
@@ -8,7 +9,13 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
  * it on its own near 90%, so this only tells the reader where things stand.
  */
 export function ContextMeter({ usage }: { usage: ContextUsage }) {
-  const label = `Context ${usage.percent}% used: ${formatTokenCount(usage.promptTokens)} of ${formatTokenCount(usage.windowTokens)} tokens. Older turns are summarized automatically near 90%.`;
+  const { language, t } = useTranslation();
+
+  const label = t("conversationPanel.contextMeter.label", {
+    percent: usage.percent,
+    promptTokens: formatTokenCount(usage.promptTokens),
+    windowTokens: formatTokenCount(usage.windowTokens),
+  });
   const level = usage.percent >= 85 ? "high" : usage.percent >= 60 ? "medium" : "low";
   return (
     <span
@@ -16,6 +23,7 @@ export function ContextMeter({ usage }: { usage: ContextUsage }) {
       title={label}
       role="img"
       aria-label={label}
+      lang={language}
     >
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <circle className="context-meter-track" cx="8" cy="8" r={RADIUS} />

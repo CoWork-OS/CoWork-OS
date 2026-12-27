@@ -6,7 +6,10 @@ import {
 } from "../../shared/attention";
 import { meetingPrepPrompt, type CalendarProposal } from "../../shared/calendar-proposals";
 import type { SuggestionType } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
 import type { HomeSessionSummary, HomeSessions } from "./home-sessions";
+import { localizeAttentionState } from "./localized-status";
 
 /**
  * The Calm home "Today" stack: what needs the user, already prepared as one card each
@@ -164,37 +167,44 @@ export const EMPTY_HOME_TODAY: HomeToday = { needsYou: [], idea: null, handled: 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_HANDLED_ROWS = 5;
 
-const SUGGESTION_SOURCE: Record<SuggestionType, string> = {
-  follow_up: "Follow-up",
-  recurring_pattern: "Pattern",
-  goal_aligned: "Goal",
-  insight: "Insight",
-  reverse_prompt: "Idea",
+const SUGGESTION_SOURCE: Record<SuggestionType, CatalogStringKey> = {
+  follow_up: "today.suggestionSource.follow_up",
+  recurring_pattern: "today.suggestionSource.recurring_pattern",
+  goal_aligned: "today.suggestionSource.goal_aligned",
+  insight: "today.suggestionSource.insight",
+  reverse_prompt: "today.suggestionSource.reverse_prompt",
 };
 
-const SESSION_COPY: Record<string, { icon: HomeTodayIcon; why: string; primary: string }> = {
+const SESSION_COPY: Record<
+  string,
+  { icon: HomeTodayIcon; whyKey: CatalogStringKey; primaryKey: CatalogStringKey }
+> = {
   "Approval needed": {
     icon: "approval",
-    why: "It paused before a step that needs your OK.",
-    primary: "Review",
+    whyKey: "today.sessionState.approval.why",
+    primaryKey: "today.sessionState.approval.primary",
   },
   "Response needed": {
     icon: "question",
     // A question on record has its own card; this one only knows the session stopped for you.
-    why: "It stopped and is waiting for you before it can go on.",
-    primary: "Reply",
+    whyKey: "today.sessionState.response.why",
+    primaryKey: "today.sessionState.response.primary",
   },
   "Resume available": {
     icon: "resume",
-    why: "It stopped early and can pick up where it left off.",
-    primary: "Open",
+    whyKey: "today.sessionState.resume.why",
+    primaryKey: "today.sessionState.resume.primary",
   },
   "Action needed": {
     icon: "blocked",
-    why: "It's blocked until you step in.",
-    primary: "Open",
+    whyKey: "today.sessionState.action.why",
+    primaryKey: "today.sessionState.action.primary",
   },
-  Paused: { icon: "resume", why: "It's paused, waiting for you to continue.", primary: "Open" },
+  Paused: {
+    icon: "resume",
+    whyKey: "today.sessionState.paused.why",
+    primaryKey: "today.sessionState.paused.primary",
+  },
 };
 
 function clip(text: string, max: number): string {
@@ -221,76 +231,118 @@ function startOfDay(timestamp: number): number {
   return date.getTime();
 }
 
-function formatClock(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+function formatClock(timestamp: number, language?: SupportedLanguage): string {
+  return new Date(timestamp).toLocaleTimeString(language === "es-ES" ? language : undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
-function weekday(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString(undefined, { weekday: "short" });
+function weekday(timestamp: number, language: SupportedLanguage): string {
+  return new Date(timestamp).toLocaleDateString(language === "es-ES" ? language : undefined, {
+    weekday: "short",
+  });
 }
 
 /** "Overdue", "Due today", "Due tomorrow", or "Due Thu". */
-export function commitmentDueState(dueAt: number, now: number): string {
-  if (dueAt < now) return "Overdue";
+export function commitmentDueState(
+  dueAt: number,
+  now: number,
+  language: SupportedLanguage = "en",
+): string {
+  if (dueAt < now) return translate(language, "today.commitment.overdue");
   const days = Math.round((startOfDay(dueAt) - startOfDay(now)) / DAY_MS);
-  if (days <= 0) return "Due today";
-  if (days === 1) return "Due tomorrow";
-  return `Due ${weekday(dueAt)}`;
+  if (days <= 0) return translate(language, "today.commitment.dueToday");
+  if (days === 1) return translate(language, "today.commitment.dueTomorrow");
+  return translate(language, "today.commitment.dueWeekday", {
+    weekday: weekday(dueAt, language),
+  });
 }
 
 /** "today", "tomorrow" or "Thu". */
-function dayWord(timestamp: number, now: number): string {
+function dayWord(timestamp: number, now: number, language: SupportedLanguage): string {
   const days = Math.round((startOfDay(timestamp) - startOfDay(now)) / DAY_MS);
-  if (days === 0) return "today";
-  if (days === 1) return "tomorrow";
-  return weekday(timestamp);
+  if (days === 0) return translate(language, "today.calendar.wordToday");
+  if (days === 1) return translate(language, "today.calendar.wordTomorrow");
+  return weekday(timestamp, language);
 }
 
 /** "today", "tomorrow" or "on Thu". */
-function dayPhrase(timestamp: number, now: number): string {
-  const word = dayWord(timestamp, now);
-  return word === "today" || word === "tomorrow" ? word : `on ${word}`;
+function dayPhrase(timestamp: number, now: number, language: SupportedLanguage): string {
+  const days = Math.round((startOfDay(timestamp) - startOfDay(now)) / DAY_MS);
+  if (days === 0) return translate(language, "today.calendar.dayToday");
+  if (days === 1) return translate(language, "today.calendar.dayTomorrow");
+  return translate(language, "today.calendar.dayOnWeekday", {
+    weekday: weekday(timestamp, language),
+  });
 }
 
 /** A button label for holding time, e.g. "Hold 2:00 PM tomorrow". */
-function holdLabel(start: number, now: number): string {
-  return `Hold ${formatClock(start)} ${dayWord(start, now)}`;
+function holdLabel(start: number, now: number, language: SupportedLanguage): string {
+  return translate(language, "today.calendar.holdLabel", {
+    time: formatClock(start, language),
+    day: dayWord(start, now, language),
+  });
 }
 
-function commitmentWhy(dueAt: number, now: number): string {
+function commitmentWhy(dueAt: number, now: number, language: SupportedLanguage): string {
   if (dueAt < now) {
     const days = Math.round((startOfDay(now) - startOfDay(dueAt)) / DAY_MS);
     const when =
-      days <= 0 ? `at ${formatClock(dueAt)}` : days === 1 ? "yesterday" : `${days} days ago`;
-    return `You said you'd do this. It was due ${when}.`;
+      days <= 0
+        ? translate(language, "today.commitment.whenAt", {
+            time: formatClock(dueAt, language),
+          })
+        : days === 1
+          ? translate(language, "today.commitment.whenYesterday")
+          : translate(language, "today.commitment.whenDaysAgo", { count: days });
+    return translate(language, "today.commitment.whyPast", { when });
   }
   const days = Math.round((startOfDay(dueAt) - startOfDay(now)) / DAY_MS);
-  const day = days <= 0 ? "today" : days === 1 ? "tomorrow" : `on ${weekday(dueAt)}`;
-  return `You said you'd do this by ${formatClock(dueAt)} ${day}.`;
+  const day =
+    days <= 0
+      ? translate(language, "today.commitment.dayToday")
+      : days === 1
+        ? translate(language, "today.commitment.dayTomorrow")
+        : translate(language, "today.commitment.dayOnWeekday", {
+            weekday: weekday(dueAt, language),
+          });
+  return translate(language, "today.commitment.whyFuture", {
+    time: formatClock(dueAt, language),
+    day,
+  });
 }
 
 /** Facts worth a chip: only the ones that differ from "you started it, here". */
-function chipsFor(item: AttentionItem): HomeTodayChip[] {
+function chipsFor(item: AttentionItem, language: SupportedLanguage): HomeTodayChip[] {
   const chips: HomeTodayChip[] = [];
   if (item.origin.kind !== "you" && item.origin.kind !== "memory") {
     chips.push({ kind: "origin", label: item.origin.label });
   }
   if (item.place.kind === "remote") chips.push({ kind: "place", label: item.place.label });
-  if (item.risk === "high") chips.push({ kind: "risk", label: "High risk" });
+  if (item.risk === "high")
+    chips.push({ kind: "risk", label: translate(language, "today.card.riskHigh") });
   return chips;
 }
 
-function askerName(item: AttentionItem): string {
-  return item.actor.kind === "you" ? "Your session" : item.actor.name;
+function askerName(item: AttentionItem, language: SupportedLanguage): string {
+  return item.actor.kind === "you"
+    ? translate(language, "today.card.sourceSessionYou")
+    : item.actor.name;
 }
 
 function openSession(taskId: string, label: string): HomeTodayButton {
   return { label, action: { type: "open-session", taskId } };
 }
 
-function namesList(names: readonly string[]): string {
-  if (names.length <= 3) return names.join(", ");
-  return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+function namesList(names: readonly string[], language: SupportedLanguage): string {
+  if (names.length <= 3) {
+    return language === "es-ES" ? new Intl.ListFormat(language).format(names) : names.join(", ");
+  }
+  return translate(language, "today.list.andMore", {
+    names: names.slice(0, 3).join(", "),
+    count: names.length - 3,
+  });
 }
 
 function calendarCard(
@@ -298,13 +350,14 @@ function calendarCard(
   proposal: CalendarProposal,
   base: Pick<HomeTodayCard, "id" | "kind" | "at" | "chips">,
   now: number,
+  language: SupportedLanguage,
 ): HomeTodayCard {
   const common = {
     ...base,
     // "From your calendar" would only repeat the source.
     chips: base.chips.filter((chip) => chip.kind !== "origin"),
-    source: "Calendar",
-    state: item.state,
+    source: translate(language, "today.calendar.source"),
+    state: localizeAttentionState(language, item.state),
     title: item.title,
     ...(item.urgent ? {} : { offer: true }),
   };
@@ -312,43 +365,66 @@ function calendarCard(
     label,
     action: { type: "dismiss-calendar", proposalId: proposal.id },
   });
+  const notNow = () => dismiss(translate(language, "today.calendar.notNow"));
+  const keepBoth = () => dismiss(translate(language, "today.calendar.keepBoth"));
   switch (proposal.kind) {
     case "focus_hold":
       return {
         ...common,
         icon: "calendar_hold",
-        why:
-          `It's due by ${formatClock(proposal.dueAt)} ${dayPhrase(proposal.dueAt, now)}. ` +
-          `You're free ${dayPhrase(proposal.start, now)} ` +
-          `${formatClock(proposal.start)}–${formatClock(proposal.end)}.`,
+        why: translate(language, "today.calendar.focusHoldWhy", {
+          dueTime: formatClock(proposal.dueAt, language),
+          dueDay: dayPhrase(proposal.dueAt, now, language),
+          freeDay: dayPhrase(proposal.start, now, language),
+          startTime: formatClock(proposal.start, language),
+          endTime: formatClock(proposal.end, language),
+        }),
         primary: {
-          label: holdLabel(proposal.start, now),
-          hint: "Adds a private, busy block to your calendar. Nobody is invited.",
-          action: { type: "accept-calendar", proposalId: proposal.id, done: "Time held" },
+          label: holdLabel(proposal.start, now, language),
+          hint: translate(language, "today.calendar.holdHint"),
+          action: {
+            type: "accept-calendar",
+            proposalId: proposal.id,
+            done: translate(language, "today.calendar.timeHeld"),
+          },
         },
-        secondary: dismiss("Not now"),
+        secondary: notNow(),
       };
     case "conflict": {
       const { first, second } = proposal;
       const link = second.htmlLink || first.htmlLink;
       const openLink: HomeTodayButton | null = link
-        ? { label: "Open in Calendar", action: { type: "open-link", url: link } }
+        ? {
+            label: translate(language, "today.calendar.openInCalendar"),
+            action: { type: "open-link", url: link },
+          }
         : null;
-      const why =
-        `${first.title} runs ${formatClock(first.start)}–${formatClock(first.end)} and ` +
-        `${second.title} ${formatClock(second.start)}–${formatClock(second.end)}, ` +
-        `${dayPhrase(first.start, now)}.`;
+      const why = translate(language, "today.calendar.conflictWhy", {
+        firstTitle: first.title,
+        firstStart: formatClock(first.start, language),
+        firstEnd: formatClock(first.end, language),
+        secondTitle: second.title,
+        secondStart: formatClock(second.start, language),
+        secondEnd: formatClock(second.end, language),
+        day: dayPhrase(first.start, now, language),
+      });
       if (proposal.canDeclineSecond) {
         return {
           ...common,
           icon: "calendar_conflict",
           why,
           primary: {
-            label: `Decline ${clip(second.title, 40)}`,
-            hint: "Declines the invitation and lets the organizer know.",
-            action: { type: "accept-calendar", proposalId: proposal.id, done: "Declined" },
+            label: translate(language, "today.calendar.declineEvent", {
+              title: clip(second.title, 40),
+            }),
+            hint: translate(language, "today.calendar.declineHint"),
+            action: {
+              type: "accept-calendar",
+              proposalId: proposal.id,
+              done: translate(language, "today.calendar.declined"),
+            },
           },
-          secondary: dismiss("Keep both"),
+          secondary: keepBoth(),
           ...(openLink ? { more: [openLink] } : {}),
         };
       }
@@ -357,55 +433,78 @@ function calendarCard(
         ...common,
         icon: "calendar_conflict",
         why,
-        primary: openLink ?? dismiss("Got it"),
-        ...(openLink ? { secondary: dismiss("Keep both") } : {}),
+        primary: openLink ?? dismiss(translate(language, "today.calendar.gotIt")),
+        ...(openLink ? { secondary: keepBoth() } : {}),
       };
     }
     case "meeting_prep": {
       const prompt = meetingPrepPrompt(
         proposal,
-        (at) => `${formatClock(at)} ${dayPhrase(at, now)}`,
+        (at) => `${formatClock(at, language)} ${dayPhrase(at, now, language)}`,
       );
-      const people = proposal.attendees.length > 0 ? ` with ${namesList(proposal.attendees)}` : "";
+      const day = dayPhrase(proposal.event.start, now, language);
+      const time = formatClock(proposal.event.start, language);
+      const why =
+        proposal.attendees.length > 0
+          ? translate(language, "today.calendar.startsWithPeople", {
+              day,
+              time,
+              people: namesList(proposal.attendees, language),
+            })
+          : translate(language, "today.calendar.starts", { day, time });
       return {
         ...common,
         icon: "calendar_prep",
-        why: `It starts ${dayPhrase(proposal.event.start, now)} at ${formatClock(proposal.event.start)}${people}.`,
+        why,
         // The whole prompt, exactly as it will run.
-        preview: { label: "Will run", text: prompt },
+        preview: { label: translate(language, "today.calendar.willRun"), text: prompt },
         primary: {
-          label: "Prepare",
+          label: translate(language, "today.calendar.prepare"),
           action: {
             type: "prepare-meeting",
             proposalId: proposal.id,
-            title: clip(`Prep: ${proposal.event.title}`, 140),
+            title: clip(
+              translate(language, "today.calendar.prepTitle", {
+                title: proposal.event.title,
+              }),
+              140,
+            ),
             prompt,
           },
         },
-        secondary: dismiss("Not now"),
+        secondary: notNow(),
       };
     }
   }
 }
 
 /** The card for one attention item, or null when the item has nothing to decide here. */
-export function cardForAttention(item: AttentionItem, now: number): HomeTodayCard | null {
-  const base = { id: item.id, kind: item.kind, at: item.createdAt, chips: chipsFor(item) };
+export function cardForAttention(
+  item: AttentionItem,
+  now: number,
+  language: SupportedLanguage = "en",
+): HomeTodayCard | null {
+  const base = {
+    id: item.id,
+    kind: item.kind,
+    at: item.createdAt,
+    chips: chipsFor(item, language),
+  };
   switch (item.kind) {
     case "approval":
       if (!item.taskId || item.ref.type !== "approval") return null;
       return {
         ...base,
         icon: "approval",
-        source: askerName(item),
-        state: item.state,
+        source: askerName(item, language),
+        state: localizeAttentionState(language, item.state),
         title: item.title,
         why: item.detail || "",
         primary: {
-          label: "Review",
+          label: translate(language, "today.card.review"),
           action: { type: "review-approval", approvalId: item.ref.approvalId, taskId: item.taskId },
         },
-        secondary: openSession(item.taskId, "Open session"),
+        secondary: openSession(item.taskId, translate(language, "today.card.openSession")),
       };
     case "question": {
       if (!item.taskId || item.ref.type !== "input_request") return null;
@@ -414,8 +513,8 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
       return {
         ...base,
         icon: "question",
-        source: askerName(item),
-        state: item.state,
+        source: askerName(item, language),
+        state: localizeAttentionState(language, item.state),
         title: item.title,
         why: item.detail || "",
         // A question with plain options is answered right here; the rest open the session.
@@ -431,22 +530,26 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
                   optionLabel: option.label,
                 },
               })),
-              primary: openSession(item.taskId, "Open session"),
+              primary: openSession(item.taskId, translate(language, "today.card.openSession")),
             }
-          : { primary: openSession(item.taskId, "Answer") }),
+          : {
+              primary: openSession(item.taskId, translate(language, "today.card.answer")),
+            }),
       };
     }
     case "session": {
       if (!item.taskId) return null;
-      const copy = SESSION_COPY[item.state] || SESSION_COPY["Action needed"];
+      const copy = Object.hasOwn(SESSION_COPY, item.state)
+        ? SESSION_COPY[item.state]
+        : SESSION_COPY["Action needed"];
       return {
         ...base,
         icon: copy.icon,
-        source: askerName(item),
-        state: item.state,
+        source: askerName(item, language),
+        state: localizeAttentionState(language, item.state),
         title: item.title,
-        why: item.detail || copy.why,
-        primary: openSession(item.taskId, copy.primary),
+        why: item.detail || translate(language, copy.whyKey),
+        primary: openSession(item.taskId, translate(language, copy.primaryKey)),
       };
     }
     case "flow_approval":
@@ -455,11 +558,11 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
         ...base,
         icon: "flow",
         source: item.actor.name,
-        state: item.state,
+        state: localizeAttentionState(language, item.state),
         title: item.title,
         why: item.detail || "",
         primary: {
-          label: "Review",
+          label: translate(language, "today.card.review"),
           action: { type: "open-routine", routineId: item.ref.routineId },
         },
       };
@@ -469,16 +572,17 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
         ...base,
         at: item.dueAt,
         icon: "commitment",
-        source: "Commitment",
-        state: commitmentDueState(item.dueAt, now),
+        source: translate(language, "today.card.sourceCommitment"),
+        state: commitmentDueState(item.dueAt, now, language),
         title: item.title,
-        why: commitmentWhy(item.dueAt, now),
+        why: commitmentWhy(item.dueAt, now, language),
         primary: {
-          label: "Mark done",
+          label: translate(language, "today.card.markDone"),
           action: { type: "complete-commitment", commitmentId: item.ref.commitmentId },
         },
         secondary: {
-          label: "Work on it",
+          label: translate(language, "today.card.workOnIt"),
+          // The prompt sent to the agent stays in its original form.
           action: { type: "draft-prompt", prompt: `Help me finish this commitment: ${item.title}` },
         },
       };
@@ -488,7 +592,7 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
       const { suggestionId, workspaceId } = item.ref;
       const type = item.suggestionType;
       const start: HomeTodayButton = {
-        label: "Start",
+        label: translate(language, "today.card.start"),
         action: {
           type: "start-suggestion",
           workspaceId,
@@ -498,25 +602,27 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
         },
       };
       const notNow: HomeTodayButton = {
-        label: "Not now",
+        label: translate(language, "today.card.notNow"),
         action: { type: "snooze-suggestion", workspaceId, suggestionId },
       };
-      const prep = item.prepared ? prepFor(item.prepared) : undefined;
+      const prep = item.prepared ? prepFor(item.prepared, language) : undefined;
       // A finished prep leads with its result; Start still runs the prompt shown.
       const ready = prep?.state === "ready";
       return {
         ...base,
         icon: type ?? "insight",
-        source: (type && SUGGESTION_SOURCE[type]) || "Suggestion",
-        state: item.state,
+        source: type
+          ? translate(language, SUGGESTION_SOURCE[type])
+          : translate(language, "today.suggestionSource.fallback"),
+        state: localizeAttentionState(language, item.state),
         title: clip(plain(item.title), 140),
         why: clip(plain(item.detail || ""), 180),
         ...(item.basedOn?.title
           ? {
               from: {
-                who: "From a session",
+                who: translate(language, "today.card.fromSession"),
                 text: clip(item.basedOn.title, 120),
-                open: openSession(item.basedOn.taskId, "Open"),
+                open: openSession(item.basedOn.taskId, translate(language, "today.card.open")),
               },
             }
           : {}),
@@ -526,7 +632,12 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
           ...(item.rating ? { value: item.rating } : {}),
         },
         ...(prep ? { prep } : {}),
-        preview: { label: ready ? "Start will run" : "Will run", text: item.prompt },
+        preview: {
+          label: ready
+            ? translate(language, "today.card.startWillRun")
+            : translate(language, "today.card.willRun"),
+          text: item.prompt,
+        },
         primary: ready && prep.open ? prep.open : start,
         secondary: ready ? start : notNow,
         more: [
@@ -535,8 +646,8 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
           ...(item.calendarHold
             ? [
                 {
-                  label: holdLabel(item.calendarHold.start, now),
-                  hint: "Adds a private, busy block to your calendar. Nobody is invited.",
+                  label: holdLabel(item.calendarHold.start, now, language),
+                  hint: translate(language, "today.calendar.holdHint"),
                   action: {
                     type: "hold-for-suggestion" as const,
                     workspaceId,
@@ -548,20 +659,20 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
               ]
             : []),
           {
-            label: "Edit",
+            label: translate(language, "today.card.edit"),
             action: { type: "edit-suggestion", workspaceId, suggestionId, prompt: item.prompt },
           },
           // A follow-up is something the user means to do: it can be kept as a commitment.
           ...(type === "follow_up"
             ? [
                 {
-                  label: "Add as commitment",
+                  label: translate(language, "today.card.addAsCommitment"),
                   action: { type: "add-commitment" as const, workspaceId, suggestionId },
                 },
               ]
             : []),
           {
-            label: "Dismiss",
+            label: translate(language, "today.card.dismiss"),
             action: { type: "dismiss-suggestion", workspaceId, suggestionId },
           },
         ],
@@ -572,23 +683,24 @@ export function cardForAttention(item: AttentionItem, now: number): HomeTodayCar
       return null;
     case "calendar":
       if (item.ref.type !== "calendar_proposal" || !item.calendar) return null;
-      return calendarCard(item, item.calendar, base, now);
+      return calendarCard(item, item.calendar, base, now, language);
     case "mail_reply":
-      return mailReplyCard(item, base);
+      return mailReplyCard(item, base, language);
   }
 }
 
 function mailReplyCard(
   item: AttentionItem,
   base: Pick<HomeTodayCard, "id" | "kind" | "at" | "chips">,
+  language: SupportedLanguage,
 ): HomeTodayCard | null {
   const common = {
     ...base,
     // "From your inbox" would only repeat the source.
     chips: base.chips.filter((chip) => chip.kind !== "origin"),
     icon: "mail_reply" as const,
-    source: "Mail",
-    state: item.state,
+    source: translate(language, "today.card.sourceMail"),
+    state: localizeAttentionState(language, item.state),
     title: item.title,
     why: item.detail || "",
   };
@@ -596,19 +708,34 @@ function mailReplyCard(
     return {
       ...common,
       offer: true,
-      primary: { label: "Turn on", action: { type: "set-mail-drafts", enabled: true } },
-      secondary: { label: "Not now", action: { type: "dismiss-mail-offer" } },
+      primary: {
+        label: translate(language, "today.card.turnOn"),
+        action: { type: "set-mail-drafts", enabled: true },
+      },
+      secondary: {
+        label: translate(language, "today.card.notNow"),
+        action: { type: "dismiss-mail-offer" },
+      },
     };
   }
   if (item.ref.type !== "mail_draft" || !item.mailDraft) return null;
   const { draftId, bodyText, to, failed, copies, attachments, sendingUntil } = item.mailDraft;
   const extras = [
-    copies > 0 ? `${copies} more in copy` : "",
-    attachments > 0 ? (attachments === 1 ? "1 attachment" : `${attachments} attachments`) : "",
+    copies > 0 ? translate(language, "today.mail.moreInCopy", { count: copies }) : "",
+    attachments > 0
+      ? attachments === 1
+        ? translate(language, "today.mail.attachments.one", { count: attachments })
+        : translate(language, "today.mail.attachments.many", { count: attachments })
+      : "",
   ].filter(Boolean);
   // The whole reply and every recipient's address, exactly as it will be sent.
   const preview = {
-    label: [to.length > 0 ? `To ${namesList(to)}` : "", ...extras].filter(Boolean).join(" · "),
+    label: [
+      to.length > 0 ? translate(language, "today.mail.to", { names: namesList(to, language) }) : "",
+      ...extras,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     text: bodyText,
   };
   if (item.mailDraft.retrying) {
@@ -617,8 +744,8 @@ function mailReplyCard(
       offer: true,
       preview,
       primary: {
-        label: "Cancel send",
-        hint: "Stops the retries. The reply stays as a draft.",
+        label: translate(language, "today.mail.cancelSend"),
+        hint: translate(language, "today.mail.cancelSendHint"),
         action: { type: "undo-mail-send", draftId },
       },
     };
@@ -626,11 +753,16 @@ function mailReplyCard(
   if (sendingUntil) {
     return {
       ...common,
-      why: `It goes out at ${formatClock(sendingUntil)}.`,
+      why: translate(language, "today.mail.sendingAt", {
+        time: formatClock(sendingUntil, language),
+      }),
       // Waiting to go out is not a decision; it only stays undoable until then.
       offer: true,
       preview,
-      primary: { label: "Undo send", action: { type: "undo-mail-send", draftId } },
+      primary: {
+        label: translate(language, "today.mail.undoSend"),
+        action: { type: "undo-mail-send", draftId },
+      },
     };
   }
   const snippet = item.mailDraft.snippet?.trim();
@@ -642,16 +774,22 @@ function mailReplyCard(
     preview,
     mailDraft: { draftId, bodyText },
     primary: {
-      label: failed ? "Send again" : "Send",
-      hint: "Sends after a short delay. You can undo until then.",
+      label: translate(language, failed ? "today.mail.sendAgain" : "today.mail.send"),
+      hint: translate(language, "today.mail.sendHint"),
       action: { type: "send-mail-draft", draftId },
     },
-    secondary: { label: "Edit", action: { type: "edit-mail-draft", draftId } },
+    secondary: {
+      label: translate(language, "today.card.edit"),
+      action: { type: "edit-mail-draft", draftId },
+    },
     more: [
-      { label: "Discard draft", action: { type: "discard-mail-draft", draftId } },
       {
-        label: "Stop drafting replies",
-        hint: "No new drafts. The ones already made stay until you send or discard them.",
+        label: translate(language, "today.mail.discardDraft"),
+        action: { type: "discard-mail-draft", draftId },
+      },
+      {
+        label: translate(language, "today.mail.stopDrafting"),
+        hint: translate(language, "today.mail.stopDraftingHint"),
         action: { type: "set-mail-drafts", enabled: false },
       },
     ],
@@ -661,26 +799,27 @@ function mailReplyCard(
 /** The line a prepared suggestion's card shows, and the button that opens its session. */
 function prepFor(
   prepared: NonNullable<AttentionItem["prepared"]>,
+  language: SupportedLanguage,
 ): NonNullable<HomeTodayCard["prep"]> {
-  const at = formatClock(prepared.at);
+  const at = formatClock(prepared.at, language);
   switch (prepared.state) {
     case "ready":
       return {
         state: "ready",
-        text: `Researched at ${at}, read-only. Nothing was changed or sent.`,
-        open: openSession(prepared.taskId, "Open result"),
+        text: translate(language, "today.prep.researchedAt", { time: at }),
+        open: openSession(prepared.taskId, translate(language, "today.prep.openResult")),
       };
     case "running":
       return {
         state: "running",
-        text: `Being prepared since ${at}, read-only.`,
-        open: openSession(prepared.taskId, "Watch"),
+        text: translate(language, "today.prep.runningSince", { time: at }),
+        open: openSession(prepared.taskId, translate(language, "today.prep.watch")),
       };
     case "failed":
       return {
         state: "failed",
-        text: `Couldn't prepare it at ${at}.`,
-        open: openSession(prepared.taskId, "See why"),
+        text: translate(language, "today.prep.failedAt", { time: at }),
+        open: openSession(prepared.taskId, translate(language, "today.prep.seeWhy")),
       };
   }
 }
@@ -713,10 +852,12 @@ export function buildHomeToday(input: {
   attention: readonly AttentionItem[];
   sessions: HomeSessions;
   now: number;
+  language?: SupportedLanguage;
   resolved?: ReadonlySet<string>;
   actedRows?: readonly HomeTodayHandledRow[];
 }): HomeToday {
   const { now } = input;
+  const language = input.language ?? "en";
   const resolved = input.resolved ?? new Set<string>();
   const coveredTasks = new Set(input.attention.map((item) => item.taskId).filter(Boolean));
   const items = rankAttention([
@@ -733,7 +874,7 @@ export function buildHomeToday(input: {
   const needsYou: HomeTodayCard[] = [];
   let idea: HomeTodayCard | null = null;
   for (const item of items) {
-    const card = cardForAttention(item, now);
+    const card = cardForAttention(item, now, language);
     if (!card || resolved.has(card.id)) continue;
     if (item.mailDraft?.sendingUntil && sentHere.has(item.mailDraft.draftId)) continue;
     if (item.kind === "suggestion" && !item.urgent) {
@@ -750,7 +891,7 @@ export function buildHomeToday(input: {
           {
             id: item.id,
             title: item.title,
-            outcome: "Closed for you",
+            outcome: translate(language, "today.handled.outcomeClosed"),
             at: item.createdAt,
             undo: { workspaceId: item.ref.workspaceId, changeId: item.ref.changeId },
             detail: item.detail,
@@ -775,7 +916,7 @@ export function buildHomeToday(input: {
         .map((session) => ({
           id: `handled:${session.id}`,
           title: session.title,
-          outcome: "Done",
+          outcome: translate(language, "today.handled.outcomeDone"),
           at: session.updatedAt,
           taskId: session.id,
         })),
@@ -786,54 +927,88 @@ export function buildHomeToday(input: {
   return { needsYou, idea, handled };
 }
 
-/** "Good morning", "Good afternoon" or "Good evening", with the name when known. */
-export function homeGreeting(now: Date, name?: string): string {
+/** Greet the user for the current time of day, including their name when known. */
+export function homeGreeting(now: Date, name?: string, language: SupportedLanguage = "en"): string {
   const hour = now.getHours();
-  const part =
-    hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : "evening";
+  const part: CatalogStringKey =
+    hour >= 5 && hour < 12
+      ? "today.greeting.morning"
+      : hour >= 12 && hour < 17
+        ? "today.greeting.afternoon"
+        : "today.greeting.evening";
   const trimmed = name?.trim();
-  return trimmed ? `Good ${part}, ${trimmed}` : `Good ${part}`;
+  const greeting = translate(language, part);
+  return trimmed ? `${greeting}, ${trimmed}` : greeting;
 }
 
 /** "Monday, October 12". */
-export function formatHomeDate(now: Date): string {
-  return now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+export function formatHomeDate(now: Date, language: SupportedLanguage = "en"): string {
+  return now.toLocaleDateString(language === "es-ES" ? language : undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
 }
 
 /**
  * The line under the greeting: how much needs the user, and whether the rest is handled.
  * Offers (a suggested hold, meeting prep) are shown but not counted.
  */
-export function homeStatusLine(today: HomeToday): string | null {
+export function homeStatusLine(
+  today: HomeToday,
+  language: SupportedLanguage = "en",
+): string | null {
   const count = today.needsYou.filter((card) => !card.offer).length;
   const handled = today.handled.length > 0;
   if (count === 0) {
-    if (handled) return "Nothing needs you. The rest is handled.";
-    return today.idea || today.needsYou.length > 0 ? "Nothing needs you right now." : null;
+    if (handled) return translate(language, "today.status.nothingHandled");
+    return today.idea || today.needsYou.length > 0
+      ? translate(language, "today.status.nothingNow")
+      : null;
   }
-  const needs = count === 1 ? "1 thing needs you." : `${count} things need you.`;
-  return handled ? `${needs} The rest is handled.` : needs;
+  const needs =
+    count === 1
+      ? translate(language, "today.status.one")
+      : translate(language, "today.status.many", { count });
+  return handled ? translate(language, "today.status.withHandled", { needs }) : needs;
 }
 
-/** How each source reads in the "Checked …" line; sources that read the same are named once. */
-const CHECKED_NAMES: Partial<Record<AttentionSourceName, string>> = {
-  approvals: "your sessions",
-  questions: "your sessions",
-  sessions: "your sessions",
-  flows: "automations",
-  commitments: "commitments",
-  suggestions: "suggestions",
-  calendar: "calendar",
-  mail: "mail",
-};
-
-function listWords(words: readonly string[]): string {
+function listWords(words: readonly string[], language: SupportedLanguage): string {
+  if (language === "es-ES") {
+    return new Intl.ListFormat(language).format(words);
+  }
   if (words.length <= 1) return words.join("");
   return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
-function sourceWords(sources: readonly AttentionSourceName[]): string[] {
-  return [...new Set(sources.flatMap((name) => CHECKED_NAMES[name] ?? []))];
+const SOURCE_KEYS: Partial<Record<AttentionSourceName, CatalogStringKey>> = {
+  approvals: "today.sources.approvals",
+  questions: "today.sources.questions",
+  sessions: "today.sources.sessions",
+  flows: "today.sources.flows",
+  commitments: "today.sources.commitments",
+  suggestions: "today.sources.suggestions",
+  calendar: "today.sources.calendar",
+  mail: "today.sources.mail",
+};
+
+function sourceName(language: SupportedLanguage, source: AttentionSourceName): string | null {
+  const key = SOURCE_KEYS[source];
+  return key ? translate(language, key) : null;
+}
+
+/** Sources with the same label (e.g. approvals and sessions) are named only once. */
+function sourceWords(
+  sources: readonly AttentionSourceName[],
+  language: SupportedLanguage,
+): string[] {
+  return [
+    ...new Set(
+      sources
+        .map((name) => sourceName(language, name))
+        .filter((name): name is string => name !== null),
+    ),
+  ];
 }
 
 /**
@@ -841,20 +1016,31 @@ function sourceWords(sources: readonly AttentionSourceName[]): string[] {
  * Sources that couldn't be read are named too, so a short list never passes for a clear day.
  * Null before the first load.
  */
-export function homeCheckedLine(input: {
-  checkedSources: readonly AttentionSourceName[];
-  failedSources: readonly AttentionSourceName[];
-  checkedAt: number | null;
-}): string | null {
+export function homeCheckedLine(
+  input: {
+    checkedSources: readonly AttentionSourceName[];
+    failedSources: readonly AttentionSourceName[];
+    checkedAt: number | null;
+  },
+  language: SupportedLanguage = "en",
+): string | null {
   if (input.checkedAt === null) return null;
-  const checked = sourceWords(input.checkedSources);
-  const failed = sourceWords(input.failedSources).filter((word) => !checked.includes(word));
+  const checked = sourceWords(input.checkedSources, language);
+  const failed = sourceWords(input.failedSources, language).filter(
+    (word) => !checked.includes(word),
+  );
   const parts: string[] = [];
   if (checked.length > 0) {
-    parts.push(`Checked ${listWords(checked)} at ${formatClock(input.checkedAt)}.`);
+    const time = formatClock(input.checkedAt, language === "es-ES" ? language : undefined);
+    parts.push(
+      translate(language, "today.checked", {
+        sources: listWords(checked, language),
+        time,
+      }),
+    );
   }
   if (failed.length > 0) {
-    parts.push(`Couldn't read ${listWords(failed)}, so some things may be missing.`);
+    parts.push(translate(language, "today.failed", { sources: listWords(failed, language) }));
   }
   return parts.length > 0 ? parts.join(" ") : null;
 }

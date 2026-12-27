@@ -1,3 +1,5 @@
+import { useTranslation } from "../../i18n/useTranslation";
+import type { CatalogStringKey } from "../../i18n/catalog";
 import {
   AlignCenter,
   AlignLeft,
@@ -30,14 +32,23 @@ type SpreadsheetFormatBarProps = {
   onApply: (format: SpreadsheetCellFormat) => void;
 };
 
+const NUMBER_FORMAT_LABELS: Partial<Record<string, CatalogStringKey>> = {
+  [GENERAL_NUMBER_FORMAT]: "spreadsheetEditor.format.general",
+  "#,##0.00": "spreadsheetEditor.format.number",
+  "#,##0": "spreadsheetEditor.format.wholeNumber",
+  "$#,##0.00": "spreadsheetEditor.format.currency",
+  "0.00%": "spreadsheetEditor.format.percent",
+  "yyyy-mm-dd": "spreadsheetEditor.format.date",
+};
+
 const ALIGNMENTS: Array<{
   value: SpreadsheetHorizontalAlignment;
-  label: string;
+  label: CatalogStringKey;
   Icon: typeof AlignLeft;
 }> = [
-  { value: "left", label: "Align left", Icon: AlignLeft },
-  { value: "center", label: "Align center", Icon: AlignCenter },
-  { value: "right", label: "Align right", Icon: AlignRight },
+  { value: "left", label: "artifactViewer.alignLeft", Icon: AlignLeft },
+  { value: "center", label: "spreadsheetEditor.format.alignCenter", Icon: AlignCenter },
+  { value: "right", label: "spreadsheetEditor.format.alignRight", Icon: AlignRight },
 ];
 
 /** Bold, italic, colours, alignment and number format for the selected cells. */
@@ -51,15 +62,21 @@ export function SpreadsheetFormatBar({
   backgroundColor,
   onApply,
 }: SpreadsheetFormatBarProps) {
+  const { t, language } = useTranslation();
   const knownFormat = SPREADSHEET_NUMBER_FORMATS.some((choice) => choice.numFmt === numFmt);
   return (
-    <div className="spreadsheet-format-bar" role="toolbar" aria-label="Cell formatting">
+    <div
+      lang={language}
+      className="spreadsheet-format-bar"
+      role="toolbar"
+      aria-label={t("spreadsheetEditor.format.toolbar")}
+    >
       <button
         type="button"
         className={`spreadsheet-format-btn${bold ? " active" : ""}`}
         aria-pressed={bold}
-        aria-label="Bold"
-        title="Bold (⌘B)"
+        aria-label={t("artifactViewer.bold")}
+        title={t("spreadsheetEditor.format.boldShortcut")}
         disabled={disabled}
         onClick={() => onApply({ bold: !bold })}
       >
@@ -69,8 +86,8 @@ export function SpreadsheetFormatBar({
         type="button"
         className={`spreadsheet-format-btn${italic ? " active" : ""}`}
         aria-pressed={italic}
-        aria-label="Italic"
-        title="Italic (⌘I)"
+        aria-label={t("artifactViewer.italic")}
+        title={t("spreadsheetEditor.format.italicShortcut")}
         disabled={disabled}
         onClick={() => onApply({ italic: !italic })}
       >
@@ -78,13 +95,13 @@ export function SpreadsheetFormatBar({
       </button>
       <label
         className="spreadsheet-format-color"
-        title="Text colour"
+        title={t("spreadsheetEditor.format.textColor")}
         aria-disabled={disabled || undefined}
       >
         <Type size={15} aria-hidden="true" />
         <input
           type="color"
-          aria-label="Text colour"
+          aria-label={t("spreadsheetEditor.format.textColor")}
           disabled={disabled}
           value={fontColor || "#111827"}
           onChange={(event) => onApply({ fontColor: event.target.value })}
@@ -92,13 +109,13 @@ export function SpreadsheetFormatBar({
       </label>
       <label
         className="spreadsheet-format-color"
-        title="Fill colour"
+        title={t("spreadsheetEditor.format.fillColor")}
         aria-disabled={disabled || undefined}
       >
         <PaintBucket size={15} aria-hidden="true" />
         <input
           type="color"
-          aria-label="Fill colour"
+          aria-label={t("spreadsheetEditor.format.fillColor")}
           disabled={disabled}
           value={backgroundColor || "#ffffff"}
           onChange={(event) => onApply({ backgroundColor: event.target.value })}
@@ -111,8 +128,8 @@ export function SpreadsheetFormatBar({
           type="button"
           className={`spreadsheet-format-btn${alignment === value ? " active" : ""}`}
           aria-pressed={alignment === value}
-          aria-label={label}
-          title={label}
+          aria-label={t(label)}
+          title={t(label)}
           disabled={disabled}
           onClick={() => onApply({ horizontalAlignment: alignment === value ? null : value })}
         >
@@ -122,25 +139,30 @@ export function SpreadsheetFormatBar({
       <span className="spreadsheet-format-divider" aria-hidden="true" />
       <select
         className="spreadsheet-format-number"
-        aria-label="Number format"
+        aria-label={t("spreadsheetEditor.format.numberFormat")}
         disabled={disabled}
         value={knownFormat ? numFmt : numFmt ? "custom" : GENERAL_NUMBER_FORMAT}
         onChange={(event) => {
           if (event.target.value !== "custom") onApply({ numFmt: event.target.value });
         }}
       >
-        {SPREADSHEET_NUMBER_FORMATS.map((choice) => (
-          <option key={choice.numFmt} value={choice.numFmt}>
-            {choice.label}
-          </option>
-        ))}
-        {!knownFormat && numFmt && <option value="custom">Custom ({numFmt})</option>}
+        {SPREADSHEET_NUMBER_FORMATS.map((choice) => {
+          const label = NUMBER_FORMAT_LABELS[choice.numFmt];
+          return (
+            <option key={choice.numFmt} value={choice.numFmt}>
+              {label ? t(label) : choice.label}
+            </option>
+          );
+        })}
+        {!knownFormat && numFmt && (
+          <option value="custom">{t("spreadsheetEditor.format.custom", { code: numFmt })}</option>
+        )}
       </select>
       <button
         type="button"
         className="spreadsheet-format-btn"
-        aria-label="Clear formatting"
-        title="Clear formatting"
+        aria-label={t("spreadsheetEditor.format.clear")}
+        title={t("spreadsheetEditor.format.clear")}
         disabled={disabled}
         onClick={() => onApply(CLEAR_SPREADSHEET_FORMAT)}
       >

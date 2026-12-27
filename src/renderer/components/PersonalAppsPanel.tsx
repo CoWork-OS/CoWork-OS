@@ -35,6 +35,8 @@ import {
   returnsTrackerDefinition,
 } from "../../shared/personal-app-examples";
 import type { Workspace } from "../../shared/types";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
   AppAuthor,
@@ -85,24 +87,28 @@ function downloadJson(value: unknown, name: string, suffix: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function AppHistory({
+export function AppHistory({
   app,
   api,
   onRestored,
   onClose,
+  initialVersions,
 }: {
   app: InstalledPersonalApp;
   api: PersonalAppsAPI;
   onRestored: (app: InstalledPersonalApp) => void;
   onClose: () => void;
+  initialVersions?: InstalledPersonalApp[];
 }) {
-  const [versions, setVersions] = useState<InstalledPersonalApp[] | null>(null);
+  const [versions, setVersions] = useState<InstalledPersonalApp[] | null>(initialVersions ?? null);
   const [selected, setSelected] = useState(app.revision);
   const [loadError, setLoadError] = useState("");
   const [migration, setMigration] = useState<PersonalAppMigrationPreview>();
   const [skipRecovery, setSkipRecovery] = useState(false);
   const { busy, error, run, clearError } = useAppOperation();
+  const { t, language } = useTranslation();
   useEffect(() => {
+    if (initialVersions) return;
     let current = true;
     api
       .history({ workspaceId: app.workspaceId, appId: app.id })
@@ -115,7 +121,7 @@ function AppHistory({
     return () => {
       current = false;
     };
-  }, [api, app.id, app.workspaceId]);
+  }, [api, app.id, app.workspaceId, initialVersions]);
   const version = versions?.find((item) => item.revision === selected);
   const reviewRequired = !!(
     version && personalAppFieldChanges(app.definition, version.definition).length
@@ -160,19 +166,19 @@ function AppHistory({
       onRestored(await api.restore({ ...scope, revision: restoreRevision }));
     });
   return (
-    <section className="pa-box pa-stack">
+    <section className="pa-box pa-stack" lang={language}>
       <div className="pa-heading">
-        <h3>Version history</h3>
+        <h3>{t("personalApps.history.title")}</h3>
         <button onClick={onClose} disabled={busy}>
-          Close
+          {t("personalApps.common.close")}
         </button>
       </div>
       <AppError>{loadError || error}</AppError>
       {versions ? (
         <label className="pa-label">
-          Version
+          {t("personalApps.history.versionLabel")}
           <select
-            aria-label="Version"
+            aria-label={t("personalApps.history.versionLabel")}
             value={selected}
             disabled={busy}
             onChange={(event) => {
@@ -184,14 +190,15 @@ function AppHistory({
           >
             {versions.map((item) => (
               <option key={item.revision} value={item.revision}>
-                Version {item.revision}
-                {item.revision === app.revision && " · Current"}
+                {item.revision === app.revision
+                  ? t("personalApps.history.versionOptionCurrent", { revision: item.revision })
+                  : t("personalApps.history.versionOption", { revision: item.revision })}
               </option>
             ))}
           </select>
         </label>
       ) : (
-        !loadError && <p>Loading versions…</p>
+        !loadError && <p>{t("personalApps.history.loading")}</p>
       )}
       {version && <DefinitionPreview definition={version.definition} />}
       {version && selected !== app.revision && (
@@ -202,12 +209,16 @@ function AppHistory({
         <div className="pa-actions">
           {reviewRequired && (
             <button disabled={busy} onClick={() => void reviewRestore()}>
-              {migration ? "Refresh migration preview" : "Review record changes"}
+              {migration
+                ? t("personalApps.history.refreshMigrationPreview")
+                : t("personalApps.history.reviewRecordChanges")}
             </button>
           )}
           {migration?.recoveryAvailable && (
             <button disabled={busy} onClick={() => void reviewRestore(!skipRecovery)}>
-              {skipRecovery ? "Review with original values" : "Review schema only"}
+              {skipRecovery
+                ? t("personalApps.history.reviewWithOriginalValues")
+                : t("personalApps.history.reviewSchemaOnly")}
             </button>
           )}
           {(!reviewRequired || migration) && (
@@ -225,10 +236,10 @@ function AppHistory({
             >
               <History size={15} />
               {busy
-                ? "Restoring…"
+                ? t("personalApps.history.restoring")
                 : skipRecovery && migration?.recoveryAvailable
-                  ? "Restore schema only"
-                  : "Restore this version"}
+                  ? t("personalApps.history.restoreSchemaOnly")
+                  : t("personalApps.history.restoreVersion")}
             </button>
           )}
         </div>
@@ -237,7 +248,7 @@ function AppHistory({
   );
 }
 
-function AppWorkspace({
+export function AppWorkspace({
   workspace,
   initialAppId,
   initialRowId,
@@ -245,15 +256,17 @@ function AppWorkspace({
   onPinsChanged,
   onPickWorkspace,
   api,
+  initialApps,
 }: PersonalAppsPanelProps & {
   workspace: Pick<Workspace, "id" | "name">;
   api: PersonalAppsAPI;
+  initialApps?: InstalledPersonalApp[];
 }) {
-  const [apps, setApps] = useState<InstalledPersonalApp[]>([]);
+  const [apps, setApps] = useState<InstalledPersonalApp[]>(initialApps ?? []);
   const [archived, setArchived] = useState(false);
   const [exportPreview, setExportPreview] = useState<PersonalAppDefinition | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<InstalledPersonalApp | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(initialApps !== undefined);
   const [refresh, setRefresh] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [page, setPage] = useState<Page>(() =>
@@ -265,12 +278,14 @@ function AppWorkspace({
   );
   const [manageOpen, setManageOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [announcement, setAnnouncement] = useState("");
+  const [announcementKey, setAnnouncementKey] = useState<"exported" | "templateExported" | "">("");
   const { busy, error, run } = useAppOperation();
+  const { t, language } = useTranslation();
   const fileInput = useRef<HTMLInputElement>(null);
   const updateFileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (initialApps) return;
     let current = true;
     setLoaded(false);
     setLoadError("");
@@ -288,7 +303,7 @@ function AppWorkspace({
     return () => {
       current = false;
     };
-  }, [api, workspace.id, refresh, archived]);
+  }, [api, workspace.id, refresh, archived, initialApps]);
 
   useEffect(() => {
     setArchived(false);
@@ -301,7 +316,7 @@ function AppWorkspace({
     );
     setHistoryOpen(false);
     setManageOpen(false);
-    setAnnouncement("");
+    setAnnouncementKey("");
   }, [initialAppId, initialPrompt]);
 
   function navigate(next: Page) {
@@ -309,7 +324,7 @@ function AppWorkspace({
     setPage(next);
     setHistoryOpen(false);
     setManageOpen(false);
-    setAnnouncement("");
+    setAnnouncementKey("");
   }
 
   function installed(app: InstalledPersonalApp) {
@@ -332,26 +347,34 @@ function AppWorkspace({
 
   async function importFile(file: File, appId?: string) {
     if (file.size > PERSONAL_APP_TEMPLATE_MAX_BYTES)
-      throw new Error("Choose an app template smaller than 512 KB.");
+      throw new Error(translate(language, "personalApps.library.templateTooLarge"));
     const definition = parsePersonalAppDefinition(JSON.parse(await file.text()));
     navigate({ kind: "author", template: definition, appId });
   }
 
   return (
-    <main className="personal-apps">
+    <main className="personal-apps" lang={language}>
       <div className="pa-container">
-        <nav className="pa-bar" aria-label="Personal apps navigation">
+        <nav className="pa-bar" aria-label={t("personalApps.nav.ariaLabel")}>
           <div className="pa-actions">
             {page.kind !== "library" && (
-              <button className="pa-back" onClick={back} aria-label="Back to personal apps">
+              <button
+                className="pa-back"
+                onClick={back}
+                aria-label={t("personalApps.nav.backAria")}
+              >
                 <ArrowLeft size={17} />
               </button>
             )}
             <AppWindow size={18} />
-            <span>Personal apps</span>
+            <span>{t("personalApps.nav.title")}</span>
           </div>
           {onPickWorkspace ? (
-            <button className="pa-folder" onClick={onPickWorkspace} title="Choose workspace">
+            <button
+              className="pa-folder"
+              onClick={onPickWorkspace}
+              title={t("personalApps.nav.chooseWorkspace")}
+            >
               <FolderOpen size={15} />
               {workspace.name}
             </button>
@@ -363,27 +386,33 @@ function AppWorkspace({
           )}
         </nav>
         <AppError>{error || loadError}</AppError>
-        {!!loadError && <button onClick={() => setRefresh((n) => n + 1)}>Retry</button>}
-        {announcement && (
+        {!!loadError && (
+          <button onClick={() => setRefresh((n) => n + 1)}>{t("personalApps.common.retry")}</button>
+        )}
+        {announcementKey && (
           <p className="pa-status" role="status">
-            {announcement}
+            {t(
+              announcementKey === "exported"
+                ? "personalApps.app.exportedNotice"
+                : "personalApps.app.templateExportedNotice",
+            )}
           </p>
         )}
         {page.kind === "library" ? (
           <div className="pa-page">
             <header className="pa-heading pa-hero">
               <div>
-                <h2>Personal apps</h2>
-                <p>Build small tools for the things you track in {workspace.name}.</p>
+                <h2>{t("personalApps.nav.title")}</h2>
+                <p>{t("personalApps.library.heroBody", { workspaceName: workspace.name })}</p>
               </div>
               <div className="pa-actions">
                 <button disabled={busy} onClick={() => fileInput.current?.click()}>
                   <Upload size={15} />
-                  Import template
+                  {t("personalApps.library.importTemplate")}
                 </button>
                 <button className="pa-primary" onClick={() => navigate({ kind: "author" })}>
                   <Plus size={16} />
-                  Create app
+                  {t("personalApps.library.createApp")}
                 </button>
               </div>
             </header>
@@ -391,7 +420,7 @@ function AppWorkspace({
               type="file"
               ref={fileInput}
               hidden
-              aria-label="Choose template file"
+              aria-label={t("personalApps.library.chooseTemplateFile")}
               accept=".json,application/json"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -401,20 +430,30 @@ function AppWorkspace({
             />
             <section className="pa-stack">
               <div className="pa-heading">
-                <h3>{archived ? "Archived apps" : "My apps"}</h3>
+                <h3>
+                  {archived
+                    ? t("personalApps.library.archivedApps")
+                    : t("personalApps.library.myApps")}
+                </h3>
                 <button onClick={() => setArchived(!archived)}>
-                  {archived ? "Show active apps" : "View archived"}
+                  {archived
+                    ? t("personalApps.library.showActive")
+                    : t("personalApps.library.viewArchived")}
                 </button>
               </div>
               {!loaded ? (
-                !loadError && <p role="status">Loading apps…</p>
+                !loadError && <p role="status">{t("personalApps.library.loading")}</p>
               ) : apps.length === 0 ? (
                 <div className="pa-empty">
                   <div className="pa-symbol">
                     <Layers3 size={24} />
                   </div>
-                  <h3>{archived ? "No archived apps" : "No apps installed yet"}</h3>
-                  {!archived && <p>Create an app from a description or install a template.</p>}
+                  <h3>
+                    {archived
+                      ? t("personalApps.library.emptyArchivedTitle")
+                      : t("personalApps.library.emptyActiveTitle")}
+                  </h3>
+                  {!archived && <p>{t("personalApps.library.emptyActiveBody")}</p>}
                 </div>
               ) : (
                 <div className="pa-grid">
@@ -434,7 +473,15 @@ function AppWorkspace({
                             <button
                               className="pa-icon"
                               disabled={busy}
-                              aria-label={(item.pinned ? "Unpin " : "Pin ") + item.definition.name}
+                              aria-label={
+                                item.pinned
+                                  ? t("personalApps.library.unpinAria", {
+                                      name: item.definition.name,
+                                    })
+                                  : t("personalApps.library.pinAria", {
+                                      name: item.definition.name,
+                                    })
+                              }
                               aria-pressed={item.pinned}
                               onClick={() => void pin(item)}
                             >
@@ -459,7 +506,7 @@ function AppWorkspace({
                                 })
                               }
                             >
-                              Restore app
+                              {t("personalApps.library.restoreApp")}
                             </button>
                           </>
                         ) : (
@@ -478,7 +525,7 @@ function AppWorkspace({
               )}
             </section>
             <section className="pa-stack">
-              <h3>Start with a template</h3>
+              <h3>{t("personalApps.library.startWithTemplate")}</h3>
               <div className="pa-grid">
                 {starters.map(({ definition: template, Icon }) => (
                   <button
@@ -501,7 +548,7 @@ function AppWorkspace({
           </div>
         ) : page.kind === "author" ? (
           page.appId && !app ? (
-            <p>This app is unavailable. Reopen it from My apps to try again.</p>
+            <p>{t("personalApps.app.unavailableInAuthor")}</p>
           ) : (
             <AppAuthor
               key={page.appId ?? page.template?.name ?? "new"}
@@ -515,28 +562,30 @@ function AppWorkspace({
             />
           )
         ) : !loaded ? (
-          !loadError && <p>Loading app…</p>
+          !loadError && <p>{t("personalApps.app.loading")}</p>
         ) : !app ? (
           <div className="pa-empty">
-            <h3>App unavailable in this workspace</h3>
-            <button onClick={back}>View my apps</button>
+            <h3>{t("personalApps.app.unavailableTitle")}</h3>
+            <button onClick={back}>{t("personalApps.app.viewMyApps")}</button>
           </div>
         ) : (
           <div className="pa-page">
             <header className="pa-hero pa-stack">
               <div className="pa-heading">
                 <h2>{app.definition.name}</h2>
-                <span className="pa-version">Version {app.revision}</span>
+                <span className="pa-version">
+                  {t("personalApps.app.version", { revision: app.revision })}
+                </span>
               </div>
               {app.definition.description && <p>{app.definition.description}</p>}
               <div className="pa-actions">
                 <button disabled={busy} onClick={() => void pin(app)}>
                   {app.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                  {app.pinned ? "Unpin" : "Pin to sidebar"}
+                  {app.pinned ? t("personalApps.app.unpin") : t("personalApps.app.pinToSidebar")}
                 </button>
                 <button onClick={() => navigate({ kind: "author", appId: app.id })}>
                   <Pencil size={14} />
-                  Change app
+                  {t("personalApps.app.changeApp")}
                 </button>
                 <button
                   disabled={busy}
@@ -551,23 +600,26 @@ function AppWorkspace({
                   }
                 >
                   <Download size={14} />
-                  Export template
+                  {t("personalApps.app.exportTemplate")}
                 </button>
                 <button onClick={() => setManageOpen(!manageOpen)} aria-expanded={manageOpen}>
-                  Manage app
+                  {t("personalApps.app.manageApp")}
                 </button>
               </div>
               {manageOpen && (
-                <div className="pa-actions pa-manage" aria-label="App management">
+                <div
+                  className="pa-actions pa-manage"
+                  aria-label={t("personalApps.app.managementAria")}
+                >
                   <button disabled={busy} onClick={() => updateFileInput.current?.click()}>
                     <Upload size={15} />
-                    Update from template
+                    {t("personalApps.app.updateFromTemplate")}
                   </button>
                   <input
                     type="file"
                     ref={updateFileInput}
                     hidden
-                    aria-label="Choose template update file"
+                    aria-label={t("personalApps.app.chooseTemplateUpdateFile")}
                     accept=".json,application/json"
                     onChange={(event) => {
                       const file = event.target.files?.[0];
@@ -583,7 +635,7 @@ function AppWorkspace({
                     aria-expanded={historyOpen}
                   >
                     <History size={14} />
-                    History
+                    {t("personalApps.app.history")}
                   </button>
                   <button
                     disabled={busy}
@@ -594,15 +646,15 @@ function AppWorkspace({
                           appId: app.id,
                         });
                         downloadJson(data, app.definition.name, ".records.json");
-                        setAnnouncement("App and records exported.");
+                        setAnnouncementKey("exported");
                       })
                     }
                   >
                     <Download size={14} />
-                    Export with records
+                    {t("personalApps.app.exportWithRecords")}
                   </button>
                   <button disabled={busy} onClick={() => setArchiveTarget(app)}>
-                    Archive app
+                    {t("personalApps.app.archiveApp")}
                   </button>
                 </div>
               )}
@@ -631,26 +683,34 @@ function AppWorkspace({
         )}
         {exportPreview && (
           <ConfirmDialog
-            title="Export app template"
-            message="This file contains the fields, views, and draft text shown below. Recipients start with empty records."
-            confirmLabel="Download template"
+            title={t("personalApps.app.exportDialogTitle")}
+            message={t("personalApps.app.exportDialogMessage")}
+            confirmLabel={t("personalApps.app.exportDialogConfirm")}
+            cancelLabel={t("personalApps.common.cancel")}
             onCancel={() => setExportPreview(null)}
             onConfirm={() => {
               downloadJson(exportPreview, exportPreview.name, ".cowork-app.json");
               setExportPreview(null);
-              setAnnouncement("Template exported without records.");
+              setAnnouncementKey("templateExported");
             }}
           >
-            <pre className="pa-export-json" tabIndex={0} aria-label="Template contents">
+            <pre
+              className="pa-export-json"
+              tabIndex={0}
+              aria-label={t("personalApps.app.exportDialogContentsAria")}
+            >
               {JSON.stringify(exportPreview, null, 2)}
             </pre>
           </ConfirmDialog>
         )}
         {archiveTarget && (
           <ConfirmDialog
-            title={"Archive " + archiveTarget.definition.name + "?"}
-            message="Your records stay in this workspace. Restore the app from Archived apps."
-            confirmLabel="Archive app"
+            title={t("personalApps.app.archiveDialogTitle", {
+              name: archiveTarget.definition.name,
+            })}
+            message={t("personalApps.app.archiveDialogMessage")}
+            confirmLabel={t("personalApps.app.archiveDialogConfirm")}
+            cancelLabel={t("personalApps.common.cancel")}
             onCancel={() => setArchiveTarget(null)}
             onConfirm={() => {
               const target = archiveTarget;
@@ -674,15 +734,18 @@ function AppWorkspace({
 }
 
 export function PersonalAppsPanel(props: PersonalAppsPanelProps) {
+  const { t, language } = useTranslation();
   if (!props.workspace)
     return (
-      <main className="personal-apps">
+      <main className="personal-apps" lang={language}>
         <div className="pa-container pa-empty">
           <FolderOpen size={28} />
-          <h2>Select a workspace</h2>
-          <p>Personal apps and their records belong to a workspace.</p>
+          <h2>{t("personalApps.empty.noWorkspaceTitle")}</h2>
+          <p>{t("personalApps.empty.noWorkspaceBody")}</p>
           {props.onPickWorkspace && (
-            <button onClick={props.onPickWorkspace}>Choose workspace</button>
+            <button onClick={props.onPickWorkspace}>
+              {t("personalApps.common.chooseWorkspace")}
+            </button>
           )}
         </div>
       </main>
@@ -690,10 +753,10 @@ export function PersonalAppsPanel(props: PersonalAppsPanelProps) {
   const api = window.electronAPI.personalApps;
   if (!api)
     return (
-      <main className="personal-apps">
+      <main className="personal-apps" lang={language}>
         <div className="pa-container pa-empty">
-          <h2>Personal apps</h2>
-          <p>Open the desktop app to use personal apps.</p>
+          <h2>{t("personalApps.empty.desktopOnlyTitle")}</h2>
+          <p>{t("personalApps.empty.desktopOnlyBody")}</p>
         </div>
       </main>
     );

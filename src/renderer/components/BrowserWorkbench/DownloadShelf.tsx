@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, FileDown, FolderOpen, Pause, Play, X } from "lucide-react";
+import type { Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type DownloadEntry = {
   id: string;
@@ -28,27 +30,33 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
-function statusText(entry: DownloadEntry): string {
+function statusText(entry: DownloadEntry, t: Translator): string {
   switch (entry.state) {
     case "progressing":
       return entry.totalBytes
-        ? `${formatBytes(entry.receivedBytes)} of ${formatBytes(entry.totalBytes)}`
+        ? t("browserWorkbench.downloads.progressOf", {
+            received: formatBytes(entry.receivedBytes),
+            total: formatBytes(entry.totalBytes),
+          })
         : formatBytes(entry.receivedBytes);
     case "paused":
-      return "Paused";
+      return t("browserWorkbench.downloads.paused");
     case "completed":
-      return entry.agentInitiated ? "Saved to workspace downloads" : "Done";
+      return entry.agentInitiated
+        ? t("browserWorkbench.downloads.savedToWorkspace")
+        : t("browserWorkbench.downloads.done");
     case "cancelled":
-      return "Cancelled";
+      return t("browserWorkbench.downloads.cancelled");
     case "blocked":
-      return entry.error || "Blocked";
+      return entry.error || t("browserWorkbench.downloads.blocked");
     default:
-      return entry.error || "Failed";
+      return entry.error || t("browserWorkbench.downloads.failed");
   }
 }
 
 /** Download shelf at the bottom of the workbench: progress, pause/resume/cancel, open, reveal. */
 export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId: string }) {
+  const { language, t } = useTranslation();
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
@@ -97,7 +105,11 @@ export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId
   const visible = [...downloads].reverse().slice(0, 4);
 
   return (
-    <div className="browser-workbench-downloads" aria-label="Downloads">
+    <div
+      className="browser-workbench-downloads"
+      aria-label={t("browserWorkbench.downloads.heading")}
+      lang={language}
+    >
       {visible.map((entry) => {
         const progress =
           entry.totalBytes > 0 ? Math.min(100, (entry.receivedBytes / entry.totalBytes) * 100) : 0;
@@ -115,8 +127,8 @@ export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId
               <span className="browser-workbench-download-name">{entry.filename}</span>
               <span className="browser-workbench-download-status">
                 {confirmId === entry.id
-                  ? "This file type can harm your computer. Open anyway?"
-                  : statusText(entry)}
+                  ? t("browserWorkbench.downloads.dangerousConfirm")
+                  : statusText(entry, t)}
               </span>
               {active && (
                 <span className="browser-workbench-download-bar">
@@ -126,12 +138,20 @@ export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId
             </span>
             <span className="browser-workbench-download-actions">
               {entry.state === "progressing" && (
-                <button type="button" title="Pause" onClick={() => void act(entry, "pause")}>
+                <button
+                  type="button"
+                  title={t("browserWorkbench.downloads.pause")}
+                  onClick={() => void act(entry, "pause")}
+                >
                   <Pause size={13} aria-hidden="true" />
                 </button>
               )}
               {entry.state === "paused" && (
-                <button type="button" title="Resume" onClick={() => void act(entry, "resume")}>
+                <button
+                  type="button"
+                  title={t("browserWorkbench.downloads.resume")}
+                  onClick={() => void act(entry, "resume")}
+                >
                   <Play size={13} aria-hidden="true" />
                 </button>
               )}
@@ -139,20 +159,20 @@ export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId
                 (confirmId === entry.id ? (
                   <>
                     <button type="button" onClick={() => void act(entry, "open", true)}>
-                      Open anyway
+                      {t("browserWorkbench.downloads.openAnyway")}
                     </button>
                     <button type="button" onClick={() => setConfirmId(null)}>
-                      Keep closed
+                      {t("browserWorkbench.downloads.keepClosed")}
                     </button>
                   </>
                 ) : (
                   <>
                     <button type="button" onClick={() => void act(entry, "open")}>
-                      Open
+                      {t("browserWorkbench.common.open")}
                     </button>
                     <button
                       type="button"
-                      title="Show in folder"
+                      title={t("browserWorkbench.downloads.showInFolder")}
                       onClick={() => void act(entry, "reveal")}
                     >
                       <FolderOpen size={13} aria-hidden="true" />
@@ -161,7 +181,11 @@ export function DownloadShelf({ taskId, sessionId }: { taskId: string; sessionId
                 ))}
               <button
                 type="button"
-                title={active ? "Cancel" : "Remove from list"}
+                title={
+                  active
+                    ? t("browserWorkbench.common.cancel")
+                    : t("browserWorkbench.downloads.removeFromList")
+                }
                 onClick={() => void act(entry, active ? "cancel" : "clear")}
               >
                 <X size={13} aria-hidden="true" />

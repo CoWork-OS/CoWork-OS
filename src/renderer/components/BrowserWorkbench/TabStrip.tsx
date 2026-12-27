@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, Pin, Plus, Volume2, VolumeX, X } from "lucide-react";
 import type { BrowserTab } from "./browser-tabs-model";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type TabMenuCommand =
   | "new-tab-right"
@@ -24,9 +25,9 @@ type TabStripProps = {
   onMenuCommand: (tabId: string, command: TabMenuCommand) => void;
 };
 
-function browserTabLabel(tab: Pick<BrowserTab, "url" | "title">): string {
+function browserTabLabel(tab: Pick<BrowserTab, "url" | "title">, fallback: string): string {
   if (tab.title) return tab.title;
-  if (!tab.url) return "New tab";
+  if (!tab.url) return fallback;
   try {
     return new URL(tab.url).hostname || tab.url;
   } catch {
@@ -47,6 +48,8 @@ export function TabStrip({
   onMove,
   onMenuCommand,
 }: TabStripProps) {
+  const { language, t } = useTranslation();
+  const newTabLabel = t("browserWorkbench.tabs.newTab");
   const [menu, setMenu] = useState<MenuState>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -83,7 +86,13 @@ export function TabStrip({
   };
 
   return (
-    <div className="browser-workbench-tabs" role="tablist" aria-label="Browser tabs" ref={stripRef}>
+    <div
+      className="browser-workbench-tabs"
+      role="tablist"
+      aria-label={t("browserWorkbench.tabs.aria")}
+      lang={language}
+      ref={stripRef}
+    >
       {tabs.map((tab, index) => {
         const active = tab.id === activeTabId;
         return (
@@ -137,7 +146,7 @@ export function TabStrip({
               role="tab"
               aria-selected={active}
               className="browser-workbench-tab"
-              title={tab.title || tab.url || "New tab"}
+              title={tab.title || tab.url || newTabLabel}
               onClick={() => onActivate(tab.id)}
             >
               <span
@@ -151,17 +160,23 @@ export function TabStrip({
                 )}
               </span>
               {!tab.pinned && (
-                <span className="browser-workbench-tab-label">{browserTabLabel(tab)}</span>
+                <span className="browser-workbench-tab-label">
+                  {browserTabLabel(tab, newTabLabel)}
+                </span>
               )}
               {(tab.audible || tab.muted) && (
                 <span
                   className="browser-workbench-tab-audio"
-                  title={tab.muted ? "Muted" : "Playing audio"}
+                  title={
+                    tab.muted
+                      ? t("browserWorkbench.tabs.muted")
+                      : t("browserWorkbench.tabs.playingAudio")
+                  }
                 >
                   {tab.muted ? (
-                    <VolumeX size={12} aria-label="Muted" />
+                    <VolumeX size={12} aria-label={t("browserWorkbench.tabs.muted")} />
                   ) : (
-                    <Volume2 size={12} aria-label="Playing audio" />
+                    <Volume2 size={12} aria-label={t("browserWorkbench.tabs.playingAudio")} />
                   )}
                 </span>
               )}
@@ -170,7 +185,7 @@ export function TabStrip({
               <button
                 type="button"
                 className="browser-workbench-tab-close"
-                aria-label="Close tab"
+                aria-label={t("browserWorkbench.tabs.closeTab")}
                 onClick={(event) => {
                   event.stopPropagation();
                   onClose(tab.id);
@@ -185,8 +200,8 @@ export function TabStrip({
       <button
         type="button"
         className="browser-workbench-tab-add"
-        title="New tab"
-        aria-label="New tab"
+        title={newTabLabel}
+        aria-label={newTabLabel}
         onClick={onNewTab}
       >
         <Plus size={14} aria-hidden="true" />
@@ -199,7 +214,7 @@ export function TabStrip({
           onPointerDown={(event) => event.stopPropagation()}
         >
           <button type="button" role="menuitem" onClick={() => runMenu("new-tab-right")}>
-            New tab to the right
+            {t("browserWorkbench.tabs.newTabRight")}
           </button>
           <div className="browser-workbench-tab-menu-separator" />
           <button
@@ -208,7 +223,7 @@ export function TabStrip({
             disabled={!menuTab.url}
             onClick={() => runMenu("reload")}
           >
-            Reload
+            {t("browserWorkbench.common.reload")}
           </button>
           <button
             type="button"
@@ -216,23 +231,25 @@ export function TabStrip({
             disabled={!menuTab.url}
             onClick={() => runMenu("duplicate")}
           >
-            Duplicate
+            {t("browserWorkbench.tabs.duplicate")}
           </button>
           <button type="button" role="menuitem" onClick={() => runMenu("toggle-pin")}>
             {menuTab.pinned ? (
-              "Unpin"
+              t("browserWorkbench.tabs.unpin")
             ) : (
               <>
-                <Pin size={12} aria-hidden="true" /> Pin
+                <Pin size={12} aria-hidden="true" /> {t("browserWorkbench.tabs.pin")}
               </>
             )}
           </button>
           <button type="button" role="menuitem" onClick={() => runMenu("toggle-mute")}>
-            {menuTab.muted ? "Unmute site" : "Mute site"}
+            {menuTab.muted
+              ? t("browserWorkbench.tabs.unmuteSite")
+              : t("browserWorkbench.tabs.muteSite")}
           </button>
           <div className="browser-workbench-tab-menu-separator" />
           <button type="button" role="menuitem" onClick={() => runMenu("close")}>
-            Close
+            {t("browserWorkbench.common.close")}
           </button>
           <button
             type="button"
@@ -240,7 +257,7 @@ export function TabStrip({
             disabled={tabs.length <= 1}
             onClick={() => runMenu("close-others")}
           >
-            Close other tabs
+            {t("browserWorkbench.tabs.closeOtherTabs")}
           </button>
           <button
             type="button"
@@ -248,7 +265,7 @@ export function TabStrip({
             disabled={menuIndex >= tabs.length - 1}
             onClick={() => runMenu("close-right")}
           >
-            Close tabs to the right
+            {t("browserWorkbench.tabs.closeTabsRight")}
           </button>
           <div className="browser-workbench-tab-menu-separator" />
           <button
@@ -257,7 +274,7 @@ export function TabStrip({
             disabled={!canReopenClosed}
             onClick={() => runMenu("reopen-closed")}
           >
-            Reopen closed tab
+            {t("browserWorkbench.tabs.reopenClosedTab")}
           </button>
         </div>
       )}

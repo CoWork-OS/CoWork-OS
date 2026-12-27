@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { PersonalAppField, PersonalAppValue } from "../../../shared/personal-apps";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type Option = { id: string; label: string };
 export const PersonalAppCollectionContext = createContext<{
@@ -19,6 +20,7 @@ export function RelationInput({
   onChange: (value: PersonalAppValue) => void;
 }) {
   const { findOptions } = useContext(PersonalAppCollectionContext);
+  const { t, language } = useTranslation();
   const [search, setSearch] = useState("");
   const [options, setOptions] = useState<Option[]>([]);
   const [chosen, setChosen] = useState<Option>();
@@ -52,15 +54,18 @@ export function RelationInput({
     typeof value === "string" && !options.some((match) => match.id === value)
       ? {
           id: value,
-          label: chosen?.id === value ? chosen.label : (currentLabel ?? "Current linked record"),
+          label:
+            chosen?.id === value
+              ? chosen.label
+              : (currentLabel ?? t("personalApps.relations.current")),
         }
       : undefined;
   return (
-    <span className="pa-stack">
+    <span className="pa-stack" lang={language}>
       <input
         type="search"
-        aria-label={`Search ${field.label} records`}
-        placeholder="Search linked records"
+        aria-label={t("personalApps.relations.searchAria", { field: field.label })}
+        placeholder={t("personalApps.relations.searchPlaceholder")}
         maxLength={512}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
@@ -74,7 +79,11 @@ export function RelationInput({
           onChange(event.target.value || null);
         }}
       >
-        <option value="">{field.required ? "Choose a record…" : "No linked record"}</option>
+        <option value="">
+          {field.required
+            ? t("personalApps.relations.choosePlaceholder")
+            : t("personalApps.relations.noLinked")}
+        </option>
         {option && <option value={option.id}>{option.label}</option>}
         {options.map((match) => (
           <option key={match.id} value={match.id}>
@@ -82,7 +91,7 @@ export function RelationInput({
           </option>
         ))}
       </select>
-      {error && <small role="alert">Could not load linked records. Search again to retry.</small>}
+      {error && <small role="alert">{t("personalApps.relations.loadError")}</small>}
     </span>
   );
 }

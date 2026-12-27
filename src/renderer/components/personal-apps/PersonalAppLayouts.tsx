@@ -4,10 +4,16 @@ import {
   type PersonalAppField,
   type PersonalAppRow,
 } from "../../../shared/personal-apps";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export function recordTitle(row: PersonalAppRow, fields: PersonalAppField[]): string {
   const titleField = fields.find((field) => field.type === "text");
-  return (titleField && String(row.values[titleField.id] ?? "").trim()) || "Untitled record";
+  return (
+    (titleField && String(row.values[titleField.id] ?? "").trim()) ||
+    translate(getLanguage(), "personalApps.fields.untitledRecord")
+  );
 }
 
 export function PersonalAppBoard({
@@ -25,11 +31,12 @@ export function PersonalAppBoard({
   onOpen: (row: PersonalAppRow) => void;
   onMove: (row: PersonalAppRow, value: string | null) => void;
 }) {
+  const { t, language } = useTranslation();
   const lanes = (field.options ?? []).map((label) => ({ label, value: label as string | null }));
   if (!field.required || rows.some((row) => row.values[field.id] == null))
-    lanes.push({ label: "Unassigned", value: null });
+    lanes.push({ label: t("personalApps.board.unassigned"), value: null });
   return (
-    <div className="pa-board" aria-label="Record board">
+    <div className="pa-board" aria-label={t("personalApps.board.aria")} lang={language}>
       {lanes.map(({ label, value }) => (
         <section
           className="pa-board-lane pa-stack"
@@ -47,7 +54,7 @@ export function PersonalAppBoard({
                     {title}
                   </button>
                   <select
-                    aria-label={`Move ${title}`}
+                    aria-label={t("personalApps.board.moveAria", { title })}
                     disabled={busy}
                     value={value === null ? "" : value}
                     onChange={(event) => onMove(row, event.target.value || null)}
@@ -111,6 +118,7 @@ export function PersonalAppCalendar({
   onAdd: (day: string) => void;
   loading: boolean;
 }) {
+  const { t, language } = useTranslation();
   const first = monthDate(month);
   const next = new Date(first);
   next.setUTCMonth(next.getUTCMonth() + 1);
@@ -131,12 +139,17 @@ export function PersonalAppCalendar({
     byDay.set(date, items);
   }
   return (
-    <section className="pa-stack" aria-label="Record calendar" aria-busy={loading}>
+    <section
+      className="pa-stack"
+      aria-label={t("personalApps.calendar.aria")}
+      aria-busy={loading}
+      lang={language}
+    >
       <div className="pa-heading">
-        <h3>{undated ? "Undated records" : monthLabel.format(first)}</h3>
+        <h3>{undated ? t("personalApps.calendar.undatedTitle") : monthLabel.format(first)}</h3>
         <div className="pa-actions">
           <button
-            aria-label="Previous month"
+            aria-label={t("personalApps.calendar.previousMonth")}
             onClick={() => {
               onUndated(false);
               onMonth(shiftMonth(month, -1));
@@ -150,10 +163,10 @@ export function PersonalAppCalendar({
               onMonth(personalAppLocalDate().slice(0, 7));
             }}
           >
-            Today
+            {t("personalApps.calendar.today")}
           </button>
           <button
-            aria-label="Next month"
+            aria-label={t("personalApps.calendar.nextMonth")}
             onClick={() => {
               onUndated(false);
               onMonth(shiftMonth(month, 1));
@@ -162,7 +175,7 @@ export function PersonalAppCalendar({
             <ArrowRight size={14} />
           </button>
           <button aria-pressed={undated} onClick={() => onUndated(!undated)}>
-            Undated
+            {t("personalApps.calendar.undated")}
           </button>
         </div>
       </div>
@@ -173,7 +186,7 @@ export function PersonalAppCalendar({
               <button onClick={() => onOpen(row)}>{recordTitle(row, fields)}</button>
             </li>
           ))}
-          {!rows.length && !loading && <li>No undated records.</li>}
+          {!rows.length && !loading && <li>{t("personalApps.calendar.noUndated")}</li>}
         </ul>
       ) : (
         <div className="pa-calendar">
@@ -189,7 +202,9 @@ export function PersonalAppCalendar({
                   <time dateTime={date}>{Number(date.slice(-2))}</time>
                   <button
                     className="pa-quiet"
-                    aria-label={`Add record on ${dayLabel.format(new Date(date + "T00:00:00Z"))}`}
+                    aria-label={t("personalApps.calendar.addOn", {
+                      date: dayLabel.format(new Date(date + "T00:00:00Z")),
+                    })}
                     onClick={() => onAdd(date)}
                   >
                     <Plus size={13} />
@@ -224,18 +239,17 @@ export function PersonalAppChart({
   showCounts: boolean;
   format: (value: number | null) => string;
 }) {
+  const { t, language } = useTranslation();
   const max = Math.max(0, ...points.map((point) => point.value ?? 0));
   const min = Math.min(0, ...points.map((point) => point.value ?? 0));
   const magnitude = Math.max(max, -min, 1);
   const range = max / magnitude - min / magnitude || 1;
   const zero = (-min / magnitude / range) * 100;
   return (
-    <section className="pa-box pa-stack" aria-label="Record chart">
-      <h3>
-        {metric} by {category}
-      </h3>
+    <section className="pa-box pa-stack" aria-label={t("personalApps.chart.aria")} lang={language}>
+      <h3>{t("personalApps.chart.heading", { metric, category })}</h3>
       {!points.length ? (
-        <p>No matching records.</p>
+        <p>{t("personalApps.chart.noMatching")}</p>
       ) : (
         <div className="pa-table-wrap pa-chart">
           <table>
@@ -243,7 +257,7 @@ export function PersonalAppChart({
               <tr>
                 <th scope="col">{category}</th>
                 <th scope="col">{metric}</th>
-                {showCounts && <th scope="col">Records</th>}
+                {showCounts && <th scope="col">{t("personalApps.chart.records")}</th>}
               </tr>
             </thead>
             <tbody>
@@ -252,7 +266,7 @@ export function PersonalAppChart({
                 const start = (point.value ?? 0) < 0 ? zero - width : zero;
                 return (
                   <tr key={point.group === null ? "missing" : "value:" + point.group}>
-                    <th scope="row">{point.group ?? "Unassigned"}</th>
+                    <th scope="row">{point.group ?? t("personalApps.board.unassigned")}</th>
                     <td>
                       <span>{format(point.value)}</span>
                       <div className="pa-chart-track" aria-hidden="true">

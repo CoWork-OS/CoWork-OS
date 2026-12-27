@@ -7,6 +7,9 @@ import {
   BOT_PROFILE_DESCRIPTION_MAX_LENGTH,
   BOT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
 } from "../utils/bot-profile";
+import type { SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { BotMascot } from "./bot-mascot/BotMascot";
 import { BotIconPicker } from "./bot-mascot/BotIconPicker";
 import { BotModelField } from "./BotModelField";
@@ -26,6 +29,42 @@ import {
 } from "../../shared/bot-computer";
 import { BOT_FILE_ACCESS_OPTIONS, type BotFileAccess } from "../../shared/bot-containment";
 import "./bot-form.css";
+
+const WORKS_ON_LABEL_KEYS: Record<BotWorksOn, CatalogStringKey> = {
+  auto: "bots.options.worksOn.auto.label",
+  this_computer: "bots.options.worksOn.this_computer.label",
+  own_desktop: "bots.options.worksOn.own_desktop.label",
+  browser: "bots.options.worksOn.browser.label",
+  off: "bots.options.worksOn.off.label",
+};
+
+const WORKS_ON_DESCRIPTION_KEYS: Record<BotWorksOn, CatalogStringKey> = {
+  auto: "bots.options.worksOn.auto.description",
+  this_computer: "bots.options.worksOn.this_computer.description",
+  own_desktop: "bots.options.worksOn.own_desktop.description",
+  browser: "bots.options.worksOn.browser.description",
+  off: "bots.options.worksOn.off.description",
+};
+
+const DESKTOP_NETWORK_LABEL_KEYS: Record<BotDesktopNetwork, CatalogStringKey> = {
+  internet: "bots.options.desktopNetwork.internet.label",
+  off: "bots.options.desktopNetwork.off.label",
+};
+
+const DESKTOP_NETWORK_DESCRIPTION_KEYS: Record<BotDesktopNetwork, CatalogStringKey> = {
+  internet: "bots.options.desktopNetwork.internet.description",
+  off: "bots.options.desktopNetwork.off.description",
+};
+
+const FILE_ACCESS_LABEL_KEYS: Record<BotFileAccess, CatalogStringKey> = {
+  own_folder: "bots.options.fileAccess.own_folder.label",
+  workspace: "bots.options.fileAccess.workspace.label",
+};
+
+const FILE_ACCESS_DESCRIPTION_KEYS: Record<BotFileAccess, CatalogStringKey> = {
+  own_folder: "bots.options.fileAccess.own_folder.description",
+  workspace: "bots.options.fileAccess.workspace.description",
+};
 
 export interface BotFormValues {
   displayName: string;
@@ -50,20 +89,23 @@ export interface BotFormValues {
 }
 
 /** Why the Runs on value can't be saved, or null when it can. */
-export function describeDesktopHostError(values: BotFormValues): string | null {
+export function describeDesktopHostError(
+  values: BotFormValues,
+  language: SupportedLanguage = "en",
+): string | null {
   if (values.worksOn !== "own_desktop") return null;
   if (values.executionEnvironment?.backend === "cua") {
     if (values.desktopNetwork === "off")
-      return "Cua cannot enforce No network. Choose a Docker / Podman computer for offline work.";
+      return translate(language, "bots.form.desktopHostError.cua");
     return null;
   }
   const host = values.desktopHost.trim();
   if (host && !isValidDesktopHost(host)) {
-    return "Runs on needs an SSH host from your SSH config, like my-server or me@example.com.";
+    return translate(language, "bots.form.desktopHostError.host");
   }
   const group = values.desktopGroup.trim().toLowerCase();
   if (group && !isValidDesktopGroup(group)) {
-    return "A shared desktop's name uses lowercase letters, digits and dashes, like research-team.";
+    return translate(language, "bots.form.desktopHostError.group");
   }
   return null;
 }
@@ -115,6 +157,7 @@ export function BotFormDialog({
   examples,
   onExamplesChange,
 }: BotFormDialogProps) {
+  const { t, language } = useTranslation();
   const dialogRef = useRef<HTMLFormElement>(null);
   const capacity = useTaskComputerCapacity(
     values.worksOn === "own_desktop" && values.executionEnvironment?.backend !== "cua",
@@ -191,6 +234,7 @@ export function BotFormDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="bot-form-title"
+        lang={language}
         onSubmit={submit}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -205,7 +249,7 @@ export function BotFormDialog({
             className="bot-form-icon-button"
             onClick={requestClose}
             disabled={busy}
-            aria-label="Close"
+            aria-label={t("bots.common.close")}
           >
             <X size={16} />
           </button>
@@ -215,12 +259,12 @@ export function BotFormDialog({
           {loading ? (
             <div className="bot-form-state" aria-busy="true">
               <LoaderCircle className="spinning" size={18} />
-              Loading bot…
+              {t("bots.form.loading")}
             </div>
           ) : unavailable ? null : (
             <>
               <div className="bot-form-field">
-                <span id="bot-form-character-label">Character</span>
+                <span id="bot-form-character-label">{t("bots.form.character")}</span>
                 <BotIconPicker
                   value={values.icon}
                   onChange={(icon) => set({ icon })}
@@ -228,34 +272,34 @@ export function BotFormDialog({
                 />
               </div>
               <label className="bot-form-field">
-                <span>Name</span>
+                <span>{t("bots.form.name")}</span>
                 <input
                   className="bot-form-name"
                   autoComplete="off"
                   value={values.displayName}
                   onChange={(event) => set({ displayName: event.target.value })}
-                  placeholder="Research bot"
+                  placeholder={t("bots.form.namePlaceholder")}
                   maxLength={80}
                 />
               </label>
               <label className="bot-form-field">
-                <span>What it helps with</span>
+                <span>{t("bots.form.helpsWith")}</span>
                 <textarea
                   value={values.description}
                   onChange={(event) => set({ description: event.target.value })}
-                  placeholder="Keeps an eye on our metrics and flags what changed."
+                  placeholder={t("bots.form.helpsWithPlaceholder")}
                   maxLength={BOT_PROFILE_DESCRIPTION_MAX_LENGTH}
                   rows={2}
                 />
               </label>
               <label className="bot-form-field">
                 <span>
-                  Instructions <small>optional</small>
+                  {t("bots.form.instructions")} <small>{t("bots.common.optional")}</small>
                 </span>
                 <textarea
                   value={values.systemPrompt}
                   onChange={(event) => set({ systemPrompt: event.target.value })}
-                  placeholder="How it should work, what to avoid, how to report back."
+                  placeholder={t("bots.form.instructionsPlaceholder")}
                   maxLength={BOT_PROFILE_INSTRUCTIONS_MAX_LENGTH}
                   rows={4}
                 />
@@ -273,7 +317,7 @@ export function BotFormDialog({
                 disabled={busy}
               />
               <label className="bot-form-field">
-                <span>Works on</span>
+                <span>{t("bots.form.worksOn")}</span>
                 <select
                   className="bot-form-works-on"
                   value={values.worksOn}
@@ -281,13 +325,12 @@ export function BotFormDialog({
                 >
                   {BOT_WORKS_ON_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      {t(WORKS_ON_LABEL_KEYS[option.value])}
                     </option>
                   ))}
                 </select>
                 <small className="bot-form-hint">
-                  {BOT_WORKS_ON_OPTIONS.find((option) => option.value === values.worksOn)
-                    ?.description ?? ""}
+                  {t(WORKS_ON_DESCRIPTION_KEYS[values.worksOn])}
                 </small>
               </label>
               {capacity && !capacity.available ? (
@@ -298,7 +341,7 @@ export function BotFormDialog({
               {values.worksOn === "own_desktop" ? (
                 <>
                   <label className="bot-form-field">
-                    <span>Computer execution</span>
+                    <span>{t("bots.form.computerExecution")}</span>
                     <select
                       value={values.executionEnvironment?.backend || "legacy"}
                       onChange={(event) =>
@@ -315,13 +358,12 @@ export function BotFormDialog({
                         })
                       }
                     >
-                      <option value="legacy">Desktop tools only (current behavior)</option>
-                      <option value="bot-desktop">All work in its Docker / Podman computer</option>
-                      <option value="cua">All work in a Cua Space</option>
+                      <option value="legacy">{t("bots.form.execution.legacy")}</option>
+                      <option value="bot-desktop">{t("bots.form.execution.botDesktop")}</option>
+                      <option value="cua">{t("bots.form.execution.cua")}</option>
                     </select>
                     <small className="bot-form-hint">
-                      Commands, files and browser work share one computer. Unsupported host tools
-                      are unavailable.
+                      {t("bots.form.computerExecutionHint")}
                       {capacity?.available && values.executionEnvironment?.backend === "bot-desktop"
                         ? ` ${describeTaskComputerCapacity(capacity)}`
                         : null}
@@ -330,7 +372,7 @@ export function BotFormDialog({
                   {values.executionEnvironment ? (
                     <>
                       <label className="bot-form-field">
-                        <span>Keep this computer</span>
+                        <span>{t("bots.form.keepComputer")}</span>
                         <select
                           value={values.executionEnvironment.lifetime}
                           onChange={(event) =>
@@ -343,14 +385,15 @@ export function BotFormDialog({
                             })
                           }
                         >
-                          <option value="persistent">Across this bot's tasks</option>
-                          <option value="task">Fresh computer for each task</option>
+                          <option value="persistent">{t("bots.form.lifetime.persistent")}</option>
+                          <option value="task">{t("bots.form.lifetime.task")}</option>
                         </select>
                       </label>
                       {values.executionEnvironment.backend === "cua" ? (
                         <label className="bot-form-field">
                           <span>
-                            Existing Space <small>optional</small>
+                            {t("bots.form.existingSpace")}{" "}
+                            <small>{t("bots.common.optional")}</small>
                           </span>
                           <input
                             value={values.executionEnvironment.space || ""}
@@ -363,17 +406,14 @@ export function BotFormDialog({
                                 },
                               })
                             }
-                            placeholder="Space ID; leave empty to create one"
+                            placeholder={t("bots.form.spacePlaceholder")}
                           />
-                          <small className="bot-form-hint">
-                            Requires Cua Spaces and a Linux Space with Python and Chromium. Existing
-                            Spaces are retained.
-                          </small>
+                          <small className="bot-form-hint">{t("bots.form.spaceHint")}</small>
                         </label>
                       ) : null}
                       <label className="bot-form-field">
                         <span>
-                          Input files <small>one workspace path per line</small>
+                          {t("bots.form.inputFiles")} <small>{t("bots.form.inputFilesHint")}</small>
                         </span>
                         <textarea
                           value={values.executionEnvironment.inputPaths.join("\n")}
@@ -389,7 +429,8 @@ export function BotFormDialog({
                       </label>
                       <label className="bot-form-field">
                         <span>
-                          Result files <small>one guest path per line</small>
+                          {t("bots.form.resultFiles")}{" "}
+                          <small>{t("bots.form.resultFilesHint")}</small>
                         </span>
                         <textarea
                           value={values.executionEnvironment.outputPaths.join("\n")}
@@ -402,10 +443,7 @@ export function BotFormDialog({
                             })
                           }
                         />
-                        <small className="bot-form-hint">
-                          Selected results are saved before a fresh computer is deleted. Other files
-                          on that computer are discarded.
-                        </small>
+                        <small className="bot-form-hint">{t("bots.form.resultsHint")}</small>
                       </label>
                     </>
                   ) : null}
@@ -415,7 +453,7 @@ export function BotFormDialog({
               values.executionEnvironment?.backend !== "cua" ? (
                 <label className="bot-form-field">
                   <span>
-                    Runs on <small>optional</small>
+                    {t("bots.form.runsOn")} <small>{t("bots.common.optional")}</small>
                   </span>
                   <input
                     className="bot-form-desktop-host"
@@ -423,21 +461,17 @@ export function BotFormDialog({
                     spellCheck={false}
                     value={values.desktopHost}
                     onChange={(event) => set({ desktopHost: event.target.value })}
-                    placeholder="This computer"
+                    placeholder={t("bots.form.runsOnPlaceholder")}
                     maxLength={100}
                   />
-                  <small className="bot-form-hint">
-                    Leave empty for this computer, or enter an SSH host from your SSH config (like
-                    my-server) to run the desktop on your own server with Docker. Run "ssh
-                    my-server" once first so CoWork can trust it.
-                  </small>
+                  <small className="bot-form-hint">{t("bots.form.runsOnHint")}</small>
                 </label>
               ) : null}
               {values.worksOn === "own_desktop" &&
               values.executionEnvironment?.backend !== "cua" ? (
                 <label className="bot-form-field">
                   <span>
-                    Shared desktop <small>optional</small>
+                    {t("bots.form.sharedDesktop")} <small>{t("bots.common.optional")}</small>
                   </span>
                   <input
                     className="bot-form-desktop-group"
@@ -445,19 +479,15 @@ export function BotFormDialog({
                     spellCheck={false}
                     value={values.desktopGroup}
                     onChange={(event) => set({ desktopGroup: event.target.value })}
-                    placeholder="Its own desktop"
+                    placeholder={t("bots.form.sharedDesktopPlaceholder")}
                     maxLength={40}
                   />
-                  <small className="bot-form-hint">
-                    Leave empty for a desktop only this bot uses. Bots with the same name here share
-                    one desktop: its files, browser and sign-ins, so any of them can act as the
-                    others there.
-                  </small>
+                  <small className="bot-form-hint">{t("bots.form.sharedDesktopHint")}</small>
                 </label>
               ) : null}
               {values.worksOn === "own_desktop" ? (
                 <label className="bot-form-field">
-                  <span>Network</span>
+                  <span>{t("bots.form.network")}</span>
                   <select
                     className="bot-form-desktop-network"
                     value={values.desktopNetwork}
@@ -467,20 +497,18 @@ export function BotFormDialog({
                   >
                     {BOT_DESKTOP_NETWORK_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
-                        {option.label}
+                        {t(DESKTOP_NETWORK_LABEL_KEYS[option.value])}
                       </option>
                     ))}
                   </select>
                   <small className="bot-form-hint">
-                    {BOT_DESKTOP_NETWORK_OPTIONS.find(
-                      (option) => option.value === values.desktopNetwork,
-                    )?.description ?? ""}{" "}
-                    A shared desktop uses the narrowest setting of its bots.
+                    {t(DESKTOP_NETWORK_DESCRIPTION_KEYS[values.desktopNetwork])}{" "}
+                    {t("bots.form.networkSharedHint")}
                   </small>
                 </label>
               ) : null}
               <label className="bot-form-field">
-                <span>Files</span>
+                <span>{t("bots.form.files")}</span>
                 <select
                   className="bot-form-file-access"
                   value={values.fileAccess}
@@ -488,13 +516,12 @@ export function BotFormDialog({
                 >
                   {BOT_FILE_ACCESS_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      {t(FILE_ACCESS_LABEL_KEYS[option.value])}
                     </option>
                   ))}
                 </select>
                 <small className="bot-form-hint">
-                  {BOT_FILE_ACCESS_OPTIONS.find((option) => option.value === values.fileAccess)
-                    ?.description ?? ""}
+                  {t(FILE_ACCESS_DESCRIPTION_KEYS[values.fileAccess])}
                 </small>
               </label>
             </>
@@ -515,7 +542,7 @@ export function BotFormDialog({
               onClick={onDelete}
               disabled={loading || busy || unavailable}
             >
-              Delete bot
+              {t("bots.common.deleteBot")}
             </button>
           ) : footnote ? (
             <span className="bot-form-footnote">{footnote}</span>
@@ -528,7 +555,7 @@ export function BotFormDialog({
                 onClick={onMoreSettings}
                 disabled={loading || busy || unavailable}
               >
-                More settings
+                {t("bots.form.moreSettings")}
               </button>
             )}
             <button
@@ -537,7 +564,7 @@ export function BotFormDialog({
               onClick={requestClose}
               disabled={busy}
             >
-              Cancel
+              {t("bots.common.cancel")}
             </button>
             <button
               type="submit"

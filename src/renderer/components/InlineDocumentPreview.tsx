@@ -1,3 +1,6 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate, type Translator } from "../i18n/catalog";
 import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -46,7 +49,7 @@ function htmlToText(html: string): string {
   }
 }
 
-function getTypeLabel(type: SupportedDocumentType): string {
+function getTypeLabel(type: SupportedDocumentType, t: Translator): string {
   switch (type) {
     case "pdf":
       return "PDF";
@@ -58,10 +61,10 @@ function getTypeLabel(type: SupportedDocumentType): string {
     case "latex":
       return "LaTeX";
     case "code":
-      return "Code";
+      return t("inlinePreview.code");
     case "text":
     default:
-      return "Text";
+      return t("inlinePreview.text");
   }
 }
 
@@ -86,6 +89,7 @@ export function InlineDocumentPreview({
   onOpenViewer,
 }: InlineDocumentPreviewProps) {
   const readFile = usePreviewFileReader();
+  const { t, language } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
@@ -110,12 +114,12 @@ export function InlineDocumentPreview({
         const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
-          setError(response.error || "Failed to load preview");
+          setError(response.error || translate(getLanguage(), "inlinePreview.documentLoadFailed"));
           return;
         }
         const docType = response.data.fileType;
         if (!isDocumentType(docType)) {
-          setError("File type is not available for inline document preview.");
+          setError(translate(getLanguage(), "inlinePreview.documentUnsupported"));
           return;
         }
 
@@ -137,7 +141,11 @@ export function InlineDocumentPreview({
         );
       } catch (e: unknown) {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : "Failed to load preview");
+        setError(
+          e instanceof Error
+            ? e.message
+            : translate(getLanguage(), "inlinePreview.documentLoadFailed"),
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -157,7 +165,7 @@ export function InlineDocumentPreview({
   const preview = useMemo(() => {
     const normalized = String(content || "").trim();
     if (!normalized) {
-      return { text: "No previewable text extracted.", truncated: false };
+      return { text: "", truncated: false };
     }
     if (normalized.length <= PREVIEW_MAX_CHARS) {
       return { text: normalized, truncated: false };
@@ -182,15 +190,15 @@ export function InlineDocumentPreview({
 
   if (loading) {
     return (
-      <div className="inline-document-preview">
-        <div className="inline-document-loading">Loading document…</div>
+      <div lang={language} className="inline-document-preview">
+        <div className="inline-document-loading">{t("documentEditor.loadingModal")}</div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="inline-document-preview">
+      <div lang={language} className="inline-document-preview">
         <div className="inline-document-error">{error}</div>
       </div>
     );
@@ -198,11 +206,11 @@ export function InlineDocumentPreview({
 
   if (!fileType) return null;
 
-  const subtitle = [getTypeLabel(fileType), formatFileSize(size)].filter(Boolean).join(" • ");
+  const subtitle = [getTypeLabel(fileType, t), formatFileSize(size)].filter(Boolean).join(" • ");
   const hasPdfThumbnail = fileType === "pdf" && typeof pdfThumbnailDataUrl === "string";
 
   return (
-    <div className="inline-document-preview">
+    <div lang={language} className="inline-document-preview">
       <div className="inline-document-header">
         <div className="inline-document-header-left">
           <div className={`inline-document-icon inline-document-icon-${fileType}`}>
@@ -224,7 +232,11 @@ export function InlineDocumentPreview({
         </div>
 
         <div className="inline-document-header-actions">
-          <button className="inline-document-action-btn" onClick={handleOpen} title="Open preview">
+          <button
+            className="inline-document-action-btn"
+            onClick={handleOpen}
+            title={t("inlinePreview.open")}
+          >
             <svg
               width="16"
               height="16"
@@ -247,13 +259,13 @@ export function InlineDocumentPreview({
           className="inline-document-thumbnail-button"
           type="button"
           onClick={handleOpen}
-          title="Open PDF preview"
-          aria-label="Open PDF preview"
+          title={t("inlinePreview.openPdf")}
+          aria-label={t("inlinePreview.openPdf")}
         >
           <div className="inline-document-thumbnail-wrap">
             <img
               src={pdfThumbnailDataUrl || ""}
-              alt={`${fileName} first page`}
+              alt={t("inlinePreview.firstPage", { name: fileName })}
               className="inline-document-thumbnail-image"
             />
           </div>
@@ -261,15 +273,15 @@ export function InlineDocumentPreview({
       ) : fileType === "markdown" ? (
         <div className="inline-document-markdown markdown-content">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownTableComponents}>
-            {preview.text}
+            {preview.text || t("inlinePreview.noText")}
           </ReactMarkdown>
         </div>
       ) : (
-        <pre className="inline-document-content">{preview.text}</pre>
+        <pre className="inline-document-content">{preview.text || t("inlinePreview.noText")}</pre>
       )}
       {!hasPdfThumbnail && preview.truncated && (
         <div className="inline-document-truncated">
-          Showing first {PREVIEW_MAX_CHARS.toLocaleString()} characters
+          {t("inlinePreview.truncated", { count: PREVIEW_MAX_CHARS.toLocaleString() })}
         </div>
       )}
     </div>

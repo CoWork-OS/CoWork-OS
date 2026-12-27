@@ -81,6 +81,9 @@ import {
   buildBrowserAskMessage,
 } from "./BrowserWorkbench/browser-page-send";
 import { useBrowserSettings } from "../hooks/useBrowserSettings";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import "./artifact-viewers.css";
 
 type BrowserWorkbenchMode = "sidebar" | "fullscreen";
@@ -112,7 +115,8 @@ type BrowserViewportOverride = {
   width: number;
   height: number;
   mobile: boolean;
-  label: string;
+  labelKey?: CatalogStringKey;
+  label?: string;
 };
 type YouTubeAskSource = {
   videoId: string;
@@ -254,10 +258,45 @@ function formatYouTubeTimestamp(ms: number): string {
 }
 
 const VIEWPORT_PRESETS = [
-  { label: "Desktop", width: 1440, height: 900, mobile: false, icon: Monitor },
-  { label: "Tablet", width: 768, height: 1024, mobile: true, icon: Tablet },
-  { label: "Mobile", width: 390, height: 844, mobile: true, icon: Smartphone },
-] satisfies Array<BrowserViewportOverride & { icon: LucideIcon }>;
+  {
+    labelKey: "browserWorkbench.workbench.viewport.desktop",
+    width: 1440,
+    height: 900,
+    mobile: false,
+    icon: Monitor,
+  },
+  {
+    labelKey: "browserWorkbench.workbench.viewport.tablet",
+    width: 768,
+    height: 1024,
+    mobile: true,
+    icon: Tablet,
+  },
+  {
+    labelKey: "browserWorkbench.workbench.viewport.mobile",
+    width: 390,
+    height: 844,
+    mobile: true,
+    icon: Smartphone,
+  },
+] satisfies Array<
+  BrowserViewportOverride & {
+    labelKey: CatalogStringKey;
+    icon: LucideIcon;
+  }
+>;
+
+function viewportLabel(language: SupportedLanguage, viewport: BrowserViewportOverride): string {
+  if (viewport.labelKey) return translate(language, viewport.labelKey);
+  if (viewport.label) return viewport.label;
+  return translate(
+    language,
+    viewport.mobile
+      ? "browserWorkbench.workbench.viewport.agentMobile"
+      : "browserWorkbench.workbench.viewport.agentDesktop",
+    { width: viewport.width, height: viewport.height },
+  );
+}
 
 export function BrowserWorkbenchView({
   taskId,
@@ -277,6 +316,7 @@ export function BrowserWorkbenchView({
   pendingApproval,
   onApprovalRespond,
 }: BrowserWorkbenchViewProps) {
+  const { language, t } = useTranslation();
   const initialNavigationUrl = normalizeUrl(initialUrl || "");
   const {
     settings: browserSettings,
@@ -399,7 +439,7 @@ export function BrowserWorkbenchView({
   const [controlledViewport, setControlledViewport] = useState<BrowserViewportOverride | null>(
     null,
   );
-  const [toolbarNotice, setToolbarNotice] = useState("");
+  const [toolbarNotice, setToolbarNotice] = useState<string | BrowserViewportOverride>("");
   const [annotationDraft, setAnnotationDraft] = useState<BrowserAnnotationDraft | null>(null);
   const [annotationMessage, setAnnotationMessage] = useState("");
   const [annotationSaving, setAnnotationSaving] = useState(false);
@@ -432,8 +472,23 @@ export function BrowserWorkbenchView({
         : webviewSize,
     [controlledViewport, webviewSize],
   );
+  const viewports = useMemo(
+    () =>
+      VIEWPORT_PRESETS.map((preset) => ({
+        ...preset,
+        label: t(preset.labelKey),
+      })),
+    [t],
+  );
+  const controlledViewportLabel = controlledViewport && viewportLabel(language, controlledViewport);
+  // Preserve the original viewport names in annotation metadata, independent of UI language.
+  const annotationViewportLabel = controlledViewport
+    ? viewportLabel("en", controlledViewport)
+    : undefined;
   const fullscreenLabel =
-    mode === "fullscreen" ? "Exit full screen" : "Open browser workbench in full screen";
+    mode === "fullscreen"
+      ? t("browserWorkbench.workbench.fullscreenExit")
+      : t("browserWorkbench.workbench.fullscreenOpen");
   const visibleWebviewSize =
     viewportSize && viewportSize.width > 0 && viewportSize.height > 0 ? viewportSize : null;
   const liveAnnotationOverlayTarget = liveAnnotationTarget || liveAnnotationHover;
@@ -500,7 +555,9 @@ export function BrowserWorkbenchView({
     if (!initialUrl) return;
     const normalized = normalizeUrl(initialUrl);
     if (!normalized) {
-      setToolbarNotice("Only http:// and https:// URLs are supported");
+      setToolbarNotice(
+        translate(getLanguage(), "browserWorkbench.workbench.notice.urlsUnsupported"),
+      );
       return;
     }
     const existing = tabs.find((tab) => tab.url === normalized || tab.initialUrl === normalized);
@@ -563,7 +620,9 @@ export function BrowserWorkbenchView({
   }, []);
 
   const handleGuardFailed = useCallback((tabId: string) => {
-    if (tabId) setToolbarNotice("Browser network guards could not be installed.");
+    if (tabId) {
+      setToolbarNotice(translate(getLanguage(), "browserWorkbench.workbench.notice.guardsFailed"));
+    }
   }, []);
 
   // Main-process tab commands: tabs opened by pages and tools, tool tab switches and closes.
@@ -791,7 +850,9 @@ export function BrowserWorkbenchView({
     (nextUrl = urlText) => {
       const normalized = normalizeUrl(nextUrl);
       if (!normalized) {
-        setToolbarNotice("Only http:// and https:// URLs are supported");
+        setToolbarNotice(
+          translate(getLanguage(), "browserWorkbench.workbench.notice.urlsUnsupported"),
+        );
         return;
       }
       setToolbarNotice("");
@@ -1132,8 +1193,14 @@ export function BrowserWorkbenchView({
   const copySnapshotRef = useCallback((ref: string) => {
     void navigator.clipboard
       ?.writeText(ref)
-      .then(() => setToolbarNotice(`Copied ${ref}`))
-      .catch(() => setToolbarNotice("Copy failed"));
+      .then(() =>
+        setToolbarNotice(
+          translate(getLanguage(), "browserWorkbench.workbench.notice.copiedRef", { ref }),
+        ),
+      )
+      .catch(() =>
+        setToolbarNotice(translate(getLanguage(), "browserWorkbench.workbench.notice.copyFailed")),
+      );
   }, []);
 
   const retryActiveTab = useCallback(() => {
@@ -1144,14 +1211,22 @@ export function BrowserWorkbenchView({
   const openUrlExternal = useCallback(async (url: string) => {
     const externalUrl = getExternalBrowserUrl(url);
     if (!externalUrl) {
-      setToolbarNotice("No external page");
+      setToolbarNotice(
+        translate(getLanguage(), "browserWorkbench.workbench.notice.noExternalPage"),
+      );
       return;
     }
     try {
       await window.electronAPI.openExternal(externalUrl);
-      setToolbarNotice("Opened externally");
+      setToolbarNotice(
+        translate(getLanguage(), "browserWorkbench.workbench.notice.openedExternally"),
+      );
     } catch (error) {
-      setToolbarNotice(error instanceof Error ? error.message : "Open failed");
+      setToolbarNotice(
+        error instanceof Error
+          ? error.message
+          : translate(getLanguage(), "browserWorkbench.workbench.notice.openFailed"),
+      );
     }
   }, []);
 
@@ -1162,21 +1237,24 @@ export function BrowserWorkbenchView({
       getExternalBrowserUrl(activeUrl || "") ||
       getExternalBrowserUrl(urlText);
     if (!externalUrl) {
-      setToolbarNotice("No external page");
+      setToolbarNotice(
+        translate(getLanguage(), "browserWorkbench.workbench.notice.noExternalPage"),
+      );
       return;
     }
     try {
       await window.electronAPI.openExternal(externalUrl);
-      setToolbarNotice("Opened externally");
+      setToolbarNotice(
+        translate(getLanguage(), "browserWorkbench.workbench.notice.openedExternally"),
+      );
     } catch (error) {
-      setToolbarNotice(error instanceof Error ? error.message : "Open failed");
+      setToolbarNotice(
+        error instanceof Error
+          ? error.message
+          : translate(getLanguage(), "browserWorkbench.workbench.notice.openFailed"),
+      );
     }
   }, [activeUrl, urlText]);
-
-  const applyViewportPreset = useCallback((preset: BrowserViewportOverride) => {
-    setControlledViewport(preset);
-    setToolbarNotice(preset.label);
-  }, []);
 
   const resizeAnnotationCanvas = useCallback(() => {
     const image = annotationImageRef.current;
@@ -1261,15 +1339,27 @@ export function BrowserWorkbenchView({
   }, [annotationDraft, resizeAnnotationCanvas]);
 
   const createAnnotatedDataUrl = useCallback(async (): Promise<string> => {
-    if (!annotationDraft) throw new Error("No annotation is open.");
+    if (!annotationDraft) {
+      throw new Error(
+        translate(getLanguage(), "browserWorkbench.workbench.annotation.errorNoOpen"),
+      );
+    }
     const image = annotationImageRef.current;
     const overlay = annotationCanvasRef.current;
-    if (!image || !overlay) throw new Error("Annotation surface is not ready.");
+    if (!image || !overlay) {
+      throw new Error(
+        translate(getLanguage(), "browserWorkbench.workbench.annotation.errorSurfaceNotReady"),
+      );
+    }
     const output = document.createElement("canvas");
     output.width = image.naturalWidth || annotationDraft.width || overlay.width;
     output.height = image.naturalHeight || annotationDraft.height || overlay.height;
     const context = output.getContext("2d");
-    if (!context) throw new Error("Annotation export is not available.");
+    if (!context) {
+      throw new Error(
+        translate(getLanguage(), "browserWorkbench.workbench.annotation.errorExportUnavailable"),
+      );
+    }
     context.drawImage(image, 0, 0, output.width, output.height);
     context.drawImage(overlay, 0, 0, output.width, output.height);
     return output.toDataURL("image/png");
@@ -1278,7 +1368,9 @@ export function BrowserWorkbenchView({
   const saveAnnotation = useCallback(
     async (sendToAgent: boolean) => {
       if (!annotationDraft || !workspaceId || !workspacePath) {
-        setAnnotationError("Open a writable workspace to save an annotation.");
+        setAnnotationError(
+          translate(getLanguage(), "browserWorkbench.workbench.annotation.errorNotWritable"),
+        );
         return;
       }
       setAnnotationSaving(true);
@@ -1297,7 +1389,11 @@ export function BrowserWorkbenchView({
           ],
         });
         const saved = imported?.[0];
-        if (!saved) throw new Error("Annotation could not be saved.");
+        if (!saved) {
+          throw new Error(
+            translate(getLanguage(), "browserWorkbench.workbench.annotation.errorCouldNotSave"),
+          );
+        }
         const fullPath = `${workspacePath.replace(/\/$/, "")}/${saved.relativePath}`;
         if (sendToAgent && onSendMessage) {
           const typedNote = annotationMessage.trim();
@@ -1318,15 +1414,31 @@ export function BrowserWorkbenchView({
             typedNote ? undefined : BROWSER_PAGE_SEND,
           );
           if (sent === false) {
-            setAnnotationError("The screenshot was saved. Your message was not sent.");
+            setAnnotationError(
+              translate(
+                getLanguage(),
+                "browserWorkbench.workbench.annotation.screenshotSavedNotSent",
+              ),
+            );
             return;
           }
         }
         setAnnotationDraft(null);
         setAnnotationMessage("");
-        setToolbarNotice(sendToAgent && onSendMessage ? "Annotation sent" : "Annotation saved");
+        setToolbarNotice(
+          translate(
+            getLanguage(),
+            sendToAgent && onSendMessage
+              ? "browserWorkbench.workbench.annotation.sent"
+              : "browserWorkbench.workbench.annotation.saved",
+          ),
+        );
       } catch (error) {
-        setAnnotationError(error instanceof Error ? error.message : "Annotation failed");
+        setAnnotationError(
+          error instanceof Error
+            ? error.message
+            : translate(getLanguage(), "browserWorkbench.workbench.annotation.failed"),
+        );
       } finally {
         setAnnotationSaving(false);
       }
@@ -1345,11 +1457,20 @@ export function BrowserWorkbenchView({
   const captureScreenshot = useCallback(
     async (mode: "screenshot" | "annotation") => {
       if (!workspacePath) {
-        setToolbarNotice("Open a workspace to capture");
+        setToolbarNotice(
+          translate(getLanguage(), "browserWorkbench.workbench.screenshot.openWorkspace"),
+        );
         return;
       }
       const prefix = mode === "annotation" ? "browser-annotation-source" : "browser-screenshot";
-      setToolbarNotice(mode === "annotation" ? "Capturing..." : "Saving...");
+      setToolbarNotice(
+        translate(
+          getLanguage(),
+          mode === "annotation"
+            ? "browserWorkbench.workbench.screenshot.capturing"
+            : "browserWorkbench.workbench.screenshot.saving",
+        ),
+      );
       const result = await window.electronAPI.captureBrowserWorkbenchScreenshot?.({
         taskId,
         sessionId,
@@ -1360,7 +1481,9 @@ export function BrowserWorkbenchView({
       if (result?.success) {
         if (mode === "annotation") {
           if (!result.dataUrl) {
-            setToolbarNotice("Capture failed");
+            setToolbarNotice(
+              translate(getLanguage(), "browserWorkbench.workbench.screenshot.failed"),
+            );
             return;
           }
           setAnnotationDraft({
@@ -1374,10 +1497,12 @@ export function BrowserWorkbenchView({
           setAnnotationError("");
           setToolbarNotice("");
         } else {
-          setToolbarNotice("Screenshot saved");
+          setToolbarNotice(translate(getLanguage(), "browserWorkbench.workbench.screenshot.saved"));
         }
       } else {
-        setToolbarNotice(result?.error || "Capture failed");
+        setToolbarNotice(
+          result?.error || translate(getLanguage(), "browserWorkbench.workbench.screenshot.failed"),
+        );
       }
     },
     [sessionId, taskId, workspacePath],
@@ -1446,7 +1571,7 @@ export function BrowserWorkbenchView({
                       width: visibleWebviewSize.width,
                       height: visibleWebviewSize.height,
                       mobile: controlledViewport?.mobile,
-                      label: controlledViewport?.label,
+                      label: annotationViewportLabel,
                     }
                   : target.viewport,
               } satisfies BrowserAnnotationTargetRef,
@@ -1456,7 +1581,14 @@ export function BrowserWorkbenchView({
         return annotationViewportMatches(target, visibleWebviewSize) ? [annotation] : [];
       }),
     );
-  }, [activeUrl, controlledViewport, sessionId, taskId, visibleWebviewSize]);
+  }, [
+    activeUrl,
+    annotationViewportLabel,
+    controlledViewport,
+    sessionId,
+    taskId,
+    visibleWebviewSize,
+  ]);
 
   useEffect(() => {
     void loadBrowserAnnotations();
@@ -1480,12 +1612,12 @@ export function BrowserWorkbenchView({
             width: visibleWebviewSize.width,
             height: visibleWebviewSize.height,
             mobile: controlledViewport?.mobile,
-            label: controlledViewport?.label,
+            label: annotationViewportLabel,
           }
         : undefined,
       ...target,
     }),
-    [activeUrl, controlledViewport, title, urlText, visibleWebviewSize],
+    [activeUrl, annotationViewportLabel, controlledViewport, title, urlText, visibleWebviewSize],
   );
 
   const inspectLiveAnnotationPoint = useCallback(
@@ -1515,7 +1647,11 @@ export function BrowserWorkbenchView({
         setLiveAnnotationHover(nextTarget);
         return nextTarget;
       } catch (error) {
-        setLiveAnnotationError(error instanceof Error ? error.message : "Inspection failed.");
+        setLiveAnnotationError(
+          error instanceof Error
+            ? error.message
+            : translate(getLanguage(), "browserWorkbench.workbench.annotation.inspectionFailed"),
+        );
         return null;
       }
     },
@@ -1580,7 +1716,9 @@ export function BrowserWorkbenchView({
         .catch(() => null);
       setAnnotationArea(null);
       if (!result?.success || !result.area) {
-        setLiveAnnotationError("Nothing to annotate in that area.");
+        setLiveAnnotationError(
+          translate(getLanguage(), "browserWorkbench.workbench.annotation.nothingInArea"),
+        );
         return;
       }
       const elements = result.area.elements || [];
@@ -1632,11 +1770,15 @@ export function BrowserWorkbenchView({
     async (sendToAgent: boolean) => {
       const body = liveAnnotationText.trim();
       if (!liveAnnotationTarget || !body) {
-        setLiveAnnotationError("Add a note for this annotation.");
+        setLiveAnnotationError(
+          translate(getLanguage(), "browserWorkbench.workbench.annotation.noteRequired"),
+        );
         return;
       }
       if (!window.electronAPI.createAnnotation) {
-        setLiveAnnotationError("Annotations are not available in this build.");
+        setLiveAnnotationError(
+          translate(getLanguage(), "browserWorkbench.workbench.annotation.unavailable"),
+        );
         return;
       }
       setLiveAnnotationSaving(true);
@@ -1726,7 +1868,7 @@ export function BrowserWorkbenchView({
         });
         await loadBrowserAnnotations();
         cancelLiveAnnotationTarget();
-        setToolbarNotice("Annotation saved");
+        setToolbarNotice(translate(getLanguage(), "browserWorkbench.workbench.annotation.saved"));
         if (sendToAgent && onSendMessage) {
           const sent = await onSendMessage(
             `Address annotation ${created.id}: ${body}${changeList ? `\n${changeList}` : ""}`,
@@ -1735,11 +1877,20 @@ export function BrowserWorkbenchView({
             changeList ? BROWSER_PAGE_SEND : undefined,
           );
           setToolbarNotice(
-            sent === false ? "Annotation saved. Message not sent." : "Annotation sent",
+            translate(
+              getLanguage(),
+              sent === false
+                ? "browserWorkbench.workbench.annotation.savedNotSent"
+                : "browserWorkbench.workbench.annotation.sent",
+            ),
           );
         }
       } catch (error) {
-        setLiveAnnotationError(error instanceof Error ? error.message : "Annotation failed.");
+        setLiveAnnotationError(
+          error instanceof Error
+            ? error.message
+            : translate(getLanguage(), "browserWorkbench.workbench.annotation.failedPeriod"),
+        );
       } finally {
         setLiveAnnotationSaving(false);
       }
@@ -1787,14 +1938,14 @@ export function BrowserWorkbenchView({
       if (event.taskId !== taskId || event.sessionId !== sessionId) return;
       const width = Math.max(320, Math.round(event.width || 0));
       const height = Math.max(320, Math.round(event.height || 0));
-      const label = event.label || `${event.mobile ? "Mobile" : "Desktop"} ${width}x${height}`;
-      setControlledViewport({
+      const viewport = {
         width,
         height,
         mobile: event.mobile === true,
-        label,
-      });
-      setToolbarNotice(label);
+        label: event.label,
+      };
+      setControlledViewport(viewport);
+      setToolbarNotice(viewport);
     });
     return () => {
       unsubscribe?.();
@@ -1853,15 +2004,21 @@ export function BrowserWorkbenchView({
       const question = (questionOverride || youtubeQuestion).trim();
       const currentUrl = activeUrlRef.current || activeUrl || urlText;
       if (!workspaceId) {
-        setYoutubeAskResult({ error: "Open a workspace first." });
+        setYoutubeAskResult({
+          error: translate(getLanguage(), "browserWorkbench.workbench.youtube.errorOpenWorkspace"),
+        });
         return;
       }
       if (!currentUrl || !getYouTubeVideoId(currentUrl)) {
-        setYoutubeAskResult({ error: "Open a YouTube video first." });
+        setYoutubeAskResult({
+          error: translate(getLanguage(), "browserWorkbench.workbench.youtube.errorOpenVideo"),
+        });
         return;
       }
       if (!question) {
-        setYoutubeAskResult({ error: "Ask a question first." });
+        setYoutubeAskResult({
+          error: translate(getLanguage(), "browserWorkbench.workbench.youtube.errorAskQuestion"),
+        });
         return;
       }
       setYoutubeAskBusy(true);
@@ -1873,9 +2030,18 @@ export function BrowserWorkbenchView({
           question,
           limit: 8,
         });
-        setYoutubeAskResult(result || { error: "No result returned." });
+        setYoutubeAskResult(
+          result || {
+            error: translate(getLanguage(), "browserWorkbench.workbench.youtube.errorNoResult"),
+          },
+        );
       } catch (error) {
-        setYoutubeAskResult({ error: error instanceof Error ? error.message : "Ask failed." });
+        setYoutubeAskResult({
+          error:
+            error instanceof Error
+              ? error.message
+              : translate(getLanguage(), "browserWorkbench.workbench.youtube.errorAskFailed"),
+        });
       } finally {
         setYoutubeAskBusy(false);
       }
@@ -1909,6 +2075,7 @@ export function BrowserWorkbenchView({
       className={`browser-workbench browser-workbench-${mode}${
         !activeUrl ? " browser-workbench-newtab-mode" : ""
       }`}
+      lang={language}
     >
       <header className="browser-workbench-header">
         <TabStrip
@@ -1953,8 +2120,8 @@ export function BrowserWorkbenchView({
             type="button"
             className="browser-workbench-icon-btn"
             onClick={onClose}
-            title="Close browser workbench"
-            aria-label="Close browser workbench"
+            title={t("browserWorkbench.workbench.closeWorkbench")}
+            aria-label={t("browserWorkbench.workbench.closeWorkbench")}
           >
             <X size={17} strokeWidth={2.2} aria-hidden="true" />
           </button>
@@ -1967,8 +2134,8 @@ export function BrowserWorkbenchView({
             className="browser-workbench-nav-btn"
             onClick={() => runWebviewCommand("goBack")}
             disabled={!activeTab.canGoBack}
-            title="Back"
-            aria-label="Back"
+            title={t("browserWorkbench.common.back")}
+            aria-label={t("browserWorkbench.common.back")}
           >
             <ArrowLeft size={16} strokeWidth={2.2} aria-hidden="true" />
           </button>
@@ -1977,8 +2144,8 @@ export function BrowserWorkbenchView({
             className="browser-workbench-nav-btn"
             onClick={() => runWebviewCommand("goForward")}
             disabled={!activeTab.canGoForward}
-            title="Forward"
-            aria-label="Forward"
+            title={t("browserWorkbench.common.forward")}
+            aria-label={t("browserWorkbench.common.forward")}
           >
             <ArrowRight size={16} strokeWidth={2.2} aria-hidden="true" />
           </button>
@@ -1986,8 +2153,16 @@ export function BrowserWorkbenchView({
             type="button"
             className="browser-workbench-nav-btn"
             onClick={() => runWebviewCommand(isLoading ? "stop" : "reload")}
-            title={isLoading ? "Stop" : "Reload"}
-            aria-label={isLoading ? "Stop" : "Reload"}
+            title={
+              isLoading
+                ? t("browserWorkbench.workbench.nav.stop")
+                : t("browserWorkbench.common.reload")
+            }
+            aria-label={
+              isLoading
+                ? t("browserWorkbench.workbench.nav.stop")
+                : t("browserWorkbench.common.reload")
+            }
             disabled={!activeUrl}
           >
             {isLoading ? (
@@ -2007,7 +2182,11 @@ export function BrowserWorkbenchView({
           onNavigate={(url) => navigate(url)}
           onSwitchTab={activateTab}
           onUnsupported={(scheme) =>
-            setToolbarNotice(`"${scheme}:" addresses can't open in the in-app browser`)
+            setToolbarNotice(
+              translate(getLanguage(), "browserWorkbench.workbench.notice.unsupportedScheme", {
+                scheme,
+              }),
+            )
           }
           onResetZoom={() => tabHandlesRef.current.get(activeTabId)?.setZoomLevel(0)}
           onEngineChange={(engine) => void saveBrowserSettings({ searchEngine: engine })}
@@ -2020,10 +2199,14 @@ export function BrowserWorkbenchView({
             className="browser-workbench-size-chip"
             onClick={() => {
               setControlledViewport(null);
-              setToolbarNotice("Fit to panel");
+              setToolbarNotice(
+                translate(getLanguage(), "browserWorkbench.workbench.viewport.fitToPanel"),
+              );
             }}
-            title={`${controlledViewport.label || "Custom size"}: back to fit to panel`}
-            aria-label="Return to automatic page size"
+            title={t("browserWorkbench.workbench.viewport.chipTitle", {
+              label: controlledViewportLabel || t("browserWorkbench.workbench.viewport.customSize"),
+            })}
+            aria-label={t("browserWorkbench.workbench.viewport.autoSizeAria")}
           >
             {controlledViewport.width}×{controlledViewport.height}
             <X size={12} strokeWidth={2.2} aria-hidden="true" />
@@ -2032,7 +2215,9 @@ export function BrowserWorkbenchView({
         <div className="browser-workbench-right-actions">
           {toolbarNotice && (
             <span className="browser-workbench-toolbar-notice" role="status">
-              {toolbarNotice}
+              {typeof toolbarNotice === "string"
+                ? toolbarNotice
+                : viewportLabel(language, toolbarNotice)}
             </span>
           )}
           {activeIsYouTube && (
@@ -2040,8 +2225,8 @@ export function BrowserWorkbenchView({
               type="button"
               className={`browser-workbench-nav-btn ${youtubeAskOpen ? "is-active" : ""}`}
               onClick={() => setYoutubeAskOpen((current) => !current)}
-              title="Ask about this video"
-              aria-label="Ask video"
+              title={t("browserWorkbench.workbench.youtube.askTitle")}
+              aria-label={t("browserWorkbench.workbench.youtube.askAria")}
             >
               <Search size={16} strokeWidth={2} aria-hidden="true" />
             </button>
@@ -2052,15 +2237,22 @@ export function BrowserWorkbenchView({
             onClick={() => {
               setLiveAnnotationMode((current) => !current);
               cancelLiveAnnotationTarget();
-              setToolbarNotice(liveAnnotationMode ? "Annotation mode off" : "Annotating");
+              setToolbarNotice(
+                translate(
+                  getLanguage(),
+                  liveAnnotationMode
+                    ? "browserWorkbench.workbench.annotation.modeOff"
+                    : "browserWorkbench.workbench.annotation.modeOn",
+                ),
+              );
             }}
             disabled={!activeUrl && !liveAnnotationMode}
-            title="Comment on the page: click an element or drag an area"
-            aria-label="Annotate page element"
+            title={t("browserWorkbench.workbench.annotation.toolbarTitle")}
+            aria-label={t("browserWorkbench.workbench.annotation.toolbarAria")}
             aria-pressed={liveAnnotationMode}
           >
             <MessageSquarePlus size={15} strokeWidth={2} aria-hidden="true" />
-            <span>Annotate</span>
+            <span>{t("browserWorkbench.workbench.annotation.toolbarLabel")}</span>
           </button>
           <ToolbarMenu
             nativeMenu={nativeEngine}
@@ -2068,13 +2260,18 @@ export function BrowserWorkbenchView({
             colorScheme={browserSettings.colorScheme}
             onColorScheme={(colorScheme) => {
               void saveBrowserSettings({ colorScheme }).catch(() =>
-                setToolbarNotice("Could not save browser appearance"),
+                setToolbarNotice(
+                  translate(
+                    getLanguage(),
+                    "browserWorkbench.workbench.notice.appearanceSaveFailed",
+                  ),
+                ),
               );
             }}
-            viewports={VIEWPORT_PRESETS}
+            viewports={viewports}
             activeViewport={
               controlledViewport
-                ? VIEWPORT_PRESETS.find(
+                ? viewports.find(
                     (preset) =>
                       preset.width === controlledViewport.width &&
                       preset.height === controlledViewport.height,
@@ -2089,11 +2286,18 @@ export function BrowserWorkbenchView({
             onViewport={(viewport) => {
               if (!viewport) {
                 setControlledViewport(null);
-                setToolbarNotice("Fit to panel");
+                setToolbarNotice(
+                  translate(getLanguage(), "browserWorkbench.workbench.viewport.fitToPanel"),
+                );
                 return;
               }
-              const preset = VIEWPORT_PRESETS.find((entry) => entry.label === viewport.label);
-              if (preset) applyViewportPreset(preset);
+              const preset = VIEWPORT_PRESETS.find(
+                (entry) => entry.width === viewport.width && entry.height === viewport.height,
+              );
+              if (preset) {
+                setControlledViewport(preset);
+                setToolbarNotice(preset);
+              }
             }}
             onToggleSnapshotOverlay={() => setSnapshotOverlay((current) => !current)}
             onToggleDiagnostics={() => setDiagnosticsOpen((current) => !current)}
@@ -2138,21 +2342,23 @@ export function BrowserWorkbenchView({
             <input
               value={youtubeQuestion}
               onChange={(event) => setYoutubeQuestion(event.target.value)}
-              placeholder="Ask this video"
-              aria-label="Ask this video"
+              placeholder={t("browserWorkbench.workbench.youtube.askPlaceholder")}
+              aria-label={t("browserWorkbench.workbench.youtube.askPlaceholder")}
             />
             <button
               type="submit"
               className="browser-workbench-youtube-submit"
               disabled={youtubeAskBusy || !youtubeQuestion.trim()}
-              title="Ask"
-              aria-label="Ask"
+              title={t("browserWorkbench.workbench.youtube.askSubmit")}
+              aria-label={t("browserWorkbench.workbench.youtube.askSubmit")}
             >
               <ArrowUp size={15} strokeWidth={2.4} aria-hidden="true" />
             </button>
           </form>
           {youtubeAskBusy && (
-            <div className="browser-workbench-youtube-status">Reading transcript...</div>
+            <div className="browser-workbench-youtube-status">
+              {t("browserWorkbench.workbench.youtube.readingTranscript")}
+            </div>
           )}
           {youtubeAskResult?.error && (
             <div className="browser-workbench-youtube-error">{youtubeAskResult.error}</div>
@@ -2166,7 +2372,7 @@ export function BrowserWorkbenchView({
                   className="browser-workbench-youtube-secondary"
                   onClick={() => void sendYouTubeAnswerToChat()}
                 >
-                  Send to chat
+                  {t("browserWorkbench.workbench.youtube.sendToChat")}
                 </button>
               )}
             </div>
@@ -2335,7 +2541,10 @@ export function BrowserWorkbenchView({
                       top: `${clampNumber(target.rect.y - 12, 2, visibleWebviewSize.height - 24)}px`,
                     }}
                     title={annotation.body}
-                    aria-label={`Annotation ${index + 1}: ${annotation.body}`}
+                    aria-label={t("browserWorkbench.workbench.annotation.pinAria", {
+                      index: index + 1,
+                      body: annotation.body,
+                    })}
                   >
                     {index + 1}
                   </button>
@@ -2426,7 +2635,10 @@ export function BrowserWorkbenchView({
                       )}px`,
                     }}
                   >
-                    <span>{liveAnnotationHover.tagName || "element"}</span>
+                    <span>
+                      {liveAnnotationHover.tagName ||
+                        t("browserWorkbench.workbench.annotation.elementFallback")}
+                    </span>
                     {liveAnnotationHover.computedStyle?.fontSize && (
                       <span>{liveAnnotationHover.computedStyle.fontSize}</span>
                     )}
@@ -2452,8 +2664,11 @@ export function BrowserWorkbenchView({
                     <div className="browser-live-annotation-meta">
                       <span>
                         {liveAnnotationTarget.tagName === "area"
-                          ? `Area · ${liveAnnotationTarget.elements?.length || 0} elements`
-                          : liveAnnotationTarget.tagName || "element"}
+                          ? t("browserWorkbench.workbench.annotation.areaElements", {
+                              count: liveAnnotationTarget.elements?.length || 0,
+                            })
+                          : liveAnnotationTarget.tagName ||
+                            t("browserWorkbench.workbench.annotation.elementFallback")}
                       </span>
                       {liveAnnotationTarget.selector && liveAnnotationTarget.tagName !== "area" && (
                         <code>{liveAnnotationTarget.selector}</code>
@@ -2471,7 +2686,7 @@ export function BrowserWorkbenchView({
                             }
                           }}
                         >
-                          Adjust
+                          {t("browserWorkbench.workbench.annotation.adjust")}
                         </button>
                       )}
                     </div>
@@ -2512,7 +2727,7 @@ export function BrowserWorkbenchView({
                     <textarea
                       value={liveAnnotationText}
                       onChange={(event) => setLiveAnnotationText(event.target.value)}
-                      placeholder="What should CoWork OS change here?"
+                      placeholder={t("browserWorkbench.workbench.annotation.placeholder")}
                       rows={3}
                       autoFocus
                     />
@@ -2526,7 +2741,7 @@ export function BrowserWorkbenchView({
                         onClick={cancelLiveAnnotationTarget}
                         disabled={liveAnnotationSaving}
                       >
-                        Cancel
+                        {t("browserWorkbench.common.cancel")}
                       </button>
                       <button
                         type="button"
@@ -2534,7 +2749,7 @@ export function BrowserWorkbenchView({
                         onClick={() => void saveLiveBrowserAnnotation(false)}
                         disabled={liveAnnotationSaving || !liveAnnotationText.trim()}
                       >
-                        Save
+                        {t("browserWorkbench.common.save")}
                       </button>
                       <button
                         type="button"
@@ -2543,8 +2758,8 @@ export function BrowserWorkbenchView({
                         disabled={
                           liveAnnotationSaving || !liveAnnotationText.trim() || !onSendMessage
                         }
-                        title="Send annotation to CoWork OS"
-                        aria-label="Send annotation to CoWork OS"
+                        title={t("browserWorkbench.workbench.annotation.sendTitle")}
+                        aria-label={t("browserWorkbench.workbench.annotation.sendTitle")}
                       >
                         <ArrowUp size={15} strokeWidth={2.4} aria-hidden="true" />
                       </button>
@@ -2555,11 +2770,13 @@ export function BrowserWorkbenchView({
             )}
           </div>
         ) : (
-          <div className="browser-workbench-empty">Preparing browser viewport...</div>
+          <div className="browser-workbench-empty">
+            {t("browserWorkbench.workbench.annotation.preparingViewport")}
+          </div>
         )}
         {controlledViewport && activeUrl && (
           <div className="browser-workbench-viewport-badge" aria-hidden="true">
-            {controlledViewport.label}
+            {controlledViewportLabel}
           </div>
         )}
         {browserCursor && (
@@ -2596,14 +2813,16 @@ export function BrowserWorkbenchView({
           className="browser-annotation-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Annotate browser screenshot"
+          aria-label={t("browserWorkbench.workbench.annotation.screenshotModalAria")}
         >
           <div className="browser-annotation-panel">
             <div className="browser-annotation-header">
               <div>
-                <div className="browser-annotation-title">Annotate screenshot</div>
+                <div className="browser-annotation-title">
+                  {t("browserWorkbench.workbench.annotation.screenshotTitle")}
+                </div>
                 <div className="browser-annotation-subtitle">
-                  Draw over the capture, then save it or send it to the task.
+                  {t("browserWorkbench.workbench.annotation.screenshotSubtitle")}
                 </div>
               </div>
               <button
@@ -2614,7 +2833,7 @@ export function BrowserWorkbenchView({
                   setAnnotationError("");
                   setAnnotationMessage("");
                 }}
-                aria-label="Close annotation"
+                aria-label={t("browserWorkbench.workbench.annotation.closeAria")}
               >
                 ×
               </button>
@@ -2624,7 +2843,7 @@ export function BrowserWorkbenchView({
                 <img
                   ref={annotationImageRef}
                   src={annotationDraft.dataUrl}
-                  alt="Browser screenshot to annotate"
+                  alt={t("browserWorkbench.workbench.annotation.imageAlt")}
                   onLoad={resizeAnnotationCanvas}
                 />
                 <canvas
@@ -2637,7 +2856,7 @@ export function BrowserWorkbenchView({
                   onPointerLeave={() => {
                     annotationDrawingRef.current = false;
                   }}
-                  aria-label="Draw annotation"
+                  aria-label={t("browserWorkbench.workbench.annotation.drawAria")}
                 />
               </div>
             </div>
@@ -2645,7 +2864,7 @@ export function BrowserWorkbenchView({
               <textarea
                 value={annotationMessage}
                 onChange={(event) => setAnnotationMessage(event.target.value)}
-                placeholder="What should the agent notice or change?"
+                placeholder={t("browserWorkbench.workbench.annotation.messagePlaceholder")}
                 rows={2}
               />
               {annotationError && <div className="browser-annotation-error">{annotationError}</div>}
@@ -2656,7 +2875,7 @@ export function BrowserWorkbenchView({
                   onClick={clearAnnotationCanvas}
                   disabled={annotationSaving}
                 >
-                  Clear
+                  {t("browserWorkbench.common.clear")}
                 </button>
                 <button
                   type="button"
@@ -2664,7 +2883,7 @@ export function BrowserWorkbenchView({
                   onClick={() => void saveAnnotation(false)}
                   disabled={annotationSaving}
                 >
-                  Save
+                  {t("browserWorkbench.common.save")}
                 </button>
                 <button
                   type="button"
@@ -2672,7 +2891,9 @@ export function BrowserWorkbenchView({
                   onClick={() => void saveAnnotation(true)}
                   disabled={annotationSaving || !onSendMessage}
                 >
-                  {annotationSaving ? "Sending..." : "Send to agent"}
+                  {annotationSaving
+                    ? t("browserWorkbench.workbench.annotation.sending")
+                    : t("browserWorkbench.workbench.annotation.sendToAgent")}
                 </button>
               </div>
             </div>

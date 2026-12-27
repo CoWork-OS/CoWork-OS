@@ -1,20 +1,31 @@
 import { useEffect, useState } from "react";
 import { BookOpen, Undo2, X } from "lucide-react";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { useBotMemory } from "../hooks/useBotMemory";
 import type { MemoryRepoBotChange } from "../../shared/memory-repo-types";
 
 const ENTRIES_SHOWN = 6;
 
-function changeLabel(change: MemoryRepoBotChange): string {
+function changeLabel(change: MemoryRepoBotChange, language: SupportedLanguage = "en"): string {
   const added = change.added.length;
   const removed = change.removed.length;
   if (change.message.startsWith("Undo:")) {
-    if (added) return `Restored: ${change.added[0]}`;
-    if (removed) return `Undid: ${change.removed[0]}`;
+    if (added) return translate(language, "bots.memory.change.restored", { text: change.added[0] });
+    if (removed) {
+      return translate(language, "bots.memory.change.undid", { text: change.removed[0] });
+    }
   }
-  if (added && !removed) return `Saved: ${change.added[0]}`;
-  if (removed && !added) return `Removed: ${change.removed[0]}`;
-  if (added && removed) return `Changed: ${change.added[0]}`;
+  if (added && !removed) {
+    return translate(language, "bots.memory.change.saved", { text: change.added[0] });
+  }
+  if (removed && !added) {
+    return translate(language, "bots.memory.change.removed", { text: change.removed[0] });
+  }
+  if (added && removed) {
+    return translate(language, "bots.memory.change.changed", { text: change.added[0] });
+  }
   return change.message;
 }
 
@@ -36,6 +47,7 @@ export function BotMemorySection({
   /** The number of saved entries whenever it is read, for the panel's summary. */
   onCountChange?: (count: number) => void;
 }) {
+  const { t, language } = useTranslation();
   const { report, loading, error, busy, forget, undo } = useBotMemory(botId, refreshKey);
   const [showAll, setShowAll] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -50,16 +62,14 @@ export function BotMemorySection({
   const history = report?.history ?? [];
 
   return (
-    <section className="bot-details-section" aria-label="Bot memory">
+    <section className="bot-details-section" aria-label={t("bots.memory.aria")} lang={language}>
       <h3 className="bot-details-section-heading">
         <BookOpen size={13} />
-        <span>Memory</span>
+        <span>{t("bots.memory.heading")}</span>
       </h3>
       {entries.length === 0 ? (
         <p className="bot-details-hint">
-          {loading
-            ? "Loading…"
-            : "Nothing saved yet. The bot saves what it learns about its job here."}
+          {loading ? t("bots.memory.loading") : t("bots.memory.empty")}
         </p>
       ) : (
         <ul className="bot-memory-list">
@@ -67,14 +77,16 @@ export function BotMemorySection({
             <li key={entry.ref} className="bot-memory-entry">
               <span className="bot-memory-text">
                 {entry.text}
-                {entry.until ? <small> · until {entry.until}</small> : null}
+                {entry.until ? (
+                  <small> · {t("bots.memory.until", { date: String(entry.until) })}</small>
+                ) : null}
               </span>
               {report?.writable ? (
                 <button
                   type="button"
                   className="bot-details-icon-button"
-                  aria-label={`Forget: ${entry.text}`}
-                  title="Forget"
+                  aria-label={t("bots.memory.forgetAria", { text: entry.text })}
+                  title={t("bots.memory.forget")}
                   disabled={busy}
                   onClick={() => void forget(entry.ref, entry.hash)}
                 >
@@ -87,7 +99,9 @@ export function BotMemorySection({
       )}
       {entries.length > ENTRIES_SHOWN ? (
         <button type="button" className="bot-details-link" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? "Show less" : `Show all ${entries.length}`}
+          {showAll
+            ? t("bots.common.showLess")
+            : t("bots.memory.showAll", { count: entries.length })}
         </button>
       ) : null}
       {history.length > 0 ? (
@@ -97,7 +111,7 @@ export function BotMemorySection({
           aria-expanded={showHistory}
           onClick={() => setShowHistory((open) => !open)}
         >
-          {showHistory ? "Hide changes" : "Recent changes"}
+          {showHistory ? t("bots.memory.hideChanges") : t("bots.memory.recentChanges")}
         </button>
       ) : null}
       {showHistory ? (
@@ -105,15 +119,17 @@ export function BotMemorySection({
           {history.map((change) => (
             <li key={change.commit} className="bot-memory-entry">
               <span className="bot-memory-text">
-                {changeLabel(change)}
+                {changeLabel(change, language)}
                 <small> · {shortDate(change.at)}</small>
               </span>
               {report?.writable ? (
                 <button
                   type="button"
                   className="bot-details-icon-button"
-                  aria-label={`Undo: ${changeLabel(change)}`}
-                  title="Undo this change"
+                  aria-label={t("bots.memory.undoAria", {
+                    label: changeLabel(change, language),
+                  })}
+                  title={t("bots.memory.undoTitle")}
                   disabled={busy}
                   onClick={() => void undo(change.commit)}
                 >

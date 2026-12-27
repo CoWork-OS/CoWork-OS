@@ -13,6 +13,7 @@ import {
   PresentationChartIcon,
   TableIcon,
 } from "@phosphor-icons/react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { examples, type ExampleId } from "./examples";
 import { Email, emailText, Research, researchText } from "./Correspondence";
 import { Software, Automation } from "./InteractiveExamples";
@@ -62,6 +63,7 @@ const previews = {
 };
 
 function Download({ kind }: { kind: ExampleId }) {
+  const { t } = useTranslation();
   const sample = previews[kind];
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -97,7 +99,7 @@ function Download({ kind }: { kind: ExampleId }) {
   if (failed) {
     return (
       <button type="button" onClick={() => setFailed(false)}>
-        Retry file
+        {t("home.finishedWork.retryFile")}
       </button>
     );
   }
@@ -106,10 +108,12 @@ function Download({ kind }: { kind: ExampleId }) {
       className="fw-download"
       download={sample.file}
       href={url}
-      aria-label={"Download " + sample.file}
+      aria-label={t("home.finishedWork.download", { file: sample.file })}
     >
       <DownloadSimpleIcon size={16} aria-hidden="true" />
-      {sample.file.endsWith(".ts") ? "Logic · TS" : sample.file.split(".").at(-1)?.toUpperCase()}
+      {sample.file.endsWith(".ts")
+        ? t("home.finishedWork.logicType", { ext: "TS" })
+        : sample.file.split(".").at(-1)?.toUpperCase()}
     </a>
   );
 }
@@ -126,6 +130,7 @@ function Detail({
   expanded,
   onToggleSize,
 }: FinishedWorkProps & { example: (typeof examples)[number] }) {
+  const { t } = useTranslation();
   const [showDraft, setShowDraft] = useState(false);
   const { id, brief, format, lesson, draft } = example;
   const Preview = previews[id].render;
@@ -140,8 +145,16 @@ function Detail({
             type="button"
             className="fw-size"
             onClick={onToggleSize}
-            aria-label={expanded ? "Back to examples" : "Expand example"}
-            title={expanded ? "Back to examples" : "Expand example"}
+            aria-label={
+              expanded
+                ? t("home.finishedWork.backToExamples")
+                : t("home.finishedWork.expandExample")
+            }
+            title={
+              expanded
+                ? t("home.finishedWork.backToExamples")
+                : t("home.finishedWork.expandExample")
+            }
           >
             {expanded ? (
               <ArrowsInIcon size={18} aria-hidden="true" />
@@ -155,34 +168,36 @@ function Detail({
         hidden={showDraft}
         className={"fw-preview fw-preview-" + id}
         role="region"
-        aria-label={format + " example"}
+        aria-label={t("home.finishedWork.formatExampleAria", { format })}
         tabIndex={0}
       >
         <Preview />
       </div>
       {showDraft && (
-        <div className="fw-draft" role="region" aria-label="Prompt" aria-live="polite" tabIndex={0}>
-          <h4>Your draft</h4>
+        <div
+          className="fw-draft"
+          role="region"
+          aria-label={t("home.finishedWork.promptRegionAria")}
+          aria-live="polite"
+          tabIndex={0}
+        >
+          <h4>{t("home.finishedWork.yourDraft")}</h4>
           <p>{draft}</p>
           <details>
-            <summary>Original example brief</summary>
+            <summary>{t("home.finishedWork.originalBrief")}</summary>
             <p>{example.assignment}</p>
           </details>
         </div>
       )}
-      <p className="fw-lesson">
-        {showDraft
-          ? "The draft leaves out the example’s data. Add your own details before sending."
-          : lesson}
-      </p>
+      <p className="fw-lesson">{showDraft ? t("home.finishedWork.draftLesson") : lesson}</p>
       <div className="fw-actions">
         <button type="button" className="fw-toggle" onClick={() => setShowDraft(!showDraft)}>
-          {showDraft ? "Back to example" : "View prompt"}
+          {showDraft ? t("home.finishedWork.backToExample") : t("home.finishedWork.viewPrompt")}
         </button>
         {onDraft && (
           <button type="button" className="fw-start" onClick={() => onDraft(draft)}>
             <ArrowUpLeftIcon size={17} aria-hidden="true" />
-            Start a draft
+            {t("home.finishedWork.startDraft")}
           </button>
         )}
       </div>
@@ -191,13 +206,14 @@ function Detail({
 }
 
 export default function FinishedWork(props: FinishedWorkProps) {
+  const { language, t } = useTranslation();
   const [example, setExample] = useState<(typeof examples)[number]>(examples[0]);
   const name = useId();
   return (
-    <div className="finished-work">
+    <div className="finished-work" lang={language}>
       <div className="fw-navigation">
         <fieldset>
-          <legend>Format</legend>
+          <legend>{t("home.finishedWork.format")}</legend>
           {examples.map((item) => {
             const Icon = previews[item.id].icon;
             return (
@@ -216,7 +232,7 @@ export default function FinishedWork(props: FinishedWorkProps) {
           })}
         </fieldset>
         <select
-          aria-label="Format"
+          aria-label={t("home.finishedWork.format")}
           value={example.id}
           onChange={(event) => setExample(examples[event.target.selectedIndex])}
         >
@@ -226,7 +242,7 @@ export default function FinishedWork(props: FinishedWorkProps) {
             </option>
           ))}
         </select>
-        <p>All examples use fictional data.</p>
+        <p>{t("home.finishedWork.allFictional")}</p>
       </div>
       <Detail key={example.id} example={example} {...props} />
     </div>

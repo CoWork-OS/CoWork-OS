@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { FileUp, LoaderCircle, Plus, X } from "lucide-react";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import {
   BOT_EXAMPLES_MAX,
   BOT_EXAMPLES_SUGGESTED,
@@ -30,6 +33,7 @@ export interface BotExamplesFieldProps {
 
 /** "Examples to match": finished work the bot's tasks should look like. */
 export function BotExamplesField({ examples, onChange, disabled = false }: BotExamplesFieldProps) {
+  const { t, language } = useTranslation();
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const full = examples.length >= BOT_EXAMPLES_MAX;
@@ -54,25 +58,30 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
         add(result.draft);
         if (result.truncated) {
           setNotice(
-            `Only the first ${BOT_EXAMPLE_MAX_TEXT_LENGTH.toLocaleString()} characters were kept.`,
+            translate(getLanguage(), "bots.examples.keptFirst", {
+              max: BOT_EXAMPLE_MAX_TEXT_LENGTH.toLocaleString(),
+            }),
           );
         }
       }
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : "The file could not be imported.");
+      setNotice(
+        cause instanceof Error
+          ? cause.message
+          : translate(getLanguage(), "bots.examples.importFailed"),
+      );
     } finally {
       setImporting(false);
     }
   };
 
   return (
-    <div className="bot-form-field bot-examples-field">
+    <div className="bot-form-field bot-examples-field" lang={language}>
       <span id="bot-examples-label">
-        Examples to match <small>optional</small>
+        {t("bots.examples.heading")} <small>{t("bots.common.optional")}</small>
       </span>
       <small className="bot-form-hint">
-        Add about {BOT_EXAMPLES_SUGGESTED} pieces of finished work you want it to match. It copies
-        their structure, tone and length, not their facts.
+        {t("bots.examples.hint", { count: BOT_EXAMPLES_SUGGESTED })}
       </small>
       {examples.length > 0 ? (
         <ol className="bot-examples-list" aria-labelledby="bot-examples-label">
@@ -81,10 +90,10 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
               <div className="bot-example-card-header">
                 <input
                   className="bot-example-title"
-                  aria-label={`Example ${index + 1} title`}
+                  aria-label={t("bots.examples.titleAria", { index: index + 1 })}
                   value={example.title}
                   onChange={(event) => update(index, { title: event.target.value })}
-                  placeholder={`Example ${index + 1}`}
+                  placeholder={t("bots.examples.placeholder", { index: index + 1 })}
                   maxLength={BOT_EXAMPLE_MAX_TITLE_LENGTH}
                   disabled={disabled}
                 />
@@ -92,7 +101,7 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
                   type="button"
                   className="bot-example-remove"
                   onClick={() => onChange(examples.filter((_, i) => i !== index))}
-                  aria-label={`Remove example ${index + 1}`}
+                  aria-label={t("bots.examples.removeAria", { index: index + 1 })}
                   disabled={disabled}
                 >
                   <X size={14} />
@@ -100,25 +109,27 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
               </div>
               <textarea
                 className="bot-example-text"
-                aria-label={`Example ${index + 1} text`}
+                aria-label={t("bots.examples.textAria", { index: index + 1 })}
                 value={example.text}
                 onChange={(event) => update(index, { text: event.target.value })}
-                placeholder="Paste a finished piece of work: a report, an email, a summary."
+                placeholder={t("bots.examples.textPlaceholder")}
                 maxLength={BOT_EXAMPLE_MAX_TEXT_LENGTH}
                 rows={5}
                 disabled={disabled}
               />
               <input
                 className="bot-example-note"
-                aria-label={`What to take from example ${index + 1}`}
+                aria-label={t("bots.examples.noteAria", { index: index + 1 })}
                 value={example.note ?? ""}
                 onChange={(event) => update(index, { note: event.target.value })}
-                placeholder="What to take from it (optional), like the short headline"
+                placeholder={t("bots.examples.notePlaceholder")}
                 maxLength={BOT_EXAMPLE_MAX_NOTE_LENGTH}
                 disabled={disabled}
               />
               {example.sourceName ? (
-                <small className="bot-form-hint">From {example.sourceName}</small>
+                <small className="bot-form-hint">
+                  {t("bots.examples.from", { name: example.sourceName })}
+                </small>
               ) : null}
             </li>
           ))}
@@ -132,7 +143,7 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
           disabled={disabled || full}
         >
           <Plus size={14} />
-          Paste an example
+          {t("bots.examples.paste")}
         </button>
         {canImport ? (
           <button
@@ -142,10 +153,14 @@ export function BotExamplesField({ examples, onChange, disabled = false }: BotEx
             disabled={disabled || full || importing}
           >
             {importing ? <LoaderCircle className="spinning" size={14} /> : <FileUp size={14} />}
-            Import from file
+            {t("bots.examples.import")}
           </button>
         ) : null}
-        {full ? <small className="bot-form-hint">Up to {BOT_EXAMPLES_MAX} examples.</small> : null}
+        {full ? (
+          <small className="bot-form-hint">
+            {t("bots.examples.limit", { count: BOT_EXAMPLES_MAX })}
+          </small>
+        ) : null}
       </div>
       {notice ? (
         <small className="bot-form-hint bot-examples-notice" role="status">

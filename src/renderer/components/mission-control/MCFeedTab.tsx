@@ -1,43 +1,35 @@
 import type { MissionControlCategory, MissionControlSeverity } from "../../../shared/types";
 import type { MissionControlData } from "./useMissionControlData";
+import { useTranslation } from "../../i18n/useTranslation";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import {
+  missionControlCategoryLabel,
+  missionControlSeverityLabel,
+} from "./mission-control-state-labels";
 
 interface MCFeedTabProps {
   data: MissionControlData;
 }
 
-const CATEGORY_FILTERS: Array<{ id: "all" | MissionControlCategory; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "attention", label: "Attention" },
-  { id: "work", label: "Work" },
-  { id: "reviews", label: "Reviews" },
-  { id: "learnings", label: "Learnings" },
-  { id: "awareness", label: "Awareness" },
-  { id: "evidence", label: "Evidence" },
-];
+const CATEGORY_FILTERS: Array<{ id: "all" | MissionControlCategory; labelKey: CatalogStringKey }> =
+  [
+    { id: "all", labelKey: "missionControl.feed.all" },
+    { id: "attention", labelKey: "missionControl.categories.attention" },
+    { id: "work", labelKey: "missionControl.categories.work" },
+    { id: "reviews", labelKey: "missionControl.categories.reviews" },
+    { id: "learnings", labelKey: "missionControl.categories.learnings" },
+    { id: "awareness", labelKey: "missionControl.categories.awareness" },
+    { id: "evidence", labelKey: "missionControl.categories.evidence" },
+  ];
 
-const SEVERITY_FILTERS: Array<{ id: "all" | MissionControlSeverity; label: string }> = [
-  { id: "all", label: "Any status" },
-  { id: "action_needed", label: "Action needed" },
-  { id: "monitor_only", label: "Monitor only" },
-  { id: "successful", label: "Successful" },
-  { id: "failed", label: "Failed" },
-];
-
-const CATEGORY_LABELS: Record<MissionControlCategory, string> = {
-  attention: "Attention",
-  work: "Work",
-  reviews: "Reviews",
-  learnings: "Learnings",
-  awareness: "Awareness",
-  evidence: "Evidence",
-};
-
-const SEVERITY_LABELS: Record<MissionControlSeverity, string> = {
-  action_needed: "Action needed",
-  monitor_only: "Monitor only",
-  successful: "Successful",
-  failed: "Failed",
-};
+const SEVERITY_FILTERS: Array<{ id: "all" | MissionControlSeverity; labelKey: CatalogStringKey }> =
+  [
+    { id: "all", labelKey: "missionControl.feed.anyStatus" },
+    { id: "action_needed", labelKey: "sidebar.activityLabels.ActionNeeded" },
+    { id: "monitor_only", labelKey: "missionControl.severity.monitorOnly" },
+    { id: "successful", labelKey: "missionControl.severity.successful" },
+    { id: "failed", labelKey: "conversationFlow.activityLabels.failed" },
+  ];
 
 function severityTone(severity: MissionControlSeverity): string {
   if (severity === "failed") return "danger";
@@ -47,6 +39,7 @@ function severityTone(severity: MissionControlSeverity): string {
 }
 
 export function MCFeedTab({ data }: MCFeedTabProps) {
+  const { t } = useTranslation();
   const {
     missionControlItems,
     missionControlEvidence,
@@ -77,7 +70,7 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
                 className={`mc-v2-filter-btn ${feedFilter === filter.id ? "active" : ""}`}
                 onClick={() => setFeedFilter(filter.id)}
               >
-                {filter.label}
+                {t(filter.labelKey)}
               </button>
             ))}
           </div>
@@ -88,7 +81,7 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
                 className={`mc-v2-filter-btn ${feedSeverityFilter === filter.id ? "active" : ""}`}
                 onClick={() => setFeedSeverityFilter(filter.id)}
               >
-                {filter.label}
+                {t(filter.labelKey)}
               </button>
             ))}
           </div>
@@ -109,7 +102,7 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
 
       <div className="mc-v2-feed-list">
         {missionControlItems.length === 0 ? (
-          <div className="mc-v2-empty">No grouped Mission Control items yet.</div>
+          <div className="mc-v2-empty">{t("missionControl.feed.empty")}</div>
         ) : (
           missionControlItems.map((item) => {
             const expanded = Boolean(expandedMissionControlItems[item.id]);
@@ -122,9 +115,11 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
                 <div className="mc-v2-feed-item-header">
                   <div className="mc-v2-feed-item-meta">
                     <span className={`mc-v2-status-pill ${severityTone(item.severity)}`}>
-                      {SEVERITY_LABELS[item.severity]}
+                      {missionControlSeverityLabel(t, item.severity)}
                     </span>
-                    <span className="mc-v2-brief-kicker">{CATEGORY_LABELS[item.category]}</span>
+                    <span className="mc-v2-brief-kicker">
+                      {missionControlCategoryLabel(t, item.category)}
+                    </span>
                     {item.agentName && <span className="mc-v2-feed-agent">{item.agentName}</span>}
                     {isAllWorkspacesSelected && item.workspaceName ? (
                       <span className="mc-v2-workspace-tag">{item.workspaceName}</span>
@@ -150,14 +145,16 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
                       className="mc-v2-inline-action"
                       onClick={() => setDetailPanel({ kind: "task", taskId: item.taskId! })}
                     >
-                      Open task
+                      {t("missionControl.feed.openTask")}
                     </button>
                   )}
                   <button
                     className="mc-v2-inline-action"
                     onClick={() => toggleMissionControlEvidence(item.id)}
                   >
-                    {expanded ? "Hide evidence" : `Show evidence (${item.evidenceCount})`}
+                    {expanded
+                      ? t("missionControl.feed.hideEvidence")
+                      : t("missionControl.feed.showEvidence", { count: item.evidenceCount })}
                   </button>
                 </div>
 
@@ -165,7 +162,7 @@ export function MCFeedTab({ data }: MCFeedTabProps) {
                   <div className="mc-v2-evidence-list">
                     {evidence.length === 0 ? (
                       <div className="mc-v2-empty mc-v2-empty-compact">
-                        No evidence rows loaded.
+                        {t("missionControl.feed.noEvidenceRows")}
                       </div>
                     ) : (
                       evidence.map((entry) => (

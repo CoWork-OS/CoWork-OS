@@ -4,60 +4,90 @@ import type {
   PersonalAppMigrationPreview,
   PersonalAppValue,
 } from "../../../shared/personal-apps";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey, type Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
-const effectLabels: Record<PersonalAppMigrationEffect, string> = {
-  hidden: "Hidden from the current app",
-  revealed: "Restored to the current app",
-  converted: "Converted to the new type",
-  cleared: "Set to blank",
-  defaulted: "Filled with the default",
-  replaced: "Replaced with the default",
-  recalculated: "Recalculated",
-  recovered: "Original values recovered",
-  conflict: "Edited since the migration",
-  blocked: "Needs a valid value",
+const effectKeys: Record<PersonalAppMigrationEffect, CatalogStringKey> = {
+  hidden: "personalApps.migration.effect.hidden",
+  revealed: "personalApps.migration.effect.revealed",
+  converted: "personalApps.migration.effect.converted",
+  cleared: "personalApps.migration.effect.cleared",
+  defaulted: "personalApps.migration.effect.defaulted",
+  replaced: "personalApps.migration.effect.replaced",
+  recalculated: "personalApps.migration.effect.recalculated",
+  recovered: "personalApps.migration.effect.recovered",
+  conflict: "personalApps.migration.effect.conflict",
+  blocked: "personalApps.migration.effect.blocked",
 };
 
 function showValue(value: PersonalAppValue | undefined) {
-  if (value == null) return "Blank";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (value == null) return translate(getLanguage(), "personalApps.migration.blank");
+  if (typeof value === "boolean")
+    return value
+      ? translate(getLanguage(), "personalApps.fields.yes")
+      : translate(getLanguage(), "personalApps.fields.no");
   return String(value);
 }
 
-function fieldDescription({ before, after }: PersonalAppFieldChange) {
-  if (!after) return "Field removed";
-  if (!before) return `Field added · ${after.type}${after.required ? " · Required" : ""}`;
+function fieldDescription({ before, after }: PersonalAppFieldChange, t: Translator) {
+  if (!after) return t("personalApps.migration.fieldRemoved");
+  if (!before)
+    return after.required
+      ? t("personalApps.migration.fieldAddedRequired", { type: after.type })
+      : t("personalApps.migration.fieldAdded", { type: after.type });
   return [
-    before.label !== after.label && `Renamed from ${before.label}`,
-    before.type !== after.type && `${before.type} → ${after.type}`,
-    !!before.required !== !!after.required && (after.required ? "Now required" : "Now optional"),
+    before.label !== after.label &&
+      t("personalApps.migration.renamedFrom", { label: before.label }),
+    before.type !== after.type &&
+      t("personalApps.migration.typeChange", { before: before.type, after: after.type }),
+    !!before.required !== !!after.required &&
+      (after.required
+        ? t("personalApps.migration.nowRequired")
+        : t("personalApps.migration.nowOptional")),
     before.default !== after.default &&
-      `Default changes from ${showValue(before.default)} to ${showValue(after.default)}`,
+      t("personalApps.migration.defaultChange", {
+        before: showValue(before.default),
+        after: showValue(after.default),
+      }),
     ...(before.options ?? [])
       .filter((option) => !after.options?.includes(option))
-      .map((option) => `Choice removed · ${option}`),
+      .map((option) => t("personalApps.migration.choiceRemoved", { option })),
     ...(after.options ?? [])
       .filter((option) => !before.options?.includes(option))
-      .map((option) => `Choice added · ${option}`),
-    JSON.stringify(before.formula) !== JSON.stringify(after.formula) && "Formula changes",
+      .map((option) => t("personalApps.migration.choiceAdded", { option })),
+    JSON.stringify(before.formula) !== JSON.stringify(after.formula) &&
+      t("personalApps.migration.formulaChanges"),
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
 export function PersonalAppMigration({ preview }: { preview: PersonalAppMigrationPreview }) {
+  const { t, language } = useTranslation();
   const hidden = preview.fields.some(({ after }) => !after);
   const overwrites = preview.fields.some(
     ({ counts }) => counts.converted || counts.cleared || counts.replaced,
   );
   return (
-    <section className="pa-box pa-stack pa-migration" aria-label="Schema migration preview">
-      <h3>Schema migration preview</h3>
+    <section
+      className="pa-box pa-stack pa-migration"
+      aria-label={t("personalApps.migration.aria")}
+      lang={language}
+    >
+      <h3>{t("personalApps.migration.title")}</h3>
       <p role="status">
-        {preview.recordsScanned.toLocaleString()}{" "}
-        {preview.recordsScanned === 1 ? "record" : "records"} checked.
+        {preview.recordsScanned === 1
+          ? t("personalApps.migration.checkedOne", {
+              formattedCount: preview.recordsScanned.toLocaleString(),
+            })
+          : t("personalApps.migration.checkedMany", {
+              formattedCount: preview.recordsScanned.toLocaleString(),
+            })}
         {(!preview.blockers.length || preview.recordsAffected > 0) &&
-          ` ${preview.recordsAffected.toLocaleString()} affected.`}
+          ` ${t("personalApps.migration.affected", {
+            formattedCount: preview.recordsAffected.toLocaleString(),
+          })}`}
       </p>
       {preview.blockers.length > 0 && (
         <ul className="pa-error">
@@ -68,31 +98,31 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
       )}
       {preview.recordsBlocked > 0 && (
         <p className="pa-error">
-          {preview.recordsBlocked.toLocaleString()}{" "}
-          {preview.recordsBlocked === 1 ? "record needs" : "records need"} a valid required value.
-          Update the records or propose a default and review again.
+          {preview.recordsBlocked === 1
+            ? t("personalApps.migration.blockedOne", {
+                formattedCount: preview.recordsBlocked.toLocaleString(),
+              })
+            : t("personalApps.migration.blockedMany", {
+                formattedCount: preview.recordsBlocked.toLocaleString(),
+              })}
         </p>
       )}
-      {hidden && (
-        <p>Removed fields leave the active app. Their saved values are kept for version history.</p>
-      )}
+      {hidden && <p>{t("personalApps.migration.hiddenNote")}</p>}
       {preview.recordsConflicted > 0 && (
         <p className="pa-error">
-          {preview.recordsConflicted.toLocaleString()}{" "}
-          {preview.recordsConflicted === 1 ? "record has" : "records have"} later edits to values
-          this restore would replace. Choose Review schema only to see how the earlier schema would
-          use today's values.
+          {preview.recordsConflicted === 1
+            ? t("personalApps.migration.conflictedOne", {
+                formattedCount: preview.recordsConflicted.toLocaleString(),
+              })
+            : t("personalApps.migration.conflictedMany", {
+                formattedCount: preview.recordsConflicted.toLocaleString(),
+              })}
         </p>
       )}
-      {overwrites && (
-        <p>
-          Conversions, replacements, and clearing overwrite existing values. CoWork keeps the prior
-          values locally for recovery in History.
-        </p>
-      )}
+      {overwrites && <p>{t("personalApps.migration.overwriteNote")}</p>}
       {preview.fields.map((field) => {
         const { collectionId, collectionName, before, after, counts, examples } = field;
-        const description = fieldDescription(field);
+        const description = fieldDescription(field, t);
         return (
           <section className="pa-migration-field" key={collectionId + "/" + (after ?? before)!.id}>
             <h4>
@@ -103,7 +133,7 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
               <ul>
                 {Object.entries(counts).map(([effect, count]) => (
                   <li key={effect}>
-                    {effectLabels[effect as PersonalAppMigrationEffect]} ({count.toLocaleString()})
+                    {t(effectKeys[effect as PersonalAppMigrationEffect])} ({count.toLocaleString()})
                   </li>
                 ))}
               </ul>
@@ -111,26 +141,32 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
             {examples.length > 0 && (
               <div className="pa-table-wrap">
                 <table>
-                  <caption>Examples</caption>
+                  <caption>{t("personalApps.migration.examples")}</caption>
                   <thead>
                     <tr>
-                      <th scope="col">Record</th>
-                      <th scope="col">Before</th>
-                      <th scope="col">After</th>
+                      <th scope="col">{t("personalApps.migration.columnRecord")}</th>
+                      <th scope="col">{t("personalApps.migration.columnBefore")}</th>
+                      <th scope="col">{t("personalApps.migration.columnAfter")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {examples.map(({ record, effect, before, after }) => (
                       <tr key={effect}>
                         <th scope="row">{record}</th>
-                        <td>{effect === "revealed" ? "Field absent" : showValue(before)}</td>
+                        <td>
+                          {effect === "revealed"
+                            ? t("personalApps.migration.fieldAbsent")
+                            : showValue(before)}
+                        </td>
                         <td>
                           {effect === "hidden"
-                            ? "Field removed"
+                            ? t("personalApps.migration.fieldRemoved")
                             : effect === "blocked"
-                              ? "Needs a value"
+                              ? t("personalApps.migration.needsValue")
                               : effect === "conflict"
-                                ? `Blocked · original value ${showValue(after)}`
+                                ? t("personalApps.migration.blockedOriginal", {
+                                    value: showValue(after),
+                                  })
                                 : showValue(after)}
                         </td>
                       </tr>

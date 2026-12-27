@@ -3,6 +3,9 @@
  * build the suggestion list (open tabs, recently closed pages, search).
  */
 
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+
 export type SearchEngineId = "google" | "bing" | "duckduckgo" | "brave" | "kagi";
 
 export const SEARCH_ENGINES: Record<SearchEngineId, { label: string; template: string }> = {
@@ -184,6 +187,7 @@ export function buildOmniboxSuggestions(
   source: OmniboxSource,
   engine: SearchEngineId = DEFAULT_SEARCH_ENGINE,
   limit = 8,
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
 ): OmniboxSuggestion[] {
   const input = rawInput.trim();
   if (!input) return [];
@@ -247,7 +251,10 @@ export function buildOmniboxSuggestions(
     kind: "search",
     id: `search:${input}`,
     url: searchUrl,
-    label: `Search ${SEARCH_ENGINES[engine].label} for "${input}"`,
+    label: translate(language, "browserWorkbench.omnibox.searchSuggestion", {
+      engine: SEARCH_ENGINES[engine].label,
+      query: input,
+    }),
   };
   // A search intent leads with the search; a URL intent keeps it last.
   if (intent.kind === "search") suggestions.unshift(search);

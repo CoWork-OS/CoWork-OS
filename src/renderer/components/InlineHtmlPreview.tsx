@@ -1,3 +1,6 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ExternalLink } from "lucide-react";
 import type { FileViewerResult } from "../../electron/preload";
@@ -87,7 +90,7 @@ function extractHtmlTitle(htmlContent: string): string {
     ?.replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return heading || "Interactive HTML";
+  return heading || "";
 }
 
 function normalizeCssLength(value?: string): string | undefined {
@@ -201,6 +204,7 @@ function HtmlSurfaceFrame({
   live: boolean;
   onResume: () => void;
 }) {
+  const { t, language } = useTranslation();
   const register =
     typeof window === "undefined" ? undefined : window.electronAPI?.registerHtmlSurface;
   const [url, setUrl] = useState<string | null>(null);
@@ -351,12 +355,13 @@ function HtmlSurfaceFrame({
     return (
       <button
         type="button"
+        lang={language}
         className="inline-html-frame inline-html-frame-parked"
         onClick={onResume}
-        aria-label={`Load ${title}`}
+        aria-label={t("inlinePreview.loadNamed", { title })}
       >
         <span className="inline-html-frame-parked-title">{title}</span>
-        <span className="inline-html-frame-parked-note">Paused to save memory · click to load</span>
+        <span className="inline-html-frame-parked-note">{t("inlinePreview.htmlPaused")}</span>
       </button>
     );
   }
@@ -388,8 +393,8 @@ function HtmlSurfaceFrame({
         onLoad={() => void handleLoad()}
       />
       {/* Drawn by the app, outside the frame, so generated content can't pass as app UI. */}
-      <div className="inline-html-surface-badge">
-        Interactive content · runs offline in a sandbox
+      <div lang={language} className="inline-html-surface-badge">
+        {t("inlinePreview.htmlSandbox")}
       </div>
     </>
   );
@@ -431,6 +436,7 @@ function InlineHtmlHeader({
   subtitle?: string;
   onOpen?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="inline-html-header">
       <div className="inline-html-header-left">
@@ -459,8 +465,8 @@ function InlineHtmlHeader({
             className="inline-html-action-btn"
             type="button"
             onClick={onOpen}
-            title="Open preview"
-            aria-label="Open HTML preview"
+            title={t("inlinePreview.open")}
+            aria-label={t("inlinePreview.openHtml")}
           >
             <ExternalLink size={16} strokeWidth={2.25} aria-hidden="true" />
           </button>
@@ -480,7 +486,8 @@ export function InlineHtmlSourcePreview({
   aspectRatio,
   showChrome = false,
 }: InlineHtmlSourcePreviewProps) {
-  const displayTitle = title || extractHtmlTitle(htmlContent);
+  const { t, language } = useTranslation();
+  const displayTitle = title || extractHtmlTitle(htmlContent) || t("inlinePreview.htmlTitle");
   const isFrame = variant === "frame";
   const hideChrome = isFrame && !showChrome;
   const style = buildFrameStyle({ frameHeight, aspectRatio });
@@ -492,11 +499,15 @@ export function InlineHtmlSourcePreview({
 
   return (
     <div
+      lang={language}
       className={`inline-html-preview inline-html-preview-source ${isFrame ? "inline-html-preview-frame" : ""} ${size.className} ${className}`.trim()}
       style={{ ...style, ...size.style }}
     >
       {!hideChrome && (
-        <InlineHtmlHeader displayTitle={displayTitle} subtitle={isFrame ? "Frame" : "HTML form"} />
+        <InlineHtmlHeader
+          displayTitle={displayTitle}
+          subtitle={isFrame ? t("inlinePreview.frame") : t("inlinePreview.htmlForm")}
+        />
       )}
       <div
         className="inline-html-frame-wrap"
@@ -532,6 +543,7 @@ export function InlineHtmlPreview({
   onOpenViewer,
 }: InlineHtmlPreviewProps) {
   const readFile = usePreviewFileReader();
+  const { t, language } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -564,17 +576,19 @@ export function InlineHtmlPreview({
         const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
-          setError(response.error || "Failed to load HTML preview");
+          setError(response.error || translate(getLanguage(), "inlinePreview.htmlLoadFailed"));
           return;
         }
         if (response.data.fileType !== "html" || !response.data.htmlContent) {
-          setError("File is not a previewable HTML document.");
+          setError(translate(getLanguage(), "inlinePreview.htmlUnsupported"));
           return;
         }
         setResult(response.data);
       } catch (e: unknown) {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : "Failed to load HTML preview");
+        setError(
+          e instanceof Error ? e.message : translate(getLanguage(), "inlinePreview.htmlLoadFailed"),
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -605,10 +619,11 @@ export function InlineHtmlPreview({
 
   return (
     <div
+      lang={language}
       className={`inline-html-preview ${isFrame ? "inline-html-preview-frame" : ""} ${size.className} ${className}`.trim()}
       style={{ ...style, ...size.style }}
     >
-      {loading && <div className="inline-html-loading">Loading HTML preview…</div>}
+      {loading && <div className="inline-html-loading">{t("inlinePreview.htmlLoading")}</div>}
 
       {!loading && error && <div className="inline-html-error">{error}</div>}
 

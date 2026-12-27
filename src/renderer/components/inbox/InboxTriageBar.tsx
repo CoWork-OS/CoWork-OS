@@ -1,4 +1,5 @@
 import type { MailboxTriageCounts, MailboxTriageTab } from "../../../shared/mailbox";
+import { useTranslation } from "../../i18n/useTranslation";
 import { INBOX_TRIAGE_TAB_OPTIONS, formatTriageCount } from "./inbox-triage";
 
 /**
@@ -18,10 +19,15 @@ export function InboxTriageBar({
   onSelectTab: (tab: MailboxTriageTab) => void;
   onToggleUnreadOnly: (next: boolean) => void;
 }) {
+  const { t, language } = useTranslation();
   return (
-    <div className="ibx-triage">
+    <div className="ibx-triage" lang={language}>
       {tab ? (
-        <div className="ibx-tabs ibx-triage-tabs" role="tablist" aria-label="Triage">
+        <div
+          className="ibx-tabs ibx-triage-tabs"
+          role="tablist"
+          aria-label={t("inbox.triage.aria")}
+        >
           {INBOX_TRIAGE_TAB_OPTIONS.map((option) => (
             <button
               key={option.id}
@@ -29,11 +35,11 @@ export function InboxTriageBar({
               role="tab"
               className="ibx-tab"
               aria-selected={tab === option.id}
-              title={option.description}
+              title={t(option.descriptionKey)}
               data-triage-tab={option.id}
               onClick={() => onSelectTab(option.id)}
             >
-              {option.label}
+              {t(option.labelKey)}
               {counts && (
                 <span className="ibx-tab-count" data-triage-count={option.id}>
                   {formatTriageCount(counts[option.id])}
@@ -45,7 +51,7 @@ export function InboxTriageBar({
       ) : (
         <span className="ibx-triage-spacer" />
       )}
-      <label className="ibx-switch" title="Show only unread mail">
+      <label className="ibx-switch" title={t("inbox.triage.unreadOnlyHint")}>
         <input
           type="checkbox"
           role="switch"
@@ -54,7 +60,7 @@ export function InboxTriageBar({
           onChange={(event) => onToggleUnreadOnly(event.target.checked)}
         />
         <span className="ibx-switch-track" aria-hidden />
-        <span className="ibx-switch-label">Unread only</span>
+        <span className="ibx-switch-label">{t("inbox.triage.unreadOnly")}</span>
       </label>
     </div>
   );

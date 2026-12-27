@@ -1,3 +1,7 @@
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
+import { localizeBotProjectionText } from "../utils/bot-projection-labels";
 import { BotWorkDialog } from "./BotWorkDialog";
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, ClipboardList, LoaderCircle, Plus, RefreshCw, Search, X } from "lucide-react";
@@ -145,10 +149,15 @@ function hasPendingTeammateReply(task: Pick<Task, "status" | "error"> | undefine
   );
 }
 
-function getPendingTeammateReplyPreview(task: Pick<Task, "status" | "error">): string | null {
+function getPendingTeammateReplyPreview(
+  task: Pick<Task, "status" | "error">,
+  language: SupportedLanguage = "en",
+): string | null {
   if (!hasPendingTeammateReply(task) || typeof task.error !== "string") return null;
   const match = flattenTaskText(task.error).match(BOT_WAITING_FOR_REPLY_RE);
-  return match?.[1] ? `Waiting for ${match[1]} to reply` : "Waiting for a teammate to reply";
+  return match?.[1]
+    ? translate(language, "bots.pane.waitingForReply", { name: match[1] })
+    : translate(language, "bots.pane.waitingForTeammate");
 }
 
 function getProjectionPreview(
@@ -156,17 +165,19 @@ function getProjectionPreview(
     | (Pick<BotConversationProjection, "state"> &
         Partial<Pick<BotConversationProjection, "activityLabel">>)
     | null,
+  language: SupportedLanguage = "en",
 ): string | null {
   const activityLabel = projection?.activityLabel?.trim();
+  const localizedActivity = activityLabel ? localizeBotProjectionText(language, activityLabel) : "";
   switch (projection?.state) {
     case "working":
-      return activityLabel || "Working on latest message";
+      return localizedActivity || translate(language, "bots.pane.readiness.working");
     case "waiting":
-      return activityLabel || "Waiting on a teammate";
+      return localizedActivity || translate(language, "bots.pane.readiness.waiting");
     case "needs_input":
-      return activityLabel || "Needs your input";
+      return localizedActivity || translate(language, "bots.details.status.needsYourInput");
     case "failed":
-      return activityLabel || "Unavailable — reopen to retry";
+      return localizedActivity || translate(language, "bots.pane.readiness.unavailable");
     default:
       return null;
   }
@@ -192,18 +203,21 @@ export function getBotConversationReadiness(
   return "ready";
 }
 
-export function getBotConversationReadinessLabel(readiness: BotConversationReadiness): string {
+export function getBotConversationReadinessLabel(
+  readiness: BotConversationReadiness,
+  language: SupportedLanguage = "en",
+): string {
   switch (readiness) {
     case "working":
-      return "Working on latest message";
+      return translate(language, "bots.pane.readiness.working");
     case "waiting":
-      return "Waiting on a teammate";
+      return translate(language, "bots.pane.readiness.waiting");
     case "attention":
-      return "Needs attention";
+      return translate(language, "bots.pane.readiness.attention");
     case "unavailable":
-      return "Unavailable — reopen to retry";
+      return translate(language, "bots.pane.readiness.unavailable");
     default:
-      return "Ready for another message";
+      return translate(language, "bots.pane.readiness.ready");
   }
 }
 
@@ -213,20 +227,25 @@ export function getBotPreview(
     | (Pick<BotConversationProjection, "state"> &
         Partial<Pick<BotConversationProjection, "activityLabel">>)
     | null,
+  language: SupportedLanguage = "en",
 ): string {
-  if (!task) return getProjectionPreview(projection) || "No messages yet";
+  if (!task) {
+    return (
+      getProjectionPreview(projection, language) || translate(language, "bots.pane.noMessages")
+    );
+  }
   if (task.status === "failed" || task.status === "cancelled") {
     const failurePreview = getHumanBotPreview(task.error || undefined);
     const preview = failurePreview
-      ? `Failed: ${failurePreview}`
-      : "Conversation unavailable — reopen to retry";
+      ? translate(language, "bots.pane.failedPreview", { preview: failurePreview })
+      : translate(language, "bots.pane.unavailableRetry");
     return preview.length > MAX_BOT_PREVIEW_LENGTH
       ? `${preview.slice(0, MAX_BOT_PREVIEW_LENGTH - 1).trimEnd()}…`
       : preview;
   }
-  const projectionPreview = getProjectionPreview(projection);
+  const projectionPreview = getProjectionPreview(projection, language);
   if (projectionPreview) return projectionPreview;
-  const pendingReplyPreview = getPendingTeammateReplyPreview(task);
+  const pendingReplyPreview = getPendingTeammateReplyPreview(task, language);
   if (pendingReplyPreview) return pendingReplyPreview;
   const promptPreview = getHumanBotPreview(task.userPrompt);
   const sidebarPreview = getHumanBotPreview(task.sidebarPromptPreview);
@@ -235,7 +254,7 @@ export function getBotPreview(
     (!isBotConversationSeedPrompt(resultPreview) ? resultPreview : "") ||
     (!isBotConversationSeedPrompt(sidebarPreview) ? sidebarPreview : "") ||
     (!isBotConversationSeedPrompt(promptPreview) ? promptPreview : "") ||
-    "No messages yet";
+    translate(language, "bots.pane.noMessages");
   return preview.length > MAX_BOT_PREVIEW_LENGTH
     ? `${preview.slice(0, MAX_BOT_PREVIEW_LENGTH - 1).trimEnd()}…`
     : preview;
@@ -245,20 +264,27 @@ export function getBotHandle(bot: BotRole): string {
   return normalizeBotHandle(bot.name || bot.displayName || bot.id);
 }
 
-export function getBotRelativeTime(timestamp?: number, now = Date.now()): string {
+export function getBotRelativeTime(
+  timestamp?: number,
+  now = Date.now(),
+  language: SupportedLanguage = "en",
+): string {
   if (!timestamp) return "";
   const diff = Math.max(0, now - timestamp);
   const minutes = Math.max(1, Math.round(diff / 60000));
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return translate(language, "bots.pane.relative.minutes", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return translate(language, "bots.pane.relative.hours", { count: hours });
   const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d`;
+  if (days < 7) return translate(language, "bots.pane.relative.days", { count: days });
   const weeks = Math.round(days / 7);
-  if (weeks < 4) return `${weeks}w`;
+  if (weeks < 4) return translate(language, "bots.pane.relative.weeks", { count: weeks });
   const months = Math.round(days / 30);
-  if (months < 12) return `${Math.max(1, months)}mo`;
-  return `${Math.max(1, Math.round(days / 365))}y`;
+  if (months < 12)
+    return translate(language, "bots.pane.relative.months", { count: Math.max(1, months) });
+  return translate(language, "bots.pane.relative.years", {
+    count: Math.max(1, Math.round(days / 365)),
+  });
 }
 
 export function filterBots(
@@ -266,6 +292,7 @@ export function filterBots(
   tasks: Task[],
   query: string,
   projections?: Readonly<Record<string, BotConversationRosterProjection>>,
+  language: SupportedLanguage = "en",
 ): BotRole[] {
   const normalizedQuery = flattenTaskText(query).toLocaleLowerCase();
   if (!normalizedQuery) return roles;
@@ -276,7 +303,7 @@ export function filterBots(
       bot.name,
       bot.description,
       getBotHandle(bot),
-      getBotRosterSummary(bot, tasks, projections?.[bot.id]).preview,
+      getBotRosterSummary(bot, tasks, projections?.[bot.id], language).preview,
     ]
       .map((value) => flattenTaskText(value).toLocaleLowerCase())
       .join(" ");
@@ -332,15 +359,16 @@ export function getBotRosterSummary(
   bot: BotRole,
   tasks: Task[],
   projection?: BotConversationRosterProjection | null,
+  language: SupportedLanguage = "en",
 ): { latestTask: Task | undefined; preview: string; timestamp: number } {
   const latestTask = getBotLatestTask(tasks, bot.id);
-  const latestPreview = getBotPreview(latestTask, projection);
-  if (latestPreview === "No messages yet") {
+  const latestPreview = getBotPreview(latestTask, projection, language);
+  if (latestPreview === translate(language, "bots.pane.noMessages")) {
     const messagedTask = selectLatestMessagedBotConversation(tasks, bot.id);
     if (messagedTask && messagedTask.id !== latestTask?.id) {
       return {
         latestTask,
-        preview: getBotPreview(messagedTask),
+        preview: getBotPreview(messagedTask, undefined, language),
         timestamp: Math.max(getBotTimestamp(bot, messagedTask), projection?.lastActivityAt || 0),
       };
     }
@@ -356,9 +384,10 @@ function sortBots(
   roles: BotRole[],
   tasks: Task[],
   projections?: Readonly<Record<string, BotConversationRosterProjection>>,
+  language: SupportedLanguage = "en",
 ): BotRole[] {
   const summaries = new Map(
-    roles.map((bot) => [bot.id, getBotRosterSummary(bot, tasks, projections?.[bot.id])]),
+    roles.map((bot) => [bot.id, getBotRosterSummary(bot, tasks, projections?.[bot.id], language)]),
   );
   return [...roles].sort((a, b) => {
     const aSummary = summaries.get(a.id)!;
@@ -400,18 +429,19 @@ function BotRow({
   onEditBot?: () => void;
   onViewWork?: () => void;
 }) {
+  const { t, language } = useTranslation();
   const [isReopening, setIsReopening] = useState(false);
   const mascot = resolveBotMascot(bot.icon);
   const readiness = getBotConversationReadiness(latestTask, conversationProjection);
   const isActive = readiness === "working";
   const isAwaiting =
     readiness === "waiting" || readiness === "attention" || readiness === "unavailable";
-  const readinessLabel = getBotConversationReadinessLabel(readiness);
-  const displayName = flattenTaskText(bot.displayName) || "Unnamed bot";
-  const age = getBotRelativeTime(timestamp);
+  const readinessLabel = getBotConversationReadinessLabel(readiness, language);
+  const displayName = flattenTaskText(bot.displayName) || t("bots.pane.unnamed");
+  const age = getBotRelativeTime(timestamp, Date.now(), language);
 
   return (
-    <div className="sidebar-bot-row-wrap">
+    <div className="sidebar-bot-row-wrap" lang={language}>
       <button
         type="button"
         className={[
@@ -423,8 +453,12 @@ function BotRow({
           .join(" ")}
         onClick={onOpenBot || (latestTask ? onSelect : onOpenAgents)}
         aria-current={selected ? "page" : undefined}
-        aria-label={`${displayName}, ${readinessLabel}, ${preview}`}
-        title={latestTask ? preview : "Open bot chat"}
+        aria-label={t("bots.pane.rowAria", {
+          name: displayName,
+          readiness: readinessLabel,
+          preview,
+        })}
+        title={latestTask ? preview : t("bots.pane.openChat")}
       >
         <span className="sidebar-bot-avatar sidebar-bot-avatar-mascot" aria-hidden="true">
           <BotMascot
@@ -459,8 +493,8 @@ function BotRow({
           type="button"
           className="sidebar-bot-work-button"
           onClick={onViewWork}
-          aria-label={`View work for ${displayName}`}
-          title="View bot work"
+          aria-label={t("bots.pane.viewWorkAria", { name: displayName })}
+          title={t("bots.pane.viewWorkTitle")}
         >
           <ClipboardList size={16} />
         </button>
@@ -470,8 +504,8 @@ function BotRow({
           type="button"
           className="sidebar-bot-edit-button"
           onClick={onEditBot}
-          aria-label={`Edit ${displayName}`}
-          title="Edit bot"
+          aria-label={t("bots.pane.editAria", { name: displayName })}
+          title={t("bots.common.editBot")}
         >
           <span aria-hidden="true">⋯</span>
         </button>
@@ -490,8 +524,8 @@ function BotRow({
               setIsReopening(false);
             }
           }}
-          aria-label={`Reopen ${displayName} conversation`}
-          title="Reopen conversation"
+          aria-label={t("bots.pane.reopenAria", { name: displayName })}
+          title={t("bots.pane.reopenTitle")}
           disabled={isReopening}
         >
           <RefreshCw size={13} className={isReopening ? "spinning" : undefined} />
@@ -533,6 +567,7 @@ export function CreateBotDialog({
     fileAccess: "own_folder",
     desktopNetwork: "internet",
   }));
+  const { t } = useTranslation();
   const [examples, setExamples] = useState<BotExampleDraft[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -540,20 +575,20 @@ export function CreateBotDialog({
   const create = async () => {
     const cleanName = normalizeBotDisplayName(values.displayName);
     if (!cleanName) {
-      setError("Enter a name for this bot.");
+      setError(translate(getLanguage(), "bots.form.error.nameRequired"));
       return;
     }
 
     if (values.providerType && !values.modelKey) {
-      setError("Choose a model, or switch back to the default model.");
+      setError(translate(getLanguage(), "bots.form.error.modelRequired"));
       return;
     }
     const api = window.electronAPI;
     if (!api?.createAgentRole) {
-      setError("Bot creation is unavailable in this session.");
+      setError(translate(getLanguage(), "bots.form.error.createUnavailable"));
       return;
     }
-    const desktopHostError = describeDesktopHostError(values);
+    const desktopHostError = describeDesktopHostError(values, getLanguage());
     if (desktopHostError) {
       setError(desktopHostError);
       return;
@@ -620,7 +655,11 @@ export function CreateBotDialog({
       window.dispatchEvent(new CustomEvent(BOT_PROFILE_UPDATED_EVENT, { detail: created }));
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create this bot.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : translate(getLanguage(), "bots.form.error.createFailed"),
+      );
     } finally {
       setIsCreating(false);
     }
@@ -628,16 +667,16 @@ export function CreateBotDialog({
 
   return (
     <BotFormDialog
-      title="New bot"
-      subtitle="Pick a character and tell it what to help with."
+      title={t("bots.pane.create.title")}
+      subtitle={t("bots.pane.create.subtitle")}
       values={values}
       onChange={setValues}
       onSubmit={() => void create()}
       onClose={onClose}
-      submitLabel="Create bot"
-      busyLabel="Creating…"
+      submitLabel={t("bots.common.createBot")}
+      busyLabel={t("bots.pane.create.busy")}
       submitIcon={<Plus size={14} />}
-      footnote="You can change all of this later."
+      footnote={t("bots.pane.create.footnote")}
       busy={isCreating}
       error={error}
       examples={examples}
@@ -667,6 +706,7 @@ export function BotsPane({
   createOpen: createOpenProp,
   onCreateOpenChange,
 }: BotsPaneProps) {
+  const { t, language } = useTranslation();
   const [workBotId, setWorkBotId] = useState<string | null>(null);
   const workBot = roles.find((bot) => bot.id === workBotId);
   const [query, setQuery] = useState("");
@@ -685,19 +725,20 @@ export function BotsPane({
   const visibleBots = useMemo(
     () =>
       sortBots(
-        filterBots(roles, tasks, query, conversationProjections),
+        filterBots(roles, tasks, query, conversationProjections, language),
         tasks,
         conversationProjections,
+        language,
       ),
-    [conversationProjections, roles, tasks, query],
+    [conversationProjections, roles, tasks, query, language],
   );
 
   return (
-    <div className="sidebar-bots-pane">
+    <div className="sidebar-bots-pane" lang={language}>
       <div className="sidebar-bots-header">
         <div className="sidebar-bots-title-group">
           <BotGlyph size={16} weight="regular" />
-          <h2>Bots</h2>
+          <h2>{t("bots.pane.title")}</h2>
           {!isLoading && roles.length > 0 && (
             <span className="sidebar-bots-count">{roles.length}</span>
           )}
@@ -710,8 +751,8 @@ export function BotsPane({
               type="button"
               className="sidebar-session-action sidebar-bot-add"
               onClick={() => setCreateOpen(true)}
-              title="Create bot"
-              aria-label="Create bot"
+              title={t("bots.common.createBot")}
+              aria-label={t("bots.common.createBot")}
             >
               <Plus size={17} strokeWidth={2} />
             </button>
@@ -737,22 +778,30 @@ export function BotsPane({
         <Search size={15} strokeWidth={2} aria-hidden="true" />
         <input
           type="search"
-          aria-label="Search bots"
-          placeholder="Search bots..."
+          aria-label={t("bots.pane.searchAria")}
+          placeholder={t("bots.pane.searchPlaceholder")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         {query && (
-          <button type="button" onClick={() => setQuery("")} aria-label="Clear bot search">
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            aria-label={t("bots.pane.clearSearch")}
+          >
             <X size={14} />
           </button>
         )}
       </label>
 
       {isLoading ? (
-        <div className="sidebar-bots-state" aria-label="Loading bots" aria-busy="true">
+        <div
+          className="sidebar-bots-state"
+          aria-label={t("bots.common.loadingAria")}
+          aria-busy="true"
+        >
           <LoaderCircle className="spinning" size={22} />
-          <span>Loading bots...</span>
+          <span>{t("bots.common.loading")}</span>
         </div>
       ) : error ? (
         <div className="sidebar-bots-state sidebar-bots-error" role="alert">
@@ -760,17 +809,17 @@ export function BotsPane({
           <span>{error}</span>
           {onRetry && (
             <button type="button" onClick={onRetry}>
-              Retry
+              {t("bots.common.retry")}
             </button>
           )}
         </div>
       ) : roles.length === 0 ? (
         <div className="sidebar-bots-state">
           <BotGlyph size={26} />
-          <strong>No bots yet</strong>
-          <span>Create a bot to give recurring work a stable identity.</span>
+          <strong>{t("bots.pane.noBots")}</strong>
+          <span>{t("bots.pane.noBotsHint")}</span>
           <button type="button" className="use-cases-link" onClick={() => setUseCasesOpen(true)}>
-            See how people use bots
+            {t("bots.pane.seeHow")}
           </button>
           <button
             type="button"
@@ -778,17 +827,17 @@ export function BotsPane({
             onClick={() => setCreateOpen(true)}
           >
             <Plus size={14} />
-            Create bot
+            {t("bots.common.createBot")}
           </button>
         </div>
       ) : visibleBots.length === 0 ? (
         <div className="sidebar-bots-state">
           <Search size={22} />
-          <strong>No matching bots</strong>
-          <span>Try a different name or recent task.</span>
+          <strong>{t("bots.pane.noMatching")}</strong>
+          <span>{t("bots.pane.noMatchingHint")}</span>
         </div>
       ) : (
-        <div className="sidebar-bots-list" role="list" aria-label="Bots">
+        <div className="sidebar-bots-list" role="list" aria-label={t("bots.pane.listAria")}>
           {visibleBots.map((bot) => {
             const selected = tasks.some(
               (task) =>
@@ -803,6 +852,7 @@ export function BotsPane({
               bot,
               tasks,
               conversationProjection,
+              language,
             );
             return (
               <BotRow

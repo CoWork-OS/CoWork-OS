@@ -12,6 +12,7 @@ import {
 import { PERSONAL_APP_SOURCE_CHARACTER_LIMIT } from "../../../shared/personal-app-source";
 import { AppError, FieldInput, useAppOperation } from "./PersonalAppForms";
 import { readPersonalAppSource } from "./personal-app-source";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type SourceRefreshAPI = Pick<
   PersonalAppsAPI,
@@ -34,6 +35,7 @@ export function PersonalAppSourceRefresh({
   formatValue: (value: PersonalAppValue | undefined, field: PersonalAppField) => string;
 }) {
   const { busy, error, run, clearError } = useAppOperation();
+  const { t, language } = useTranslation();
   const { collectionId } = useContext(PersonalAppCollectionContext);
   const [text, setText] = useState("");
   const [name, setName] = useState<string>();
@@ -63,19 +65,23 @@ export function PersonalAppSourceRefresh({
   }
 
   return (
-    <section className="pa-box pa-stack" aria-label="Refresh record from source">
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.sourceRefresh.aria")}
+      lang={language}
+    >
       <div className="pa-heading">
-        <h3>Refresh from source</h3>
+        <h3>{t("personalApps.sourceRefresh.title")}</h3>
         <button disabled={busy} onClick={onClose}>
-          Cancel refresh
+          {t("personalApps.sourceRefresh.cancel")}
         </button>
       </div>
-      {row.sourceName && <p>Current source · {row.sourceName}</p>}
-      <p>
-        Choose an updated file or paste text. Select the fields you want to replace on this record.
-      </p>
+      {row.sourceName && (
+        <p>{t("personalApps.sourceRefresh.currentSource", { name: row.sourceName })}</p>
+      )}
+      <p>{t("personalApps.sourceRefresh.intro")}</p>
       <label className="pa-label">
-        Updated source file
+        {t("personalApps.sourceRefresh.updatedFileLabel")}
         <input
           type="file"
           accept=".pdf,.txt,.md,.markdown,.csv"
@@ -93,7 +99,7 @@ export function PersonalAppSourceRefresh({
       </label>
       {name && <p>{name}</p>}
       <label className="pa-label">
-        Updated source text
+        {t("personalApps.sourceRefresh.updatedTextLabel")}
         <textarea
           disabled={busy}
           rows={4}
@@ -111,21 +117,16 @@ export function PersonalAppSourceRefresh({
             })
           }
         >
-          Check source
+          {t("personalApps.sourceRefresh.checkSource")}
         </button>
       </div>
-      {status === "unchanged" && (
-        <p role="status">This matches the current source. There are no changes to apply.</p>
-      )}
+      {status === "unchanged" && <p role="status">{t("personalApps.sourceRefresh.unchanged")}</p>}
       {status === "already_imported" && (
-        <p role="status">This source belongs to another record in this app.</p>
+        <p role="status">{t("personalApps.sourceRefresh.alreadyImported")}</p>
       )}
       {status === "changed" && !proposal && (
         <>
-          <p>
-            Extraction sends the displayed text and this app’s field definitions to your configured
-            model.
-          </p>
+          <p>{t("personalApps.sourceRefresh.extractNote")}</p>
           <div className="pa-actions">
             <button
               disabled={busy}
@@ -147,7 +148,7 @@ export function PersonalAppSourceRefresh({
                 })
               }
             >
-              Extract with configured model
+              {t("personalApps.sourceRefresh.extractWithModel")}
             </button>
             <button
               disabled={busy}
@@ -156,7 +157,7 @@ export function PersonalAppSourceRefresh({
                 setProposal({ values: {}, evidence: {} });
               }}
             >
-              Enter changes manually
+              {t("personalApps.sourceRefresh.enterManually")}
             </button>
           </div>
         </>
@@ -178,8 +179,8 @@ export function PersonalAppSourceRefresh({
             );
           }}
         >
-          <h4>Review field changes</h4>
-          <p>Select fields to update. The other fields keep their current values.</p>
+          <h4>{t("personalApps.sourceRefresh.reviewChanges")}</h4>
+          <p>{t("personalApps.sourceRefresh.selectFieldsNote")}</p>
           <div className="pa-form-fields">
             {app.definition.fields
               .filter((field) => field.type !== "formula")
@@ -202,10 +203,12 @@ export function PersonalAppSourceRefresh({
                           );
                         }}
                       />{" "}
-                      Update {field.label}
+                      {t("personalApps.sourceRefresh.updateField", { field: field.label })}
                     </label>
                     <small>
-                      Current · {row.relationLabels?.[field.id] ?? formatValue(current, field)}
+                      {t("personalApps.sourceRefresh.currentValue", {
+                        value: row.relationLabels?.[field.id] ?? formatValue(current, field),
+                      })}
                     </small>
                     {checked ? (
                       <FieldInput
@@ -224,11 +227,19 @@ export function PersonalAppSourceRefresh({
                       />
                     ) : (
                       proposed &&
-                      value !== current && <small>Suggested · {formatValue(value, field)}</small>
+                      value !== current && (
+                        <small>
+                          {t("personalApps.sourceRefresh.suggestedValue", {
+                            value: formatValue(value, field),
+                          })}
+                        </small>
+                      )
                     )}
                     {proposal.evidence[field.id] && (
                       <small className="pa-evidence">
-                        Source excerpt · “{proposal.evidence[field.id]}”
+                        {t("personalApps.sourceRefresh.sourceExcerpt", {
+                          excerpt: proposal.evidence[field.id],
+                        })}
                       </small>
                     )}
                   </fieldset>
@@ -237,7 +248,7 @@ export function PersonalAppSourceRefresh({
           </div>
           <div>
             <button className="pa-primary" type="submit" disabled={busy || !selected.length}>
-              Apply selected changes
+              {t("personalApps.sourceRefresh.applySelected")}
             </button>
           </div>
         </form>

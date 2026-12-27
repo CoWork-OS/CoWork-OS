@@ -1,5 +1,9 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { localizeOutcomeFollowUp, localizeOutcomeLabel } from "../utils/localized-status";
 import { BotNotificationPanel } from "./BotNotificationPanel";
 import { BotWorkResultCard } from "./BotWorkResultCard";
 import { BotResponsibilityPanel } from "./BotResponsibilityPanel";
@@ -31,33 +35,44 @@ import type { MascotExpression } from "./bot-mascot/mascot-eyes";
 import { formatNextRun } from "../utils/next-run";
 import { useAttentionSnapshot } from "../hooks/useAttentionSnapshot";
 import { botAttentionItems, botAttentionLine, withQueueNeedsYou } from "../utils/bot-attention";
-import { WAITING_COPY } from "../utils/in-flight";
 import "./bot-work.css";
 
 export type BotWorkDialogTab = BotWorkView | "setup";
 type DialogTab = BotWorkDialogTab;
-const views: Array<{ id: BotWorkView; label: string; empty: string }> = [
-  { id: "needs_you", label: "Needs you", empty: "Nothing needs you right now." },
-  { id: "working", label: "Working", empty: "Nothing is running." },
-  { id: "scheduled", label: "Scheduled", empty: "Nothing is scheduled." },
-  { id: "results", label: "Results", empty: "No finished work yet." },
+const views: Array<{ id: BotWorkView; labelKey: CatalogStringKey; emptyKey: CatalogStringKey }> = [
+  {
+    id: "needs_you",
+    labelKey: "bots.work.view.needsYou.label",
+    emptyKey: "bots.work.view.needsYou.empty",
+  },
+  {
+    id: "working",
+    labelKey: "bots.work.view.working.label",
+    emptyKey: "bots.work.view.working.empty",
+  },
+  {
+    id: "scheduled",
+    labelKey: "bots.work.view.scheduled.label",
+    emptyKey: "bots.work.view.scheduled.empty",
+  },
+  {
+    id: "results",
+    labelKey: "bots.work.view.results.label",
+    emptyKey: "bots.work.view.results.empty",
+  },
 ];
-const tabs: Array<{ id: DialogTab; label: string }> = [
-  ...views.map(({ id, label }) => ({ id, label })),
-  { id: "setup", label: "Setup" },
+const tabs: Array<{ id: DialogTab; labelKey: CatalogStringKey }> = [
+  ...views.map(({ id, labelKey }) => ({ id, labelKey })),
+  { id: "setup", labelKey: "bots.work.view.setup.label" },
 ];
 
-function ago(timestamp: number): string {
+function ago(timestamp: number, language: SupportedLanguage = "en"): string {
   const minutes = Math.round((Date.now() - timestamp) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return translate(language, "bots.work.ago.justNow");
+  if (minutes < 60) return translate(language, "bots.work.ago.minutes", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
-}
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
+  if (hours < 24) return translate(language, "bots.work.ago.hours", { count: hours });
+  return translate(language, "bots.work.ago.days", { count: Math.round(hours / 24) });
 }
 
 /** The header character mirrors the bot's state. */
@@ -72,53 +87,91 @@ function headerExpression(
 }
 
 /** One plain sentence for the latest bot control, instead of a receipt dump. */
-function controlNotice(control: BotWorkControlState): string | null {
+function controlNotice(
+  control: BotWorkControlState,
+  language: SupportedLanguage = "en",
+): string | null {
   const request = control.request;
   if (!request) return null;
   if (control.busy) {
-    return request.action === "pause_bot"
-      ? "Pausing…"
-      : request.action === "resume_bot"
-        ? "Resuming…"
-        : request.action === "resume_turn"
-          ? "Allowing a new follow-up…"
-          : "Stopping…";
+    return translate(
+      language,
+      request.action === "pause_bot"
+        ? "bots.work.notice.pausing"
+        : request.action === "resume_bot"
+          ? "bots.work.notice.resuming"
+          : request.action === "resume_turn"
+            ? "bots.work.notice.allowing"
+            : "bots.work.notice.stopping",
+    );
   }
-  if (control.error) return "That didn't go through.";
+  if (control.error) return translate(language, "bots.work.notice.failed");
   const receipt = control.receipt;
   if (!receipt) {
     return request.action === "resume_bot" && !controlNeedsReconciliation(control)
-      ? "A newer pause or resume replaced this one."
-      : "Not confirmed yet.";
+      ? translate(language, "bots.work.notice.replaced")
+      : translate(language, "bots.work.notice.notConfirmedYet");
   }
   const running = receipt.stillActiveTaskIds.length;
-  if (receipt.action === "pause_bot")
-    return `Paused. Scheduled and new work won't start${running ? `; ${plural(running, "running item")} keep going` : ""}.`;
-  if (receipt.action === "resume_bot") return "Resumed. Scheduled work will run again.";
-  if (receipt.action === "resume_turn") return "Ready for a new follow-up.";
-  if (receipt.status === "pending") return "Stopping… finishing cleanup.";
-  if (running) return `${plural(running, "item")} couldn't be confirmed stopped.`;
+  if (receipt.action === "pause_bot") {
+    if (!running) return translate(language, "bots.work.notice.pausedNone");
+    return running === 1
+      ? translate(language, "bots.work.notice.pausedOne")
+      : translate(language, "bots.work.notice.pausedMany", { count: running });
+  }
+  if (receipt.action === "resume_bot") return translate(language, "bots.work.notice.resumed");
+  if (receipt.action === "resume_turn")
+    return translate(language, "bots.work.notice.followUpReady");
+  if (receipt.status === "pending") {
+    return translate(language, "bots.work.notice.stoppingCleanup");
+  }
+  if (running) {
+    return running === 1
+      ? translate(language, "bots.work.notice.notStoppedOne")
+      : translate(language, "bots.work.notice.notStoppedMany", { count: running });
+  }
   const stopped = receipt.tasks.length;
-  const suffix = receipt.action === "stop_and_pause" ? " Bot paused." : "";
-  return stopped ? `Stopped ${plural(stopped, "item")}.${suffix}` : `Nothing was running.${suffix}`;
+  const suffix =
+    receipt.action === "stop_and_pause"
+      ? translate(language, "bots.work.notice.botPausedSuffix")
+      : "";
+  if (!stopped) return translate(language, "bots.work.notice.nothingRunning", { suffix });
+  return stopped === 1
+    ? translate(language, "bots.work.notice.stoppedOne", { suffix })
+    : translate(language, "bots.work.notice.stoppedMany", { count: stopped, suffix });
 }
 
-function itemState(item: BotWorkItem): string {
-  if (item.schedulePaused === "bot") return "Paused with the bot — won't run until resumed";
-  if (item.schedulePaused === "responsibility") return "Paused — won't run until resumed";
+function itemState(item: BotWorkItem, language: SupportedLanguage = "en"): string {
+  if (item.schedulePaused === "bot") return translate(language, "bots.work.item.pausedWithBot");
+  if (item.schedulePaused === "responsibility") {
+    return translate(language, "bots.work.item.pausedResponsibility");
+  }
   const outcome = classifyRunOutcome(item);
   if (outcome.exitCode !== null || item.terminalStatus === "awaiting_verification")
-    return [outcome.label, describeOutcomeFollowUp(item, outcome)].filter(Boolean).join(" · ");
-  if (item.waitingKind === "approval") return WAITING_COPY.approval;
-  if (item.waitingKind === "input") return WAITING_COPY.question;
+    return [
+      localizeOutcomeLabel(language, outcome.label),
+      localizeOutcomeFollowUp(language, describeOutcomeFollowUp(item, outcome)),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  if (item.waitingKind === "approval") return translate(language, "bots.attention.approval");
+  if (item.waitingKind === "input") return translate(language, "bots.attention.question");
   if (item.waitingReason) return item.waitingReason;
-  if (item.waitingKind === "child") return WAITING_COPY.teammate;
-  if (item.waitingKind === "external") return WAITING_COPY.dependency;
-  if (item.waitingKind === "reconnect") return WAITING_COPY.reconnect;
-  if (item.status === "scheduled") return item.scheduleId ? "Scheduled" : "Queued";
-  if (item.status === "paused") return WAITING_COPY.paused;
-  if (item.status === "interrupted") return WAITING_COPY.interrupted;
-  if (item.status === "executing" || item.status === "planning") return "Running";
+  if (item.waitingKind === "child") {
+    return translate(language, "bots.details.status.waitingOnTeammate");
+  }
+  if (item.waitingKind === "external") return translate(language, "bots.work.item.dependency");
+  if (item.waitingKind === "reconnect") return translate(language, "bots.work.item.reconnect");
+  if (item.status === "scheduled") {
+    return item.scheduleId
+      ? translate(language, "bots.common.scheduled")
+      : translate(language, "bots.work.item.queued");
+  }
+  if (item.status === "paused") return translate(language, "bots.common.paused");
+  if (item.status === "interrupted") return translate(language, "bots.work.item.interrupted");
+  if (item.status === "executing" || item.status === "planning") {
+    return translate(language, "bots.work.item.running");
+  }
   return item.status.replaceAll("_", " ");
 }
 
@@ -142,6 +195,7 @@ export function BotWorkDialog({
   onOpenContext?: (workspaceId: string) => void;
   onSelectTask: (id: string | null) => void;
 }) {
+  const { t, language } = useTranslation();
   const [workspaceId, setWorkspaceId] = useState(initialWorkspaceId);
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string; count?: number }>>(
     [],
@@ -216,7 +270,7 @@ export function BotWorkDialog({
         // temporary one (not listed) or past the first dozen.
         const opening: Pick<Workspace, "id" | "name"> = all.find(
           (workspace) => workspace.id === initialWorkspaceId,
-        ) ?? { id: initialWorkspaceId, name: "This workspace" };
+        ) ?? { id: initialWorkspaceId, name: translate(getLanguage(), "bots.work.thisWorkspace") };
         const candidates = [
           opening,
           ...all.filter(
@@ -323,7 +377,7 @@ export function BotWorkDialog({
     page?.workspaceId === workspaceId && page.agentRoleId === botId && page.view === view
       ? page
       : null;
-  const notice = controlNotice(control);
+  const notice = controlNotice(control, language);
   const noticeKey = control.request ? `${control.request.requestId}:${notice}` : null;
   const recent = !control.receipt || control.receipt.updatedAt >= openedAt.current - 1000;
   const showNotice =
@@ -334,7 +388,7 @@ export function BotWorkDialog({
     onClose();
   };
   const titleFor = (taskId: string) =>
-    current?.items.find((item) => item.taskId === taskId)?.title ?? "Work item";
+    current?.items.find((item) => item.taskId === taskId)?.title ?? t("bots.work.workItem");
   const currentWorkspace = workspaces.find((workspace) => workspace.id === workspaceId);
 
   return createPortal(
@@ -342,6 +396,7 @@ export function BotWorkDialog({
       ref={dialogRef}
       className="bot-work-dialog"
       aria-labelledby="bot-work-title"
+      lang={language}
       onCancel={(event) => {
         // Escape closes the innermost layer: an open actions menu first, then the dialog.
         if (menuOpen) {
@@ -362,7 +417,7 @@ export function BotWorkDialog({
           <h2 id="bot-work-title">{botName}</h2>
           {control.future && (
             <span className={`bot-work-status ${paused ? "paused" : "active"}`}>
-              {paused ? "Paused" : "Active"}
+              {paused ? t("bots.common.paused") : t("bots.common.active")}
             </span>
           )}
         </div>
@@ -371,11 +426,7 @@ export function BotWorkDialog({
             <button
               type="button"
               disabled={controlLocked || !control.future || !!control.futureError}
-              title={
-                paused
-                  ? "Let scheduled and new work start again"
-                  : "Scheduled and new work won't start. Running work keeps going."
-              }
+              title={paused ? t("bots.work.resumeHint") : t("bots.work.pauseHint")}
               onClick={() =>
                 void controls.start(
                   paused ? "resume_bot" : "pause_bot",
@@ -386,14 +437,14 @@ export function BotWorkDialog({
               }
             >
               {paused ? <Play size={14} /> : <Pause size={14} />}
-              {paused ? "Resume bot" : "Pause bot"}
+              {paused ? t("bots.work.resumeBot") : t("bots.work.pauseBot")}
             </button>
           )}
           <div className="bot-work-menu" ref={menuRef}>
             <button
               type="button"
               className="bot-work-icon"
-              aria-label="More bot actions"
+              aria-label={t("bots.work.moreActions")}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
@@ -411,8 +462,8 @@ export function BotWorkDialog({
                     void controls.start("stop_bot");
                   }}
                 >
-                  Stop all running work
-                  <small>Stops what this bot is doing in this workspace</small>
+                  {t("bots.work.stopAll")}
+                  <small>{t("bots.work.stopAllHint")}</small>
                 </button>
                 {futureAvailable && (
                   <button
@@ -424,8 +475,8 @@ export function BotWorkDialog({
                       void controls.start("stop_and_pause");
                     }}
                   >
-                    Stop all and pause
-                    <small>Stops running work and keeps the bot paused</small>
+                    {t("bots.work.stopAllAndPause")}
+                    <small>{t("bots.work.stopAllAndPauseHint")}</small>
                   </button>
                 )}
                 {onOpenContext && (
@@ -437,8 +488,8 @@ export function BotWorkDialog({
                       onOpenContext(workspaceId);
                     }}
                   >
-                    What this bot knows
-                    <small>Open memory for this workspace</small>
+                    {t("bots.work.whatItKnows")}
+                    <small>{t("bots.work.whatItKnowsHint")}</small>
                   </button>
                 )}
               </div>
@@ -452,7 +503,7 @@ export function BotWorkDialog({
               setActionToken((value) => value + 1);
               void controls.refreshFuture();
             }}
-            aria-label="Refresh bot work"
+            aria-label={t("bots.work.refresh")}
             disabled={loading}
           >
             <RefreshCw size={16} />
@@ -461,7 +512,7 @@ export function BotWorkDialog({
             type="button"
             className="bot-work-icon"
             onClick={onClose}
-            aria-label="Close bot work"
+            aria-label={t("bots.work.close")}
           >
             <X size={18} />
           </button>
@@ -470,7 +521,7 @@ export function BotWorkDialog({
       <div className="bot-work-subhead">
         {workspaces.length > 1 ? (
           <label className="bot-work-workspace">
-            <span>Workspace</span>
+            <span>{t("bots.work.workspace")}</span>
             <select value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
@@ -481,9 +532,13 @@ export function BotWorkDialog({
             </select>
           </label>
         ) : (
-          <span className="bot-work-workspace">{currentWorkspace?.name ?? "This workspace"}</span>
+          <span className="bot-work-workspace">
+            {currentWorkspace?.name ?? t("bots.work.thisWorkspace")}
+          </span>
         )}
-        {!controlAvailable && <span className="bot-work-muted">Controls unavailable here</span>}
+        {!controlAvailable && (
+          <span className="bot-work-muted">{t("bots.work.controlsUnavailable")}</span>
+        )}
         {control.futureError && <span className="bot-work-muted">{control.futureError}</span>}
       </div>
       {control.recoveryWarning && (
@@ -501,7 +556,7 @@ export function BotWorkDialog({
           <span className="bot-work-notice-actions">
             {!!(control.receipt?.tasks.length || control.stopped.length) && (
               <button type="button" onClick={() => setShowDetails((open) => !open)}>
-                {showDetails ? "Hide details" : "Details"}
+                {showDetails ? t("bots.common.hideDetails") : t("bots.common.details")}
               </button>
             )}
             {controlLocked && !control.busy && (
@@ -510,7 +565,7 @@ export function BotWorkDialog({
                 disabled={!controlAvailable}
                 onClick={() => void controls.retry()}
               >
-                Try again
+                {t("bots.common.tryAgain")}
               </button>
             )}
             {control.request && !control.busy && controlLocked && (
@@ -519,13 +574,13 @@ export function BotWorkDialog({
                 disabled={!controlAvailable}
                 onClick={() => void controls.check()}
               >
-                Check again
+                {t("bots.common.checkAgain")}
               </button>
             )}
             {!controlLocked && !control.busy && (
               <button
                 type="button"
-                aria-label="Dismiss"
+                aria-label={t("bots.common.dismiss")}
                 className="bot-work-icon"
                 onClick={() => setDismissed(noticeKey)}
               >
@@ -539,17 +594,19 @@ export function BotWorkDialog({
                 <li key={task.taskId}>
                   {titleFor(task.taskId)} —{" "}
                   {task.status === "requested"
-                    ? "stopping"
+                    ? t("bots.work.details.stopping")
                     : task.status === "failed"
-                      ? `not confirmed${task.error ? `: ${task.error}` : ""}`
+                      ? t("bots.work.details.notConfirmed", {
+                          error: task.error ? `: ${task.error}` : "",
+                        })
                       : task.status === "released"
-                        ? "follow-up allowed"
-                        : "stopped"}
+                        ? t("bots.work.details.followUpAllowed")
+                        : t("bots.work.details.stopped")}
                 </li>
               ))}
               {control.stopped.map((task) => (
                 <li key={`release:${task.taskId}`}>
-                  {titleFor(task.taskId)} is stopped.{" "}
+                  {t("bots.work.details.isStopped", { title: titleFor(task.taskId) })}{" "}
                   <button
                     type="button"
                     disabled={!controlAvailable || controlLocked}
@@ -557,7 +614,7 @@ export function BotWorkDialog({
                       void controls.start("resume_turn", task.taskId, task.stopVersion)
                     }
                   >
-                    Allow a new follow-up
+                    {t("bots.work.details.allowFollowUp")}
                   </button>
                 </li>
               ))}
@@ -565,7 +622,7 @@ export function BotWorkDialog({
           )}
         </div>
       )}
-      <div className="bot-work-tabs" role="tablist" aria-label="Bot work views">
+      <div className="bot-work-tabs" role="tablist" aria-label={t("bots.work.viewsAria")}>
         {tabs.map((entry) => {
           const count = entry.id === "setup" ? undefined : counts?.[entry.id];
           return (
@@ -574,7 +631,7 @@ export function BotWorkDialog({
               id={`bot-work-tab-${entry.id}`}
               type="button"
               role="tab"
-              aria-label={entry.label}
+              aria-label={t(entry.labelKey)}
               aria-selected={tab === entry.id}
               aria-controls="bot-work-content"
               tabIndex={tab === entry.id ? 0 : -1}
@@ -597,7 +654,7 @@ export function BotWorkDialog({
               }}
               onClick={() => setTab(entry.id)}
             >
-              {entry.label}
+              {t(entry.labelKey)}
               {!!count && (
                 <span
                   className={entry.id === "needs_you" ? "bot-work-badge urgent" : "bot-work-badge"}
@@ -620,7 +677,10 @@ export function BotWorkDialog({
             {queueItems.length === 0 && (
               <div className="bot-work-empty">
                 <ClipboardList size={24} />
-                {views.find((entry) => entry.id === "needs_you")?.empty}
+                {t(
+                  views.find((entry) => entry.id === "needs_you")?.emptyKey ??
+                    "bots.work.view.needsYou.empty",
+                )}
               </div>
             )}
             <ul className="bot-work-list">
@@ -629,26 +689,26 @@ export function BotWorkDialog({
                   <div className="bot-work-item-head">
                     <strong>{item.title}</strong>
                     <span className="bot-work-tags">
-                      {item.risk === "high" && <em>High risk</em>}
-                      <time>{ago(item.createdAt)}</time>
+                      {item.risk === "high" && <em>{t("bots.common.highRisk")}</em>}
+                      <time>{ago(item.createdAt, language)}</time>
                     </span>
                   </div>
-                  <p className="bot-work-state">{botAttentionLine(item)}</p>
+                  <p className="bot-work-state">{botAttentionLine(item, language)}</p>
                   <div className="bot-work-item-actions">
                     <button
                       type="button"
                       className="bot-work-primary"
                       onClick={() => openTask(item.taskId)}
                     >
-                      Respond
+                      {t("bots.common.respond")}
                     </button>
                     <button
                       type="button"
                       disabled={!controlAvailable || controlLocked}
-                      title="Stop this item only"
+                      title={t("bots.common.stopThisItem")}
                       onClick={() => void controls.start("stop_turn", item.taskId)}
                     >
-                      Stop
+                      {t("bots.common.stop")}
                     </button>
                   </div>
                 </li>
@@ -671,13 +731,11 @@ export function BotWorkDialog({
             {onOpenContext && (
               <div className="bot-work-card">
                 <div>
-                  <h3>Memory</h3>
-                  <p className="bot-work-muted">
-                    What this bot can recall in this workspace. Correct or remove anything.
-                  </p>
+                  <h3>{t("bots.work.memory")}</h3>
+                  <p className="bot-work-muted">{t("bots.work.memoryHint")}</p>
                 </div>
                 <button type="button" onClick={() => onOpenContext(workspaceId)}>
-                  <BookOpen size={14} /> Open memory
+                  <BookOpen size={14} /> {t("bots.work.openMemory")}
                 </button>
               </div>
             )}
@@ -693,14 +751,14 @@ export function BotWorkDialog({
                     void loaderRef.current?.load(Boolean(current));
                   }}
                 >
-                  Retry
+                  {t("bots.common.retry")}
                 </button>
               </div>
             )}
             {!error && !current && (
               <div className="bot-work-empty">
                 <LoaderCircle className="spinning" size={22} />
-                Loading…
+                {t("bots.common.loading")}
               </div>
             )}
             {current && (
@@ -710,8 +768,13 @@ export function BotWorkDialog({
                     current.scheduleRuntime !== "running") && (
                     <p className="bot-work-notice subtle">
                       {current.scheduleAvailability === "unavailable"
-                        ? "The scheduler isn't available in this runtime, so saved times won't run here."
-                        : `The scheduler is ${current.scheduleRuntime === "disabled" ? "turned off" : "not running"}, so saved times won't run yet.`}
+                        ? t("bots.work.schedulerUnavailable")
+                        : t("bots.work.schedulerState", {
+                            state:
+                              current.scheduleRuntime === "disabled"
+                                ? t("bots.work.schedulerTurnedOff")
+                                : t("bots.work.schedulerNotRunning"),
+                          })}
                     </p>
                   )}
                 {current.items.length === 0 && (
@@ -721,10 +784,13 @@ export function BotWorkDialog({
                     ) : (
                       <ClipboardList size={24} />
                     )}
-                    {views.find((entry) => entry.id === view)?.empty}
+                    {t(
+                      views.find((entry) => entry.id === view)?.emptyKey ??
+                        "bots.work.view.working.empty",
+                    )}
                     {view === "scheduled" && (
                       <button type="button" onClick={() => setTab("setup")}>
-                        Give this bot a responsibility
+                        {t("bots.work.giveResponsibility")}
                       </button>
                     )}
                   </div>
@@ -738,18 +804,22 @@ export function BotWorkDialog({
                         <div className="bot-work-item-head">
                           <strong>{item.title}</strong>
                           <span className="bot-work-tags">
-                            {item.ownership === "delegated" && <em>Delegated</em>}
-                            {item.conversation && <em>Chat</em>}
-                            {item.schedulePaused && <em className="paused">Paused</em>}
-                            {!item.scheduleId && <time>{ago(item.updatedAt)}</time>}
+                            {item.ownership === "delegated" && <em>{t("bots.work.delegated")}</em>}
+                            {item.conversation && <em>{t("bots.work.chat")}</em>}
+                            {item.schedulePaused && (
+                              <em className="paused">{t("bots.common.paused")}</em>
+                            )}
+                            {!item.scheduleId && <time>{ago(item.updatedAt, language)}</time>}
                           </span>
                         </div>
                         {item.nextWakeAt !== undefined && !item.schedulePaused ? (
                           <p className="bot-work-state">
-                            Next run {formatNextRun(item.nextWakeAt)}
+                            {t("bots.work.nextRun", {
+                              when: formatNextRun(item.nextWakeAt, Date.now(), language),
+                            })}
                           </p>
                         ) : view !== "results" ? (
-                          <p className="bot-work-state">{itemState(item)}</p>
+                          <p className="bot-work-state">{itemState(item, language)}</p>
                         ) : null}
                         {view === "results" && (
                           <BotWorkResultCard
@@ -763,7 +833,7 @@ export function BotWorkDialog({
                           <div className="bot-work-item-actions">
                             {item.scheduleId && (
                               <button type="button" onClick={() => setTab("setup")}>
-                                Manage
+                                {t("bots.work.manage")}
                               </button>
                             )}
                             {item.taskId && (
@@ -772,17 +842,19 @@ export function BotWorkDialog({
                                 className={view === "needs_you" ? "bot-work-primary" : undefined}
                                 onClick={() => openTask(item.taskId)}
                               >
-                                {view === "needs_you" ? "Respond" : "Open"}
+                                {view === "needs_you"
+                                  ? t("bots.common.respond")
+                                  : t("bots.common.open")}
                               </button>
                             )}
                             {active && (
                               <button
                                 type="button"
                                 disabled={!controlAvailable || controlLocked}
-                                title="Stop this item only"
+                                title={t("bots.common.stopThisItem")}
                                 onClick={() => void controls.start("stop_turn", item.taskId)}
                               >
-                                Stop
+                                {t("bots.common.stop")}
                               </button>
                             )}
                           </div>
@@ -800,7 +872,7 @@ export function BotWorkDialog({
                       void loaderRef.current?.load(true);
                     }}
                   >
-                    {loading ? "Loading…" : "Load more"}
+                    {loading ? t("bots.common.loading") : t("bots.common.loadMore")}
                   </button>
                 )}
               </>

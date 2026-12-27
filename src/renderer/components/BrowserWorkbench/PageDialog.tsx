@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type BrowserPageDialogRequest = {
   dialogId: string;
@@ -8,8 +9,8 @@ export type BrowserPageDialogRequest = {
   origin?: string;
 };
 
-function originLabel(origin?: string): string {
-  if (!origin) return "This page";
+function originLabel(origin: string | undefined, fallback: string): string {
+  if (!origin) return fallback;
   try {
     return new URL(origin).host || origin;
   } catch {
@@ -30,6 +31,7 @@ export function PageDialog({
   dialog: BrowserPageDialogRequest;
   onRespond: (dialog: BrowserPageDialogRequest, accept: boolean) => void;
 }) {
+  const { language, t } = useTranslation();
   const okRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -45,7 +47,10 @@ export function PageDialog({
         className="browser-workbench-page-dialog"
         role="alertdialog"
         aria-modal="true"
-        aria-label={`${originLabel(dialog.origin)} says`}
+        aria-label={t("browserWorkbench.pageDialog.says", {
+          origin: originLabel(dialog.origin, t("browserWorkbench.pageDialog.thisPage")),
+        })}
+        lang={language}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -56,18 +61,22 @@ export function PageDialog({
           }
         }}
       >
-        <strong>{originLabel(dialog.origin)} says</strong>
+        <strong>
+          {t("browserWorkbench.pageDialog.says", {
+            origin: originLabel(dialog.origin, t("browserWorkbench.pageDialog.thisPage")),
+          })}
+        </strong>
         {dialog.message && (
           <p className="browser-workbench-page-dialog-message">{dialog.message}</p>
         )}
         <div className="browser-workbench-page-dialog-actions">
           {dialog.type !== "alert" && (
             <button type="button" onClick={cancel}>
-              Cancel
+              {t("browserWorkbench.common.cancel")}
             </button>
           )}
           <button ref={okRef} type="button" className="is-primary" onClick={accept}>
-            OK
+            {t("browserWorkbench.pageDialog.ok")}
           </button>
         </div>
       </div>

@@ -8,6 +8,11 @@ import {
 import { useBrowserSettings } from "../../../hooks/useBrowserSettings";
 import { ToolbarMenu } from "../ToolbarMenu";
 
+vi.mock("../../../i18n/useTranslation", async () => {
+  const { createTranslator } = await import("../../../i18n/catalog");
+  return { useTranslation: () => ({ t: createTranslator("en"), language: "en" }) };
+});
+
 const hooks = vi.hoisted(() => ({
   values: [] as unknown[],
   cursor: 0,

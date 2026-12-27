@@ -23,6 +23,8 @@ import { triggerBrowserBlobDownload } from "../host/browser-download";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { ModalDialog } from "./ModalDialog";
 import { formatSize, formatDate } from "./file-hub-format";
+import type { CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import {
   LibraryArtifactList,
   LibraryArtifactControls,
@@ -37,12 +39,32 @@ import {
 } from "./file-hub-browser";
 
 const SOURCE_TABS = [
-  { key: "local", label: "Local", icon: HardDrive },
-  { key: "artifacts", label: "Artifacts", icon: Archive },
-  { key: "google_drive", label: "Drive", icon: Cloud },
-  { key: "onedrive", label: "OneDrive", icon: Cloud },
-  { key: "dropbox", label: "Dropbox", icon: Cloud },
+  { key: "local", labelKey: "fileHub.tab.local" as CatalogStringKey, icon: HardDrive },
+  { key: "artifacts", labelKey: "fileHub.tab.artifacts" as CatalogStringKey, icon: Archive },
+  { key: "google_drive", labelKey: "fileHub.tab.googleDrive" as CatalogStringKey, icon: Cloud },
+  { key: "onedrive", labelKey: "fileHub.tab.oneDrive" as CatalogStringKey, icon: Cloud },
+  { key: "dropbox", labelKey: "fileHub.tab.dropbox" as CatalogStringKey, icon: Cloud },
 ] as const;
+
+/**
+ * A fixed, translatable fallback plus the raw adapter or IPC message when there is one.
+ * Raw messages render verbatim; the fallback translates with the interface language.
+ */
+type HubError = { key: CatalogStringKey; message?: string };
+
+const SOURCE_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  artifacts: "fileHub.source.artifacts",
+  google_drive: "fileHub.source.googleDrive",
+  onedrive: "fileHub.source.oneDrive",
+  dropbox: "fileHub.source.dropbox",
+  box: "fileHub.source.box",
+  sharepoint: "fileHub.source.sharepoint",
+};
+
+function sourceLabel(source: string, t: (key: CatalogStringKey) => string): string {
+  const key = SOURCE_LABEL_KEYS[source];
+  return key ? t(key) : source.replace("_", " ");
+}
 
 function getFileIcon(mimeType: string, isDir?: boolean) {
   if (isDir) return <FolderOpen size={16} style={{ color: "#f59e0b" }} />;
@@ -141,6 +163,7 @@ function DesktopFileHub({
   const currentFolder = folderTrail[folderTrail.length - 1];
   const currentFolderPath = currentFolder?.path;
   const query = searchQuery.trim();
+  const { t, language } = useTranslation();
   const artifactTab = !showRecent && activeSource === "artifacts";
   const supportsArtifactIndex =
     typeof window !== "undefined" && typeof window.electronAPI?.listLibraryArtifacts === "function";
@@ -148,7 +171,7 @@ function DesktopFileHub({
   const selectedSource = showRecent || (query && !artifactTab) ? null : activeSource;
   const artifactWorkspaceId = artifactScope === "current" ? selectedWorkspaceId : undefined;
   const destinationName = selectedWorkspaceId
-    ? workspaceName || "the current workspace"
+    ? workspaceName || t("fileHub.destination.current")
     : undefined;
   const browsingFolders = selectedSource === "local";
   const request = useMemo(
@@ -256,16 +279,18 @@ function DesktopFileHub({
   const currentListing = listing?.request === request ? listing : null;
   const previewArtifact = viewerTarget?.artifact;
   const visibleFiles = showRecent ? recentFiles : (currentListing?.files ?? []);
-  let emptyMessage = browsingFolders && currentFolder ? "This folder is empty" : "No files found";
+  let emptyMessage =
+    browsingFolders && currentFolder ? t("fileHub.empty.folder") : t("fileHub.empty.noFiles");
   if (!showRecent) {
-    if (!currentListing) emptyMessage = "Loading files…";
-    else if (currentListing.failed) emptyMessage = "Files could not be loaded.";
-    else if (query) emptyMessage = "No files match your search";
+    if (!currentListing) emptyMessage = t("fileHub.empty.loading");
+    else if (currentListing.failed) emptyMessage = t("fileHub.empty.loadFailed");
+    else if (query) emptyMessage = t("fileHub.empty.noSearchMatch");
   }
   const parentFolderName =
     folderTrail.length > 1
       ? folderTrail[folderTrail.length - 2].name
-      : lastPathSegment(String(currentFolder?.metadata?.workspacePath || "")) || "Workspace";
+      : lastPathSegment(String(currentFolder?.metadata?.workspacePath || "")) ||
+        t("fileHub.scope.workspace");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -286,7 +311,7 @@ function DesktopFileHub({
           <input
             type="search"
             aria-label={
-              artifactTab ? "Search artifact filenames" : "Search files across all sources"
+              artifactTab ? t("fileHub.search.artifactsAria") : t("fileHub.search.allAria")
             }
             maxLength={1000}
             value={searchQuery}
@@ -298,7 +323,9 @@ function DesktopFileHub({
               }
             }}
             placeholder={
-              artifactTab ? "Search artifact filenames..." : "Search files across all sources..."
+              artifactTab
+                ? t("fileHub.search.artifactsPlaceholder")
+                : t("fileHub.search.allPlaceholder")
             }
             style={{
               flex: 1,
@@ -343,9 +370,9 @@ function DesktopFileHub({
             whiteSpace: "nowrap",
           }}
         >
-          <Clock size={12} /> Recent
+          <Clock size={12} /> {t("fileHub.recent")}
         </button>
-        {SOURCE_TABS.filter((t) => availableSources.includes(t.key)).map((tab) => (
+        {SOURCE_TABS.filter((tab) => availableSources.includes(tab.key)).map((tab) => (
           <button
             key={tab.key}
             type="button"
@@ -373,7 +400,7 @@ function DesktopFileHub({
               whiteSpace: "nowrap",
             }}
           >
-            <tab.icon size={12} /> {tab.label}
+            <tab.icon size={12} /> {t(tab.labelKey)}
           </button>
         ))}
       </div>
@@ -382,23 +409,22 @@ function DesktopFileHub({
       <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
         {artifactTab && !supportsArtifactIndex && (
           <div className="library-output-scope" role="note">
-            This host lists the 50 newest artifacts. Filename search checks the 200 newest. Open a
-            result to preview it.
+            {t("fileHub.note.artifactHost")}
           </div>
         )}
         {showingArtifactIndex && (
           <>
             <label className="library-output-scope">
-              Workspace
+              {t("fileHub.scope.workspace")}
               <select
                 value={selectedWorkspaceId ? artifactScope : "all"}
                 onChange={(event) =>
                   setArtifactScope(event.target.value === "current" ? "current" : "all")
                 }
               >
-                <option value="all">All local workspaces</option>
+                <option value="all">{t("fileHub.scope.allWorkspaces")}</option>
                 <option value="current" disabled={!selectedWorkspaceId}>
-                  Current workspace
+                  {t("fileHub.scope.currentWorkspace")}
                 </option>
               </select>
             </label>
@@ -416,9 +442,7 @@ function DesktopFileHub({
         {query && !artifactTab && (
           <div className="library-output-scope">
             <span>
-              {supportsArtifactIndex
-                ? "Local and connected sources check up to 200 files each."
-                : "Search checks up to 200 files per source."}
+              {supportsArtifactIndex ? t("fileHub.note.searchFull") : t("fileHub.note.searchBasic")}
             </span>
             {supportsArtifactIndex &&
               visibleFiles.filter((file) => file.source === "artifacts").length >= 200 && (
@@ -430,7 +454,7 @@ function DesktopFileHub({
                     setArtifactScope("all");
                   }}
                 >
-                  View all matching artifacts
+                  {t("fileHub.viewAllArtifacts")}
                 </button>
               )}
           </div>
@@ -439,7 +463,7 @@ function DesktopFileHub({
           <button
             type="button"
             onClick={() => setFolderTrail((trail) => trail.slice(0, -1))}
-            title={`Back to ${parentFolderName}`}
+            title={t("fileHub.backTo", { name: parentFolderName })}
             style={{
               width: "100%",
               border: "none",
@@ -456,7 +480,7 @@ function DesktopFileHub({
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ ...desktopFileNameStyle, display: "block" }}>{parentFolderName}</span>
               <span style={{ display: "block", fontSize: 11, color: "var(--text-tertiary, #666)" }}>
-                Up from {currentFolder.name}
+                {t("fileHub.upFrom", { name: currentFolder.name })}
               </span>
             </span>
           </button>
@@ -490,8 +514,12 @@ function DesktopFileHub({
                   key={file.id}
                   type="button"
                   onClick={() => handleFileClick(file)}
-                  aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}
-                  title={file.isDirectory ? `Open folder ${file.name}` : undefined}
+                  aria-label={t(file.isDirectory ? "fileHub.openFolder" : "fileHub.openFile", {
+                    name: file.name,
+                  })}
+                  title={
+                    file.isDirectory ? t("fileHub.openFolder", { name: file.name }) : undefined
+                  }
                   style={{
                     ...desktopFileRowStyle,
                     width: "100%",
@@ -510,14 +538,14 @@ function DesktopFileHub({
                     <div style={desktopFileNameStyle}>{file.name}</div>
                     <div style={{ fontSize: 11, color: "var(--text-tertiary, #666)" }}>
                       {file.source !== "local" && (
-                        <span style={{ marginRight: 8 }}>{file.source.replace("_", " ")}</span>
+                        <span style={{ marginRight: 8 }}>{sourceLabel(file.source, t)}</span>
                       )}
-                      {file.isDirectory ? "Folder" : formatSize(file.size)}
+                      {file.isDirectory ? t("fileHub.folder") : formatSize(file.size)}
                     </div>
                   </div>
 
                   <div style={{ fontSize: 11, color: "var(--text-tertiary, #666)", flexShrink: 0 }}>
-                    {formatDate(file.modifiedAt)}
+                    {formatDate(file.modifiedAt, language)}
                   </div>
                 </button>
               ),
@@ -535,8 +563,10 @@ function DesktopFileHub({
               ? (showingOriginal) => (
                   <div className="library-output-preview-tools">
                     <span title={previewArtifact.path}>
-                      {showingOriginal ? "Current file on disk" : "Original output"} ·{" "}
-                      {previewArtifact.name} ·{" "}
+                      {showingOriginal
+                        ? t("fileHub.preview.currentFile")
+                        : t("fileHub.preview.originalOutput")}{" "}
+                      · {previewArtifact.name} ·{" "}
                       {previewArtifact.metadata.taskTitle || previewArtifact.metadata.taskId}
                     </span>
                     <LibraryArtifactControls
@@ -594,6 +624,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
   }, []);
   const canReadWorkspaceFiles = hasHostMethod("listBrowserWorkspaceFiles");
   const canReadArtifacts = hasHostMethod("listBrowserTaskArtifacts");
+  const { t, language } = useTranslation();
   const [activeSource, setActiveSource] = useState<"local" | "artifacts">("local");
   const [currentPath, setCurrentPath] = useState("");
   const [files, setFiles] = useState<FileHubEntry[]>([]);
@@ -602,9 +633,9 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
   const [showRecent, setShowRecent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [truncated, setTruncated] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<HubError | null>(null);
   const [preview, setPreview] = useState<BrowserPreview | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<HubError | null>(null);
   const [workspaceName, setWorkspaceName] = useState("");
   const loadRequestRef = useRef<AbortController | null>(null);
   const previewRequestSeqRef = useRef(0);
@@ -621,7 +652,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
     async (signal: AbortSignal) => {
       if (!browserWorkspaceId) {
         setFiles([]);
-        setError("Choose a workspace to browse its files and task artifacts.");
+        setError({ key: "fileHub.browser.chooseWorkspace" });
         setLoading(false);
         return;
       }
@@ -660,11 +691,10 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
       } catch (loadError) {
         if (signal.aborted) return;
         setFiles([]);
-        setError(
-          loadError instanceof Error
-            ? loadError.message
-            : "The browser Library could not load files.",
-        );
+        setError({
+          key: "fileHub.browser.loadFailed",
+          message: loadError instanceof Error ? loadError.message : undefined,
+        });
       } finally {
         if (!signal.aborted) setLoading(false);
       }
@@ -709,11 +739,10 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
       triggerBlobDownload(blob, fileName);
       remember(entry);
     } catch (downloadFailure) {
-      setError(
-        downloadFailure instanceof Error
-          ? downloadFailure.message
-          : "This file could not be downloaded.",
-      );
+      setError({
+        key: "fileHub.browser.downloadFailed",
+        message: downloadFailure instanceof Error ? downloadFailure.message : undefined,
+      });
     }
   };
 
@@ -763,16 +792,16 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
       ) {
         return;
       }
-      setError(
-        openFailure instanceof Error ? openFailure.message : "This file could not be opened.",
-      );
+      setError({
+        key: "fileHub.browser.openFailed",
+        message: openFailure instanceof Error ? openFailure.message : undefined,
+      });
     }
   };
 
   const pathParts = currentPath ? currentPath.split("/") : [];
   const visibleFiles = showRecent ? recentFiles : files;
-  const unavailableCloudSources =
-    "Drive, OneDrive and Dropbox aren't available in browser sessions.";
+  const unavailableCloudSources = t("fileHub.browser.cloudUnavailable");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 320 }}>
@@ -790,7 +819,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
         >
           <Search size={14} style={{ color: "var(--text-tertiary, #666)", flexShrink: 0 }} />
           <input
-            aria-label="Search workspace files"
+            aria-label={t("fileHub.browser.searchFilesAria")}
             value={searchQuery}
             onChange={(event) => {
               closePreview();
@@ -799,8 +828,8 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
             }}
             placeholder={
               activeSource === "artifacts"
-                ? "Search task artifacts..."
-                : "Search workspace files..."
+                ? t("fileHub.browser.searchArtifactsPlaceholder")
+                : t("fileHub.browser.searchFilesPlaceholder")
             }
             style={{
               flex: 1,
@@ -813,7 +842,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           />
           {searchQuery && (
             <button
-              aria-label="Clear search"
+              aria-label={t("fileHub.browser.clearSearch")}
               onClick={() => {
                 closePreview();
                 setSearchQuery("");
@@ -848,7 +877,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           }}
           style={tabStyle(showRecent)}
         >
-          <Clock size={12} /> Recent
+          <Clock size={12} /> {t("fileHub.recent")}
         </button>
         <button
           onClick={() => {
@@ -857,14 +886,10 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
             setShowRecent(false);
           }}
           disabled={!canReadWorkspaceFiles}
-          title={
-            !canReadWorkspaceFiles
-              ? "Workspace file access isn't available in this browser session."
-              : undefined
-          }
+          title={!canReadWorkspaceFiles ? t("fileHub.browser.workspaceUnavailable") : undefined}
           style={tabStyle(activeSource === "local" && !showRecent)}
         >
-          <HardDrive size={12} /> Workspace
+          <HardDrive size={12} /> {t("fileHub.scope.workspace")}
         </button>
         <button
           onClick={() => {
@@ -873,14 +898,10 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
             setShowRecent(false);
           }}
           disabled={!canReadArtifacts}
-          title={
-            !canReadArtifacts
-              ? "Task artifact access isn't available in this browser session."
-              : undefined
-          }
+          title={!canReadArtifacts ? t("fileHub.browser.artifactsUnavailable") : undefined}
           style={tabStyle(activeSource === "artifacts" && !showRecent)}
         >
-          <Archive size={12} /> Task artifacts
+          <Archive size={12} /> {t("fileHub.browser.taskArtifacts")}
         </button>
         <span
           title={unavailableCloudSources}
@@ -892,13 +913,13 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           }}
         >
           <Cloud size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-          Drive, OneDrive and Dropbox unavailable
+          {t("fileHub.browser.cloudUnavailableShort")}
         </span>
       </div>
 
       {!showRecent && activeSource === "local" && (
         <nav
-          aria-label="Workspace folder"
+          aria-label={t("fileHub.browser.folderNav")}
           style={{
             display: "flex",
             alignItems: "center",
@@ -910,7 +931,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           }}
         >
           <button onClick={() => browseDirectory("")} style={breadcrumbButton}>
-            {workspaceName || "Workspace"}
+            {workspaceName || t("fileHub.scope.workspace")}
           </button>
           {pathParts.map((part, index) => {
             const path = pathParts.slice(0, index + 1).join("/");
@@ -931,7 +952,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           role="alert"
           style={{ padding: "10px 16px", color: "var(--error-color, #f87171)", fontSize: 12 }}
         >
-          {error}
+          {error.message || t(error.key)}
         </div>
       )}
       {truncated && (
@@ -939,25 +960,27 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
           role="status"
           style={{ padding: "6px 16px", color: "var(--text-tertiary, #999)", fontSize: 11 }}
         >
-          Showing a limited result set. Refine the search to see more.
+          {t("fileHub.browser.truncated")}
         </div>
       )}
       <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
         {loading ? (
           <div role="status" style={emptyStateStyle}>
-            Loading {activeSource === "artifacts" ? "task artifacts" : "workspace files"}…
+            {activeSource === "artifacts"
+              ? t("fileHub.browser.loadingArtifacts")
+              : t("fileHub.browser.loadingFiles")}
           </div>
         ) : visibleFiles.length === 0 ? (
           <div style={emptyStateStyle}>
             {error
               ? ""
               : showRecent
-                ? "Files opened or downloaded in this browser session will appear here."
+                ? t("fileHub.browser.recentEmpty")
                 : searchQuery
-                  ? "No files match your search."
+                  ? t("fileHub.browser.noSearchMatch")
                   : activeSource === "artifacts"
-                    ? "No task artifacts found for this workspace."
-                    : "This folder is empty."}
+                    ? t("fileHub.browser.noArtifacts")
+                    : t("fileHub.browser.folderEmpty")}
           </div>
         ) : (
           visibleFiles.map((entry) => (
@@ -965,22 +988,28 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
               <button
                 onClick={() => void openEntry(entry)}
                 style={fileOpenButton}
-                title={entry.isDirectory ? `Open folder ${entry.name}` : `Preview ${entry.name}`}
+                title={
+                  entry.isDirectory
+                    ? t("fileHub.openFolder", { name: entry.name })
+                    : t("fileHub.previewAria", { name: entry.name })
+                }
               >
                 {getFileIcon(entry.mimeType, entry.isDirectory)}
                 <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
                   <span style={fileNameStyle}>{entry.name}</span>
                   <span style={fileMetaStyle}>
-                    {entry.source === "artifacts" ? "Task artifact · " : ""}
-                    {entry.isDirectory ? "Folder" : formatSize(entry.size)}
+                    {entry.source === "artifacts" ? t("fileHub.browser.artifactMeta") : ""}
+                    {entry.isDirectory ? t("fileHub.folder") : formatSize(entry.size)}
                   </span>
                 </span>
-                {entry.modifiedAt && <span style={dateStyle}>{formatDate(entry.modifiedAt)}</span>}
+                {entry.modifiedAt && (
+                  <span style={dateStyle}>{formatDate(entry.modifiedAt, language)}</span>
+                )}
               </button>
               {!entry.isDirectory && (
                 <button
-                  aria-label={`Download ${entry.name}`}
-                  title="Download"
+                  aria-label={t("fileHub.browser.downloadAria", { name: entry.name })}
+                  title={t("fileHub.browser.download")}
                   onClick={() => void downloadEntry(entry)}
                   style={smallIconButton}
                 >
@@ -1010,10 +1039,11 @@ function BrowserFilePreview({
   onClose,
 }: {
   preview: BrowserPreview;
-  error: string | null;
-  onError: (message: string) => void;
+  error: HubError | null;
+  onError: (error: HubError) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [objectUrl, setObjectUrl] = useState("");
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
@@ -1030,18 +1060,26 @@ function BrowserFilePreview({
       preview.blob
         .text()
         .then(setText)
-        .catch(() => onError("This file could not be previewed."));
+        .catch(() => onError({ key: "fileHub.browser.previewFailed" }));
     } else setText(null);
   }, [onError, preview]);
 
   return (
     <div style={modalBackdropStyle}>
-      <ModalDialog aria-label={`Preview ${preview.name}`} style={modalStyle} onClose={onClose}>
+      <ModalDialog
+        aria-label={t("fileHub.previewAria", { name: preview.name })}
+        style={modalStyle}
+        onClose={onClose}
+      >
         <header style={modalHeaderStyle}>
           <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {preview.name}
           </strong>
-          <button aria-label="Close preview" onClick={onClose} style={smallIconButton}>
+          <button
+            aria-label={t("fileHub.browser.closePreview")}
+            onClick={onClose}
+            style={smallIconButton}
+          >
             <X size={16} />
           </button>
         </header>
@@ -1056,11 +1094,11 @@ function BrowserFilePreview({
         >
           {error ? (
             <div role="alert" style={emptyStateStyle}>
-              {error}
+              {error.message || t(error.key)}
             </div>
           ) : !objectUrl ? (
             <div role="status" style={emptyStateStyle}>
-              Preparing preview…
+              {t("fileHub.browser.preparing")}
             </div>
           ) : text !== null ? (
             <pre
@@ -1086,19 +1124,17 @@ function BrowserFilePreview({
                 margin: "auto",
                 objectFit: "contain",
               }}
-              onError={() => onError("This image could not be previewed.")}
+              onError={() => onError({ key: "fileHub.browser.imageFailed" })}
             />
           ) : preview.mimeType === "application/pdf" ? (
             <iframe
-              title={`PDF preview: ${preview.name}`}
+              title={t("fileHub.browser.pdfPreviewTitle", { name: preview.name })}
               src={objectUrl}
               sandbox=""
               style={{ border: 0, width: "100%", height: "100%", minHeight: 420 }}
             />
           ) : (
-            <div style={emptyStateStyle}>
-              Preview isn't available for this file type. Use Download to save it.
-            </div>
+            <div style={emptyStateStyle}>{t("fileHub.browser.noPreviewType")}</div>
           )}
         </div>
         <footer style={modalFooterStyle}>
@@ -1106,7 +1142,7 @@ function BrowserFilePreview({
             onClick={() => triggerBlobDownload(preview.blob, preview.name)}
             style={downloadButtonStyle}
           >
-            <Download size={14} /> Download
+            <Download size={14} /> {t("fileHub.browser.download")}
           </button>
         </footer>
       </ModalDialog>

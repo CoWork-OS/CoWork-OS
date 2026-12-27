@@ -1,5 +1,8 @@
 import { ModalDialog } from "./ModalDialog";
 import { useState, useEffect, useCallback } from "react";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { Folder, File, ChevronRight, ArrowLeft, Loader2 } from "lucide-react";
 
 export interface RemoteFileEntry {
@@ -28,6 +31,7 @@ export function RemoteFilePicker({
   onSelect,
   onCancel,
 }: RemoteFilePickerProps) {
+  const { t, language } = useTranslation();
   const [selectedWorkspace, setSelectedWorkspace] = useState<RemoteWorkspace>(
     workspaces[0] ?? { id: "", name: "" },
   );
@@ -52,11 +56,15 @@ export function RemoteFilePicker({
       if (res?.ok && Array.isArray(res.files)) {
         setFiles(res.files);
       } else {
-        setError(res?.error || "Failed to list files");
+        setError(res?.error || translate(getLanguage(), "devices.filePicker.error.list"));
         setFiles([]);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to list files");
+      setError(
+        err instanceof Error
+          ? err.message
+          : translate(getLanguage(), "devices.filePicker.error.list"),
+      );
       setFiles([]);
     } finally {
       setLoading(false);
@@ -102,22 +110,22 @@ export function RemoteFilePicker({
   });
 
   return (
-    <div className="remote-file-picker-overlay" onClick={onCancel}>
+    <div className="remote-file-picker-overlay" onClick={onCancel} lang={language}>
       <ModalDialog
         onClose={onCancel}
         className="remote-file-picker"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="Select files from remote device"
+        aria-label={t("devices.filePicker.aria")}
       >
         <div className="remote-file-picker-header">
-          <h3>Select files from {deviceName}</h3>
+          <h3>{t("devices.filePicker.title", { name: deviceName })}</h3>
           <button
             type="button"
             className="remote-file-picker-close"
             onClick={onCancel}
-            aria-label="Close"
+            aria-label={t("bots.common.close")}
           >
             ×
           </button>
@@ -125,7 +133,7 @@ export function RemoteFilePicker({
 
         {workspaces.length > 1 && (
           <div className="remote-file-picker-workspace-select">
-            <label htmlFor="remote-workspace-select">Workspace:</label>
+            <label htmlFor="remote-workspace-select">{t("devices.filePicker.workspace")}</label>
             <select
               id="remote-workspace-select"
               value={selectedWorkspace.id}
@@ -149,7 +157,7 @@ export function RemoteFilePicker({
             className="remote-file-picker-breadcrumb-item"
             onClick={() => handleGoBack(0)}
           >
-            {selectedWorkspace.name || "Workspace"}
+            {selectedWorkspace.name || t("devices.filePicker.workspaceFallback")}
           </button>
           {pathStack.map((segment, i) => (
             <span key={i} className="remote-file-picker-breadcrumb-sep">
@@ -169,12 +177,12 @@ export function RemoteFilePicker({
           {loading ? (
             <div className="remote-file-picker-loading">
               <Loader2 size={24} className="spin" />
-              <span>Loading...</span>
+              <span>{t("devices.filePicker.loading")}</span>
             </div>
           ) : error ? (
             <div className="remote-file-picker-error">
               {error.includes("Unknown method") || error.includes("file.listDirectory")
-                ? "File selection requires the remote device to be updated. Please update CoWork on the remote device (e.g. Mac Mini) to the latest version, then try again."
+                ? t("devices.filePicker.updateRequired")
                 : error}
             </div>
           ) : (
@@ -222,11 +230,13 @@ export function RemoteFilePicker({
 
         <div className="remote-file-picker-footer">
           <span className="remote-file-picker-selected-count">
-            {selectedPaths.size} file{selectedPaths.size !== 1 ? "s" : ""} selected
+            {selectedPaths.size === 1
+              ? t("devices.filePicker.selectedOne", { count: 1 })
+              : t("devices.filePicker.selectedMany", { count: selectedPaths.size })}
           </span>
           <div className="remote-file-picker-actions">
             <button type="button" className="remote-file-picker-btn secondary" onClick={onCancel}>
-              Cancel
+              {t("devices.filePicker.cancel")}
             </button>
             <button
               type="button"
@@ -234,7 +244,7 @@ export function RemoteFilePicker({
               onClick={handleConfirm}
               disabled={selectedPaths.size === 0}
             >
-              Add files
+              {t("devices.filePicker.addFiles")}
             </button>
           </div>
         </div>

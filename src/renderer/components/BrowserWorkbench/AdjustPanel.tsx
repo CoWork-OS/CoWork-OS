@@ -1,22 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import type { AdjustChanges, AdjustKey } from "./adjust-changes";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 /** Style fields "Adjust" edits, with the annotation style patch key each one maps to. */
 const FIELDS: Array<{
   key: AdjustKey;
-  label: string;
+  labelKey: CatalogStringKey;
   placeholder: string;
 }> = [
-  { key: "fontFamily", label: "Font", placeholder: "Inter, sans-serif" },
-  { key: "fontSize", label: "Size", placeholder: "16px" },
-  { key: "fontWeight", label: "Weight", placeholder: "600" },
-  { key: "lineHeight", label: "Line height", placeholder: "1.5" },
-  { key: "color", label: "Text color", placeholder: "#111827" },
-  { key: "backgroundColor", label: "Background", placeholder: "transparent" },
-  { key: "margin", label: "Margin", placeholder: "0 0 12px" },
-  { key: "padding", label: "Padding", placeholder: "8px 12px" },
-  { key: "borderRadius", label: "Radius", placeholder: "8px" },
-  { key: "textAlign", label: "Align", placeholder: "left" },
+  { key: "fontFamily", labelKey: "browserWorkbench.adjust.font", placeholder: "Inter, sans-serif" },
+  { key: "fontSize", labelKey: "browserWorkbench.adjust.size", placeholder: "16px" },
+  { key: "fontWeight", labelKey: "browserWorkbench.adjust.weight", placeholder: "600" },
+  { key: "lineHeight", labelKey: "browserWorkbench.adjust.lineHeight", placeholder: "1.5" },
+  { key: "color", labelKey: "browserWorkbench.adjust.color", placeholder: "#111827" },
+  {
+    key: "backgroundColor",
+    labelKey: "browserWorkbench.adjust.background",
+    placeholder: "transparent",
+  },
+  { key: "margin", labelKey: "browserWorkbench.adjust.margin", placeholder: "0 0 12px" },
+  { key: "padding", labelKey: "browserWorkbench.adjust.padding", placeholder: "8px 12px" },
+  { key: "borderRadius", labelKey: "browserWorkbench.adjust.radius", placeholder: "8px" },
+  { key: "textAlign", labelKey: "browserWorkbench.adjust.align", placeholder: "left" },
 ];
 
 /**
@@ -44,6 +50,7 @@ export function AdjustPanel({
   /** The page now shows the edit (or its revert): a still image of the page is out of date. */
   onPreviewed?: () => void;
 }) {
+  const { language, t } = useTranslation();
   const initial = useRef<Record<string, string>>({ ...computedStyle, text: textQuote });
   const [values, setValues] = useState<Record<string, string>>(() => ({ ...initial.current }));
   const timerRef = useRef<number | null>(null);
@@ -92,10 +99,10 @@ export function AdjustPanel({
   };
 
   return (
-    <div className="browser-annotation-adjust">
+    <div className="browser-annotation-adjust" lang={language}>
       {canEditText && (
         <label className="browser-annotation-adjust-text">
-          Text
+          {t("browserWorkbench.adjust.text")}
           <textarea
             rows={2}
             value={values.text || ""}
@@ -106,7 +113,7 @@ export function AdjustPanel({
       <div className="browser-annotation-adjust-grid">
         {FIELDS.map((field) => (
           <label key={field.key}>
-            {field.label}
+            {t(field.labelKey)}
             <input
               value={values[field.key] || ""}
               placeholder={field.placeholder}

@@ -1,5 +1,6 @@
 import { CheckSquare, ClipboardPlus, Clock, MoreHorizontal, Undo2 } from "lucide-react";
 import type { MailboxTriageTab } from "../../../shared/mailbox";
+import { useTranslation } from "../../i18n/useTranslation";
 import { MenuItem, Popover } from "./InboxMenu";
 
 export type InboxRowMove = "later" | "archived" | "primary";
@@ -18,11 +19,13 @@ export function InboxRowMenu({
   onCreateTask?: () => void;
   onMove: (move: InboxRowMove) => void;
 }) {
+  const { t, language } = useTranslation();
   return (
     // The row opens its thread on click; nothing in this menu should do that.
     <div
       className="ibx-row-menu"
       role="presentation"
+      lang={language}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
     >
@@ -34,8 +37,8 @@ export function InboxRowMenu({
             onClick={toggle}
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label="Thread actions"
-            title="Thread actions"
+            aria-label={t("inbox.row.threadActions")}
+            title={t("inbox.row.threadActions")}
           >
             <MoreHorizontal size={14} />
           </button>
@@ -50,7 +53,7 @@ export function InboxRowMenu({
             <div className="ibx-pop-section" role="menu">
               {onCreateTask && (
                 <MenuItem
-                  label="Create task"
+                  label={t("inbox.row.createTask")}
                   icon={<ClipboardPlus size={14} />}
                   disabled={disabled}
                   onSelect={pick(onCreateTask)}
@@ -58,7 +61,7 @@ export function InboxRowMenu({
               )}
               {tab === "primary" && (
                 <MenuItem
-                  label="Snooze until tomorrow"
+                  label={t("inbox.row.snoozeTomorrow")}
                   icon={<Clock size={14} />}
                   disabled={disabled}
                   onSelect={pick(() => onMove("later"))}
@@ -66,7 +69,7 @@ export function InboxRowMenu({
               )}
               {(tab === "primary" || tab === "later") && (
                 <MenuItem
-                  label="Mark done"
+                  label={t("inbox.row.markDone")}
                   icon={<CheckSquare size={14} />}
                   disabled={disabled}
                   onSelect={pick(() => onMove("archived"))}
@@ -74,7 +77,7 @@ export function InboxRowMenu({
               )}
               {(tab === "later" || tab === "archived") && (
                 <MenuItem
-                  label="Move to Primary"
+                  label={t("inbox.row.moveToPrimary")}
                   icon={<Undo2 size={14} />}
                   disabled={disabled}
                   onSelect={pick(() => onMove("primary"))}

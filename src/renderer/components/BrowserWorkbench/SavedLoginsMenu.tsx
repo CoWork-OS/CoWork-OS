@@ -5,14 +5,17 @@ import type {
   BrowserVaultItem,
   BrowserVaultManagerStatus,
 } from "../../../shared/browser-vault";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 const detectionMessages: Record<
   NonNullable<BrowserVaultManagerStatus["detectionError"]>,
-  string
+  CatalogStringKey
 > = {
-  permission_denied: "permission denied",
-  timed_out: "version check timed out",
-  cli_failed: "version check failed",
+  permission_denied: "browserWorkbench.savedLogins.detectionPermissionDenied",
+  timed_out: "browserWorkbench.savedLogins.detectionTimedOut",
+  cli_failed: "browserWorkbench.savedLogins.detectionCliFailed",
 };
 
 /** 1Password's listing does not advertise whether an item has an authenticator. */
@@ -36,6 +39,7 @@ export function SavedLoginsMenu({
   currentUrl: string;
   onNotice: (message: string) => void;
 }) {
+  const { language, t } = useTranslation();
   const [items, setItems] = useState<BrowserVaultItem[]>([]);
   const [sources, setSources] = useState<BrowserVaultManagerStatus[]>([]);
   const [open, setOpen] = useState(false);
@@ -61,7 +65,9 @@ export function SavedLoginsMenu({
         }
       })
       .catch(() => {
-        if (!cancelled) onNotice("Could not load saved items");
+        if (!cancelled) {
+          onNotice(translate(getLanguage(), "browserWorkbench.savedLogins.loadFailed"));
+        }
       })
       .finally(() => {
         if (!cancelled) setBusy(false);
@@ -83,28 +89,29 @@ export function SavedLoginsMenu({
         ...command,
         session_id: sessionId,
       });
+      const languageAtEmit = getLanguage();
       onNotice(
         result.success
           ? command.action === "unlock"
-            ? "Password manager unlocked"
+            ? translate(languageAtEmit, "browserWorkbench.savedLogins.unlockedNotice")
             : command.action === "lock"
-              ? "Password manager locked"
-              : "Private browser action complete"
+              ? translate(languageAtEmit, "browserWorkbench.savedLogins.lockedNotice")
+              : translate(languageAtEmit, "browserWorkbench.savedLogins.actionComplete")
           : result.error === "user_declined"
-            ? "Cancelled"
-            : "Could not complete private browser action. Check the page and try again.",
+            ? translate(languageAtEmit, "browserWorkbench.savedLogins.actionCancelled")
+            : translate(languageAtEmit, "browserWorkbench.savedLogins.actionFailed"),
       );
     } catch {
-      onNotice("Private browser action unavailable");
+      onNotice(translate(getLanguage(), "browserWorkbench.savedLogins.actionUnavailable"));
     }
   };
   return (
-    <div className="browser-workbench-profile-menu" ref={rootRef}>
+    <div className="browser-workbench-profile-menu" ref={rootRef} lang={language}>
       <button
         type="button"
         className="browser-workbench-icon-btn"
-        title="Passwords & autofill"
-        aria-label="Passwords & autofill"
+        title={t("browserWorkbench.savedLogins.title")}
+        aria-label={t("browserWorkbench.savedLogins.title")}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
@@ -113,10 +120,10 @@ export function SavedLoginsMenu({
       {open && (
         <div className="browser-workbench-tab-menu browser-workbench-profile-popover" role="menu">
           <div className="browser-workbench-profile-heading">
-            <strong>Passwords & autofill</strong>
-            <span>Private input, bound to this site.</span>
+            <strong>{t("browserWorkbench.savedLogins.title")}</strong>
+            <span>{t("browserWorkbench.savedLogins.subtitle")}</span>
           </div>
-          {busy && <span role="status">Loading saved items…</span>}
+          {busy && <span role="status">{t("browserWorkbench.savedLogins.loading")}</span>}
           {items.map((item) => {
             const codeCommand = savedVerificationCodeCommand(item);
             return (
@@ -131,7 +138,7 @@ export function SavedLoginsMenu({
                     ? item.username || item.label
                     : item.kind === "payment"
                       ? item.label
-                      : "Saved address"}{" "}
+                      : t("browserWorkbench.savedLogins.savedAddress")}{" "}
                   · {item.source}
                 </button>
                 {codeCommand && (
@@ -141,7 +148,10 @@ export function SavedLoginsMenu({
                     disabled={busy}
                     onClick={() => void run(codeCommand)}
                   >
-                    Verification code for {item.username || item.label} · {item.source}
+                    {t("browserWorkbench.savedLogins.verificationCodeFor", {
+                      name: item.username || item.label,
+                      source: item.source,
+                    })}
                   </button>
                 )}
               </Fragment>
@@ -153,7 +163,7 @@ export function SavedLoginsMenu({
             disabled={busy}
             onClick={() => void run({ action: "save_login" })}
           >
-            Enter login privately
+            {t("browserWorkbench.savedLogins.enterLogin")}
           </button>
           <button
             type="button"
@@ -161,7 +171,7 @@ export function SavedLoginsMenu({
             disabled={busy}
             onClick={() => void run({ action: "enter_code" })}
           >
-            Enter verification code privately
+            {t("browserWorkbench.savedLogins.enterCode")}
           </button>
           <button
             type="button"
@@ -169,7 +179,7 @@ export function SavedLoginsMenu({
             disabled={busy}
             onClick={() => void run({ action: "save_item", kind: "address" })}
           >
-            Add address for this site
+            {t("browserWorkbench.savedLogins.addAddress")}
           </button>
           <button
             type="button"
@@ -177,14 +187,16 @@ export function SavedLoginsMenu({
             disabled={busy}
             onClick={() => void run({ action: "save_item", kind: "payment" })}
           >
-            Add payment card for this site
+            {t("browserWorkbench.savedLogins.addPayment")}
           </button>
           {sources.map(
             ({ source, detectionError }) =>
               detectionError && (
                 <span key={source} role="status">
-                  {source === "onepassword" ? "1Password" : "Bitwarden"} CLI:{" "}
-                  {detectionMessages[detectionError]}
+                  {t("browserWorkbench.savedLogins.cliStatus", {
+                    manager: source === "onepassword" ? "1Password" : "Bitwarden",
+                    message: t(detectionMessages[detectionError]),
+                  })}
                 </span>
               ),
           )}
@@ -200,7 +212,9 @@ export function SavedLoginsMenu({
                   void run({ action: source.unlocked ? "lock" : "unlock", source: source.source })
                 }
               >
-                {source.unlocked ? "Lock" : "Unlock"}{" "}
+                {source.unlocked
+                  ? t("browserWorkbench.common.lock")
+                  : t("browserWorkbench.common.unlock")}{" "}
                 {source.source === "onepassword" ? "1Password" : "Bitwarden"}
               </button>
             ))}

@@ -15,12 +15,13 @@ import {
   type TeamRole,
   type TeamRoutine,
 } from "../../utils/team-view";
+import type { SupportedLanguage } from "../../i18n";
+import { useTranslation } from "../../i18n/useTranslation";
+import { localizedAccessProfileOptionLabel } from "../../utils/access-profile-label";
 import { AgentRoleEditorDialog } from "../AgentRoleEditorDialog";
 import { BOT_PROFILE_UPDATED_EVENT } from "../BotProfileDialog";
 import { TeamDeviceCard } from "./TeamDeviceCard";
 import "./team-view.css";
-
-const LOCAL_LABEL = navigator.userAgent.includes("Mac") ? "This Mac" : "This computer";
 
 const KIND_ICONS: Record<TeamMemberKind, LucideIcon> = {
   bot: Bot,
@@ -29,10 +30,13 @@ const KIND_ICONS: Record<TeamMemberKind, LucideIcon> = {
   automation: Workflow,
 };
 
-const OPEN_LABEL: Record<TeamOpenTarget["type"], string> = {
-  bots: "Open in Bots",
-  schedules: "Open in Scheduled tasks",
-  routine: "Open in Automations",
+const OPEN_DESTINATION_KEY: Record<
+  TeamOpenTarget["type"],
+  "team.view.destination.bots" | "team.view.destination.schedules" | "team.view.destination.routine"
+> = {
+  bots: "team.view.destination.bots",
+  schedules: "team.view.destination.schedules",
+  routine: "team.view.destination.routine",
 };
 
 function TeamAvatar({ member, large = false }: { member: TeamMember; large?: boolean }) {
@@ -133,7 +137,9 @@ function useTeamSources(): {
 type MemberChange = { status: "saving" } | { status: "error"; message: string };
 
 /** The access profiles a limit can name: the built-in ones, then the user's own. */
-function useAccessProfileChoices(): Array<{ id: string; label: string }> {
+function useAccessProfileChoices(
+  language: SupportedLanguage,
+): Array<{ id: string; label: string }> {
   const [custom, setCustom] = useState<Array<{ id: string; label: string }>>([]);
   useEffect(() => {
     let cancelled = false;
@@ -155,10 +161,13 @@ function useAccessProfileChoices(): Array<{ id: string; label: string }> {
   }, []);
   return useMemo(
     () => [
-      ...BUILTIN_ACCESS_PROFILES.map((profile) => ({ id: profile.id, label: profile.label })),
+      ...BUILTIN_ACCESS_PROFILES.map((profile) => ({
+        id: profile.id,
+        label: localizedAccessProfileOptionLabel(language, profile),
+      })),
       ...custom.filter((profile) => !BUILTIN_ACCESS_PROFILES.some((b) => b.id === profile.id)),
     ],
-    [custom],
+    [custom, language],
   );
 }
 
@@ -176,8 +185,14 @@ export function TeamView({
   onOpenDevices,
   onAddDevice,
 }: TeamViewProps) {
+  const { t, language } = useTranslation();
+  const localLabel = navigator.userAgent.includes("Mac")
+    ? t("team.model.device.thisMac")
+    : t("team.model.device.thisComputer");
+  const openLabel = (type: TeamOpenTarget["type"]) =>
+    t("team.view.openIn", { destination: t(OPEN_DESTINATION_KEY[type]) });
   const { sources, applySchedule, applyRole } = useTeamSources();
-  const accessChoices = useAccessProfileChoices();
+  const accessChoices = useAccessProfileChoices(language);
   /** The agent whose full settings are open, if any. */
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const attention = useAttentionSnapshot(true);
@@ -199,10 +214,11 @@ export function TeamView({
             .filter((workspace) => !workspace.isTemp)
             .map((workspace) => [workspace.id, workspace.name]),
         ),
-        localLabel: LOCAL_LABEL,
+        localLabel,
         now: Date.now(),
+        language,
       }),
-    [sources, tasks, attention.items],
+    [sources, tasks, attention.items, localLabel, language],
   );
 
   const selected = model.members.find((member) => member.id === selectedId) ?? model.members[0];
@@ -235,12 +251,12 @@ export function TeamView({
           id: roleId,
           accessProfileId: profileId || null,
         });
-        if (!updated) throw new Error("Agent not found");
+        if (!updated) throw new Error(t("team.view.error.agentNotFound"));
         applyRole(updated);
         // An open bot panel follows the new limit without a reload.
         window.dispatchEvent(new CustomEvent(BOT_PROFILE_UPDATED_EVENT, { detail: updated }));
       },
-      "The limit could not be changed. Try again.",
+      t("team.view.error.limit"),
     );
 
   const open = (target: TeamOpenTarget) => {
@@ -261,24 +277,21 @@ export function TeamView({
         if (!result.ok) throw new Error(result.error);
         applySchedule(result.job);
       },
-      "The schedule could not be changed. Try again from Scheduled tasks.",
+      t("team.view.error.schedule"),
     );
   };
 
   return (
-    <main className="main-content calm-view team-view">
+    <main className="main-content calm-view team-view" lang={language}>
       <div className="calm-view-inner team-view-inner">
         <header className="calm-view-header">
-          <h1 className="calm-view-title">Team</h1>
-          <p className="calm-view-subtitle">
-            Your agents, schedules, automations and devices: what each is doing, what it needs from
-            you, and how it's set up. Pick a remote device to manage it and see its work.
-          </p>
+          <h1 className="calm-view-title">{t("team.view.title")}</h1>
+          <p className="calm-view-subtitle">{t("team.view.subtitle")}</p>
         </header>
 
         <section className="team-view-section" aria-labelledby="team-devices">
           <h2 id="team-devices" className="team-view-section-title">
-            Devices
+            {t("team.view.devices")}
           </h2>
           <div className="team-view-devices">
             {model.devices.map((device) => (
@@ -291,23 +304,19 @@ export function TeamView({
             >
               <span className="team-view-device-head">
                 <Plus size={18} aria-hidden="true" />
-                <span className="team-view-device-name">Add a device</span>
+                <span className="team-view-device-name">{t("team.view.addDevice")}</span>
               </span>
-              <span className="team-view-device-line">
-                Connect another computer to run work there.
-              </span>
+              <span className="team-view-device-line">{t("team.view.addDeviceHint")}</span>
             </button>
           </div>
         </section>
 
         <section className="team-view-section" aria-labelledby="team-members">
           <h2 id="team-members" className="team-view-section-title">
-            Agents, schedules and automations
+            {t("team.view.membersHeading")}
           </h2>
           {model.members.length === 0 ? (
-            <p className="team-view-empty">
-              No teammates yet. Bots you create, scheduled tasks and automations show up here.
-            </p>
+            <p className="team-view-empty">{t("team.view.empty")}</p>
           ) : (
             <div className="team-view-body">
               <ul className="team-view-roster">
@@ -334,7 +343,11 @@ export function TeamView({
                         {member.waiting.length > 0 && (
                           <span
                             className="team-view-badge"
-                            aria-label={`${member.waiting.length} waiting on you`}
+                            aria-label={
+                              member.waiting.length === 1
+                                ? t("team.view.waitingAria.one", { count: 1 })
+                                : t("team.view.waitingAria.many", { count: member.waiting.length })
+                            }
                           >
                             {member.waiting.length}
                           </span>
@@ -362,7 +375,7 @@ export function TeamView({
 
                   <div className="team-view-actions">
                     <button type="button" className="primary" onClick={() => open(selected.open)}>
-                      {OPEN_LABEL[selected.open.type]}
+                      {openLabel(selected.open.type)}
                     </button>
                     {selected.access && (
                       <button
@@ -370,7 +383,7 @@ export function TeamView({
                         disabled={savingChange}
                         onClick={() => setEditingRoleId(selected.access!.roleId)}
                       >
-                        Edit agent
+                        {t("team.view.editAgent")}
                       </button>
                     )}
                     {selected.schedule && (
@@ -379,7 +392,9 @@ export function TeamView({
                         disabled={savingChange}
                         onClick={() => void toggleSchedule(selected)}
                       >
-                        {selected.schedule.enabled ? "Pause schedule" : "Resume schedule"}
+                        {selected.schedule.enabled
+                          ? t("team.view.pauseSchedule")
+                          : t("team.view.resumeSchedule")}
                       </button>
                     )}
                   </div>
@@ -392,7 +407,7 @@ export function TeamView({
                   {selected.access && (
                     <div className="team-view-block">
                       <h4>
-                        <label htmlFor="team-view-access">May do alone</label>
+                        <label htmlFor="team-view-access">{t("team.view.mayDoAlone")}</label>
                       </h4>
                       <select
                         id="team-view-access"
@@ -407,7 +422,7 @@ export function TeamView({
                           )
                         }
                       >
-                        <option value="">No limit: each session's own access</option>
+                        <option value="">{t("team.view.noLimitOption")}</option>
                         {accessChoices.map((choice) => (
                           <option key={choice.id} value={choice.id}>
                             {choice.label}
@@ -417,14 +432,12 @@ export function TeamView({
                           !accessChoices.some(
                             (choice) => choice.id === selected.access!.profileId,
                           ) && (
-                            <option value={selected.access.profileId}>Unavailable profile</option>
+                            <option value={selected.access.profileId}>
+                              {t("team.view.unavailableProfile")}
+                            </option>
                           )}
                       </select>
-                      <p className="team-view-note">
-                        Its sessions, schedules and check-ins never get more access than this; a
-                        session can still be stricter. Work it does while you're away can't ask you,
-                        so anything that needs your OK is refused.
-                      </p>
+                      <p className="team-view-note">{t("team.view.accessNote")}</p>
                       {changeError && (
                         <p className="team-view-error" role="alert">
                           {changeError}
@@ -435,14 +448,14 @@ export function TeamView({
 
                   {selected.description && (
                     <div className="team-view-block">
-                      <h4>Responsible for</h4>
+                      <h4>{t("team.view.responsibleFor")}</h4>
                       <p className="team-view-description">{selected.description}</p>
                     </div>
                   )}
 
                   {selected.waiting.length > 0 && (
                     <div className="team-view-block">
-                      <h4>Waiting on you</h4>
+                      <h4>{t("team.view.waitingOnYou")}</h4>
                       <ul className="team-view-list">
                         {selected.waiting.map((item) => (
                           <li key={item.id}>
@@ -462,7 +475,7 @@ export function TeamView({
 
                   {selected.facts.length > 0 && (
                     <div className="team-view-block">
-                      <h4>How it's set up</h4>
+                      <h4>{t("team.view.howSetUp")}</h4>
                       <dl className="team-view-facts">
                         {selected.facts.map((fact) => (
                           <div key={fact.label}>
@@ -473,16 +486,18 @@ export function TeamView({
                       </dl>
                       <p className="team-view-note">
                         {selected.access
-                          ? "Change these with Edit agent."
-                          : `Change these where they're set: ${OPEN_LABEL[selected.open.type].replace("Open in ", "")}.`}
+                          ? t("team.view.changeWithEdit")
+                          : t("team.view.changeWhereSet", {
+                              where: t(OPEN_DESTINATION_KEY[selected.open.type]),
+                            })}
                       </p>
                     </div>
                   )}
 
                   <div className="team-view-block">
-                    <h4>Recent work</h4>
+                    <h4>{t("team.view.recentWork")}</h4>
                     {selected.recent.length === 0 ? (
-                      <p className="team-view-note">Nothing yet.</p>
+                      <p className="team-view-note">{t("team.view.nothingYet")}</p>
                     ) : (
                       <ul className="team-view-list">
                         {selected.recent.map((item) => (
@@ -493,13 +508,13 @@ export function TeamView({
                               disabled={!item.taskId}
                             >
                               <span
-                                className={`team-view-pill${item.statusLabel === "Needs you" ? " needs" : ""}`}
+                                className={`team-view-pill${item.statusLabel === t("team.model.needsYou") ? " needs" : ""}`}
                               >
                                 {item.statusLabel}
                               </span>
                               <span className="team-view-list-title">{item.title}</span>
                               <span className="team-view-list-time">
-                                {formatHomeSessionTime(item.at, now)}
+                                {formatHomeSessionTime(item.at, now, language)}
                               </span>
                             </button>
                           </li>

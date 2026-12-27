@@ -5,6 +5,8 @@ import type {
   ChronicleSettings,
   ChronicleTimelineFrame,
 } from "../../shared/types";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 function formatFrameTime(timestamp: number): string {
@@ -31,16 +33,17 @@ export function ChronicleExcludedApps({
   disabled: boolean;
   onRemove: (bundleId: string) => void;
 }) {
+  const { t, language } = useTranslation();
   return (
-    <div className="settings-section chronicle-excluded" aria-label="Apps Chronicle never captures">
-      <div className="computer-use-status-title">Never capture these apps</div>
-      <p className="settings-description">
-        While one of these apps is in front, Chronicle skips the capture. Other windows visible at
-        the same time can still appear in captures taken while a different app is in front. Add an
-        app from the timeline below.
-      </p>
+    <div
+      className="settings-section chronicle-excluded"
+      aria-label={t("settings.chronicle.excludedAria")}
+      lang={language}
+    >
+      <div className="computer-use-status-title">{t("settings.chronicle.neverCapture")}</div>
+      <p className="settings-description">{t("settings.chronicle.excludedDescription")}</p>
       {apps.length === 0 ? (
-        <div className="chronicle-excluded-empty">No apps excluded.</div>
+        <div className="chronicle-excluded-empty">{t("settings.chronicle.noAppsExcluded")}</div>
       ) : (
         <ul className="chronicle-excluded-list">
           {apps.map((app) => (
@@ -54,9 +57,9 @@ export function ChronicleExcludedApps({
                 className="button-secondary chronicle-small-button"
                 onClick={() => onRemove(app.bundleId)}
                 disabled={disabled}
-                aria-label={`Let Chronicle capture ${app.name} again`}
+                aria-label={t("settings.chronicle.captureAgainAria", { name: app.name })}
               >
-                Remove
+                {t("settings.chronicle.remove")}
               </button>
             </li>
           ))}
@@ -77,6 +80,7 @@ export function ChronicleTimeline({
   settings: ChronicleSettings;
   onSettingsChange: (next: ChronicleSettings) => void;
 }) {
+  const { t, language } = useTranslation();
   const [frames, setFrames] = useState<ChronicleTimelineFrame[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -88,9 +92,9 @@ export function ChronicleTimeline({
       setFrames(await window.electronAPI.listChronicleTimeline({ limit: 60 }));
     } catch {
       setFrames([]);
-      setError("Couldn't load the timeline.");
+      setError(translate(language, "settings.chronicle.timelineLoadError"));
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     void load();
@@ -102,7 +106,7 @@ export function ChronicleTimeline({
     try {
       await action();
     } catch {
-      setError("That didn't work. Try again.");
+      setError(translate(language, "settings.chronicle.timelineActionError"));
     } finally {
       setBusy(null);
       void load();
@@ -120,13 +124,22 @@ export function ChronicleTimeline({
     });
 
   return (
-    <div className="settings-section chronicle-timeline" aria-label="Chronicle timeline">
+    <div
+      className="settings-section chronicle-timeline"
+      aria-label={t("settings.chronicle.timelineAria")}
+      lang={language}
+    >
       <div className="computer-use-active-row">
         <div>
-          <div className="computer-use-status-title">Recent timeline</div>
+          <div className="computer-use-status-title">{t("settings.chronicle.recentTimeline")}</div>
           <div className="computer-use-session-id">
-            What Chronicle captured in the last {settings.retentionMinutes} minutes, newest first.
-            Frames are deleted as they age out.
+            {t(
+              settings.retentionMinutes === 1
+                ? "settings.chronicle.timelineWindow.one"
+                : "settings.chronicle.timelineWindow.many",
+              { count: settings.retentionMinutes },
+            )}{" "}
+            {t("settings.chronicle.timelineRetention")}
           </div>
         </div>
         <div className="computer-use-active-actions">
@@ -134,8 +147,8 @@ export function ChronicleTimeline({
             type="button"
             className="button-secondary"
             onClick={() => void load()}
-            aria-label="Refresh the Chronicle timeline"
-            title="Refresh"
+            aria-label={t("settings.chronicle.refreshTimelineAria")}
+            title={t("settings.chronicle.refresh")}
           >
             <RefreshCw size={16} strokeWidth={2} />
           </button>
@@ -145,7 +158,7 @@ export function ChronicleTimeline({
             onClick={() => setConfirmClear(true)}
             disabled={!frames || frames.length === 0 || busy !== null}
           >
-            Clear timeline
+            {t("settings.chronicle.clearTimeline")}
           </button>
         </div>
       </div>
@@ -155,8 +168,8 @@ export function ChronicleTimeline({
       {frames === null ? null : frames.length === 0 ? (
         <div className="chronicle-timeline-empty">
           {settings.enabled && !settings.paused
-            ? "Nothing captured yet."
-            : "Chronicle is off or paused, so nothing is being captured."}
+            ? t("settings.chronicle.nothingCaptured")
+            : t("settings.chronicle.chronicleOff")}
         </div>
       ) : (
         <ol className="chronicle-timeline-list">
@@ -168,7 +181,7 @@ export function ChronicleTimeline({
                   <img
                     className="chronicle-timeline-thumb"
                     src={frame.thumbnailDataUrl}
-                    alt={`Screen with ${frame.appName} in front`}
+                    alt={t("settings.chronicle.screenWithAppAria", { name: frame.appName })}
                   />
                 ) : (
                   <div className="chronicle-timeline-thumb chronicle-timeline-thumb-missing" />
@@ -192,10 +205,10 @@ export function ChronicleTimeline({
                       className="button-secondary chronicle-small-button"
                       onClick={() => void exclude(frame)}
                       disabled={busy !== null}
-                      title={`Never capture ${frame.appName}, and delete its frames`}
+                      title={t("settings.chronicle.neverCaptureTitle", { name: frame.appName })}
                     >
                       <EyeOff size={14} strokeWidth={2} aria-hidden="true" />
-                      Don&apos;t capture {frame.appName}
+                      {t("settings.chronicle.dontCapture", { name: frame.appName })}
                     </button>
                   ) : null}
                   <button
@@ -207,7 +220,9 @@ export function ChronicleTimeline({
                       })
                     }
                     disabled={busy !== null}
-                    aria-label={`Delete the ${formatFrameTime(frame.capturedAt)} frame`}
+                    aria-label={t("settings.chronicle.deleteFrameAria", {
+                      time: formatFrameTime(frame.capturedAt),
+                    })}
                   >
                     <Trash2 size={14} strokeWidth={2} aria-hidden="true" />
                   </button>
@@ -220,9 +235,11 @@ export function ChronicleTimeline({
 
       {confirmClear ? (
         <ConfirmDialog
-          title="Clear the timeline?"
-          message="Every frame Chronicle is holding is deleted. Capture goes on as set."
-          confirmLabel="Clear timeline"
+          title={t("settings.chronicle.clearTimelineTitle")}
+          message={t("settings.chronicle.clearTimelineMessage")}
+          confirmLabel={t("settings.chronicle.clearTimeline")}
+          cancelLabel={t("settings.chronicle.cancel")}
+          lang={language}
           onConfirm={() => {
             setConfirmClear(false);
             void run("clear", async () => {

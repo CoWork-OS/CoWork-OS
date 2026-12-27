@@ -1,4 +1,5 @@
 import { ListFilter, Sparkles } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { MenuItem, Popover } from "./InboxMenu";
 import {
   INBOX_CATEGORY_OPTIONS,
@@ -39,10 +40,12 @@ export function InboxFilterMenu({
   onReclassifyBacklog: () => void;
   reclassifyDisabled?: boolean;
 }) {
+  const { t, language } = useTranslation();
   const activeCount = activeFilterCount(filters);
   return (
     <Popover
       className="ibx-pop--filter"
+      lang={language}
       trigger={({ open, toggle }) => (
         <button
           type="button"
@@ -52,11 +55,11 @@ export function InboxFilterMenu({
           onClick={toggle}
           aria-haspopup="dialog"
           aria-expanded={open}
-          title={filterButtonTitle(filters)}
+          title={filterButtonTitle(language, filters)}
           data-active-filters={activeCount}
         >
           <ListFilter size={14} />
-          <span>Filter</span>
+          <span>{t("inbox.filter.button")}</span>
           {activeCount > 0 && <span className="ibx-filter-badge">{activeCount}</span>}
         </button>
       )}
@@ -65,15 +68,19 @@ export function InboxFilterMenu({
         <>
           <div className="ibx-pop-section">
             <div className="ibx-pop-head">
-              <div className="ibx-pop-title">Category</div>
+              <div className="ibx-pop-title">{t("inbox.filter.category")}</div>
               {activeCount > 0 && (
                 <button type="button" className="ibx-pop-clear" onClick={onClearFilters}>
-                  Clear filters
+                  {t("inbox.filter.clear")}
                 </button>
               )}
             </div>
             <div className="ibx-pop-body">
-              <div className="ibx-chip-row" role="group" aria-label="Filter by category">
+              <div
+                className="ibx-chip-row"
+                role="group"
+                aria-label={t("inbox.filter.byCategoryAria")}
+              >
                 {INBOX_CATEGORY_OPTIONS.map((option) => (
                   <button
                     key={option.id}
@@ -82,18 +89,18 @@ export function InboxFilterMenu({
                     aria-pressed={filters.category === option.id}
                     onClick={() => onChangeFilters({ ...filters, category: option.id })}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 ))}
               </div>
             </div>
           </div>
-          <div className="ibx-pop-section" role="group" aria-label="Focus">
-            <div className="ibx-pop-title">Focus</div>
+          <div className="ibx-pop-section" role="group" aria-label={t("inbox.filter.focus")}>
+            <div className="ibx-pop-title">{t("inbox.filter.focus")}</div>
             {INBOX_FOCUS_OPTIONS.map((option) => (
               <MenuItem
                 key={option.id}
-                label={option.label}
+                label={t(option.labelKey)}
                 checked={filters.focus === option.id}
                 meta={focusCounts[option.id] ? focusCounts[option.id] : undefined}
                 onSelect={() =>
@@ -106,9 +113,9 @@ export function InboxFilterMenu({
             ))}
           </div>
           <div className="ibx-pop-section">
-            <div className="ibx-pop-title">Topic</div>
+            <div className="ibx-pop-title">{t("inbox.filter.topic")}</div>
             <div className="ibx-pop-body">
-              <div className="ibx-chip-row" role="group" aria-label="Filter by topic">
+              <div className="ibx-chip-row" role="group" aria-label={t("inbox.filter.byTopicAria")}>
                 {INBOX_DOMAIN_OPTIONS.map((option) => (
                   <button
                     key={option.id}
@@ -117,20 +124,24 @@ export function InboxFilterMenu({
                     aria-pressed={filters.domain === option.id}
                     onClick={() => onChangeFilters({ ...filters, domain: option.id })}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 ))}
               </div>
             </div>
           </div>
           <div className="ibx-pop-section">
-            <div className="ibx-pop-title">Sort and layout</div>
+            <div className="ibx-pop-title">{t("inbox.filter.sortAndLayout")}</div>
             <div className="ibx-pop-body ibx-pop-stack">
-              <div className="ibx-segmented ibx-segmented--block" role="group" aria-label="Sort">
+              <div
+                className="ibx-segmented ibx-segmented--block"
+                role="group"
+                aria-label={t("inbox.filter.sortAria")}
+              >
                 {(
                   [
-                    { id: "recent", label: "Recent" },
-                    { id: "priority", label: "Priority" },
+                    { id: "recent", labelKey: "inbox.filter.sortRecent" },
+                    { id: "priority", labelKey: "inbox.filter.sortPriority" },
                   ] as const
                 ).map((option) => (
                   <button
@@ -139,20 +150,23 @@ export function InboxFilterMenu({
                     aria-pressed={sort === option.id}
                     onClick={() => onChangeSort(option.id)}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 ))}
               </div>
               <div
                 className="ibx-segmented ibx-segmented--block"
                 role="group"
-                aria-label="Layout"
-                title="Today groups the list into lanes such as Needs action and Good to know"
+                aria-label={t("inbox.filter.layoutAria")}
+                title={t("inbox.filter.layoutTodayHint", {
+                  needsAction: t("inbox.today.needsAction"),
+                  goodToKnow: t("inbox.today.goodToKnow"),
+                })}
               >
                 {(
                   [
-                    { id: "classic", label: "Classic" },
-                    { id: "today", label: "Today" },
+                    { id: "classic", labelKey: "inbox.filter.layoutClassic" },
+                    { id: "today", labelKey: "inbox.filter.layoutToday" },
                   ] as const
                 ).map((option) => (
                   <button
@@ -161,7 +175,7 @@ export function InboxFilterMenu({
                     aria-pressed={layout === option.id}
                     onClick={() => onChangeLayout(option.id)}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 ))}
               </div>
@@ -169,11 +183,11 @@ export function InboxFilterMenu({
           </div>
           <div className="ibx-pop-section">
             <MenuItem
-              label="Reclassify backlog"
+              label={t("inbox.filter.reclassify")}
               icon={<Sparkles size={14} />}
               onSelect={onReclassifyBacklog}
               disabled={reclassifyDisabled}
-              title="Re-run AI triage on threads already in the mailbox"
+              title={t("inbox.filter.reclassifyHint")}
             />
           </div>
         </>

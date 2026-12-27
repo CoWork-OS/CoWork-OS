@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { BotCapabilitySummary } from "../../shared/bot-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 import { botCapabilityRows, type BotCapabilityRowId } from "../utils/bot-capabilities-copy";
 
 const ROW_ICONS: Record<BotCapabilityRowId, LucideIcon> = {
@@ -38,28 +39,37 @@ export function BotCapabilitySection({
   memorySaved?: number;
   now?: number;
 }) {
+  const { t, language } = useTranslation();
   const [open, setOpen] = useState<BotCapabilityRowId | null>(null);
   const baseId = useId();
   if (!summary) {
     if (!failed) return null;
     return (
-      <section className="bot-details-section" aria-label="What it can do">
+      <section
+        className="bot-details-section"
+        aria-label={t("bots.capabilities.heading")}
+        lang={language}
+      >
         <h3 className="bot-details-section-heading">
           <ListChecks size={13} />
-          <span>What it can do</span>
+          <span>{t("bots.capabilities.heading")}</span>
         </h3>
         <p className="bot-details-hint" role="status">
-          Couldn't read this bot's setup.
+          {t("bots.capabilities.failed")}
         </p>
       </section>
     );
   }
-  const rows = botCapabilityRows(summary, { memorySaved, now });
+  const rows = botCapabilityRows(summary, { memorySaved, now, language });
   return (
-    <section className="bot-details-section" aria-label="What it can do">
+    <section
+      className="bot-details-section"
+      aria-label={t("bots.capabilities.heading")}
+      lang={language}
+    >
       <h3 className="bot-details-section-heading">
         <ListChecks size={13} />
-        <span>What it can do</span>
+        <span>{t("bots.capabilities.heading")}</span>
       </h3>
       <ul className="bot-capability-list">
         {rows.map((row) => {
@@ -81,7 +91,7 @@ export function BotCapabilitySection({
                 <span className="bot-capability-text">
                   <span className="bot-capability-label">{row.label}</span>
                   <span className="bot-capability-summary">
-                    {row.unavailable ? "Couldn't read this right now" : row.summary}
+                    {row.unavailable ? t("bots.capabilities.rowUnavailable") : row.summary}
                   </span>
                 </span>
                 {hasDetails && (

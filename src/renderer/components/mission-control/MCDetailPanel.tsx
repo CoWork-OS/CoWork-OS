@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { MCTaskDetail } from "./MCTaskDetail";
 import { MCIssueDetail } from "./MCIssueDetail";
 import type { MissionControlData } from "./useMissionControlData";
+import { useTranslation } from "../../i18n/useTranslation";
 
 interface MCDetailPanelProps {
   onOpenTask?: (id: string) => void;
@@ -10,6 +11,7 @@ interface MCDetailPanelProps {
 }
 
 export function MCDetailPanel({ data, onOpenTask }: MCDetailPanelProps) {
+  const { t } = useTranslation();
   const { detailPanel, setDetailPanel } = data;
 
   useEffect(() => {
@@ -22,7 +24,10 @@ export function MCDetailPanel({ data, onOpenTask }: MCDetailPanelProps) {
 
   if (!detailPanel) return null;
 
-  const typeLabel = detailPanel.kind === "task" ? "Task" : "Issue";
+  const typeLabel =
+    detailPanel.kind === "task"
+      ? t("missionControl.detail.task")
+      : t("missionControl.detail.issue");
 
   return (
     <aside className="mc-v2-detail-panel">
@@ -33,7 +38,7 @@ export function MCDetailPanel({ data, onOpenTask }: MCDetailPanelProps) {
         <button
           className="mc-v2-detail-close"
           onClick={() => setDetailPanel(null)}
-          title="Close (Esc)"
+          title={t("missionControl.detail.closeAria")}
         >
           <X size={14} />
         </button>

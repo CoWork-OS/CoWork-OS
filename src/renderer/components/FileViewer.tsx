@@ -43,6 +43,8 @@ import { ImageLightbox } from "./ImageLightbox";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { VideoLightbox } from "./VideoLightbox";
 import { ThemeIcon } from "./ThemeIcon";
+import type { CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import {
   AlertTriangleIcon,
   ClipboardIcon,
@@ -70,6 +72,12 @@ interface FileViewerProps {
 }
 
 type FilePreviewLocation = { path: string; fragment?: string };
+
+/**
+ * A fixed, translatable fallback plus the raw adapter or IPC message when there is one.
+ * Raw messages render verbatim; only the fallback translates with the interface language.
+ */
+type ViewerError = { key?: CatalogStringKey; message?: string };
 
 const formatSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -302,9 +310,9 @@ export function FileViewer({
   const [loadedFile, setLoadedFile] = useState<{ path: string; data: FileViewerData } | null>(null);
   const fileData = loadedFile?.path === filePath ? loadedFile.data : null;
   const [videoPlaybackUrl, setVideoPlaybackUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [error, setError] = useState<ViewerError | null>(null);
+  const [linkError, setLinkError] = useState<ViewerError | null>(null);
+  const [actionError, setActionError] = useState<ViewerError | null>(null);
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(
     null,
   );
@@ -312,6 +320,7 @@ export function FileViewer({
   const [jsonRaw, setJsonRaw] = useState(false);
   const [copyFlash, setCopyFlash] = useState(false);
   const agentContext = useAgentContext();
+  const { t, language } = useTranslation();
   const copyTimerRef = useRef<number | null>(null);
   const actionRequest = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -339,10 +348,14 @@ export function FileViewer({
         if (result.success && result.data) {
           setLoadedFile({ path: filePath, data: result.data });
         } else {
-          setError(result.error || "Failed to load file");
+          setError({ key: "fileHub.viewer.loadFailed", message: result.error || undefined });
         }
       } catch (err) {
-        if (!cancelled) setError(ipcErrorMessage(err) || "Failed to load file");
+        if (!cancelled)
+          setError({
+            key: "fileHub.viewer.loadFailed",
+            message: ipcErrorMessage(err) || undefined,
+          });
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -378,7 +391,10 @@ export function FileViewer({
           return window.electronAPI.openExternal(url);
         },
         onError: (cause) =>
-          setLinkError(cause instanceof Error ? cause.message : "Could not open this link."),
+          setLinkError({
+            key: "fileHub.viewer.linkFailed",
+            message: cause instanceof Error ? cause.message : undefined,
+          }),
       }),
     [fileData?.path, filePath],
   );
@@ -402,12 +418,12 @@ export function FileViewer({
     const resolvedUrl = createVideoObjectUrl(nextUrl);
     if (!resolvedUrl) {
       setVideoPlaybackUrl(null);
-      setError("Failed to prepare media playback.");
+      setError({ key: "fileHub.viewer.mediaFailed" });
       return;
     }
 
     setVideoPlaybackUrl(resolvedUrl);
-    setError((current) => (current === "Failed to prepare media playback." ? null : current));
+    setError((current) => (current?.key === "fileHub.viewer.mediaFailed" ? null : current));
 
     return () => {
       if (resolvedUrl !== nextUrl) {
@@ -444,19 +460,23 @@ export function FileViewer({
     setJsonRaw(false);
   }, [fileData?.fileType, fileData?.path]);
 
-  const runFileAction = async (action: () => Promise<string | void>, failure: string) => {
+  const runFileAction = async (action: () => Promise<string | void>, failure: ViewerError) => {
     const request = ++actionRequest.current;
     setActionError(null);
     try {
       const message = await action();
       if (request !== actionRequest.current) return false;
-      if (message) setActionError(message);
+      if (message) setActionError({ message });
       return !message;
     } catch {
       if (request === actionRequest.current) setActionError(failure);
       return false;
     }
   };
+
+  /** Raw messages render verbatim; only the fixed fallback translates. */
+  const errorText = (value: ViewerError | null): string | null =>
+    value ? value.message || (value.key ? t(value.key) : "") || null : null;
 
   const actionPath = originalArtifactId ? fileData?.path : filePath;
   const handleOpenExternal = () =>
@@ -466,7 +486,7 @@ export function FileViewer({
         originalArtifactId
           ? window.electronAPI.openFile(actionPath, workspacePath, originalArtifactId)
           : window.electronAPI.openFile(actionPath, workspacePath),
-      "Could not open the file in an external app.",
+      { key: "fileHub.viewer.externalFailed" },
     );
 
   const handleShowInFinder = () =>
@@ -476,11 +496,13 @@ export function FileViewer({
         originalArtifactId
           ? window.electronAPI.showInFinder(actionPath, workspacePath, originalArtifactId)
           : window.electronAPI.showInFinder(actionPath, workspacePath),
-      "Could not show the file in its folder.",
+      { key: "fileHub.viewer.finderFailed" },
     );
 
   const copyPath = () =>
-    runFileAction(() => navigator.clipboard.writeText(filePath), "Could not copy the file path.");
+    runFileAction(() => navigator.clipboard.writeText(filePath), {
+      key: "fileHub.viewer.copyFailed",
+    });
 
   const handleCopyPath = async () => {
     setCopyFlash(false);
@@ -524,7 +546,9 @@ export function FileViewer({
     }
   };
 
-  // Per-format subtitle (e.g. "PDF · 12 pages · 1.4 MB")
+  // Per-format subtitle (e.g. "PDF · 12 pages · 1.4 MB"). Format names that are
+  // identical in Spanish (HTML, PDF, PowerPoint, Markdown, LaTeX, Word) and file
+  // extensions stay literals; the differing type words and counts translate.
   const subtitle = useMemo<string>(() => {
     if (!fileData) return "";
     const sizeStr = formatSize(fileData.size);
@@ -536,18 +560,19 @@ export function FileViewer({
         if (sizeStr) parts.push(sizeStr);
         break;
       case "image": {
-        const ext = fileData.fileName.split(".").pop()?.toUpperCase() || "Image";
+        const ext =
+          fileData.fileName.split(".").pop()?.toUpperCase() || t("fileHub.viewer.typeImage");
         parts.push(ext);
         if (imageDimensions) parts.push(`${imageDimensions.width}×${imageDimensions.height}`);
         if (sizeStr) parts.push(sizeStr);
         break;
       }
       case "video":
-        parts.push("Video");
+        parts.push(t("fileHub.viewer.typeVideo"));
         if (sizeStr) parts.push(sizeStr);
         break;
       case "audio": {
-        parts.push("Audio");
+        parts.push(t("fileHub.viewer.typeAudio"));
         if (audioDurationSec) parts.push(formatDuration(audioDurationSec));
         if (sizeStr) parts.push(sizeStr);
         break;
@@ -555,19 +580,30 @@ export function FileViewer({
       case "pdf": {
         parts.push("PDF");
         const pages = fileData.pdfReviewSummary?.pageCount;
-        if (pages) parts.push(`${pages} page${pages === 1 ? "" : "s"}`);
+        if (pages)
+          parts.push(
+            t(pages === 1 ? "fileHub.viewer.pageCount.one" : "fileHub.viewer.pageCount.many", {
+              count: pages,
+            }),
+          );
         if (sizeStr) parts.push(sizeStr);
         break;
       }
       case "pptx": {
         parts.push("PowerPoint");
         const slideCount = fileData.presentationPreview?.slideCount;
-        if (slideCount) parts.push(`${slideCount} slide${slideCount === 1 ? "" : "s"}`);
+        if (slideCount)
+          parts.push(
+            t(
+              slideCount === 1 ? "fileHub.viewer.slideCount.one" : "fileHub.viewer.slideCount.many",
+              { count: slideCount },
+            ),
+          );
         if (sizeStr) parts.push(sizeStr);
         break;
       }
       case "xlsx":
-        parts.push("Spreadsheet");
+        parts.push(t("fileHub.viewer.typeSpreadsheet"));
         if (sizeStr) parts.push(sizeStr);
         break;
       case "csv": {
@@ -575,7 +611,12 @@ export function FileViewer({
         parts.push(ext);
         const text = fileData.content || "";
         const rowCount = text ? text.split(/\r?\n/).filter((l) => l.length > 0).length : 0;
-        if (rowCount) parts.push(`${rowCount} row${rowCount === 1 ? "" : "s"}`);
+        if (rowCount)
+          parts.push(
+            t(rowCount === 1 ? "fileHub.viewer.rowCount.one" : "fileHub.viewer.rowCount.many", {
+              count: rowCount,
+            }),
+          );
         if (sizeStr) parts.push(sizeStr);
         break;
       }
@@ -607,11 +648,11 @@ export function FileViewer({
         break;
       case "text":
       default:
-        parts.push("Text");
+        parts.push(t("fileHub.viewer.typeText"));
         if (sizeStr) parts.push(sizeStr);
     }
     return parts.join(" · ");
-  }, [fileData, imageDimensions, audioDurationSec]);
+  }, [fileData, imageDimensions, audioDurationSec, language, t]);
 
   const renderContent = () => {
     if (!fileData) return null;
@@ -675,7 +716,7 @@ export function FileViewer({
             parsed = JSON.parse(raw);
           }
         } catch (e) {
-          parseError = e instanceof Error ? e.message : "Invalid JSON";
+          parseError = e instanceof Error ? e.message : t("fileHub.viewer.invalidJson");
         }
 
         if (parseError) {
@@ -683,7 +724,7 @@ export function FileViewer({
           return (
             <div className="file-viewer-code-block">
               <div className="file-viewer-json-warning">
-                Failed to parse JSON ({parseError}). Showing raw content.
+                {t("fileHub.viewer.jsonParseFailed", { error: parseError })}
               </div>
               <pre className="file-viewer-code">
                 <code className="hljs language-json" dangerouslySetInnerHTML={{ __html: html }} />
@@ -703,7 +744,7 @@ export function FileViewer({
         const isTsv = fileData.fileName.toLowerCase().endsWith(".tsv");
         const rows = parseDsv(fileData.content || "", isTsv ? "\t" : ",");
         if (rows.length === 0) {
-          return <div className="file-viewer-placeholder">Empty file.</div>;
+          return <div className="file-viewer-placeholder">{t("fileHub.viewer.emptyFile")}</div>;
         }
         const [header, ...body] = rows;
         return (
@@ -738,7 +779,7 @@ export function FileViewer({
         if (preview?.previewMode === "unavailable") {
           return (
             <div className="file-viewer-placeholder">
-              {preview.conversionMessage || "No in-app document preview is available."}
+              {preview.conversionMessage || t("fileHub.viewer.docPreviewUnavailable")}
             </div>
           );
         }
@@ -775,11 +816,11 @@ export function FileViewer({
             {fileData.pdfReviewSummary && (
               <div className="file-viewer-pdf-summary">
                 <div className="file-viewer-pdf-summary-row">
-                  <span>Pages</span>
+                  <span>{t("fileHub.viewer.pdf.pages")}</span>
                   <strong>{fileData.pdfReviewSummary.pageCount}</strong>
                 </div>
                 <div className="file-viewer-pdf-summary-row">
-                  <span>Native text</span>
+                  <span>{t("fileHub.viewer.pdf.nativeText")}</span>
                   <strong>{fileData.pdfReviewSummary.nativeTextPages}</strong>
                 </div>
                 <div className="file-viewer-pdf-summary-row">
@@ -788,18 +829,18 @@ export function FileViewer({
                 </div>
                 {fileData.pdfReviewSummary.extractionMode && (
                   <div className="file-viewer-pdf-summary-row">
-                    <span>Mode</span>
+                    <span>{t("fileHub.viewer.pdf.mode")}</span>
                     <strong>{fileData.pdfReviewSummary.extractionMode}</strong>
                   </div>
                 )}
                 {fileData.pdfReviewSummary.truncatedPages && (
                   <div className="file-viewer-pdf-summary-note">
-                    Preview limited to the first extracted pages.
+                    {t("fileHub.viewer.pdf.truncated")}
                   </div>
                 )}
                 {fileData.pdfReviewSummary.imageHeavy && (
                   <div className="file-viewer-pdf-summary-note">
-                    Image-heavy PDF detected. OCR-first extraction was used when available.
+                    {t("fileHub.viewer.pdf.imageHeavy")}
                   </div>
                 )}
               </div>
@@ -818,7 +859,7 @@ export function FileViewer({
                   <div className="file-viewer-pdf-thumbnail">
                     <img
                       src={fileData.pdfThumbnailDataUrl}
-                      alt={`${fileData.fileName} first page`}
+                      alt={t("fileHub.viewer.pdf.firstPage", { name: fileData.fileName })}
                     />
                   </div>
                 )}
@@ -868,9 +909,9 @@ export function FileViewer({
             <span className="file-viewer-placeholder-icon">
               <ThemeIcon emoji="📊" icon={<PresentationIcon size={28} />} />
             </span>
-            <p>PowerPoint preview is not available.</p>
+            <p>{t("fileHub.viewer.pptxUnavailable")}</p>
             <button onClick={handleOpenExternal} className="file-viewer-open-btn">
-              Open in PowerPoint
+              {t("fileHub.viewer.openInPowerPoint")}
             </button>
           </div>
         );
@@ -878,7 +919,8 @@ export function FileViewer({
       case "xlsx": {
         const sheets = (fileData.content || "").split("\n\n").map((block) => {
           const lines = block.split("\n");
-          let name = "Sheet";
+          // Sheet names come from the file content and pass through; only the fallback translates.
+          let name = t("fileHub.viewer.sheet");
           let dataLines = lines;
           if (lines[0]?.startsWith("## Sheet: ")) {
             name = lines[0].replace("## Sheet: ", "");
@@ -929,9 +971,9 @@ export function FileViewer({
             <span className="file-viewer-placeholder-icon">
               <ThemeIcon emoji="📁" icon={<FileIcon size={28} />} />
             </span>
-            <p>This file type cannot be previewed.</p>
+            <p>{t("fileHub.viewer.noPreview")}</p>
             <button onClick={handleOpenExternal} className="file-viewer-open-btn">
-              Open with Default App
+              {t("fileHub.viewer.openWithDefaultApp")}
             </button>
           </div>
         );
@@ -960,14 +1002,14 @@ export function FileViewer({
       <ImageLightbox
         gallery={gallery}
         loadError={
-          error ||
+          errorText(error) ||
           (fileData && fileData.fileType !== "image" ? "This image can't be previewed." : null)
         }
         fileActions={fileActions}
         src={fileData?.fileType === "image" ? fileData.content || undefined : undefined}
         fileName={fileData?.fileName || filePath.split("/").pop()}
         meta={subtitle || undefined}
-        actionError={actionError}
+        actionError={errorText(actionError)}
         onClose={onClose}
         onShowInFinder={actionPath ? handleShowInFinder : undefined}
         onOpenExternal={actionPath ? handleOpenExternal : undefined}
@@ -983,9 +1025,9 @@ export function FileViewer({
         src={videoPlaybackUrl || undefined}
         poster={fileData?.posterDataUrl}
         fileName={fileName}
-        formatLabel={fileName?.split(".").pop()?.toUpperCase() || "Video"}
+        formatLabel={fileName?.split(".").pop()?.toUpperCase() || t("fileHub.viewer.typeVideo")}
         sizeLabel={fileData ? formatSize(fileData.size) || undefined : undefined}
-        actionError={actionError}
+        actionError={errorText(actionError)}
         onClose={onClose}
         onCopyPath={copyPath}
         onShowInFinder={actionPath ? handleShowInFinder : undefined}
@@ -995,10 +1037,10 @@ export function FileViewer({
   }
 
   return createPortal(
-    <div className="file-viewer-overlay" onClick={onClose}>
+    <div className="file-viewer-overlay" onClick={onClose} lang={language}>
       <ModalDialog
         onClose={onClose}
-        aria-label={fileData?.fileName || "File viewer"}
+        aria-label={fileData?.fileName || t("fileHub.viewer.ariaLabel")}
         className="file-viewer-modal"
         data-format={fileType || "loading"}
         onClick={(e) => e.stopPropagation()}
@@ -1018,24 +1060,26 @@ export function FileViewer({
               <button
                 className="file-viewer-action-btn"
                 onClick={() => setFileHistory((history) => history.slice(0, -1))}
-                aria-label="Back to previous file"
+                aria-label={t("fileHub.viewer.backAria")}
               >
-                Back
+                {t("fileHub.viewer.back")}
               </button>
             )}
             {showJsonRawToggle && (
               <button
                 className={`file-viewer-action-btn ${jsonRaw ? "is-active" : ""}`}
                 onClick={() => setJsonRaw((v) => !v)}
-                title={jsonRaw ? "Show as tree" : "Show raw"}
+                title={jsonRaw ? t("fileHub.viewer.showTree") : t("fileHub.viewer.showRaw")}
               >
-                <span className="file-viewer-action-text">{jsonRaw ? "Tree" : "Raw"}</span>
+                <span className="file-viewer-action-text">
+                  {jsonRaw ? t("fileHub.viewer.tree") : t("fileHub.viewer.raw")}
+                </span>
               </button>
             )}
             <button
               className="file-viewer-action-btn"
               onClick={handleCopyPath}
-              title={copyFlash ? "Copied!" : "Copy file path"}
+              title={copyFlash ? t("fileHub.viewer.copied") : t("fileHub.viewer.copyPath")}
             >
               {copyFlash ? (
                 <svg
@@ -1056,7 +1100,7 @@ export function FileViewer({
               className="file-viewer-action-btn"
               onClick={handleShowInFinder}
               disabled={!actionPath}
-              title="Show in Finder"
+              title={t("fileHub.showInFinder")}
             >
               <FolderIcon size={16} />
             </button>
@@ -1064,7 +1108,7 @@ export function FileViewer({
               className="file-viewer-action-btn"
               onClick={handleOpenExternal}
               disabled={!actionPath}
-              title="Open in external app"
+              title={t("fileHub.viewer.openExternal")}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                 <path d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z" />
@@ -1074,7 +1118,7 @@ export function FileViewer({
             <button
               className="file-viewer-action-btn file-viewer-close-btn"
               onClick={onClose}
-              title="Close (Esc)"
+              title={t("fileHub.viewer.close")}
             >
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                 <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
@@ -1084,9 +1128,9 @@ export function FileViewer({
         </div>
 
         {fileActions}
-        {actionError && (
+        {actionError && errorText(actionError) && (
           <p className="file-viewer-action-error" role="alert">
-            {actionError}
+            {errorText(actionError)}
           </p>
         )}
         <div className="file-viewer-content" ref={contentRef}>
@@ -1097,29 +1141,29 @@ export function FileViewer({
             </div>
           )}
 
-          {error && (
+          {error && errorText(error) && (
             <div className="file-viewer-error">
               <span className="file-viewer-error-icon">
                 <ThemeIcon emoji="⚠️" icon={<AlertTriangleIcon size={18} />} />
               </span>
-              <p>{error}</p>
+              <p>{errorText(error)}</p>
               {actionPath && (
                 <div className="file-viewer-error-actions">
                   <button
                     onClick={handleShowInFinder}
                     className="file-viewer-open-btn file-viewer-open-btn-secondary"
                   >
-                    Show in Finder
+                    {t("fileHub.showInFinder")}
                   </button>
                   <button onClick={handleOpenExternal} className="file-viewer-open-btn">
-                    Open with Default App
+                    {t("fileHub.viewer.openWithDefaultApp")}
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {linkError && <p role="alert">{linkError}</p>}
+          {linkError && errorText(linkError) && <p role="alert">{errorText(linkError)}</p>}
           {!loading && !error && renderContent()}
         </div>
       </ModalDialog>

@@ -1,6 +1,9 @@
 import { ShieldQuestion } from "lucide-react";
 import { ExportRiskReview } from "../ExportRiskReview";
 import type { ApprovalRequest, ApprovalResponseAction } from "../../../shared/types";
+import type { SupportedLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type ApprovalDetails = {
   kind?: unknown;
@@ -68,7 +71,10 @@ export type BrowserApprovalChoice = {
 };
 
 /** Title, subject line and buttons for the card. Mirrors the chat dialogs' actions. */
-export function describeBrowserApproval(approval: ApprovalRequest): {
+export function describeBrowserApproval(
+  approval: ApprovalRequest,
+  language: SupportedLanguage,
+): {
   title: string;
   subject: string;
   choices: BrowserApprovalChoice[];
@@ -78,13 +84,20 @@ export function describeBrowserApproval(approval: ApprovalRequest): {
   const target = targetLabel(details);
   if (kind === "browser_use_domain_access") {
     return {
-      title: "CoWork wants to use this site",
+      title: translate(language, "browserWorkbench.approval.useSiteTitle"),
       subject: target,
       choices: [
-        { action: "deny_once", label: "Deny" },
-        { action: "allow_workspace", label: "Always allow" },
+        { action: "deny_once", label: translate(language, "browserWorkbench.common.deny") },
+        {
+          action: "allow_workspace",
+          label: translate(language, "browserWorkbench.common.alwaysAllow"),
+        },
         // Same as the dialog's default: allowed for the rest of this task.
-        { action: "allow_session", label: "Allow", primary: true },
+        {
+          action: "allow_session",
+          label: translate(language, "browserWorkbench.common.allow"),
+          primary: true,
+        },
       ],
     };
   }
@@ -95,11 +108,15 @@ export function describeBrowserApproval(approval: ApprovalRequest): {
         ? text(details.query)
         : target;
   return {
-    title: approval.description || "CoWork needs your approval",
+    title: approval.description || translate(language, "browserWorkbench.approval.defaultTitle"),
     subject,
     choices: [
-      { action: "deny_once", label: "Deny" },
-      { action: "allow_once", label: "Allow", primary: true },
+      { action: "deny_once", label: translate(language, "browserWorkbench.common.deny") },
+      {
+        action: "allow_once",
+        label: translate(language, "browserWorkbench.common.allow"),
+        primary: true,
+      },
     ],
   };
 }
@@ -116,12 +133,14 @@ export function BrowserApprovalCard({
   approval: ApprovalRequest;
   onRespond: (approval: ApprovalRequest, action: ApprovalResponseAction) => void;
 }) {
-  const { title, subject, choices } = describeBrowserApproval(approval);
+  const { language } = useTranslation();
+  const { title, subject, choices } = describeBrowserApproval(approval, language);
   return (
     <div
       className="browser-workbench-driving browser-workbench-approval"
       role="alertdialog"
       aria-label={title}
+      lang={language}
     >
       <span className="browser-workbench-approval-icon" aria-hidden="true">
         <ShieldQuestion size={14} />

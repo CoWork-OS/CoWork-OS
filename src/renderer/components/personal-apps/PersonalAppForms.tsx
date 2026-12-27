@@ -1,5 +1,6 @@
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Check, LoaderCircle, Sparkles } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { readPersonalAppSource } from "./personal-app-source";
 import { PersonalAppPreview } from "./PersonalAppPreview";
 import { PersonalAppMigration } from "./PersonalAppMigration";
@@ -52,6 +53,7 @@ export function AppError({ children }: { children: ReactNode }) {
 }
 
 export function DefinitionPreview({ definition }: { definition: PersonalAppDefinition }) {
+  const { t, language } = useTranslation();
   const collections = personalAppCollections(definition);
   const gmailActions = collections.flatMap((collection) =>
     collection.actions
@@ -59,7 +61,11 @@ export function DefinitionPreview({ definition }: { definition: PersonalAppDefin
       .map((action) => ({ action, collection })),
   );
   return (
-    <section className="pa-preview" aria-label="App definition preview">
+    <section
+      className="pa-preview"
+      aria-label={t("personalApps.preview.definitionAria")}
+      lang={language}
+    >
       <h3>{definition.name}</h3>
       {definition.description && <p>{definition.description}</p>}
       {definition.collections?.length ? (
@@ -84,19 +90,19 @@ export function DefinitionPreview({ definition }: { definition: PersonalAppDefin
         </div>
       ) : null}
       <dl className="pa-definition">
-        <dt>Fields</dt>
+        <dt>{t("personalApps.preview.fields")}</dt>
         <dd>
           {definition.fields.map((field) => (
             <span className="pa-tag" key={field.id}>
               {field.label}{" "}
               <small>
                 {field.type}
-                {field.required && " · required"}
+                {field.required && t("personalApps.preview.requiredSuffix")}
               </small>
             </span>
           ))}
         </dd>
-        <dt>Views</dt>
+        <dt>{t("personalApps.preview.views")}</dt>
         <dd>
           {definition.views.map((view) => (
             <span className="pa-tag" key={view.id}>
@@ -106,17 +112,17 @@ export function DefinitionPreview({ definition }: { definition: PersonalAppDefin
         </dd>
         {definition.actions.length > 0 && (
           <>
-            <dt>Draft actions</dt>
+            <dt>{t("personalApps.preview.draftActions")}</dt>
             <dd>
               {definition.actions.map((action) => (
                 <span className="pa-tag" key={action.id}>
                   {action.label}{" "}
                   <small>
                     {action.type === "gmail_draft"
-                      ? "Gmail draft · review required"
+                      ? t("personalApps.preview.actionGmailDraft")
                       : action.type === "reminder"
-                        ? "one-time CoWork reminder"
-                        : "local text"}
+                        ? t("personalApps.preview.actionReminder")
+                        : t("personalApps.preview.actionLocalText")}
                   </small>
                 </span>
               ))}
@@ -126,22 +132,21 @@ export function DefinitionPreview({ definition }: { definition: PersonalAppDefin
       </dl>
       {gmailActions.length > 0 && (
         <div className="pa-stack">
-          <p>
-            Gmail actions let you choose an account and review the recipient, subject, and message.
-            Creating a draft saves the reviewed content in that mailbox.
-          </p>
+          <p>{t("personalApps.preview.gmailIntro")}</p>
           {gmailActions.map(({ action, collection }) => (
             <details className="pa-action-mapping" key={collection.id + ":" + action.id}>
-              <summary>{action.label} · Message fields</summary>
+              <summary>
+                {t("personalApps.preview.gmailMessageFields", { actionLabel: action.label })}
+              </summary>
               <dl className="pa-gmail-envelope">
-                <dt>Recipient</dt>
+                <dt>{t("personalApps.preview.recipient")}</dt>
                 <dd>
                   {collection.fields.find((field) => field.id === action.toFieldId)?.label ??
-                    "Entered at review"}
+                    t("personalApps.preview.enteredAtReview")}
                 </dd>
-                <dt>Subject template</dt>
+                <dt>{t("personalApps.preview.subjectTemplate")}</dt>
                 <dd>{action.subjectTemplate}</dd>
-                <dt>Message template</dt>
+                <dt>{t("personalApps.preview.messageTemplate")}</dt>
                 <dd>{action.template}</dd>
               </dl>
             </details>
@@ -169,6 +174,7 @@ export function AppAuthor({
   onInstalled: (app: InstalledPersonalApp) => void;
   onCancel: () => void;
 }) {
+  const { t, language } = useTranslation();
   const [prompt, setPrompt] = useState(initialPrompt ?? "");
   const [proposal, setProposal] = useState(template);
   const updatingTemplate = !!(app && template);
@@ -278,29 +284,29 @@ export function AppAuthor({
     });
 
   return (
-    <div className="pa-page pa-author">
+    <div className="pa-page pa-author" lang={language}>
       <header>
         <h2>
           {updatingTemplate
-            ? "Update from template"
+            ? t("personalApps.author.headingUpdateTemplate")
             : app
-              ? "Change your app"
+              ? t("personalApps.author.headingChangeApp")
               : template
-                ? "Install template"
-                : "Create an app"}
+                ? t("personalApps.author.headingInstallTemplate")
+                : t("personalApps.author.headingCreateApp")}
         </h2>
         <p>
           {app
-            ? app.definition.name + " · Version " + baseRevision.current
+            ? t("personalApps.author.appRevision", {
+                appName: app.definition.name,
+                revision: baseRevision.current ?? app.revision,
+              })
             : template
-              ? "Installs a new app with empty records in this workspace."
-              : "Describe what you want to keep track of and what the app should do."}
+              ? t("personalApps.author.installTemplateBody")
+              : t("personalApps.author.createAppBody")}
         </p>
         {updatingTemplate && (
-          <p>
-            Apply the definition from {template.name} to this app. Your saved records stay in this
-            workspace.
-          </p>
+          <p>{t("personalApps.author.templateUpdateBody", { templateName: template.name })}</p>
         )}
       </header>
       {!template && (
@@ -312,7 +318,9 @@ export function AppAuthor({
           }}
         >
           <label className="pa-label">
-            {app ? "What would you like to change?" : "What would you like to build?"}
+            {app
+              ? t("personalApps.author.promptLabelChange")
+              : t("personalApps.author.promptLabelBuild")}
             <textarea
               value={prompt}
               required
@@ -321,8 +329,8 @@ export function AppAuthor({
               disabled={busy}
               placeholder={
                 app
-                  ? "Add a priority field and a view for urgent items…"
-                  : "Build a tracker for books I lend. Show loans that are overdue and draft a reminder."
+                  ? t("personalApps.author.promptPlaceholderChange")
+                  : t("personalApps.author.promptPlaceholderBuild")
               }
               onChange={(event) => {
                 setPrompt(event.target.value);
@@ -340,10 +348,10 @@ export function AppAuthor({
                 <Sparkles size={16} />
               )}
               {busy && phase === "generate"
-                ? "Generating…"
+                ? t("personalApps.author.generating")
                 : proposal
-                  ? "Generate again"
-                  : "Generate preview"}
+                  ? t("personalApps.author.generateAgain")
+                  : t("personalApps.author.generatePreview")}
             </button>
           </div>
         </form>
@@ -352,20 +360,22 @@ export function AppAuthor({
         <>
           <DefinitionPreview definition={proposal} />
           {updatingTemplate && (descriptionChanged || renamedCollections.length > 0) && (
-            <section className="pa-box pa-stack" aria-label="Template app details changes">
-              <h3>App details changes</h3>
+            <section
+              className="pa-box pa-stack"
+              aria-label={t("personalApps.author.detailsChangesAria")}
+              lang={language}
+            >
+              <h3>{t("personalApps.author.detailsChangesTitle")}</h3>
               {descriptionChanged && (
                 <dl>
-                  <dt>Current description</dt>
-                  <dd>{app.definition.description || "No description"}</dd>
-                  <dt>New description</dt>
-                  <dd>{template.description || "No description"}</dd>
+                  <dt>{t("personalApps.author.currentDescription")}</dt>
+                  <dd>{app.definition.description || t("personalApps.author.noDescription")}</dd>
+                  <dt>{t("personalApps.author.newDescription")}</dt>
+                  <dd>{template.description || t("personalApps.author.noDescription")}</dd>
                 </dl>
               )}
               {renamedCollections.map(({ id, before, after }) => (
-                <p key={id}>
-                  Collection renamed from {before} to {after}.
-                </p>
+                <p key={id}>{t("personalApps.author.collectionRenamed", { before, after })}</p>
               ))}
             </section>
           )}
@@ -373,7 +383,7 @@ export function AppAuthor({
           {canTryPreview && <PersonalAppPreview definition={proposal} app={app} api={api} />}
           {!updatingTemplate && (
             <label className="pa-label">
-              App name
+              {t("personalApps.author.appNameLabel")}
               <input
                 value={installName}
                 required
@@ -395,7 +405,7 @@ export function AppAuthor({
                 disabled={busy}
                 onChange={(event) => setApproveGmailChanges(event.target.checked)}
               />{" "}
-              I reviewed and approve the Gmail draft changes. Each draft still needs its own review.
+              {t("personalApps.author.gmailApprovalCheckbox")}
             </label>
           )}
           <div className="pa-actions">
@@ -406,10 +416,10 @@ export function AppAuthor({
                 onClick={() => void review()}
               >
                 {busy && phase === "review"
-                  ? "Checking records…"
+                  ? t("personalApps.author.checkingRecords")
                   : migration
-                    ? "Refresh migration preview"
-                    : "Review record changes"}
+                    ? t("personalApps.author.refreshMigrationPreview")
+                    : t("personalApps.author.reviewRecordChanges")}
               </button>
             )}
             {(!requiresReview || migration) && (
@@ -425,14 +435,14 @@ export function AppAuthor({
               >
                 <Check size={16} />
                 {busy && phase === "save"
-                  ? "Saving…"
+                  ? t("personalApps.author.saving")
                   : updatingTemplate
-                    ? "Apply template update"
+                    ? t("personalApps.author.applyTemplateUpdate")
                     : requiresReview
-                      ? "Apply migration"
+                      ? t("personalApps.author.applyMigration")
                       : app
-                        ? "Apply revision"
-                        : "Install app"}
+                        ? t("personalApps.author.applyRevision")
+                        : t("personalApps.author.installApp")}
               </button>
             )}
           </div>
@@ -441,7 +451,7 @@ export function AppAuthor({
       <AppError>{error}</AppError>
       <div>
         <button className="pa-quiet" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("personalApps.common.cancel")}
         </button>
       </div>
     </div>
@@ -459,6 +469,7 @@ export function FieldInput({
   onChange: (value: PersonalAppValue) => void;
   relationLabel?: string;
 }) {
+  const { t } = useTranslation();
   const required = !!field.required;
   if (field.type === "relation")
     return (
@@ -468,8 +479,8 @@ export function FieldInput({
     const choices =
       field.type === "boolean"
         ? [
-            { value: "true", label: "Yes" },
-            { value: "false", label: "No" },
+            { value: "true", label: t("personalApps.fields.yes") },
+            { value: "false", label: t("personalApps.fields.no") },
           ]
         : (field.options ?? []).map((option) => ({ value: option, label: option }));
     return (
@@ -487,7 +498,7 @@ export function FieldInput({
           )
         }
       >
-        <option value="">Select…</option>
+        <option value="">{t("personalApps.fields.selectPlaceholder")}</option>
         {choices.map((choice) => (
           <option key={choice.value} value={choice.value}>
             {choice.label}
@@ -534,9 +545,10 @@ export function AppRecordFields({
   disabled: boolean;
   onChange: (fieldId: string, value: PersonalAppValue) => void;
 }) {
+  const { t, language } = useTranslation();
   const calculated = calculatePersonalAppFormulas(fields, values);
   return (
-    <fieldset disabled={disabled} className="pa-form-fields">
+    <fieldset disabled={disabled} className="pa-form-fields" lang={language}>
       {fields.map((field) => (
         <label key={field.id} className="pa-label">
           <span>
@@ -559,8 +571,10 @@ export function AppRecordFields({
           )}
           {evidence[field.id] && (
             <small className="pa-evidence">
-              {isFieldEdited?.(field.id) ? "Edited value. Original excerpt: " : "Source: "}“
-              {evidence[field.id]}”
+              {isFieldEdited?.(field.id)
+                ? t("personalApps.fields.editedPrefix")
+                : t("personalApps.fields.sourcePrefix")}
+              “{evidence[field.id]}”
             </small>
           )}
         </label>
@@ -588,6 +602,7 @@ export function AppRecordForm({
 }) {
   const { definition, workspaceId, id: appId } = app;
   const { collectionId } = useContext(PersonalAppCollectionContext);
+  const { t, language } = useTranslation();
   const [enteredValues, setEnteredValues] = useState<PersonalAppValues>(() =>
     row
       ? { ...row.values }
@@ -631,13 +646,16 @@ export function AppRecordForm({
     });
 
   return (
-    <section className="pa-box pa-stack">
-      <h3>{row ? "Edit record" : "New record"}</h3>
+    <section className="pa-box pa-stack" lang={language}>
+      <h3>
+        {row ? t("personalApps.recordForm.headingEdit") : t("personalApps.recordForm.headingNew")}
+      </h3>
       {!row && !preview && (
         <details className="pa-extract">
-          <summary>Fill from a file or pasted text</summary>
+          <summary>{t("personalApps.recordForm.extractSummary")}</summary>
           <label className="pa-label">
-            Source file <small>Text-based PDF, plain text, Markdown, or CSV</small>
+            {t("personalApps.recordForm.sourceFileLabel")}{" "}
+            <small>{t("personalApps.recordForm.sourceFileHint")}</small>
             <input
               type="file"
               accept=".pdf,.txt,.md,.markdown,.csv,application/pdf,text/plain,text/markdown,text/csv"
@@ -660,12 +678,12 @@ export function AppRecordForm({
           </label>
           {sourceName && <small>{sourceName}</small>}
           <label className="pa-label">
-            Source text
+            {t("personalApps.recordForm.sourceTextLabel")}
             <textarea
               rows={3}
               disabled={busy}
               value={source}
-              placeholder="Paste a receipt, email, or note…"
+              placeholder={t("personalApps.recordForm.sourceTextPlaceholder")}
               onChange={(event) => {
                 setSource(event.target.value);
                 setSourceName("");
@@ -678,13 +696,15 @@ export function AppRecordForm({
           </label>
           <button disabled={busy || !source.trim()} onClick={() => void extract()}>
             <Sparkles size={14} />
-            {extracting ? "Extracting…" : "Extract with configured model"}
+            {extracting
+              ? t("personalApps.recordForm.extracting")
+              : t("personalApps.recordForm.extractWithModel")}
           </button>
           {extracted && (
             <p role="status">
               {Object.keys(evidence).length
-                ? "Review the extracted values and source excerpts before saving."
-                : "No supported values found. You can enter the record below."}
+                ? t("personalApps.recordForm.reviewExtracted")
+                : t("personalApps.recordForm.noValuesFound")}
             </p>
           )}
         </details>
@@ -728,11 +748,13 @@ export function AppRecordForm({
         <AppError>{error}</AppError>
         <div className="pa-actions">
           <button className="pa-primary" disabled={busy}>
-            {busy && !extracting ? "Saving…" : "Save record"}
+            {busy && !extracting
+              ? t("personalApps.recordForm.saving")
+              : t("personalApps.recordForm.saveRecord")}
             <ArrowRight size={14} />
           </button>
           <button type="button" disabled={busy} onClick={onCancel}>
-            Cancel
+            {t("personalApps.common.cancel")}
           </button>
         </div>
       </form>

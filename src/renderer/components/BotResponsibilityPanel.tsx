@@ -1,5 +1,8 @@
 import { ResponsibilityOperationEditor } from "./ResponsibilityOperationEditor";
 import { useEffect, useRef, useState } from "react";
+import { getLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import type {
   BotResponsibility,
   BotResponsibilityFutureControl,
@@ -9,6 +12,7 @@ import type {
   BotResponsibilityScope,
 } from "../../shared/bot-responsibility";
 import type { MailboxAccount } from "../../shared/mailbox";
+import type { SupportedLanguage } from "../i18n";
 import {
   buildPausedResponsibilityRoutine,
   RESPONSIBILITY_TIMING,
@@ -33,11 +37,23 @@ const blank = (): BotResponsibilityDefinition => ({
   backend: "node",
   budget: { maxTokens: DEFAULT_TOKEN_BUDGET, maxCost: 2 },
 });
-const modeLabels = { observe: "Observe", propose: "Propose", act: "Act within granted scope" };
-function message(error: unknown) {
+const MODE_LABEL_KEYS: Record<BotResponsibilityDefinition["mode"], CatalogStringKey> = {
+  observe: "bots.responsibility.mode.observe",
+  propose: "bots.responsibility.mode.propose",
+  act: "bots.responsibility.mode.act",
+};
+
+const TIMING_LABEL_KEYS: Record<ResponsibilityTiming, CatalogStringKey> = {
+  manual: "bots.responsibility.timing.manual",
+  hourly: "bots.responsibility.timing.hourly",
+  daily: "bots.responsibility.timing.daily",
+  weekdays: "bots.responsibility.timing.weekdays",
+};
+
+function message(error: unknown, language: SupportedLanguage = "en") {
   return error instanceof Error
     ? error.message
-    : "Responsibility request failed. Refresh to check the saved state.";
+    : translate(language, "bots.responsibility.error.request");
 }
 
 export function BotResponsibilityPanel({
@@ -50,6 +66,7 @@ export function BotResponsibilityPanel({
   /** Changes when the parent refreshes or the bot's future-run state changes. */
   reloadToken?: string;
 }) {
+  const { t, language } = useTranslation();
   const scope: BotResponsibilityScope = { workspaceId, agentRoleId: botId };
   const [saved, setSaved] = useState<BotResponsibility[]>([]);
   const [engines, setEngines] = useState<BotResponsibilityEngine[]>([]);
@@ -127,7 +144,7 @@ export function BotResponsibilityPanel({
       })
       .catch((error) => {
         if (!disposed) {
-          setError(message(error));
+          setError(message(error, getLanguage()));
           setLoading(false);
         }
       });
@@ -205,7 +222,7 @@ export function BotResponsibilityPanel({
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
     } catch (error) {
-      setError(message(error));
+      setError(message(error, getLanguage()));
       return;
     }
     routineSetupInFlight.current = true;
@@ -222,7 +239,7 @@ export function BotResponsibilityPanel({
         routine.enabled !== false ||
         routine.workspaceId !== workspaceId
       )
-        throw new Error("Routine creation could not be confirmed.");
+        throw new Error(translate(getLanguage(), "bots.responsibility.error.routineNotConfirmed"));
       setEngines((choices) => [
         ...choices,
         { kind: "routine", id: routine.id, name: routine.name, enabled: false },
@@ -231,11 +248,13 @@ export function BotResponsibilityPanel({
       setPreview(null);
       setPreviewKey(null);
       setCreatingRoutine(false);
-      setNotice("Routine saved paused. Preview the responsibility before saving it.");
+      setNotice(translate(getLanguage(), "bots.responsibility.notice.routineSavedPaused"));
     } catch (error) {
       if (mounted.current && id === requestId.current) {
         setNotice(
-          `${message(error)} Check the refreshed routine list for the saved routine before creating another.`,
+          translate(getLanguage(), "bots.responsibility.notice.routineCheckList", {
+            message: message(error, getLanguage()),
+          }),
         );
         setRefresh((value) => value + 1);
       }
@@ -260,7 +279,7 @@ export function BotResponsibilityPanel({
         setPreviewKey(key);
       }
     } catch (error) {
-      if (mounted.current && id === requestId.current) setError(message(error));
+      if (mounted.current && id === requestId.current) setError(message(error, getLanguage()));
     } finally {
       if (mounted.current && id === requestId.current) setPending(null);
     }
@@ -286,7 +305,11 @@ export function BotResponsibilityPanel({
           })
         : await window.electronAPI.createBotResponsibility({ scope, definition: draft });
       if (!mounted.current || id !== requestId.current) return;
-      setNotice(`Saved paused · revision ${result.revision}`);
+      setNotice(
+        translate(getLanguage(), "bots.responsibility.notice.savedPaused", {
+          revision: result.revision,
+        }),
+      );
       setOpen(false);
       setEditing(null);
       setPreview(null);
@@ -295,7 +318,7 @@ export function BotResponsibilityPanel({
       returnFocus.current = true;
     } catch (error) {
       if (mounted.current && id === requestId.current) {
-        setError(message(error));
+        setError(message(error, getLanguage()));
       }
     } finally {
       if (mounted.current && id === requestId.current) setPending(null);
@@ -332,8 +355,19 @@ export function BotResponsibilityPanel({
         const receipt = await window.electronAPI.setBotResponsibilityFutureRuns(saved);
         if (!current()) return;
         futureRequests.current.delete(record.id);
+        const activeCount = receipt.stillActiveTaskIds.length;
         setNotice(
-          `Future runs ${receipt.futurePaused ? "paused" : "resumed"}. Existing work is unchanged (${receipt.stillActiveTaskIds.length} unfinished work ${receipt.stillActiveTaskIds.length === 1 ? "item" : "items"}).`,
+          receipt.futurePaused
+            ? activeCount === 1
+              ? translate(getLanguage(), "bots.responsibility.notice.futurePaused.one")
+              : translate(getLanguage(), "bots.responsibility.notice.futurePaused.many", {
+                  count: activeCount,
+                })
+            : activeCount === 1
+              ? translate(getLanguage(), "bots.responsibility.notice.futureResumed.one")
+              : translate(getLanguage(), "bots.responsibility.notice.futureResumed.many", {
+                  count: activeCount,
+                }),
         );
       } else if (action === "run") {
         let requestId = runRequests.current.get(record.id);
@@ -344,9 +378,14 @@ export function BotResponsibilityPanel({
         const result = await window.electronAPI.runBotResponsibility({ ...request, requestId });
         if (!current()) return;
         if (!result || result.status === "failed")
-          throw new Error(result?.errorSummary ?? "Run admission was unavailable.");
+          throw new Error(
+            result?.errorSummary ??
+              translate(getLanguage(), "bots.responsibility.error.runUnavailable"),
+          );
         runRequests.current.delete(record.id);
-        setNotice(`Run ${result.status}.`);
+        setNotice(
+          translate(getLanguage(), "bots.responsibility.notice.run", { status: result.status }),
+        );
       } else {
         const result =
           action === "activate"
@@ -354,7 +393,13 @@ export function BotResponsibilityPanel({
             : await window.electronAPI.pauseBotResponsibility(request);
         if (!current()) return;
         setNotice(
-          `Responsibility ${result.state === "active" ? "activated" : "paused"} · Revision ${result.revision}`,
+          translate(
+            getLanguage(),
+            result.state === "active"
+              ? "bots.responsibility.notice.responsibilityActive"
+              : "bots.responsibility.notice.responsibilityPaused",
+            { revision: result.revision },
+          ),
         );
       }
       setRefresh((value) => value + 1);
@@ -367,14 +412,14 @@ export function BotResponsibilityPanel({
         error.message === "Responsibility revision or control changed"
       )
         futureRequests.current.delete(record.id);
-      if (current()) setError(message(error));
+      if (current()) setError(message(error, getLanguage()));
     } finally {
       if (current()) setControlling(null);
     }
   };
-  const operations = (key: "sources" | "permittedActions", title: string) => (
+  const operations = (key: "sources" | "permittedActions", titleKey: CatalogStringKey) => (
     <fieldset className="responsibility-operations">
-      <legend>{title}</legend>
+      <legend>{t(titleKey)}</legend>
       {draft[key].map((item, index) => (
         <div className="responsibility-operation" key={index}>
           <ResponsibilityOperationEditor
@@ -388,10 +433,13 @@ export function BotResponsibilityPanel({
           />
           <button
             type="button"
-            aria-label={`Remove ${title.toLowerCase()} ${index + 1}`}
+            aria-label={t("bots.responsibility.removeOperationAria", {
+              title: t(titleKey),
+              index: index + 1,
+            })}
             onClick={() => change({ ...draft, [key]: draft[key].filter((_, i) => i !== index) })}
           >
-            Remove
+            {t("bots.common.remove")}
           </button>
         </div>
       ))}
@@ -412,17 +460,23 @@ export function BotResponsibilityPanel({
           })
         }
       >
-        Add {key === "sources" ? "source" : "action"}
+        {key === "sources"
+          ? t("bots.responsibility.addSource")
+          : t("bots.responsibility.addAction")}
       </button>
     </fieldset>
   );
 
   return (
-    <div className="bot-responsibility-panel" aria-label="Bot responsibilities">
+    <div
+      className="bot-responsibility-panel"
+      aria-label={t("bots.responsibility.aria")}
+      lang={language}
+    >
       <div className="responsibility-heading">
         <div>
-          <h3>Responsibilities</h3>
-          <p>Ongoing jobs this bot owns in this workspace. Each runs only while active.</p>
+          <h3>{t("bots.responsibility.heading")}</h3>
+          <p>{t("bots.responsibility.hint")}</p>
         </div>
         <button
           ref={addRef}
@@ -430,11 +484,11 @@ export function BotResponsibilityPanel({
           disabled={!available || loading || pending === "save" || controlling !== null}
           onClick={() => begin()}
         >
-          Add responsibility
+          {t("bots.responsibility.add")}
         </button>
       </div>
-      {!available && <p>Responsibility controls are unavailable in this app version.</p>}
-      {loading && <p role="status">Loading responsibilities…</p>}
+      {!available && <p>{t("bots.responsibility.unavailable")}</p>}
+      {loading && <p role="status">{t("bots.responsibility.loading")}</p>}
       {error && (
         <div className="responsibility-error" role="alert">
           {error}
@@ -446,13 +500,13 @@ export function BotResponsibilityPanel({
               setRefresh((value) => value + 1);
             }}
           >
-            Refresh saved state
+            {t("bots.responsibility.refreshSaved")}
           </button>
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
       {!loading && available && !open && saved.length === 0 && !error && (
-        <p>No responsibilities yet. Give this bot an ongoing job, such as a daily check.</p>
+        <p>{t("bots.responsibility.empty")}</p>
       )}
       {!open && (
         <ul className="responsibility-list">
@@ -470,24 +524,27 @@ export function BotResponsibilityPanel({
                   >
                     {record.state === "active"
                       ? record.botFuturePaused
-                        ? "Paused with the bot"
+                        ? t("bots.responsibility.state.pausedWithBot")
                         : record.futurePaused
-                          ? "Paused"
-                          : "On"
-                      : "Off"}
+                          ? t("bots.common.paused")
+                          : t("bots.common.on")
+                      : t("bots.common.off")}
                   </span>{" "}
-                  · {modeLabels[record.definition.mode]} · Revision {record.revision}
+                  · {t(MODE_LABEL_KEYS[record.definition.mode])} ·{" "}
+                  {t("bots.responsibility.revision", { revision: record.revision })}
                 </p>
                 <p>{record.definition.expectedOutput}</p>
               </div>
               <button
                 type="button"
                 disabled={record.state === "active" || controlling !== null || pending !== null}
-                title={record.state === "active" ? "Turn it off to edit" : undefined}
+                title={record.state === "active" ? t("bots.responsibility.editTitle") : undefined}
                 onClick={() => begin(record)}
-                aria-label={`Edit responsibility: ${record.definition.objective}`}
+                aria-label={t("bots.responsibility.editAria", {
+                  objective: record.definition.objective,
+                })}
               >
-                Edit
+                {t("bots.common.edit")}
               </button>
               {typeof window.electronAPI.activateBotResponsibility === "function" && (
                 <div className="responsibility-buttons">
@@ -503,7 +560,7 @@ export function BotResponsibilityPanel({
                         }
                         onClick={() => void control(record, "run")}
                       >
-                        Run now
+                        {t("bots.responsibility.runNow")}
                       </button>
                       {typeof window.electronAPI.setBotResponsibilityFutureRuns === "function" && (
                         <button
@@ -515,16 +572,18 @@ export function BotResponsibilityPanel({
                           }
                           onClick={() => void control(record, "future")}
                         >
-                          {record.futurePaused ? "Resume" : "Pause"}
+                          {record.futurePaused
+                            ? t("bots.responsibility.resume")
+                            : t("bots.responsibility.pause")}
                         </button>
                       )}
                       <button
                         type="button"
                         disabled={controlling !== null || pending !== null}
-                        title="Stop it from running and allow editing"
+                        title={t("bots.responsibility.turnOffTitle")}
                         onClick={() => void control(record, "pause")}
                       >
-                        Turn off
+                        {t("bots.responsibility.turnOff")}
                       </button>
                     </>
                   ) : (
@@ -533,7 +592,7 @@ export function BotResponsibilityPanel({
                       disabled={controlling !== null || pending !== null}
                       onClick={() => void control(record, "activate")}
                     >
-                      Turn on
+                      {t("bots.responsibility.turnOn")}
                     </button>
                   )}
                 </div>
@@ -549,14 +608,18 @@ export function BotResponsibilityPanel({
             event.preventDefault();
             void save();
           }}
-          aria-label={editing ? "Edit responsibility" : "New responsibility"}
+          aria-label={
+            editing ? t("bots.responsibility.form.editAria") : t("bots.responsibility.form.newAria")
+          }
         >
           <fieldset disabled={pending === "save"} className="responsibility-fields">
             <h4>
-              {editing ? `Edit revision ${editing.revision}` : "Give this bot a responsibility"}
+              {editing
+                ? t("bots.responsibility.form.editRevision", { revision: editing.revision })
+                : t("bots.responsibility.form.newTitle")}
             </h4>
             <label>
-              Objective
+              {t("bots.responsibility.objective")}
               <textarea
                 ref={objectiveRef}
                 required
@@ -567,7 +630,7 @@ export function BotResponsibilityPanel({
               />
             </label>
             <label>
-              Routine or trigger
+              {t("bots.responsibility.routineOrTrigger")}
               <select
                 required
                 disabled={!!editing}
@@ -579,7 +642,7 @@ export function BotResponsibilityPanel({
                   if (engine) change({ ...draft, engine: { kind: engine.kind, id: engine.id } });
                 }}
               >
-                <option value="routine:">Choose a paused routine or trigger</option>
+                <option value="routine:">{t("bots.responsibility.chooseRoutine")}</option>
                 {engines
                   .filter((item) => !item.bindingId || item.bindingId === editing?.id)
                   .map((item) => (
@@ -589,7 +652,7 @@ export function BotResponsibilityPanel({
                       disabled={item.enabled}
                     >
                       {item.name} · {item.kind}
-                      {item.enabled ? " · pause first" : ""}
+                      {item.enabled ? ` · ${t("bots.responsibility.pauseFirst")}` : ""}
                     </option>
                   ))}
               </select>
@@ -602,12 +665,12 @@ export function BotResponsibilityPanel({
                     disabled={pending !== null}
                     onClick={() => setCreatingRoutine(true)}
                   >
-                    Create a paused routine here
+                    {t("bots.responsibility.createPausedRoutine")}
                   </button>
                 ) : (
                   <>
                     <label>
-                      Routine name
+                      {t("bots.responsibility.routineName")}
                       <input
                         maxLength={120}
                         value={routineName}
@@ -615,39 +678,44 @@ export function BotResponsibilityPanel({
                       />
                     </label>
                     <label>
-                      Timing
+                      {t("bots.responsibility.timing")}
                       <select
                         value={timing}
                         onChange={(event) => setTiming(event.target.value as ResponsibilityTiming)}
                       >
-                        {Object.entries(RESPONSIBILITY_TIMING).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
+                        {(Object.keys(RESPONSIBILITY_TIMING) as ResponsibilityTiming[]).map(
+                          (value) => (
+                            <option key={value} value={value}>
+                              {t(TIMING_LABEL_KEYS[value])}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </label>
                     <p className="responsibility-help">
-                      Daily timings use {Intl.DateTimeFormat().resolvedOptions().timeZone}. The
-                      routine stays paused until you save and activate its responsibility.
+                      {t("bots.responsibility.dailyTimingsHint", {
+                        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                      })}
                     </p>
                     <button
                       type="button"
                       disabled={pending !== null || !routineName.trim() || routineSetupAttempted}
                       onClick={() => void createRoutine()}
                     >
-                      {pending === "save" ? "Saving routine…" : "Save paused routine"}
+                      {pending === "save"
+                        ? t("bots.responsibility.savingRoutine")
+                        : t("bots.responsibility.savePausedRoutine")}
                     </button>
                   </>
                 )}
               </div>
             )}
             {engines.length === 0 && typeof window.electronAPI.createRoutine !== "function" && (
-              <p>Create a paused routine or trigger in Automations, then select it here.</p>
+              <p>{t("bots.responsibility.createRoutineHint")}</p>
             )}
             <div className="responsibility-grid">
               <label>
-                Behavior
+                {t("bots.responsibility.behavior")}
                 <select
                   value={draft.mode}
                   onChange={(event) => {
@@ -659,35 +727,37 @@ export function BotResponsibilityPanel({
                     });
                   }}
                 >
-                  {Object.entries(modeLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
+                  {(Object.keys(MODE_LABEL_KEYS) as Array<keyof typeof MODE_LABEL_KEYS>).map(
+                    (value) => (
+                      <option key={value} value={value}>
+                        {t(MODE_LABEL_KEYS[value])}
+                      </option>
+                    ),
+                  )}
                 </select>
               </label>
               <label>
-                Run on
+                {t("bots.responsibility.runOn")}
                 <select
                   value={draft.backend}
                   onChange={(event) =>
                     change({ ...draft, backend: event.target.value as "node" | "desktop" })
                   }
                 >
-                  <option value="node">Node or desktop runtime</option>
-                  <option value="desktop">Desktop required</option>
+                  <option value="node">{t("bots.responsibility.backend.node")}</option>
+                  <option value="desktop">{t("bots.responsibility.backend.desktop")}</option>
                 </select>
               </label>
             </div>
             <p className="responsibility-help">
               {draft.mode === "observe"
-                ? "Read selected permitted sources and produce an internal result."
+                ? t("bots.responsibility.behaviorHint.observe")
                 : draft.mode === "propose"
-                  ? "Prepare a draft for review. External effects remain unavailable."
-                  : "Perform selected actions only within current permissions and the review boundary."}
+                  ? t("bots.responsibility.behaviorHint.propose")
+                  : t("bots.responsibility.behaviorHint.act")}
             </p>
             <label>
-              Expected output
+              {t("bots.responsibility.expectedOutput")}
               <textarea
                 required
                 maxLength={2000}
@@ -697,7 +767,7 @@ export function BotResponsibilityPanel({
               />
             </label>
             <label>
-              Work context ID (optional)
+              {t("bots.responsibility.workContextId")}
               <input
                 maxLength={128}
                 value={draft.contextId ?? ""}
@@ -707,8 +777,9 @@ export function BotResponsibilityPanel({
                 }}
               />
             </label>
-            {operations("sources", "Selected sources")}
-            {draft.mode === "act" && operations("permittedActions", "Permitted actions")}
+            {operations("sources", "bots.responsibility.sources")}
+            {draft.mode === "act" &&
+              operations("permittedActions", "bots.responsibility.permittedActions")}
             <label className="responsibility-checkbox">
               <input
                 type="checkbox"
@@ -720,11 +791,11 @@ export function BotResponsibilityPanel({
                   })
                 }
               />
-              Ask before every action, even permitted ones
+              {t("bots.responsibility.askBeforeEvery")}
             </label>
             <div className="responsibility-grid">
               <label>
-                Result destination
+                {t("bots.responsibility.resultDestination")}
                 <select
                   value={draft.destination.channel}
                   onChange={(event) => {
@@ -736,14 +807,14 @@ export function BotResponsibilityPanel({
                     });
                   }}
                 >
-                  <option value="internal">Internal results</option>
+                  <option value="internal">{t("bots.responsibility.internalResults")}</option>
                   <option value="slack">Slack</option>
                   <option value="teams">Teams</option>
                 </select>
               </label>
               {draft.destination.channel !== "internal" && (
                 <label>
-                  Channel or chat ID
+                  {t("bots.responsibility.channelOrChatId")}
                   <input
                     required
                     maxLength={128}
@@ -758,7 +829,7 @@ export function BotResponsibilityPanel({
                 </label>
               )}
               <label>
-                Token budget
+                {t("bots.responsibility.tokenBudget")}
                 <input
                   required
                   type="number"
@@ -775,7 +846,7 @@ export function BotResponsibilityPanel({
                 />
               </label>
               <label>
-                Cost budget (USD)
+                {t("bots.responsibility.costBudget")}
                 <input
                   required
                   type="number"
@@ -798,41 +869,59 @@ export function BotResponsibilityPanel({
             </p>
             {preview && (
               <div className="responsibility-preview" aria-live="polite">
-                <h4>Run preview</h4>
+                <h4>{t("bots.responsibility.preview.title")}</h4>
                 <p>
-                  {preview.engine.name} · {modeLabels[preview.definition.mode]}
+                  {preview.engine.name} · {t(MODE_LABEL_KEYS[preview.definition.mode])}
                 </p>
-                <p>{preview.triggerSummary.join(" · ") || "No enabled triggers"}</p>
+                <p>
+                  {preview.triggerSummary.join(" · ") ||
+                    t("bots.responsibility.preview.noTriggers")}
+                </p>
                 {preview.nextRunIfEnabledAt !== undefined && (
                   <p>
-                    Next scheduled time if enabled:{" "}
-                    {new Date(preview.nextRunIfEnabledAt).toLocaleString()}
+                    {t("bots.responsibility.preview.nextScheduled", {
+                      date: new Date(preview.nextRunIfEnabledAt).toLocaleString(),
+                    })}
                   </p>
                 )}
                 {preview.schedulePreviewState === "unavailable" && (
-                  <p>The next scheduled time is unavailable.</p>
+                  <p>{t("bots.responsibility.preview.nextUnavailable")}</p>
                 )}
                 <p>{preview.definition.expectedOutput}</p>
-                <p>Objective: {preview.definition.objective}</p>
                 <p>
-                  Destination: {preview.definition.destination.channel} ·{" "}
-                  {preview.definition.destination.id}
+                  {t("bots.responsibility.preview.objective", {
+                    objective: preview.definition.objective,
+                  })}
                 </p>
                 <p>
-                  Budget: {preview.definition.budget.maxTokens.toLocaleString()} tokens · $
-                  {preview.definition.budget.maxCost.toFixed(2)}
+                  {t("bots.responsibility.preview.destination", {
+                    channel: preview.definition.destination.channel,
+                    id: preview.definition.destination.id,
+                  })}
                 </p>
                 <p>
-                  Review:{" "}
-                  {preview.definition.reviewBoundary === "all_effects"
-                    ? "before every action"
-                    : "only for actions outside the permitted list"}
+                  {t("bots.responsibility.preview.budget", {
+                    tokens: preview.definition.budget.maxTokens.toLocaleString(),
+                    cost: preview.definition.budget.maxCost.toFixed(2),
+                  })}
+                </p>
+                <p>
+                  {t("bots.responsibility.preview.review", {
+                    review:
+                      preview.definition.reviewBoundary === "all_effects"
+                        ? t("bots.responsibility.preview.beforeEvery")
+                        : t("bots.responsibility.preview.outsidePermitted"),
+                  })}
                 </p>
                 {(["sources", "permittedActions"] as const).map((kind) => (
                   <div key={kind}>
-                    <strong>{kind === "sources" ? "Selected sources" : "Permitted actions"}</strong>
+                    <strong>
+                      {kind === "sources"
+                        ? t("bots.responsibility.sources")
+                        : t("bots.responsibility.permittedActions")}
+                    </strong>
                     {preview.definition[kind].length === 0 ? (
-                      <p>None</p>
+                      <p>{t("bots.common.none")}</p>
                     ) : (
                       <ul>
                         {preview.definition[kind].map((operation, index) => (
@@ -846,15 +935,15 @@ export function BotResponsibilityPanel({
                 ))}
                 <p>
                   {preview.backendPresence === "requires_desktop"
-                    ? "Waiting for a desktop runtime."
+                    ? t("bots.responsibility.preview.requiresDesktop")
                     : preview.backendPresence === "unavailable"
-                      ? "Runtime presence is unavailable."
-                      : "Requested runtime is present."}
+                      ? t("bots.responsibility.preview.runtimeUnavailable")
+                      : t("bots.responsibility.preview.runtimePresent")}
                 </p>
                 <p>
-                  Saving keeps this responsibility paused.{" "}
+                  {t("bots.responsibility.preview.savingPaused")}{" "}
                   {preview.activationAvailable
-                    ? "Activation is available after saving."
+                    ? t("bots.responsibility.preview.activationAvailable")
                     : preview.activationIssues.join(" ")}
                 </p>
               </div>
@@ -865,17 +954,19 @@ export function BotResponsibilityPanel({
                 disabled={pending !== null || !draft.engine.id}
                 onClick={() => void loadPreview()}
               >
-                {pending === "preview" ? "Preparing preview…" : "Preview run"}
+                {pending === "preview"
+                  ? t("bots.responsibility.preview.preparing")
+                  : t("bots.responsibility.preview.previewRun")}
               </button>
               <button
                 type="submit"
                 className="bot-work-primary"
                 disabled={!preview || previewKey !== JSON.stringify(draft) || pending !== null}
               >
-                {pending === "save" ? "Saving…" : "Save paused"}
+                {pending === "save" ? t("bots.common.saving") : t("bots.responsibility.savePaused")}
               </button>
               <button type="button" onClick={close}>
-                Cancel
+                {t("bots.common.cancel")}
               </button>
             </div>
           </fieldset>

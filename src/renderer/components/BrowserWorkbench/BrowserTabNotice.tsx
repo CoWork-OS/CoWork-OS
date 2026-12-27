@@ -1,5 +1,7 @@
 import { AlertTriangle, ExternalLink, RotateCw, ShieldOff, Unplug } from "lucide-react";
 import type { BrowserTab } from "./browser-tabs-model";
+import type { CatalogStringKey, Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type BrowserTabNoticeProps = {
   tab: BrowserTab;
@@ -10,20 +12,20 @@ type BrowserTabNoticeProps = {
   onOpenAccessSettings?: () => void;
 };
 
-const POLICY_DETAILS: Record<string, string> = {
-  profile_domain_denied: "This task's access profile blocks this domain.",
-  profile_domain_not_allowed:
-    "This task's access profile only allows specific domains, and this is not one of them.",
-  profile_network_disabled: "Network access is turned off in this task's access profile.",
-  workspace_network_disabled: "This workspace does not have network permission.",
-  blocked_domain: "Your administrator's network policy blocks this domain.",
-  domain_not_in_admin_allowlist: "Your administrator's network policy only allows listed domains.",
-  admin_default_deny: "Your administrator's network policy blocks sites by default.",
-  internal_address_blocked: "Private and internal network addresses are blocked.",
-  legacy_guardrail_domain_denied: "The guardrail domain list blocks this site.",
+const POLICY_DETAIL_KEYS: Record<string, CatalogStringKey> = {
+  profile_domain_denied: "browserWorkbench.tabNotice.policy.profileDomainDenied",
+  profile_domain_not_allowed: "browserWorkbench.tabNotice.policy.profileDomainNotAllowed",
+  profile_network_disabled: "browserWorkbench.tabNotice.policy.profileNetworkDisabled",
+  workspace_network_disabled: "browserWorkbench.tabNotice.policy.workspaceNetworkDisabled",
+  blocked_domain: "browserWorkbench.tabNotice.policy.blockedDomain",
+  domain_not_in_admin_allowlist: "browserWorkbench.tabNotice.policy.domainNotInAdminAllowlist",
+  admin_default_deny: "browserWorkbench.tabNotice.policy.adminDefaultDeny",
+  internal_address_blocked: "browserWorkbench.tabNotice.policy.internalAddressBlocked",
+  legacy_guardrail_domain_denied: "browserWorkbench.tabNotice.policy.legacyGuardrailDomainDenied",
 };
 
 function describeBrowserBlock(
+  t: Translator,
   reason: string,
   detail?: string,
 ): {
@@ -32,21 +34,22 @@ function describeBrowserBlock(
 } {
   if (reason === "local_preview") {
     return {
-      title: "Local page not opened",
-      body: "Local dev servers and files open only when you or a preview start them. Allow it to load this page in this session.",
+      title: t("browserWorkbench.tabNotice.localPreviewTitle"),
+      body: t("browserWorkbench.tabNotice.localPreviewBody"),
     };
   }
   if (reason === "scheme") {
     return {
-      title: "This link can't open here",
+      title: t("browserWorkbench.tabNotice.schemeTitle"),
       body: detail
-        ? `The in-app browser opens web pages only, not "${detail}:" links.`
-        : "The in-app browser opens web pages only.",
+        ? t("browserWorkbench.tabNotice.schemeBody", { scheme: detail })
+        : t("browserWorkbench.tabNotice.schemeBodyGeneric"),
     };
   }
+  const policyKey = detail ? POLICY_DETAIL_KEYS[detail] : undefined;
   return {
-    title: "Blocked by access settings",
-    body: (detail && POLICY_DETAILS[detail]) || "The task's access settings block this site.",
+    title: t("browserWorkbench.tabNotice.blockedTitle"),
+    body: policyKey ? t(policyKey) : t("browserWorkbench.tabNotice.blockedFallback"),
   };
 }
 
@@ -63,17 +66,22 @@ export function BrowserTabNotice({
   onOpenExternal,
   onOpenAccessSettings,
 }: BrowserTabNoticeProps) {
+  const { language, t } = useTranslation();
   if (tab.crashed) {
     return (
-      <div className="browser-workbench-notice" role="alert">
+      <div className="browser-workbench-notice" role="alert" lang={language}>
         <div className="browser-workbench-notice-card">
           <Unplug className="browser-workbench-notice-icon" size={22} aria-hidden="true" />
-          <h3>{tab.crashed === "clean-exit" ? "This page closed" : "This page crashed"}</h3>
-          <p>The page's process stopped ({tab.crashed}). Reload to open it again.</p>
+          <h3>
+            {tab.crashed === "clean-exit"
+              ? t("browserWorkbench.tabNotice.crashedCleanExit")
+              : t("browserWorkbench.tabNotice.crashed")}
+          </h3>
+          <p>{t("browserWorkbench.tabNotice.crashedBody", { reason: tab.crashed })}</p>
           <div className="browser-workbench-notice-actions">
             <button type="button" className="is-primary" onClick={onReloadCrashed}>
               <RotateCw size={14} aria-hidden="true" />
-              Reload
+              {t("browserWorkbench.common.reload")}
             </button>
           </div>
         </div>
@@ -82,10 +90,10 @@ export function BrowserTabNotice({
   }
 
   if (tab.blocked) {
-    const { title, body } = describeBrowserBlock(tab.blocked.reason, tab.blocked.detail);
+    const { title, body } = describeBrowserBlock(t, tab.blocked.reason, tab.blocked.detail);
     const blockedUrl = tab.blocked.url;
     return (
-      <div className="browser-workbench-notice" role="alert">
+      <div className="browser-workbench-notice" role="alert" lang={language}>
         <div className="browser-workbench-notice-card">
           <ShieldOff className="browser-workbench-notice-icon" size={22} aria-hidden="true" />
           <h3>{title}</h3>
@@ -96,23 +104,23 @@ export function BrowserTabNotice({
           <div className="browser-workbench-notice-actions">
             {tab.blocked.reason === "local_preview" && (
               <button type="button" className="is-primary" onClick={onRetry}>
-                Allow and open
+                {t("browserWorkbench.tabNotice.allowAndOpen")}
               </button>
             )}
             {tab.canGoBack && (
               <button type="button" onClick={onGoBack}>
-                Go back
+                {t("browserWorkbench.tabNotice.goBack")}
               </button>
             )}
             {tab.blocked.reason === "policy" && onOpenAccessSettings && (
               <button type="button" onClick={onOpenAccessSettings}>
-                Access settings
+                {t("browserWorkbench.tabNotice.accessSettings")}
               </button>
             )}
             {isWebUrl(blockedUrl) && tab.blocked.reason !== "local_preview" && (
               <button type="button" onClick={() => onOpenExternal(blockedUrl)}>
                 <ExternalLink size={14} aria-hidden="true" />
-                Open in browser
+                {t("browserWorkbench.tabNotice.openInBrowser")}
               </button>
             )}
           </div>
@@ -124,10 +132,10 @@ export function BrowserTabNotice({
   if (tab.loadError) {
     const failedUrl = tab.loadError.url;
     return (
-      <div className="browser-workbench-notice" role="alert">
+      <div className="browser-workbench-notice" role="alert" lang={language}>
         <div className="browser-workbench-notice-card">
           <AlertTriangle className="browser-workbench-notice-icon" size={22} aria-hidden="true" />
-          <h3>This page couldn't load</h3>
+          <h3>{t("browserWorkbench.tabNotice.loadErrorTitle")}</h3>
           <p>{tab.loadError.description}</p>
           <code className="browser-workbench-notice-url" title={failedUrl}>
             {failedUrl}
@@ -135,11 +143,11 @@ export function BrowserTabNotice({
           <div className="browser-workbench-notice-actions">
             <button type="button" className="is-primary" onClick={onRetry}>
               <RotateCw size={14} aria-hidden="true" />
-              Try again
+              {t("browserWorkbench.tabNotice.tryAgain")}
             </button>
             {tab.canGoBack && (
               <button type="button" onClick={onGoBack}>
-                Go back
+                {t("browserWorkbench.tabNotice.goBack")}
               </button>
             )}
           </div>

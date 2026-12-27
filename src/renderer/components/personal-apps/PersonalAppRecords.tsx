@@ -27,10 +27,16 @@ import { AppError, AppRecordForm, useAppOperation } from "./PersonalAppForms";
 import { PersonalAppCollectionContext } from "./PersonalAppRelations";
 import { PersonalAppBoard, PersonalAppCalendar, PersonalAppChart } from "./PersonalAppLayouts";
 import { PersonalAppAttachments, type AttachmentAPI } from "./PersonalAppAttachments";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 function formatValue(value: PersonalAppValue | undefined, field?: PersonalAppField): string {
   if (value == null || value === "") return "—";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "boolean")
+    return value
+      ? translate(getLanguage(), "personalApps.fields.yes")
+      : translate(getLanguage(), "personalApps.fields.no");
   if (typeof value === "number") {
     if (field?.type === "currency" && field.currency) {
       return value.toLocaleString(undefined, { style: "currency", currency: field.currency });
@@ -56,6 +62,7 @@ function RecordActions({
   const [text, setText] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { busy, error, run } = useAppOperation();
+  const { t, language } = useTranslation();
   if (!actions.length) return null;
   if (gmailAction)
     return (
@@ -68,7 +75,7 @@ function RecordActions({
       />
     );
   return (
-    <section className="pa-stack">
+    <section className="pa-stack" lang={language}>
       <div className="pa-actions">
         {actions.map((action) => (
           <button
@@ -91,7 +98,7 @@ function RecordActions({
       {text !== null && (
         <div className="pa-box pa-stack">
           <label className="pa-label">
-            Local draft
+            {t("personalApps.records.localDraft")}
             <textarea
               rows={5}
               value={text}
@@ -112,9 +119,9 @@ function RecordActions({
               }
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? "Copied" : "Copy draft"}
+              {copied ? t("personalApps.records.copied") : t("personalApps.records.copyDraft")}
             </button>
-            <button onClick={() => setText(null)}>Close draft</button>
+            <button onClick={() => setText(null)}>{t("personalApps.records.closeDraft")}</button>
           </div>
           <AppError>{error}</AppError>
         </div>
@@ -141,6 +148,7 @@ function LinkedRecords({
 }) {
   const [results, setResults] = useState<PersonalAppLinkedRecord[]>([]);
   const [error, setError] = useState("");
+  const { t, language } = useTranslation();
   useEffect(() => {
     let active = true;
     void api({ workspaceId, appId, rowId }).then(
@@ -157,8 +165,8 @@ function LinkedRecords({
   }, [api, workspaceId, appId, rowId]);
   if (!results.length && !error) return null;
   return (
-    <section className="pa-box pa-stack" aria-label="Linked records">
-      <h3>Linked records</h3>
+    <section className="pa-box pa-stack" aria-label={t("personalApps.linked.aria")} lang={language}>
+      <h3>{t("personalApps.linked.title")}</h3>
       <AppError>{error}</AppError>
       <ul className="pa-stack">
         {results.map((item) => (
@@ -170,9 +178,7 @@ function LinkedRecords({
           </li>
         ))}
       </ul>
-      {results.length === 100 && (
-        <p>Showing up to 100 links. Search the related collection for more.</p>
-      )}
+      {results.length === 100 && <p>{t("personalApps.linked.limit")}</p>}
     </section>
   );
 }
@@ -197,6 +203,7 @@ export function PersonalAppRecords(props: PersonalAppRecordsProps) {
   const [loadingRecord, setLoadingRecord] = useState(!!initialRowId && !!getRow);
   const [recordError, setRecordError] = useState("");
   const { error, run } = useAppOperation();
+  const { t, language } = useTranslation();
   const { id: appId, workspaceId, definition } = app;
   const choices = personalAppCollections(definition);
   const active = personalAppCollection(definition, collectionId);
@@ -228,15 +235,18 @@ export function PersonalAppRecords(props: PersonalAppRecordsProps) {
       active = false;
     };
   }, [getRow, workspaceId, appId, initialRowId]);
-  if (loadingRecord) return <p role="status">Opening record…</p>;
+  if (loadingRecord) return <p role="status">{t("personalApps.records.loadingRecord")}</p>;
   const scopeId = collectionId === PRIMARY_PERSONAL_APP_COLLECTION ? undefined : collectionId;
   const viewApp = scopeId
     ? { ...app, definition: { ...definition, ...active, name: definition.name } }
     : app;
   return (
-    <div className="pa-stack">
+    <div className="pa-stack" lang={language}>
       {choices.length > 1 && (
-        <nav className="pa-actions pa-collections" aria-label="Collections">
+        <nav
+          className="pa-actions pa-collections"
+          aria-label={t("personalApps.records.collectionsAria")}
+        >
           {choices.map((choice) => (
             <button
               key={choice.id}
@@ -309,6 +319,7 @@ function CollectionRecords({
   const [deleting, setDeleting] = useState<PersonalAppRow | null>(null);
   const [page, setPage] = useState(0);
   const { busy, error, run } = useAppOperation();
+  const { t, language } = useTranslation();
 
   const [folder, setFolder] = useState<PersonalAppImportFolder | null>(null);
   const ownedSession = useRef<string | null>(null);
@@ -428,9 +439,12 @@ function CollectionRecords({
           setEdit(null);
           setDetail(saved);
           setNotice(
-            saved.alreadyImported
-              ? "This source was already imported. Opened the existing record."
-              : "Record saved.",
+            translate(
+              getLanguage(),
+              saved.alreadyImported
+                ? "personalApps.records.alreadyImportedNotice"
+                : "personalApps.records.savedNotice",
+            ),
           );
         }}
       />
@@ -448,14 +462,14 @@ function CollectionRecords({
           setDetail(saved);
           setRefreshingSource(false);
           setReload((count) => count + 1);
-          setNotice("Record refreshed from source.");
+          setNotice(translate(getLanguage(), "personalApps.records.refreshedNotice"));
         }}
       />
     );
 
   if (detail)
     return (
-      <section className="pa-stack">
+      <section className="pa-stack" lang={language}>
         <div className="pa-heading">
           <button
             className="pa-quiet"
@@ -464,30 +478,32 @@ function CollectionRecords({
               setReload((count) => count + 1);
             }}
           >
-            Back to records
+            {t("personalApps.records.detailBack")}
           </button>
           {notice && <p role="status">{notice}</p>}
         </div>
         <div className="pa-box pa-stack">
           <div className="pa-heading">
-            <h3>Record details</h3>
+            <h3>{t("personalApps.records.detailTitle")}</h3>
             <div className="pa-actions">
               {!preview && sourceRefreshApi && (detail.hasSource || detail.sourceName) && (
                 <button disabled={busy} onClick={() => setRefreshingSource(true)}>
-                  Refresh from source
+                  {t("personalApps.records.refreshFromSource")}
                 </button>
               )}
               <button disabled={busy} onClick={() => setEdit(detail)}>
                 <Pencil size={14} />
-                Edit
+                {t("personalApps.records.edit")}
               </button>
               <button disabled={busy} onClick={() => setDeleting(detail)}>
                 <Trash2 size={14} />
-                Delete
+                {t("personalApps.records.delete")}
               </button>
             </div>
           </div>
-          {detail.sourceName && <p>Source file · {detail.sourceName}</p>}
+          {detail.sourceName && (
+            <p>{t("personalApps.records.sourceFile", { name: detail.sourceName })}</p>
+          )}
           <dl className="pa-record-detail">
             {definition.fields.map((field) => (
               <div key={field.id}>
@@ -500,7 +516,8 @@ function CollectionRecords({
                       className="pa-quiet"
                       onClick={() => onOpenLink(String(detail.values[field.id]))}
                     >
-                      {detail.relationLabels?.[field.id] ?? "Open linked record"}
+                      {detail.relationLabels?.[field.id] ??
+                        t("personalApps.records.openLinkedRecord")}
                     </button>
                   ) : (
                     (detail.relationLabels?.[field.id] ??
@@ -545,9 +562,10 @@ function CollectionRecords({
         <AppError>{error}</AppError>
         {deleting && (
           <ConfirmDialog
-            title="Delete this record?"
-            message="This removes the record from this app."
-            confirmLabel="Delete record"
+            title={t("personalApps.records.deleteDialogTitle")}
+            message={t("personalApps.records.deleteDialogMessage")}
+            confirmLabel={t("personalApps.records.deleteDialogConfirm")}
+            cancelLabel={t("personalApps.common.cancel")}
             danger
             onCancel={() => setDeleting(null)}
             onConfirm={() => {
@@ -570,10 +588,10 @@ function CollectionRecords({
     );
 
   return (
-    <section className="pa-stack">
+    <section className="pa-stack" lang={language}>
       <div className="pa-heading">
         <label className="pa-view">
-          <span className="pa-sr">View</span>
+          <span className="pa-sr">{t("personalApps.records.viewLabel")}</span>
           <select
             value={view.id}
             onChange={(event) => {
@@ -593,10 +611,10 @@ function CollectionRecords({
           <label className="pa-search">
             <Search size={15} />
             <input
-              aria-label="Search records"
+              aria-label={t("personalApps.records.searchAria")}
               type="search"
               value={search}
-              placeholder="Search records"
+              placeholder={t("personalApps.records.searchPlaceholder")}
               onChange={(event) => {
                 setSearch(event.target.value);
                 setPage(0);
@@ -606,7 +624,7 @@ function CollectionRecords({
           {!preview && folderApi && (
             <button disabled={busy} onClick={() => void chooseFolder()}>
               <FolderOpen size={15} />
-              Import folder
+              {t("personalApps.records.importFolder")}
             </button>
           )}
           <button
@@ -618,17 +636,18 @@ function CollectionRecords({
             }}
           >
             <Plus size={16} />
-            Add record
+            {t("personalApps.records.addRecord")}
           </button>
         </div>
       </div>
       <div className="pa-heading">
         <div className="pa-stats">
           <strong>{result ? total.toLocaleString() : "…"}</strong>{" "}
-          {total === 1 ? "record" : "records"}
+          {total === 1 ? t("personalApps.records.unitOne") : t("personalApps.records.unitMany")}
           {sum !== null && (
             <span className="pa-total">
-              {summaryField?.label} total <b>{formatValue(sum, summaryField)}</b>
+              {t("personalApps.records.summaryTotal", { label: summaryField?.label ?? "" })}{" "}
+              <b>{formatValue(sum, summaryField)}</b>
             </span>
           )}
         </div>
@@ -637,7 +656,9 @@ function CollectionRecords({
       {loadError ? (
         <>
           <AppError>{loadError}</AppError>
-          <button onClick={() => setReload((count) => count + 1)}>Retry</button>
+          <button onClick={() => setReload((count) => count + 1)}>
+            {t("personalApps.common.retry")}
+          </button>
         </>
       ) : calendar && layoutField ? (
         <PersonalAppCalendar
@@ -665,12 +686,16 @@ function CollectionRecords({
           }}
         />
       ) : !result ? (
-        <p role="status">Loading records…</p>
+        <p role="status">{t("personalApps.records.loadingRecords")}</p>
       ) : chartLayout && layoutField ? (
         <PersonalAppChart
           points={result.chart ?? []}
           category={layoutField.label}
-          metric={chartMetric ? "Total " + chartMetric.label : "Records"}
+          metric={
+            chartMetric
+              ? t("personalApps.records.chartTotalMetric", { label: chartMetric.label })
+              : t("personalApps.records.chartRecordsMetric")
+          }
           showCounts={chartLayout.aggregate === "sum"}
           format={(value) => formatValue(value, chartMetric)}
         />
@@ -710,7 +735,7 @@ function CollectionRecords({
                   </th>
                 ))}
                 <th scope="col">
-                  <span className="pa-sr">Open record</span>
+                  <span className="pa-sr">{t("personalApps.records.openRecordHeader")}</span>
                 </th>
               </tr>
             </thead>
@@ -719,12 +744,14 @@ function CollectionRecords({
                 <tr>
                   <td className="pa-table-empty" colSpan={fields.length + 1}>
                     <h3>
-                      {result.totalUnfiltered ? "No matching records" : "Add your first record"}
+                      {result.totalUnfiltered
+                        ? t("personalApps.records.noMatchingRecords")
+                        : t("personalApps.records.addFirstRecord")}
                     </h3>
                     <p>
                       {result.totalUnfiltered
-                        ? "Try another view or search."
-                        : "Use Add record to enter details or fill them from a source."}
+                        ? t("personalApps.records.tryAnother")
+                        : t("personalApps.records.useAddRecord")}
                     </p>
                   </td>
                 </tr>
@@ -740,13 +767,15 @@ function CollectionRecords({
                   <td>
                     <button
                       className="pa-quiet"
-                      aria-label={"Open record " + (visiblePage * pageSize + i + 1)}
+                      aria-label={t("personalApps.records.openRecordAria", {
+                        number: visiblePage * pageSize + i + 1,
+                      })}
                       onClick={() => {
                         setDetail(row);
                         setNotice("");
                       }}
                     >
-                      Open
+                      {t("personalApps.records.open")}
                     </button>
                   </td>
                 </tr>
@@ -758,13 +787,16 @@ function CollectionRecords({
       {!chartLayout && lastPage > 0 && (
         <div className="pa-actions">
           <button disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>
-            Previous
+            {t("personalApps.records.previous")}
           </button>
           <span>
-            Page {visiblePage + 1} of {lastPage + 1}
+            {t("personalApps.records.pageOf", {
+              page: visiblePage + 1,
+              total: lastPage + 1,
+            })}
           </span>
           <button disabled={visiblePage >= lastPage} onClick={() => setPage(visiblePage + 1)}>
-            Next
+            {t("personalApps.records.next")}
           </button>
         </div>
       )}

@@ -64,7 +64,6 @@ import {
   MailboxThreadMailboxView,
   type MailboxTriageCounts,
   type MailboxTriageTab,
-  MAILBOX_TODAY_BUCKET_LABELS,
   getMailboxNoReplySender,
   stripMailboxSummaryHtmlArtifacts,
 } from "../../shared/mailbox";
@@ -82,6 +81,9 @@ import {
   triageTabsApply,
 } from "./inbox/inbox-triage";
 import { canCreateMailboxThreadTask, useMailboxThreadTask } from "../hooks/useMailboxThreadTask";
+import { getLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import type { AgentRoleData } from "../../electron/preload";
 import type { Company } from "../../shared/types";
 import { GOOGLE_SCOPE_GMAIL_MODIFY, hasScope } from "../../shared/google-workspace";
@@ -214,39 +216,51 @@ function formatDateTimeLocalValue(timestamp?: number): string {
   );
 }
 
-function priorityBadge(band: MailboxPriorityBand): { color: string; bg: string; label: string } {
+function priorityBadge(band: MailboxPriorityBand): {
+  color: string;
+  bg: string;
+  labelKey: CatalogStringKey;
+} {
   switch (band) {
     case "critical":
       return {
         color: "var(--inbox-critical-text, #fb7185)",
         bg: "rgba(251,113,133,0.12)",
-        label: "Critical",
+        labelKey: "inbox.priority.critical",
       };
     case "high":
       return {
         color: "var(--inbox-high-text, #f59e0b)",
         bg: "rgba(245,158,11,0.12)",
-        label: "High",
+        labelKey: "inbox.priority.high",
       };
     case "medium":
-      return { color: "var(--color-accent)", bg: "var(--color-accent-subtle)", label: "Medium" };
+      return {
+        color: "var(--color-accent)",
+        bg: "var(--color-accent-subtle)",
+        labelKey: "inbox.priority.medium",
+      };
     default:
-      return { color: "var(--color-text-muted)", bg: "var(--color-bg-secondary)", label: "Low" };
+      return {
+        color: "var(--color-text-muted)",
+        bg: "var(--color-bg-secondary)",
+        labelKey: "inbox.priority.low",
+      };
   }
 }
 
-function proposalActionLabel(proposal: MailboxActionProposal): string {
+function proposalActionLabelKey(proposal: MailboxActionProposal): CatalogStringKey {
   switch (proposal.type) {
     case "cleanup":
-      return "Apply cleanup";
+      return "inbox.proposal.applyCleanup";
     case "reply":
-      return "Draft reply";
+      return "inbox.proposal.draftReply";
     case "schedule":
-      return "Create event";
+      return "inbox.proposal.createEvent";
     case "follow_up":
-      return "Open follow-up";
+      return "inbox.proposal.openFollowUp";
     default:
-      return "Review";
+      return "inbox.proposal.review";
   }
 }
 
@@ -392,6 +406,7 @@ function installEmailLinkInterceptor(doc: Document): () => void {
  * Renders email HTML inside a sandboxed iframe that auto-sizes to its content.
  */
 function EmailHtmlBody({ html }: { html: string }) {
+  const { t } = useTranslation();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const loadCleanupRef = useRef<(() => void) | null>(null);
   const [height, setHeight] = useState(200);
@@ -540,7 +555,7 @@ function EmailHtmlBody({ html }: { html: string }) {
         display: "block",
         borderRadius: "var(--radius-sm, 6px)",
       }}
-      title="Email content"
+      title={t("inbox.reader.emailContentTitle")}
     />
   );
 }
@@ -676,6 +691,7 @@ export type InboxAgentPanelProps = {
 
 export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const { externalAskRequest, onOpenMissionControlIssue, onOpenTask } = props;
+  const { t, language } = useTranslation();
   const [status, setStatus] = useState<MailboxSyncStatus | null>(null);
   const [mailboxClientState, setMailboxClientState] = useState<MailboxClientState | null>(null);
   const [digest, setDigest] = useState<MailboxDigestSnapshot | null>(null);
@@ -1117,11 +1133,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const gmailModifyScopeGranted =
     !gmailScopesKnown || hasScope(googleWorkspaceScopes ?? undefined, GOOGLE_SCOPE_GMAIL_MODIFY);
   const gmailCleanupDisabledReason = !googleWorkspaceEnabled
-    ? "Enable Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+    ? t("inbox.gmail.enableWorkspace")
     : !googleWorkspaceConfigured
-      ? "Reconnect Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+      ? t("inbox.gmail.reconnectWorkspace")
       : gmailScopesKnown && !gmailModifyScopeGranted
-        ? "Reconnect Google Workspace with the Gmail modify scope to archive, trash, or mark Gmail threads."
+        ? t("inbox.gmail.reconnectScope")
         : null;
   const gmailCleanupActionsEnabled =
     googleWorkspaceEnabled && googleWorkspaceConfigured && gmailModifyScopeGranted;
@@ -1145,7 +1161,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const bulkSelectionHasUnreadThread = selectedBulkThreads.some((thread) => thread.unreadCount > 0);
   const bulkReadStateAction = bulkSelectionHasUnreadThread ? "mark_read" : "mark_unread";
   const bulkArchiveTrashDisabledReason = bulkSelectionHasNonGmailThread
-    ? "Archive and Trash are currently supported only for Gmail threads."
+    ? t("inbox.bulk.archiveTrashGmailOnly")
     : bulkSelectionHasGmailThread && gmailCleanupDisabledReason
       ? gmailCleanupDisabledReason
       : null;
@@ -1156,7 +1172,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     if (thread.unreadCount <= 0 || autoMarkReadInFlightRef.current.has(thread.id)) return;
     if (thread.provider === "gmail" && !gmailCleanupActionsEnabled) {
       setError(
-        gmailCleanupDisabledReason || "Reconnect Google Workspace to mark Gmail threads as read.",
+        gmailCleanupDisabledReason || translate(getLanguage(), "inbox.gmail.reconnectToMarkRead"),
       );
       return;
     }
@@ -1426,7 +1442,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       .catch(() => {
         if (cancelled) return;
         setQuickReplySuggestions([]);
-        setQuickReplyError("Could not load quick reply suggestions right now.");
+        setQuickReplyError(translate(getLanguage(), "inbox.rail.quickReplyLoadError"));
         setQuickReplySettled(true);
       });
     return () => {
@@ -1588,16 +1604,13 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   );
 
   const selectedThreadCapabilityReason = useMemo(() => {
-    if (!selectedThread || !selectedThreadAccount)
-      return "Connect or sync this mailbox account first.";
+    if (!selectedThread || !selectedThreadAccount) return t("inbox.capability.connectFirst");
     if (selectedThread.provider === "gmail" && gmailCleanupDisabledReason)
       return gmailCleanupDisabledReason;
-    if (selectedThread.provider === "outlook_graph")
-      return "Reconnect the Outlook email channel if Microsoft Graph reports a Mail.ReadWrite permission error.";
-    if (selectedThread.provider === "agentmail")
-      return "AgentMail supports reply-all, labels, read-state, archive, and trash where the AgentMail API exposes them; new-message forwarding is disabled.";
-    return "This provider does not expose that mailbox action.";
-  }, [gmailCleanupDisabledReason, selectedThread, selectedThreadAccount]);
+    if (selectedThread.provider === "outlook_graph") return t("inbox.capability.outlookReconnect");
+    if (selectedThread.provider === "agentmail") return t("inbox.capability.agentmailLimits");
+    return t("inbox.capability.notExposed");
+  }, [gmailCleanupDisabledReason, selectedThread, selectedThreadAccount, t]);
 
   const canSelectedThread = useCallback(
     (capability: string) => {
@@ -1624,9 +1637,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      setError(
-        "Clipboard access failed. Paste from the composer or allow clipboard permissions in your system settings.",
-      );
+      setError(translate(getLanguage(), "inbox.error.clipboard"));
     }
   };
 
@@ -1666,7 +1677,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
           return null;
         }
         const confirmed = window.confirm(
-          `This email appears to come from a no-reply sender (${noReplySender.email}). Automatic drafts are disabled for no-reply senders.\n\nGenerate a reply draft anyway?`,
+          translate(getLanguage(), "inbox.draft.noReplyConfirm", {
+            email: noReplySender.email,
+          }),
         );
         if (!confirmed) {
           return null;
@@ -1768,10 +1781,21 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     if (type === "mark_read" || type === "mark_unread" || mailboxServerActionWarningAcknowledged) {
       return true;
     }
-    const actionLabel = type === "archive" ? "archive" : "trash";
-    const targetLabel = threadCount === 1 ? "this email thread" : `${threadCount} email threads`;
+    const emitLanguage = getLanguage();
+    const actionLabel = translate(
+      emitLanguage,
+      type === "archive" ? "inbox.confirm.actionArchive" : "inbox.confirm.actionTrash",
+    );
+    const targetLabel =
+      threadCount === 1
+        ? translate(emitLanguage, "inbox.confirm.targetOne")
+        : translate(emitLanguage, "inbox.confirm.targetMany", { count: threadCount });
     const confirmed = window.confirm(
-      `This will ${actionLabel} ${targetLabel} on the mail server, not just inside CoWork.\n\nUse Apply cleanup to hide threads only in CoWork.\n\nContinue?`,
+      translate(emitLanguage, "inbox.confirm.serverAction", {
+        action: actionLabel,
+        target: targetLabel,
+        cleanup: translate(emitLanguage, "inbox.proposal.applyCleanup"),
+      }),
     );
     if (!confirmed) {
       return false;
@@ -1893,7 +1917,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             actionId: snooze.id,
           });
         } else if (from === "later") {
-          throw new Error("This snooze has already ended. Reload the Inbox to see it in Primary.");
+          throw new Error(translate(getLanguage(), "inbox.error.snoozeEnded"));
         }
         if (from === "archived") {
           await window.electronAPI.applyMailboxAction({ threadId, type: "restore_to_inbox" });
@@ -2056,14 +2080,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       }
     } else {
       if (bulkSelectionHasNonGmailThread) {
-        setError("Archive and Trash are currently supported only for Gmail threads.");
+        setError(t("inbox.bulk.archiveTrashGmailOnly"));
         return;
       }
       if (!gmailCleanupActionsEnabled) {
-        setError(
-          gmailCleanupDisabledReason ||
-            "Reconnect Google Workspace to archive or trash Gmail threads.",
-        );
+        setError(gmailCleanupDisabledReason || t("inbox.gmail.reconnectToArchiveTrash"));
         return;
       }
     }
@@ -2129,20 +2150,21 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
   const createForwardAutomationFromCurrentContext = async () => {
     if (!selectedThread) return;
+    const emitLanguage = getLanguage();
     if (selectedThread.provider !== "gmail") {
-      setError("Forwarding automations currently require a Gmail-backed thread.");
+      setError(translate(emitLanguage, "inbox.forward.gmailRequired"));
       return;
     }
 
     const targetEmail = await promptForText({
-      title: "Forward matching Gmail messages to which email address?",
-      placeholder: "name@example.com",
-      confirmLabel: "Next",
+      title: translate(emitLanguage, "inbox.forward.targetTitle"),
+      placeholder: translate(emitLanguage, "inbox.forward.targetPlaceholder"),
+      confirmLabel: translate(emitLanguage, "inbox.forward.next"),
     });
     if (targetEmail === null) return;
     const normalizedTarget = targetEmail.trim();
     if (!normalizedTarget) {
-      setError("Target email is required.");
+      setError(translate(emitLanguage, "inbox.forward.targetRequired"));
       return;
     }
 
@@ -2155,10 +2177,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       ),
     );
     const senderCsv = await promptForText({
-      title: "Allowed sender emails",
-      message: "Comma-separated. Leave blank to use sender domains instead.",
+      title: translate(emitLanguage, "inbox.forward.sendersTitle"),
+      message: translate(emitLanguage, "inbox.forward.sendersMessage"),
       defaultValue: suggestedSenders.join(", "),
-      confirmLabel: "Next",
+      confirmLabel: translate(emitLanguage, "inbox.forward.next"),
     });
     if (senderCsv === null) return;
     const allowedSenders = senderCsv
@@ -2176,23 +2198,21 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
           )
         : [];
     if (allowedSenders.length === 0 && allowedDomains.length === 0) {
-      setError("At least one sender or sender domain is required.");
+      setError(translate(emitLanguage, "inbox.forward.senderRequired"));
       return;
     }
 
     const subjectKeywordsRaw = await promptForText({
-      title: "Subject keywords (optional)",
-      message: "Comma-separated. Leave blank to match any PDF from the allowed sender(s).",
-      confirmLabel: "Next",
+      title: translate(emitLanguage, "inbox.forward.keywordsTitle"),
+      message: translate(emitLanguage, "inbox.forward.keywordsMessage"),
+      confirmLabel: translate(emitLanguage, "inbox.forward.next"),
     });
     if (subjectKeywordsRaw === null) return;
     const subjectKeywords = subjectKeywordsRaw
       .split(",")
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean);
-    const dryRun = window.confirm(
-      "Create this forwarding automation in dry-run mode first?\n\nOK = dry-run only\nCancel = send matching emails for real",
-    );
+    const dryRun = window.confirm(translate(emitLanguage, "inbox.forward.dryRunConfirm"));
 
     await runAction(async () => {
       const recipe: MailboxForwardRecipe = {
@@ -2300,7 +2320,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const createMissionControlHandoff = async () => {
     if (!selectedThread || !handoffPreview) return;
     if (!handoffCompanyId || !handoffOperatorRoleId || !handoffIssueTitle.trim()) {
-      setError("An operator and issue title are required for inbox handoff.");
+      setError(t("inbox.handoff.requiredError"));
       return;
     }
     await runAction(async () => {
@@ -2359,7 +2379,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
         await reloadAll(result.results[0]?.thread.id);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Mailbox Ask failed.";
+      const fallback = translate(getLanguage(), "inbox.ask.failed");
+      const message = err instanceof Error ? err.message : fallback;
       setAskInboxRuns((runs) =>
         runs.map((run) =>
           run.runId === runId
@@ -2371,7 +2392,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             : run,
         ),
       );
-      setError(err instanceof Error ? err.message : "Mailbox Ask failed.");
+      setError(err instanceof Error ? err.message : fallback);
     } finally {
       setAskBusy(false);
     }
@@ -2426,20 +2447,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     if (inboxMode === "today") {
       const labels: Record<string, { label: string; description: string }> = {
         needs_action: {
-          label: MAILBOX_TODAY_BUCKET_LABELS.needs_action,
-          description: "Replies, approvals, and urgent threads",
+          label: t("inbox.today.needsAction"),
+          description: t("inbox.today.needsActionDescription"),
         },
         happening_today: {
-          label: MAILBOX_TODAY_BUCKET_LABELS.happening_today,
-          description: "Travel, packages, bills, and events; check dates in each thread",
+          label: t("inbox.today.datesPlans"),
+          description: t("inbox.today.datesPlansDescription"),
         },
         good_to_know: {
-          label: MAILBOX_TODAY_BUCKET_LABELS.good_to_know,
-          description: "Useful updates that do not need immediate action",
+          label: t("inbox.today.goodToKnow"),
+          description: t("inbox.today.goodToKnowDescription"),
         },
         more_to_browse: {
-          label: MAILBOX_TODAY_BUCKET_LABELS.more_to_browse,
-          description: "Newsletters, promotions, and low-priority mail",
+          label: t("inbox.today.moreToBrowse"),
+          description: t("inbox.today.moreToBrowseDescription"),
         },
       };
       return (["needs_action", "happening_today", "good_to_know", "more_to_browse"] as const)
@@ -2465,8 +2486,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       return [
         {
           id: "all",
-          label: "Matching threads",
-          description: `${displayedThreads.length} thread${displayedThreads.length === 1 ? "" : "s"}`,
+          label: t("inbox.groups.matchingThreads"),
+          description:
+            displayedThreads.length === 1
+              ? t("inbox.groups.threadCountOne", { count: displayedThreads.length })
+              : t("inbox.groups.threadCountMany", { count: displayedThreads.length }),
           threads: displayedThreads,
         },
       ];
@@ -2480,8 +2504,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     if (needsReply.length) {
       groups.push({
         id: "needs-reply",
-        label: "Needs reply",
-        description: "Threads waiting on your response",
+        label: t("inbox.tag.needsReply"),
+        description: t("inbox.groups.needsReplyDescription"),
         threads: needsReply,
       });
     }
@@ -2503,6 +2527,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     mailboxView,
     query,
     selectedAccountId,
+    t,
     triageTab,
     unreadOnly,
   ]);
@@ -2584,7 +2609,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     const renderCompactText =
       bodyText.trim().length > 0 && bodyText.length <= 280 && nonEmptyLines.length <= 4;
     const showHtml = Boolean(message.bodyHtml) && !renderCompactText;
-    const senderName = isOutgoing ? "You" : message.from?.name || message.from?.email || "Unknown";
+    const senderName = isOutgoing
+      ? t("inbox.message.you")
+      : message.from?.name || message.from?.email || t("inbox.message.unknown");
     const senderEmail = !isOutgoing && message.from?.name ? message.from?.email : "";
 
     return (
@@ -2640,10 +2667,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               <Sparkles size={12} />
             )}
             {run.status === "running"
-              ? "Searching your mailbox"
+              ? t("inbox.ask.searching")
               : run.status === "error"
-                ? "Stopped"
-                : `Searched in ${stepEvents.length || 1} step${stepEvents.length === 1 ? "" : "s"}`}
+                ? t("inbox.ask.stopped")
+                : stepEvents.length === 1
+                  ? t("inbox.ask.searchedOne", { count: stepEvents.length || 1 })
+                  : t("inbox.ask.searchedMany", { count: stepEvents.length || 1 })}
           </div>
           {stepEvents.length ? (
             stepEvents.map((event) => (
@@ -2666,7 +2695,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
           ) : (
             <div className="ibx-step">
               <span className="ibx-step-dot is-running" />
-              <div className="ibx-step-label">Starting mailbox search…</div>
+              <div className="ibx-step-label">{t("inbox.ask.starting")}</div>
             </div>
           )}
         </div>
@@ -2690,18 +2719,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               </ReactMarkdown>
             </div>
           ) : (
-            <div className="ibx-hint">No direct answer found from the mailbox evidence.</div>
+            <div className="ibx-hint">{t("inbox.ask.noAnswer")}</div>
           ))}
 
         {!!results.length && (
           <div>
-            <SectionLabel>Matched emails</SectionLabel>
+            <SectionLabel>{t("inbox.ask.matchedEmails")}</SectionLabel>
             {results.map((result, index) => {
               const sender = result.thread.participants[0];
               const active = selectedThreadId === result.thread.id;
               const sourceLabel = result.searchSources?.length
                 ? result.searchSources.map((source) => source.replace(/_/g, " ")).join(" · ")
-                : "mailbox search";
+                : t("inbox.ask.mailboxSearchSource");
               const snippet = result.evidenceSnippets?.[0] || result.snippet;
               return (
                 <button
@@ -2712,11 +2741,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 >
                   <span className="ibx-result-index">{index + 1}</span>
                   <span className="ibx-result-top">
-                    <strong>{result.thread.subject || "Untitled email"}</strong>
+                    <strong>{result.thread.subject || t("inbox.ask.untitledEmail")}</strong>
                     <span>{formatTime(result.thread.lastMessageAt)}</span>
                   </span>
                   <span className="ibx-result-sub">
-                    {sender?.name || sender?.email || "Unknown sender"} · {sourceLabel}
+                    {sender?.name || sender?.email || t("inbox.ask.unknownSender")} · {sourceLabel}
                   </span>
                   {snippet && <span className="ibx-result-snippet">{snippet}</span>}
                 </button>
@@ -2742,10 +2771,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             askInboxRuns.map((run) => renderAskInboxRun(run))
           ) : (
             <div className="ibx-ask-intro">
-              <p>
-                Ask about payments, follow-ups, statements, people, or anything else in your
-                mailbox. Answers cite the emails they come from.
-              </p>
+              <p>{t("inbox.ask.intro")}</p>
               <div className="ibx-ask-suggestions">
                 {askInboxExamples.map((example) => (
                   <button
@@ -2784,16 +2810,16 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 void runMailboxAsk(askInboxQuery);
               }
             }}
-            placeholder="Ask your inbox…"
-            aria-label="Ask your inbox"
+            placeholder={t("inbox.ask.placeholder")}
+            aria-label={t("inbox.ask.aria")}
             rows={2}
           />
           <button
             type="submit"
             className="ibx-send"
             disabled={askBusy || !askInboxQuery.trim()}
-            aria-label="Ask inbox"
-            title="Ask inbox"
+            aria-label={t("inbox.ask.submitAria")}
+            title={t("inbox.ask.submitAria")}
           >
             {askBusy ? <RefreshCcw size={14} className="ibx-spin" /> : <ArrowUp size={15} />}
           </button>
@@ -2805,14 +2831,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   // ─── render ───────────────────────────────────────────────────────────────
 
   const folderLabel =
-    mailboxView === "sent" ? "Sent" : mailboxView === "all" ? "All mail" : "Inbox";
+    mailboxView === "sent"
+      ? t("inbox.folder.sent")
+      : mailboxView === "all"
+        ? t("inbox.folder.all")
+        : t("sidebarRail.destinations.inbox");
   const unreadTotal = digest?.unreadCount ?? status?.unreadCount ?? 0;
   const showTriageTabs = triageTabsApply(mailboxView);
   const listTriageTab = showTriageTabs ? triageTab : undefined;
   const listIsNarrowed = Boolean(
     query.trim() || focusFilter || unreadOnly || category !== "all" || domainFilter !== "all",
   );
-  const emptyTriage = emptyTriageMessage(listTriageTab || "primary");
+  const emptyTriage = emptyTriageMessage(language, listTriageTab || "primary");
   const snoozeUntilByThread = new Map(
     (mailboxClientState?.queuedActions || [])
       .filter((action) => action.type === "snooze" && action.status === "queued" && action.threadId)
@@ -2838,10 +2868,14 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
     status?.syncInFlight && status.syncProgress?.label && syncPhase !== "error"
       ? status.syncProgress.label
       : troubledQueuedActions.length && statusTone === "warn"
-        ? `${troubledQueuedActions.length} mailbox action${
-            troubledQueuedActions.length === 1 ? "" : "s"
-          } need attention`
-        : status?.statusLabel || "Mailbox intelligence";
+        ? troubledQueuedActions.length === 1
+          ? t("inbox.status.actionsNeedAttentionOne", {
+              count: troubledQueuedActions.length,
+            })
+          : t("inbox.status.actionsNeedAttentionMany", {
+              count: troubledQueuedActions.length,
+            })
+        : status?.statusLabel || t("inbox.status.fallback");
   const showClassificationNotice = Boolean(
     status &&
     !classificationWarningAcknowledged &&
@@ -2852,12 +2886,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const nextStepText = selectedThread
     ? selectedThread.summary?.suggestedNextAction ||
       (selectedThread.drafts[0]
-        ? "Review the draft, then send or discard."
+        ? t("inbox.nextStep.reviewDraft")
         : selectedThread.needsReply
-          ? "Draft a response and check the commitments."
+          ? t("inbox.nextStep.draftResponse")
           : selectedThreadOpenCommitments.length
-            ? "Mark done when these commitments are already handled."
-            : "Review the thread and decide whether it can be archived.")
+            ? t("inbox.nextStep.markDone")
+            : t("inbox.nextStep.reviewThread"))
     : "";
   const summaryText = selectedThread?.summary
     ? stripMailboxSummaryHtmlArtifacts(selectedThread.summary.summary).trim()
@@ -2871,13 +2905,23 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const contactStats = selectedThread?.contactMemory
     ? [
         selectedThread.contactMemory.totalThreads
-          ? `${selectedThread.contactMemory.totalThreads} thread${selectedThread.contactMemory.totalThreads === 1 ? "" : "s"}`
+          ? selectedThread.contactMemory.totalThreads === 1
+            ? t("inbox.groups.threadCountOne", {
+                count: selectedThread.contactMemory.totalThreads,
+              })
+            : t("inbox.groups.threadCountMany", {
+                count: selectedThread.contactMemory.totalThreads,
+              })
           : null,
         selectedThread.contactMemory.totalMessages
-          ? `${selectedThread.contactMemory.totalMessages} messages`
+          ? t("inbox.reader.messageCountMany", {
+              count: selectedThread.contactMemory.totalMessages,
+            })
           : null,
         typeof selectedThread.contactMemory.averageResponseHours === "number"
-          ? `${selectedThread.contactMemory.averageResponseHours.toFixed(1)}h avg response`
+          ? t("inbox.contact.avgResponse", {
+              hours: selectedThread.contactMemory.averageResponseHours.toFixed(1),
+            })
           : null,
       ].filter((entry): entry is string => Boolean(entry))
     : [];
@@ -2921,12 +2965,14 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
         <section className="ibx-section">
           <div className="ibx-section-head">
             <SectionLabel>
-              {queueMode === "cleanup" ? "Cleanup suggestions" : "Follow-up suggestions"}
+              {queueMode === "cleanup"
+                ? t("inbox.rail.cleanupSuggestions")
+                : t("inbox.rail.followUpSuggestions")}
             </SectionLabel>
             <span className="ibx-count">{queueProposals.length}</span>
           </div>
           {queueProposals.length === 0 ? (
-            <div className="ibx-hint">No suggested actions right now.</div>
+            <div className="ibx-hint">{t("inbox.rail.noSuggestions")}</div>
           ) : (
             queueProposals.map((proposal) => (
               <div key={proposal.id} className="ibx-item">
@@ -2935,14 +2981,14 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <div className="ibx-item-actions">
                   <ActionBtn
                     onClick={() => void handleApplyProposal(proposal)}
-                    label={proposalActionLabel(proposal)}
+                    label={t(proposalActionLabelKey(proposal))}
                     variant="primary"
                     size="sm"
                     disabled={busy}
                   />
                   <ActionBtn
                     onClick={() => dismissQueueProposal(proposal)}
-                    label="Dismiss"
+                    label={t("inbox.common.dismiss")}
                     variant="ghost"
                     size="sm"
                     disabled={busy}
@@ -2955,18 +3001,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
       )}
 
       <section className="ibx-section">
-        <SectionLabel>Inbox</SectionLabel>
+        <SectionLabel>{t("sidebarRail.destinations.inbox")}</SectionLabel>
         <div className="ibx-action-grid is-stacked">
           <RailAction
             onClick={() => void reviewQueue("cleanup")}
             icon={<Trash2 size={14} />}
-            label="Review cleanup"
+            label={t("inbox.rail.reviewCleanup")}
             disabled={busy}
           />
           <RailAction
             onClick={() => void reviewQueue("follow_up")}
             icon={<Reply size={14} />}
-            label="Review follow-ups"
+            label={t("inbox.rail.reviewFollowUps")}
             disabled={busy}
           />
         </div>
@@ -2974,7 +3020,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
       {!!senderCleanupDigest?.senders.length && (
         <section className="ibx-section">
-          <SectionLabel>Noisiest senders</SectionLabel>
+          <SectionLabel>{t("inbox.rail.noisiestSenders")}</SectionLabel>
           <div className="ibx-list-rows">
             {senderCleanupDigest.senders.slice(0, 4).map((sender) => (
               <button
@@ -2989,10 +3035,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <span>
                   <span className="ibx-list-row-title">{sender.name || sender.email}</span>
                   <span className="ibx-list-row-sub">
-                    {sender.threadCount} threads · {sender.cleanupCandidateCount} to clean up
+                    {t("inbox.rail.senderRowSub", {
+                      threads: sender.threadCount,
+                      cleanups: sender.cleanupCandidateCount,
+                    })}
                   </span>
                 </span>
-                <span className="ibx-list-row-value">−{sender.estimatedWeeklyReduction}/wk</span>
+                <span className="ibx-list-row-value">
+                  {t("inbox.rail.weeklyReduction", {
+                    amount: sender.estimatedWeeklyReduction,
+                  })}
+                </span>
               </button>
             ))}
           </div>
@@ -3002,7 +3055,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   );
 
   return (
-    <div className="ibx">
+    <div className="ibx" lang={language}>
       <div
         ref={canvasRef}
         className={[
@@ -3013,7 +3066,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
           .join(" ")}
       >
         {/* ── LEFT: Thread list ─────────────────────────────────────────── */}
-        <section className="ibx-pane" aria-label="Threads">
+        <section className="ibx-pane" aria-label={t("inbox.pane.threadsAria")}>
           <header className="ibx-list-head">
             <div className="ibx-list-titlebar">
               <Popover
@@ -3025,7 +3078,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     onClick={toggle}
                     aria-haspopup="menu"
                     aria-expanded={open}
-                    title="Switch mailbox"
+                    title={t("inbox.folder.switchTitle")}
                   >
                     <h1>{folderLabel}</h1>
                     <ChevronDown size={14} />
@@ -3034,15 +3087,21 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               >
                 {(close) => (
                   <>
-                    <div className="ibx-pop-section" role="group" aria-label="Mailbox folder">
-                      {[
-                        { id: "inbox" as const, label: "Inbox" },
-                        { id: "sent" as const, label: "Sent" },
-                        { id: "all" as const, label: "All mail" },
-                      ].map((view) => (
+                    <div
+                      className="ibx-pop-section"
+                      role="group"
+                      aria-label={t("inbox.folder.groupAria")}
+                    >
+                      {(
+                        [
+                          { id: "inbox", labelKey: "sidebarRail.destinations.inbox" },
+                          { id: "sent", labelKey: "inbox.folder.sent" },
+                          { id: "all", labelKey: "inbox.folder.all" },
+                        ] as const
+                      ).map((view) => (
                         <MenuItem
                           key={view.id}
-                          label={view.label}
+                          label={t(view.labelKey)}
                           checked={mailboxView === view.id}
                           onSelect={() => {
                             setMailboxView(view.id);
@@ -3053,10 +3112,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       ))}
                     </div>
                     {mailboxAccounts.length > 1 && (
-                      <div className="ibx-pop-section" role="group" aria-label="Mailbox account">
-                        <div className="ibx-pop-title">Account</div>
+                      <div
+                        className="ibx-pop-section"
+                        role="group"
+                        aria-label={t("inbox.account.groupAria")}
+                      >
+                        <div className="ibx-pop-title">{t("inbox.account.title")}</div>
                         {[
-                          { id: ALL_MAILBOX_ACCOUNTS_FILTER, label: "All accounts" },
+                          {
+                            id: ALL_MAILBOX_ACCOUNTS_FILTER,
+                            label: t("inbox.account.all"),
+                          },
                           ...mailboxAccounts.map((account) => ({
                             id: account.id,
                             label: formatMailboxAccountLabel(account),
@@ -3079,7 +3145,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 )}
               </Popover>
               {unreadTotal > 0 && (
-                <span className="ibx-title-count" title={`${unreadTotal} unread`}>
+                <span
+                  className="ibx-title-count"
+                  title={t("inbox.list.unreadCountTitle", { count: unreadTotal })}
+                >
                   {unreadTotal}
                 </span>
               )}
@@ -3087,7 +3156,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               <IconBtn
                 onClick={() => void syncMailboxWithProgress()}
                 icon={<RefreshCcw size={14} className={busy ? "ibx-spin" : undefined} />}
-                title="Sync mailbox"
+                title={t("inbox.list.syncTitle")}
               />
               <InboxFilterMenu
                 filters={{ category, focus: focusFilter, domain: domainFilter }}
@@ -3133,13 +3202,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     void loadThreads({ query: "" });
                   }
                 }}
-                placeholder="Search mail"
-                aria-label="Search threads"
+                placeholder={t("inbox.search.placeholder")}
+                aria-label={t("inbox.search.aria")}
               />
               <IconBtn
                 onClick={() => void voice.toggleRecording()}
                 icon={voice.state === "recording" ? <MicOff size={13} /> : <Mic size={13} />}
-                title={voice.state === "recording" ? "Stop recording" : "Voice search"}
+                title={
+                  voice.state === "recording"
+                    ? t("inbox.search.stopRecording")
+                    : t("inbox.search.voiceSearch")
+                }
                 className={voice.state === "recording" ? "is-recording" : undefined}
               />
             </div>
@@ -3163,17 +3236,19 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             <div className="ibx-notice" role="status">
               <Sparkles size={14} />
               <div className="ibx-notice-body">
-                <strong>AI triage is on</strong>
+                <strong>{t("inbox.notice.aiTriageOn")}</strong>
                 {status.classificationPendingCount > 0
-                  ? ` · ${status.classificationPendingCount} queued`
+                  ? t("inbox.notice.queuedCount", {
+                      count: status.classificationPendingCount,
+                    })
                   : ""}
                 <br />
-                Uses your configured model and API credits.
+                {t("inbox.notice.modelCredits")}
               </div>
               <IconBtn
                 onClick={acknowledgeMailboxClassificationWarning}
                 icon={<X size={13} />}
-                title="Dismiss"
+                title={t("inbox.common.dismiss")}
               />
             </div>
           )}
@@ -3182,7 +3257,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             <div className={`ibx-list ${selectedThreadIds.length ? "has-selection" : ""}`}>
               {threadListAtLimit && (
                 <div className="ibx-empty-text" style={{ padding: "8px 12px" }}>
-                  Showing up to 40 threads. Search or change filters to find others.
+                  {t("inbox.list.limitNotice")}
                 </div>
               )}
               {displayedThreads.length === 0 && !busy && (
@@ -3190,26 +3265,26 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   <Inbox size={28} strokeWidth={1.4} />
                   <div className="ibx-empty-title">
                     {status && status.accounts.length === 0
-                      ? "No mailbox connected"
+                      ? t("inbox.empty.noAccount")
                       : listIsNarrowed
-                        ? "Nothing matches"
+                        ? t("inbox.empty.nothingMatches")
                         : emptyTriage.title}
                   </div>
                   <div className="ibx-empty-text">
                     {status && status.accounts.length === 0
-                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Integrations, then sync."
+                      ? t("inbox.empty.noAccountText")
                       : listIsNarrowed
-                        ? "Try a different filter or search."
+                        ? t("inbox.empty.tryDifferent")
                         : listTriageTab && listTriageTab !== "primary"
                           ? emptyTriage.text
                           : activeAccount
-                            ? "No threads yet for this account. Sync to pull in new mail."
-                            : "No threads yet. Sync to pull in new mail."}
+                            ? t("inbox.empty.noThreadsAccount")
+                            : t("inbox.empty.primaryText")}
                   </div>
                   <ActionBtn
                     onClick={() => void syncMailboxWithProgress()}
                     icon={<RefreshCcw size={13} />}
-                    label="Sync now"
+                    label={t("inbox.list.syncNow")}
                     size="sm"
                   />
                 </div>
@@ -3244,7 +3319,19 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           role="button"
                           tabIndex={0}
                           aria-current={selected ? "true" : undefined}
-                          aria-label={`${unread ? "Unread. " : ""}${sender?.name || sender?.email || "Unknown"}: ${thread.subject}`}
+                          aria-label={
+                            unread
+                              ? t("inbox.list.rowAriaUnread", {
+                                  sender:
+                                    sender?.name || sender?.email || t("inbox.message.unknown"),
+                                  subject: thread.subject,
+                                })
+                              : t("inbox.list.rowAria", {
+                                  sender:
+                                    sender?.name || sender?.email || t("inbox.message.unknown"),
+                                  subject: thread.subject,
+                                })
+                          }
                           className={[
                             "ibx-row",
                             selected ? "is-selected" : "",
@@ -3274,14 +3361,14 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 className="ibx-check"
                                 checked={checked}
                                 onChange={() => toggleThreadSelection(thread.id)}
-                                aria-label="Select thread"
+                                aria-label={t("inbox.list.selectThreadAria")}
                               />
                             </label>
                           </div>
                           <div className="ibx-row-main">
                             <div className="ibx-row-top">
                               <span className="ibx-row-sender">
-                                {sender?.name || sender?.email || "Unknown"}
+                                {sender?.name || sender?.email || t("inbox.message.unknown")}
                                 {thread.messageCount > 1 && <em>{thread.messageCount}</em>}
                               </span>
                               <span className="ibx-row-time">
@@ -3304,13 +3391,15 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               {listTriageTab === "later" && snoozeUntilByThread.get(thread.id) && (
                                 <span className="ibx-tag" data-snoozed-until>
                                   <Clock size={11} />
-                                  Until {formatFullTime(snoozeUntilByThread.get(thread.id))}
+                                  {t("inbox.list.untilTag", {
+                                    when: formatFullTime(snoozeUntilByThread.get(thread.id)),
+                                  })}
                                 </span>
                               )}
                               {thread.needsReply && (
                                 <span className="ibx-tag ibx-tag--warn">
                                   <span className="ibx-dot" />
-                                  Needs reply
+                                  {t("inbox.tag.needsReply")}
                                 </span>
                               )}
                               {showPriority && (
@@ -3322,16 +3411,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                   }`}
                                 >
                                   <span className="ibx-dot" />
-                                  {priorityBadge(thread.priorityBand).label}
+                                  {t(priorityBadge(thread.priorityBand).labelKey)}
                                 </span>
                               )}
                               {thread.hasSensitiveContent && (
                                 <span className="ibx-tag ibx-tag--danger">
                                   <span className="ibx-dot" />
-                                  Sensitive
+                                  {t("inbox.tag.sensitive")}
                                 </span>
                               )}
-                              {thread.cleanupCandidate && <span className="ibx-tag">Cleanup</span>}
+                              {thread.cleanupCandidate && (
+                                <span className="ibx-tag">{t("inbox.tag.cleanup")}</span>
+                              )}
                               {!!thread.attachments?.length && (
                                 <span
                                   className="ibx-tag"
@@ -3359,19 +3450,21 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
           </div>
 
           {!!selectedThreadIds.length && (
-            <div className="ibx-bulkbar" role="toolbar" aria-label="Bulk actions">
-              <span className="ibx-bulkbar-count">{selectedThreadIds.length} selected</span>
+            <div className="ibx-bulkbar" role="toolbar" aria-label={t("inbox.bulk.aria")}>
+              <span className="ibx-bulkbar-count">
+                {t("inbox.bulk.selectedCount", { count: selectedThreadIds.length })}
+              </span>
               <span className="ibx-bulkbar-divider" />
               <IconBtn
                 onClick={() => setSelectedThreadIds(displayedThreads.map((thread) => thread.id))}
                 icon={<CheckSquare size={14} />}
-                title="Select all visible"
+                title={t("inbox.bulk.selectAllTitle")}
                 disabled={busy || displayedThreads.length === 0}
               />
               <IconBtn
                 onClick={() => void handleBulkThreadAction("archive")}
                 icon={<Archive size={14} />}
-                title={bulkArchiveTrashDisabledReason || "Archive"}
+                title={bulkArchiveTrashDisabledReason || t("inbox.action.archive")}
                 disabled={busy || Boolean(bulkArchiveTrashDisabledReason)}
               />
               <IconBtn
@@ -3379,21 +3472,23 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 icon={<MailOpen size={14} />}
                 title={
                   bulkReadStateDisabledReason ||
-                  (bulkReadStateAction === "mark_read" ? "Mark read" : "Mark unread")
+                  (bulkReadStateAction === "mark_read"
+                    ? t("inbox.action.markRead")
+                    : t("inbox.action.markUnread"))
                 }
                 disabled={busy || Boolean(bulkReadStateDisabledReason)}
               />
               <IconBtn
                 onClick={() => void handleBulkThreadAction("trash")}
                 icon={<Trash2 size={14} />}
-                title={bulkArchiveTrashDisabledReason || "Trash"}
+                title={bulkArchiveTrashDisabledReason || t("inbox.action.trash")}
                 disabled={busy || Boolean(bulkArchiveTrashDisabledReason)}
               />
               <span className="ibx-bulkbar-divider" />
               <IconBtn
                 onClick={clearThreadSelection}
                 icon={<X size={14} />}
-                title="Clear selection"
+                title={t("inbox.bulk.clearTitle")}
                 disabled={busy}
               />
             </div>
@@ -3434,30 +3529,42 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       <ActionBtn
                         onClick={() => void syncMailboxWithProgress()}
                         icon={<RefreshCcw size={12} className={busy ? "ibx-spin" : undefined} />}
-                        label="Sync now"
+                        label={t("inbox.list.syncNow")}
                         size="sm"
                         disabled={busy}
                       />
                     </div>
                   </div>
                   <div className="ibx-pop-section">
-                    <div className="ibx-pop-title">Mailbox</div>
+                    <div className="ibx-pop-title">{t("inbox.status.mailboxTitle")}</div>
                     <div className="ibx-stat-list">
                       {[
-                        { label: "Accounts", value: replacementReadiness.accountCount || 0 },
-                        { label: "Folders", value: replacementReadiness.folderCount || 0 },
-                        { label: "Drafts", value: replacementReadiness.drafts },
                         {
-                          label: "Queued",
+                          label: t("inbox.status.accounts"),
+                          value: replacementReadiness.accountCount || 0,
+                        },
+                        {
+                          label: t("inbox.status.folders"),
+                          value: replacementReadiness.folderCount || 0,
+                        },
+                        {
+                          label: t("inbox.status.drafts"),
+                          value: replacementReadiness.drafts,
+                        },
+                        {
+                          label: t("inbox.status.queued"),
                           value: replacementReadiness.failed
-                            ? `${replacementReadiness.queued} · ${replacementReadiness.failed} failed`
+                            ? t("inbox.status.queuedFailed", {
+                                queued: replacementReadiness.queued,
+                                failed: replacementReadiness.failed,
+                              })
                             : replacementReadiness.queued,
                         },
                         {
-                          label: "Last sync",
+                          label: t("inbox.status.lastSync"),
                           value: status?.lastSyncedAt
                             ? formatFullTime(status.lastSyncedAt)
-                            : "Never",
+                            : t("inbox.status.never"),
                         },
                       ].map((item) => (
                         <div key={item.label}>
@@ -3468,15 +3575,23 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     </div>
                     <div className="ibx-cap-row">
                       {[
-                        { label: "Send", active: replacementReadiness.canSend },
-                        { label: "Drafts", active: replacementReadiness.canDraft },
-                        { label: "Organize", active: replacementReadiness.canOrganize },
+                        { label: t("inbox.status.capSend"), active: replacementReadiness.canSend },
+                        {
+                          label: t("inbox.status.capDrafts"),
+                          active: replacementReadiness.canDraft,
+                        },
+                        {
+                          label: t("inbox.status.capOrganize"),
+                          active: replacementReadiness.canOrganize,
+                        },
                       ].map((chip) => (
                         <span
                           key={chip.label}
                           className="ibx-tag"
                           title={
-                            chip.active ? `${chip.label} supported` : `${chip.label} unavailable`
+                            chip.active
+                              ? t("inbox.status.capSupported", { label: chip.label })
+                              : t("inbox.status.capUnavailable", { label: chip.label })
                           }
                         >
                           {chip.active ? <Check size={12} /> : <X size={12} />}
@@ -3492,13 +3607,13 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   </div>
                   {troubledQueuedActions.length > 0 && (
                     <div className="ibx-pop-section">
-                      <div className="ibx-pop-title">Needs attention</div>
+                      <div className="ibx-pop-title">{t("inbox.status.needsAttention")}</div>
                       {troubledQueuedActions.slice(0, 3).map((action) => (
                         <div key={action.id} className="ibx-queued-issue">
                           <span>
                             {action.status === "outcome_unknown"
-                              ? `${action.type} delivery status unknown; check Sent before choosing`
-                              : `${action.type} failed`}
+                              ? t("inbox.status.outcomeUnknown", { type: action.type })
+                              : t("inbox.status.actionFailed", { type: action.type })}
                             {action.latestError ? `: ${action.latestError}` : ""}
                           </span>
                           <div className="ibx-queued-issue-actions">
@@ -3506,8 +3621,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               <>
                                 <ActionBtn
                                   size="sm"
-                                  label="I verified sent"
-                                  title="I checked the provider's Sent folder and confirmed this message was sent."
+                                  label={t("inbox.status.verifiedSent")}
+                                  title={t("inbox.status.verifiedSentHint")}
                                   onClick={() =>
                                     void runAction(async () => {
                                       await window.electronAPI.resolveMailboxSendOutcome(
@@ -3520,8 +3635,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 />
                                 <ActionBtn
                                   size="sm"
-                                  label="Not sent · retry"
-                                  title="I checked the provider's Sent folder and confirmed this message was not sent. The app will try to send it now."
+                                  label={t("inbox.status.notSentRetry")}
+                                  title={t("inbox.status.notSentRetryHint")}
                                   onClick={() =>
                                     void runAction(async () => {
                                       await window.electronAPI.resolveMailboxSendOutcome(
@@ -3537,7 +3652,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             {action.status === "failed" && (
                               <ActionBtn
                                 size="sm"
-                                label="Retry"
+                                label={t("inbox.status.retry")}
                                 onClick={() =>
                                   void runAction(async () => {
                                     await window.electronAPI.retryMailboxAction(action.id);
@@ -3558,22 +3673,28 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
         </section>
 
         {/* ── MIDDLE: Reader ────────────────────────────────────────────── */}
-        <section className="ibx-pane ibx-reader-pane" aria-label="Conversation">
-          <div className="ibx-toolbar" role="toolbar" aria-label="Thread actions">
+        <section className="ibx-pane ibx-reader-pane" aria-label={t("inbox.pane.conversationAria")}>
+          <div className="ibx-toolbar" role="toolbar" aria-label={t("inbox.row.threadActions")}>
             {selectedThread ? (
               <>
                 <IconBtn
                   onClick={() => void handleThreadAction("archive")}
                   icon={<Archive size={15} />}
                   title={
-                    !canSelectedThread("archive") ? selectedThreadCapabilityReason : "Archive (E)"
+                    !canSelectedThread("archive")
+                      ? selectedThreadCapabilityReason
+                      : t("inbox.action.archiveShortcut")
                   }
                   disabled={busy || !canSelectedThread("archive")}
                 />
                 <IconBtn
                   onClick={() => void handleThreadAction("trash")}
                   icon={<Trash2 size={15} />}
-                  title={!canSelectedThread("trash") ? selectedThreadCapabilityReason : "Trash (#)"}
+                  title={
+                    !canSelectedThread("trash")
+                      ? selectedThreadCapabilityReason
+                      : t("inbox.action.trashShortcut")
+                  }
                   disabled={busy || !canSelectedThread("trash")}
                 />
                 <IconBtn
@@ -3583,8 +3704,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     !canSelectedThread(selectedThreadReadAction)
                       ? selectedThreadCapabilityReason
                       : selectedThreadReadAction === "mark_read"
-                        ? "Mark read"
-                        : "Mark unread"
+                        ? t("inbox.action.markRead")
+                        : t("inbox.action.markUnread")
                   }
                   disabled={busy || !canSelectedThread(selectedThreadReadAction)}
                 />
@@ -3594,8 +3715,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     icon={<Undo2 size={15} />}
                     title={
                       listTriageTab === "later"
-                        ? "Move to Primary: end the snooze now"
-                        : "Move to Primary: show it in the inbox again (mail archived on the server stays archived there)"
+                        ? t("inbox.action.moveToPrimaryEndSnooze")
+                        : t("inbox.action.moveToPrimaryRestore")
                     }
                     disabled={busy}
                   />
@@ -3605,8 +3726,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     icon={<Clock size={15} />}
                     title={
                       listTriageTab
-                        ? "Snooze until tomorrow morning (moves it to Later)"
-                        : "Snooze until tomorrow morning"
+                        ? t("inbox.action.snoozeToLater")
+                        : t("inbox.action.snoozeTomorrowMorning")
                     }
                     disabled={busy}
                   />
@@ -3617,8 +3738,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     icon={<CheckSquare size={15} />}
                     title={
                       selectedThreadCanMarkDone
-                        ? "Mark done: move it to Archived, clear Needs reply and close open commitments"
-                        : "Mark done: move it to Archived"
+                        ? t("inbox.action.markDoneFull")
+                        : t("inbox.action.markDoneShort")
                     }
                     disabled={busy}
                   />
@@ -3627,20 +3748,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <IconBtn
                   onClick={() => openManualCompose("reply")}
                   icon={<Reply size={15} />}
-                  title={replyBlockedReason || "Reply"}
+                  title={replyBlockedReason || t("inbox.compose.reply")}
                   disabled={busy || Boolean(replyBlockedReason)}
                 />
                 <IconBtn
                   onClick={() => openManualCompose("forward")}
                   icon={<Forward size={15} />}
-                  title={forwardBlockedReason || "Forward"}
+                  title={forwardBlockedReason || t("inbox.compose.forward")}
                   disabled={busy || Boolean(forwardBlockedReason)}
                 />
                 <span className="ibx-toolbar-spacer" />
                 {busy && (
                   <span className="ibx-busy ibx-hide-narrow" role="status">
                     <RefreshCcw size={13} className="ibx-spin" />
-                    Working…
+                    {t("inbox.common.working")}
                   </span>
                 )}
                 {canCreateMailboxThreadTask() && (
@@ -3658,18 +3779,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   className="ibx-btn ibx-btn--ghost ibx-toolbar-draft"
                   onClick={draftWithAi}
                   disabled={busy}
-                  title="Draft a reply with AI (D)"
-                  aria-label="Draft reply"
+                  title={t("inbox.action.draftWithAiHint")}
+                  aria-label={t("inbox.proposal.draftReply")}
                 >
                   <Sparkles size={13} />
-                  <span className="ibx-draft-label">Draft reply</span>
+                  <span className="ibx-draft-label">{t("inbox.proposal.draftReply")}</span>
                 </button>
                 <Popover
                   trigger={({ open, toggle }) => (
                     <IconBtn
                       onClick={toggle}
                       icon={<MoreHorizontal size={16} />}
-                      title="More actions"
+                      title={t("inbox.action.moreActions")}
                       active={open}
                     />
                   )}
@@ -3679,7 +3800,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       <div className="ibx-pop-section">
                         {!selectedThreadIsShort && (
                           <MenuItem
-                            label="Summarize with AI"
+                            label={t("inbox.action.summarizeWithAi")}
                             icon={<Sparkles size={14} />}
                             onSelect={() => {
                               close();
@@ -3691,17 +3812,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           />
                         )}
                         <MenuItem
-                          label="Remind me tomorrow"
+                          label={t("inbox.action.remindTomorrow")}
                           icon={<Clock size={14} />}
                           disabled={busy}
-                          title="Start a reminder task about this thread at 9:00 tomorrow"
+                          title={t("inbox.action.remindTomorrowHint")}
                           onSelect={() => {
                             close();
                             void snoozeSelectedThread();
                           }}
                         />
                         <MenuItem
-                          label="Reclassify thread"
+                          label={t("inbox.action.reclassifyThread")}
                           icon={<RefreshCcw size={14} />}
                           disabled={busy}
                           onSelect={() => {
@@ -3710,7 +3831,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           }}
                         />
                         <MenuItem
-                          label="Reply all"
+                          label={t("inbox.compose.replyAll")}
                           icon={<ReplyAll size={14} />}
                           disabled={busy || Boolean(replyBlockedReason)}
                           title={replyBlockedReason}
@@ -3720,15 +3841,19 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           }}
                         />
                       </div>
-                      <div className="ibx-pop-section" role="group" aria-label="Message order">
-                        <div className="ibx-pop-title">Message order</div>
+                      <div
+                        className="ibx-pop-section"
+                        role="group"
+                        aria-label={t("inbox.action.messageOrder")}
+                      >
+                        <div className="ibx-pop-title">{t("inbox.action.messageOrder")}</div>
                         <MenuItem
-                          label="Newest first"
+                          label={t("inbox.action.newestFirst")}
                           checked={messageSortOrder === "newest"}
                           onSelect={() => setMessageSortOrder("newest")}
                         />
                         <MenuItem
-                          label="Oldest first"
+                          label={t("inbox.action.oldestFirst")}
                           checked={messageSortOrder === "oldest"}
                           onSelect={() => setMessageSortOrder("oldest")}
                         />
@@ -3741,14 +3866,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               <>
                 <span className="ibx-toolbar-hint">
                   {displayedThreads.length
-                    ? `${displayedThreads.length} conversation${displayedThreads.length === 1 ? "" : "s"}`
+                    ? displayedThreads.length === 1
+                      ? t("inbox.reader.conversationCountOne", {
+                          count: displayedThreads.length,
+                        })
+                      : t("inbox.reader.conversationCountMany", {
+                          count: displayedThreads.length,
+                        })
                     : ""}
                 </span>
                 <span className="ibx-toolbar-spacer" />
                 {busy && (
                   <span className="ibx-busy" role="status">
                     <RefreshCcw size={13} className="ibx-spin" />
-                    Working…
+                    {t("inbox.common.working")}
                   </span>
                 )}
               </>
@@ -3756,7 +3887,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             <IconBtn
               onClick={toggleRail}
               icon={railVisible ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-              title={railVisible ? "Hide agent panel" : "Show agent panel"}
+              title={railVisible ? t("inbox.rail.hidePanel") : t("inbox.rail.showPanel")}
             />
           </div>
 
@@ -3764,7 +3895,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             <div className="ibx-notice ibx-notice--danger" role="alert">
               <AlertCircle size={14} />
               <div className="ibx-notice-body">{ipcErrorMessage(error)}</div>
-              <IconBtn onClick={() => setError(null)} icon={<X size={13} />} title="Dismiss" />
+              <IconBtn
+                onClick={() => setError(null)}
+                icon={<X size={13} />}
+                title={t("inbox.common.dismiss")}
+              />
             </div>
           )}
 
@@ -3780,24 +3915,24 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
               <div className="ibx-reader-empty">
                 <div className="ibx-empty">
                   <MailSearch size={30} strokeWidth={1.3} />
-                  <div className="ibx-empty-title">No conversation selected</div>
-                  <div className="ibx-empty-text">
-                    Pick a thread to read it with its summary, drafts and commitments.
-                  </div>
+                  <div className="ibx-empty-title">{t("inbox.reader.noSelection")}</div>
+                  <div className="ibx-empty-text">{t("inbox.reader.noSelectionText")}</div>
                   <div className="ibx-empty-keys">
                     <span className="ibx-kbd">J</span>
                     <span className="ibx-kbd">K</span>
-                    <span>to move</span>
+                    <span>{t("inbox.reader.keyToMove")}</span>
                     <span className="ibx-kbd">E</span>
-                    <span>archive</span>
+                    <span>{t("inbox.reader.keyArchive")}</span>
                     <span className="ibx-kbd">D</span>
-                    <span>draft</span>
+                    <span>{t("inbox.reader.keyDraft")}</span>
                   </div>
                 </div>
               </div>
             ) : (
               <div className="ibx-reader">
-                <h2 className="ibx-subject">{selectedThread.subject || "(no subject)"}</h2>
+                <h2 className="ibx-subject">
+                  {selectedThread.subject || t("inbox.reader.noSubject")}
+                </h2>
                 <div className="ibx-meta-people">
                   {selectedThread.participants.map((p) => p.name || p.email).join(", ")}
                 </div>
@@ -3805,26 +3940,36 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   {selectedThread.needsReply ? (
                     <span className="ibx-tag ibx-tag--warn">
                       <span className="ibx-dot" />
-                      Needs reply
+                      {t("inbox.tag.needsReply")}
                     </span>
                   ) : (
-                    <span className="ibx-tag">No reply needed</span>
+                    <span className="ibx-tag">{t("inbox.tag.noReplyNeeded")}</span>
                   )}
                   {selectedThread.sensitiveContent?.hasSensitiveContent && (
                     <span className="ibx-tag ibx-tag--danger">
                       <span className="ibx-dot" />
-                      Sensitive content
+                      {t("inbox.tag.sensitiveContent")}
                     </span>
                   )}
                   {selectedThreadOpenCommitments.length > 0 && (
                     <span className="ibx-tag">
-                      {selectedThreadOpenCommitments.length} open commitment
-                      {selectedThreadOpenCommitments.length === 1 ? "" : "s"}
+                      {selectedThreadOpenCommitments.length === 1
+                        ? t("inbox.reader.openCommitmentOne", {
+                            count: selectedThreadOpenCommitments.length,
+                          })
+                        : t("inbox.reader.openCommitmentMany", {
+                            count: selectedThreadOpenCommitments.length,
+                          })}
                     </span>
                   )}
                   <span className="ibx-tag">
-                    {selectedThread.messageCount} message
-                    {selectedThread.messageCount === 1 ? "" : "s"}
+                    {selectedThread.messageCount === 1
+                      ? t("inbox.reader.messageCountOne", {
+                          count: selectedThread.messageCount,
+                        })
+                      : t("inbox.reader.messageCountMany", {
+                          count: selectedThread.messageCount,
+                        })}
                   </span>
                   {mailboxAccounts.length > 1 && selectedThreadAccount && (
                     <span className="ibx-tag">
@@ -3833,11 +3978,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   )}
                   <span className="ibx-tag">{selectedThread.provider.replace(/_/g, " ")}</span>
                   {selectedThread.provider === "agentmail" && (
-                    <span
-                      className="ibx-tag"
-                      title="Manage AgentMail pods, domains, lists, and inbox keys in Settings > Integrations > AgentMail."
-                    >
-                      Settings → Integrations → AgentMail
+                    <span className="ibx-tag" title={t("inbox.reader.agentmailSettingsHint")}>
+                      {t("inbox.reader.agentmailSettingsPath")}
                     </span>
                   )}
                 </div>
@@ -3846,7 +3988,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   <div className="ibx-summary">
                     <div className="ibx-summary-label">
                       <Sparkles size={12} />
-                      Summary
+                      {t("inbox.reader.summary")}
                     </div>
                     <p>{summaryText}</p>
                     {!!selectedThread.summary?.keyAsks.length && (
@@ -3875,13 +4017,13 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     <div className="ibx-compose-head">
                       <div className="ibx-compose-title">
                         <Sparkles size={13} />
-                        Draft ready
+                        {t("inbox.draft.ready")}
                       </div>
                     </div>
                     <label className="ibx-compose-field">
-                      <span>Subject</span>
+                      <span>{t("inbox.compose.subject")}</span>
                       <input
-                        aria-label="Draft subject"
+                        aria-label={t("inbox.draft.subjectAria")}
                         value={editableDraftSubject}
                         onChange={(event) => setEditableDraftSubject(event.target.value)}
                       />
@@ -3889,12 +4031,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     {selectedThread.sensitiveContent?.hasSensitiveContent && (
                       <div className="ibx-inline-warning">
                         <AlertCircle size={13} />
-                        Sensitive content detected. Review carefully before sending or automating
-                        this thread.
+                        {t("inbox.draft.sensitiveWarning")}
                       </div>
                     )}
                     <textarea
-                      aria-label="Draft body"
+                      aria-label={t("inbox.draft.bodyAria")}
                       value={editableDraftBody}
                       onChange={(event) => setEditableDraftBody(event.target.value)}
                     />
@@ -3914,7 +4055,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           })
                         }
                         icon={<Trash2 size={13} />}
-                        label="Discard"
+                        label={t("inbox.draft.discard")}
                         variant="danger"
                       />
                       <div className="ibx-compose-foot-actions">
@@ -3953,7 +4094,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             })
                           }
                           icon={<Send size={13} />}
-                          label="Send"
+                          label={t("inbox.common.send")}
                           variant="primary"
                           disabled={busy || !editableDraftBody.trim()}
                         />
@@ -3963,7 +4104,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 )}
 
                 {!!selectedThread.attachments?.length && (
-                  <div className="ibx-attachments" aria-label="Attachments">
+                  <div className="ibx-attachments" aria-label={t("inbox.reader.attachmentsAria")}>
                     {selectedThread.attachments.map((attachment) => (
                       <button
                         key={attachment.id}
@@ -3979,8 +4120,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                         }
                         title={
                           attachment.extractionStatus === "indexed"
-                            ? "Text indexed"
-                            : "Extract text for mailbox search"
+                            ? t("inbox.reader.textIndexed")
+                            : t("inbox.reader.extractTextHint")
                         }
                       >
                         <Paperclip size={13} />
@@ -3996,7 +4137,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   </div>
                 ) : (
                   <div className="ibx-empty">
-                    <div className="ibx-empty-text">No messages in this thread.</div>
+                    <div className="ibx-empty-text">{t("inbox.reader.noMessages")}</div>
                   </div>
                 )}
 
@@ -4005,28 +4146,28 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                     <ActionBtn
                       onClick={() => openManualCompose("reply")}
                       icon={<Reply size={13} />}
-                      label="Reply"
+                      label={t("inbox.compose.reply")}
                       disabled={busy || Boolean(replyBlockedReason)}
                       title={replyBlockedReason}
                     />
                     <ActionBtn
                       onClick={() => openManualCompose("reply_all")}
                       icon={<ReplyAll size={13} />}
-                      label="Reply all"
+                      label={t("inbox.compose.replyAll")}
                       disabled={busy || Boolean(replyBlockedReason)}
                       title={replyBlockedReason}
                     />
                     <ActionBtn
                       onClick={() => openManualCompose("forward")}
                       icon={<Forward size={13} />}
-                      label="Forward"
+                      label={t("inbox.compose.forward")}
                       disabled={busy || Boolean(forwardBlockedReason)}
                       title={forwardBlockedReason}
                     />
                     <ActionBtn
                       onClick={draftWithAi}
                       icon={<Sparkles size={13} />}
-                      label="Draft with AI"
+                      label={t("inbox.action.draftWithAi")}
                       variant="ghost"
                       disabled={busy}
                     />
@@ -4041,13 +4182,17 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
         {railVisible && (
           <section
             className={`ibx-pane ibx-rail-pane ${compactLayout ? "is-overlay" : ""}`}
-            aria-label="Agent"
+            aria-label={t("inbox.rail.agentAria")}
           >
             <div className="ibx-rail-head">
-              <div className="ibx-segmented" role="tablist" aria-label="Inbox side panel">
+              <div
+                className="ibx-segmented"
+                role="tablist"
+                aria-label={t("inbox.rail.tablistAria")}
+              >
                 {[
-                  ["agent_rail", "Agent"],
-                  ["ask_inbox", "Ask"],
+                  ["agent_rail", t("inbox.rail.tabAgent")],
+                  ["ask_inbox", t("inbox.rail.tabAsk")],
                 ].map(([tab, label]) => (
                   <button
                     key={tab}
@@ -4064,7 +4209,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 <IconBtn
                   onClick={() => setCompactRailOpen(false)}
                   icon={<X size={14} />}
-                  title="Close agent panel"
+                  title={t("inbox.rail.closePanel")}
                 />
               )}
             </div>
@@ -4077,7 +4222,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       {renderInboxSection()}
                       <div className="ibx-rail-empty">
                         <Sparkles size={22} strokeWidth={1.4} />
-                        Select a conversation to see its next step, commitments and contact context.
+                        {t("inbox.rail.emptyHint")}
                       </div>
                     </>
                   ) : (
@@ -4085,27 +4230,26 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       <div className="ibx-next">
                         <div className="ibx-next-label">
                           <Sparkles size={12} />
-                          Next step
+                          {t("inbox.rail.nextStep")}
                         </div>
                         <div className="ibx-next-text">{nextStepText}</div>
                         {selectedThread.sensitiveContent?.hasSensitiveContent && (
                           <div className="ibx-inline-warning">
                             <AlertCircle size={13} />
-                            Sensitive content detected. Review before forwarding or automating this
-                            thread.
+                            {t("inbox.rail.sensitiveWarning")}
                           </div>
                         )}
                       </div>
 
                       <section className="ibx-section">
-                        <SectionLabel>Actions</SectionLabel>
+                        <SectionLabel>{t("inbox.rail.actions")}</SectionLabel>
                         <div className="ibx-action-grid">
                           <RailAction
                             onClick={() => void runThreadWorkflow()}
                             icon={<Sparkles size={14} />}
-                            label="Prep thread"
+                            label={t("inbox.rail.prepThread")}
                             disabled={busy}
-                            title="Summarize, draft, and extract commitments in one pass"
+                            title={t("inbox.rail.prepThreadHint")}
                           />
                           <RailAction
                             onClick={() =>
@@ -4117,7 +4261,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               })
                             }
                             icon={<ListChecks size={14} />}
-                            label="Extract todos"
+                            label={t("inbox.rail.extractTodos")}
                             disabled={busy}
                           />
                           <RailAction
@@ -4131,58 +4275,59 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               })
                             }
                             icon={<Calendar size={14} />}
-                            label="Schedule"
+                            label={t("inbox.rail.schedule")}
                             disabled={busy || !googleWorkspaceEnabled || !googleWorkspaceConfigured}
                             title={
                               !googleWorkspaceEnabled || !googleWorkspaceConfigured
-                                ? "Connect Google Workspace to schedule events"
+                                ? t("inbox.rail.scheduleHint")
                                 : undefined
                             }
                           />
                           <RailAction
                             onClick={() => void refreshThreadIntel()}
                             icon={<RefreshCcw size={14} />}
-                            label="Refresh intel"
+                            label={t("inbox.rail.refreshIntel")}
                             disabled={busy}
                           />
                           <RailAction
                             onClick={() => void openHandoffPanel()}
                             icon={<User size={14} />}
-                            label="Handoff"
+                            label={t("inbox.rail.handoff")}
                             disabled={busy}
-                            title="Create a Mission Control issue from this thread"
+                            title={t("inbox.rail.handoffHint")}
                           />
                           <RailAction
                             onClick={() => void createRuleFromCurrentContext()}
                             icon={<Zap size={14} />}
-                            label="Create rule"
+                            label={t("inbox.rail.createRule")}
                             disabled={busy}
                           />
                           <RailAction
                             onClick={() => void createForwardAutomationFromCurrentContext()}
                             icon={<Send size={14} />}
-                            label="Auto-forward"
+                            label={t("inbox.rail.autoForward")}
                             disabled={busy || selectedThread.provider !== "gmail"}
                             title={
                               selectedThread.provider !== "gmail"
-                                ? "Auto-forward is available for Gmail threads"
+                                ? t("inbox.rail.autoForwardHint")
                                 : undefined
                             }
                           />
                           <RailAction
                             onClick={() => {
                               setLabelSimilarName(
-                                selectedThread.subject?.slice(0, 120) || "My saved view",
+                                selectedThread.subject?.slice(0, 120) ||
+                                  t("inbox.rail.mySavedView"),
                               );
                               setLabelSimilarInstructions(
-                                "Threads similar to this conversation (topic, sender type, or action requested).",
+                                t("inbox.rail.labelSimilarInstructionsDefault"),
                               );
                               setLabelSimilarShowInInbox(true);
                               resetLabelSimilarPreview();
                               setLabelSimilarOpen(true);
                             }}
                             icon={<Tag size={14} />}
-                            label="Label similar"
+                            label={t("inbox.rail.labelSimilar")}
                             disabled={busy}
                           />
                         </div>
@@ -4192,7 +4337,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
                       {suggestedThreadProposals.length > 0 && (
                         <section className="ibx-section">
-                          <SectionLabel>Suggestions</SectionLabel>
+                          <SectionLabel>{t("inbox.rail.suggestions")}</SectionLabel>
                           {suggestedThreadProposals.map((proposal) => {
                             const suggestedAction = String(proposal.preview?.suggestedAction || "");
                             const scheduleSuggestions = previewStringList(
@@ -4208,11 +4353,15 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 <div className="ibx-item-title">{proposal.title}</div>
                                 <div className="ibx-item-text">{proposal.reasoning}</div>
                                 {draftSubject && (
-                                  <div className="ibx-item-text">Draft: {draftSubject}</div>
+                                  <div className="ibx-item-text">
+                                    {t("inbox.rail.draftColon", { subject: draftSubject })}
+                                  </div>
                                 )}
                                 {suggestedAction && (
                                   <div className="ibx-item-text">
-                                    Suggested action: {suggestedAction}
+                                    {t("inbox.rail.suggestedActionColon", {
+                                      action: suggestedAction,
+                                    })}
                                   </div>
                                 )}
                                 {!!scheduleSuggestions.length && (
@@ -4223,7 +4372,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 <div className="ibx-item-actions">
                                   <ActionBtn
                                     onClick={() => void handleApplyProposal(proposal)}
-                                    label={proposalActionLabel(proposal)}
+                                    label={t(proposalActionLabelKey(proposal))}
                                     variant="primary"
                                     size="sm"
                                     disabled={busy}
@@ -4239,7 +4388,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                         await reloadAll(selectedThread.id);
                                       })
                                     }
-                                    label="Dismiss"
+                                    label={t("inbox.common.dismiss")}
                                     variant="ghost"
                                     size="sm"
                                     disabled={busy}
@@ -4254,7 +4403,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       {!!selectedThread.commitments.length && (
                         <section className="ibx-section">
                           <div className="ibx-section-head">
-                            <SectionLabel>Commitments</SectionLabel>
+                            <SectionLabel>{t("inbox.rail.commitments")}</SectionLabel>
                             <span className="ibx-count">{selectedThread.commitments.length}</span>
                           </div>
                           {selectedThread.commitments.map((commitment) => (
@@ -4267,7 +4416,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     className="ibx-link-btn"
                                     onClick={() => beginCommitmentEdit(commitment)}
                                   >
-                                    Edit
+                                    {t("inbox.common.edit")}
                                   </button>
                                 )}
                               </div>
@@ -4275,8 +4424,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 <span className="ibx-tag">
                                   <Clock size={11} />
                                   {commitment.dueAt
-                                    ? `Due ${formatFullTime(commitment.dueAt)}`
-                                    : "No due date"}
+                                    ? t("inbox.rail.dueColon", {
+                                        when: formatFullTime(commitment.dueAt),
+                                      })
+                                    : t("inbox.rail.noDueDate")}
                                 </span>
                                 <span className="ibx-tag">{commitment.state}</span>
                               </div>
@@ -4288,8 +4439,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     onChange={(event) =>
                                       setEditingCommitmentTitle(event.target.value)
                                     }
-                                    placeholder="Commitment title"
-                                    aria-label="Commitment title"
+                                    placeholder={t("inbox.rail.commitmentTitle")}
+                                    aria-label={t("inbox.rail.commitmentTitle")}
                                   />
                                   <input
                                     className="ibx-input"
@@ -4298,7 +4449,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     onChange={(event) =>
                                       setEditingCommitmentDueAt(event.target.value)
                                     }
-                                    aria-label="Due date"
+                                    aria-label={t("inbox.rail.dueDateAria")}
                                   />
                                   <input
                                     className="ibx-input"
@@ -4306,20 +4457,20 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     onChange={(event) =>
                                       setEditingCommitmentOwnerEmail(event.target.value)
                                     }
-                                    placeholder="Owner email"
-                                    aria-label="Owner email"
+                                    placeholder={t("inbox.rail.ownerEmail")}
+                                    aria-label={t("inbox.rail.ownerEmail")}
                                   />
                                   <div className="ibx-item-actions">
                                     <ActionBtn
                                       onClick={() => void saveCommitmentEdit(commitment)}
-                                      label="Save"
+                                      label={t("inbox.common.save")}
                                       variant="primary"
                                       size="sm"
                                       disabled={busy}
                                     />
                                     <ActionBtn
                                       onClick={cancelCommitmentEdit}
-                                      label="Cancel"
+                                      label={t("inbox.common.cancel")}
                                       variant="ghost"
                                       size="sm"
                                       disabled={busy}
@@ -4335,9 +4486,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     label={
                                       commitment.state === "accepted"
                                         ? commitment.followUpTaskId
-                                          ? "Accepted"
-                                          : "Create follow-up"
-                                        : "Accept"
+                                          ? t("inbox.rail.accepted")
+                                          : t("inbox.rail.createFollowUp")
+                                        : t("inbox.rail.accept")
                                     }
                                     variant={
                                       commitment.state === "accepted" && commitment.followUpTaskId
@@ -4353,7 +4504,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                   />
                                   <ActionBtn
                                     onClick={() => void handleCommitmentState(commitment, "done")}
-                                    label="Done"
+                                    label={t("inbox.rail.done")}
                                     size="sm"
                                     disabled={busy}
                                   />
@@ -4361,7 +4512,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                     onClick={() =>
                                       void handleCommitmentState(commitment, "dismissed")
                                     }
-                                    label="Dismiss"
+                                    label={t("inbox.common.dismiss")}
                                     variant="ghost"
                                     size="sm"
                                     disabled={busy}
@@ -4377,7 +4528,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                         quickReplyError ||
                         quickReplySettled) && (
                         <section className="ibx-section">
-                          <SectionLabel>Quick replies</SectionLabel>
+                          <SectionLabel>{t("inbox.rail.quickReplies")}</SectionLabel>
                           {quickReplyError && (
                             <p className="ibx-hint ibx-hint--warn">{quickReplyError}</p>
                           )}
@@ -4405,22 +4556,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                           {quickReplySettled &&
                             !quickReplyError &&
                             quickReplySuggestions.length === 0 && (
-                              <p className="ibx-hint">
-                                No quick reply suggestions for this thread.
-                              </p>
+                              <p className="ibx-hint">{t("inbox.rail.noQuickReplies")}</p>
                             )}
                           {!selectedThreadReplyTargets.length &&
                             quickReplySuggestions.length > 0 && (
-                              <p className="ibx-hint">
-                                Click to copy, then paste into your mail client or a draft.
-                              </p>
+                              <p className="ibx-hint">{t("inbox.rail.clickToCopy")}</p>
                             )}
                         </section>
                       )}
 
                       {selectedThreadReplyTargets.length > 0 && (
                         <section className="ibx-section">
-                          <SectionLabel>Reply via</SectionLabel>
+                          <SectionLabel>{t("inbox.rail.replyVia")}</SectionLabel>
                           <div className="ibx-item-actions">
                             {selectedThreadReplyTargets.map((target) => (
                               <ActionBtn
@@ -4436,9 +4583,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 }
                                 title={
                                   recommendedReplyTarget?.handleId === target.handleId
-                                    ? "Recommended target based on recent activity"
+                                    ? t("inbox.rail.recommendedTargetHint")
                                     : target.lastMessageAt
-                                      ? `Last active ${formatFullTime(target.lastMessageAt)}`
+                                      ? t("inbox.rail.lastActive", {
+                                          when: formatFullTime(target.lastMessageAt),
+                                        })
                                       : target.displayValue
                                 }
                                 disabled={busy}
@@ -4453,14 +4602,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                   value={replyMessage}
                                   onChange={(event) => setReplyMessage(event.target.value)}
                                   rows={5}
-                                  placeholder={`Reply via ${formatChannelLabel(replyChannelType)}…`}
-                                  aria-label={`Reply via ${formatChannelLabel(replyChannelType)}`}
+                                  placeholder={t("inbox.rail.replyViaChannelPlaceholder", {
+                                    channel: formatChannelLabel(replyChannelType),
+                                  })}
+                                  aria-label={t("inbox.rail.replyViaChannel", {
+                                    channel: formatChannelLabel(replyChannelType),
+                                  })}
                                 />
                                 <div className="ibx-item-actions">
                                   <ActionBtn
                                     onClick={() => void sendReplyViaChannel()}
                                     icon={<Send size={12} />}
-                                    label="Send"
+                                    label={t("inbox.common.send")}
                                     variant="primary"
                                     size="sm"
                                     disabled={busy || !replyMessage.trim()}
@@ -4474,7 +4627,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                         <Mic size={12} />
                                       )
                                     }
-                                    label={replyVoice.state === "recording" ? "Stop" : "Speak"}
+                                    label={
+                                      replyVoice.state === "recording"
+                                        ? t("inbox.rail.stop")
+                                        : t("inbox.rail.speak")
+                                    }
                                     size="sm"
                                     disabled={busy || replyVoice.state === "processing"}
                                   />
@@ -4484,7 +4641,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                       setReplyTargetHandleId(null);
                                       setReplyMessage("");
                                     }}
-                                    label="Cancel"
+                                    label={t("inbox.common.cancel")}
                                     variant="ghost"
                                     size="sm"
                                     disabled={busy}
@@ -4499,28 +4656,25 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                       {handoffPanelOpen && (
                         <section className="ibx-section">
                           <div className="ibx-section-head">
-                            <SectionLabel>Mission Control handoff</SectionLabel>
+                            <SectionLabel>{t("inbox.handoff.title")}</SectionLabel>
                             <IconBtn
                               onClick={() => setHandoffPanelOpen(false)}
                               icon={<X size={13} />}
-                              title="Close handoff"
+                              title={t("inbox.handoff.closeTitle")}
                               disabled={busy}
                             />
                           </div>
                           <div className="ibx-panel">
-                            <p className="ibx-panel-text">
-                              Create an issue from this thread, assign an operator, and wake them
-                              immediately.
-                            </p>
+                            <p className="ibx-panel-text">{t("inbox.handoff.description")}</p>
                             <div className="ibx-form">
                               <label className="ibx-field">
-                                <span>Operator</span>
+                                <span>{t("inbox.handoff.operator")}</span>
                                 <select
                                   className="ibx-select"
                                   value={handoffOperatorRoleId}
                                   onChange={(event) => setHandoffOperatorRoleId(event.target.value)}
                                 >
-                                  <option value="">Select operator</option>
+                                  <option value="">{t("inbox.handoff.selectOperator")}</option>
                                   {selectedCompanyRoles.map((role) => (
                                     <option key={role.id} value={role.id}>
                                       {role.displayName}
@@ -4529,7 +4683,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 </select>
                               </label>
                               <label className="ibx-field">
-                                <span>Issue title</span>
+                                <span>{t("inbox.handoff.issueTitle")}</span>
                                 <input
                                   className="ibx-input"
                                   value={handoffIssueTitle}
@@ -4537,7 +4691,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 />
                               </label>
                               <label className="ibx-field">
-                                <span>Issue summary</span>
+                                <span>{t("inbox.handoff.issueSummary")}</span>
                                 <textarea
                                   className="ibx-textarea"
                                   value={handoffIssueSummary}
@@ -4548,13 +4702,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               {handoffPreview?.sensitiveContentRedacted && (
                                 <div className="ibx-inline-warning">
                                   <AlertCircle size={13} />
-                                  Sensitive content detected. The handoff uses summary-level context
-                                  and mailbox evidence refs only.
+                                  {t("inbox.handoff.sensitiveWarning")}
                                 </div>
                               )}
                               <ActionBtn
                                 onClick={() => void createMissionControlHandoff()}
-                                label="Create issue & wake operator"
+                                label={t("inbox.handoff.createIssue")}
                                 variant="primary"
                                 disabled={
                                   busy ||
@@ -4582,7 +4735,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                       onOpenMissionControlIssue(record.companyId, record.issueId)
                                     }
                                     icon={<ArrowRight size={12} />}
-                                    label="Open in Mission Control"
+                                    label={t("inbox.handoff.openInMissionControl")}
                                     size="sm"
                                   />
                                 </div>
@@ -4594,7 +4747,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
                       {selectedThread.contactMemory && (
                         <section className="ibx-section">
-                          <SectionLabel>Contact</SectionLabel>
+                          <SectionLabel>{t("inbox.contact.title")}</SectionLabel>
                           <div className="ibx-contact">
                             <Avatar
                               name={selectedThread.contactMemory.name}
@@ -4607,7 +4760,8 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                   selectedThread.contactMemory.email}
                               </div>
                               <div className="ibx-list-row-sub">
-                                {selectedThread.contactMemory.company || "Independent contact"}
+                                {selectedThread.contactMemory.company ||
+                                  t("inbox.contact.independent")}
                               </div>
                               {selectedThread.contactMemory.responseTendency && (
                                 <div className="ibx-item-text">
@@ -4629,7 +4783,10 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               )}
                               {!!selectedThread.contactMemory.recentSubjects?.length && (
                                 <div className="ibx-item-meta">
-                                  Recent: {selectedThread.contactMemory.recentSubjects.join(" · ")}
+                                  {t("inbox.contact.recentColon", {
+                                    subjects:
+                                      selectedThread.contactMemory.recentSubjects.join(" · "),
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -4639,46 +4796,49 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
                       {selectedThread.research && (
                         <section className="ibx-section">
-                          <SectionLabel>Research</SectionLabel>
+                          <SectionLabel>{t("inbox.research.title")}</SectionLabel>
                           <dl className="ibx-dl">
                             <div>
-                              <dt>Contact</dt>
+                              <dt>{t("inbox.contact.title")}</dt>
                               <dd>
-                                {selectedThread.research.primaryContact?.email || "Unknown contact"}
+                                {selectedThread.research.primaryContact?.email ||
+                                  t("inbox.research.unknownContact")}
                                 {selectedThread.research.contactIdentityId
-                                  ? ` · ${Math.round(
-                                      (selectedThread.research.identityConfidence || 0) * 100,
-                                    )}% identity confidence`
+                                  ? ` · ${t("inbox.research.identityConfidence", {
+                                      percent: Math.round(
+                                        (selectedThread.research.identityConfidence || 0) * 100,
+                                      ),
+                                    })}`
                                   : ""}
                               </dd>
                             </div>
                             {selectedThread.research.company && (
                               <div>
-                                <dt>Company</dt>
+                                <dt>{t("inbox.research.company")}</dt>
                                 <dd>{selectedThread.research.company}</dd>
                               </div>
                             )}
                             {selectedThread.research.relationshipSummary && (
                               <div>
-                                <dt>Relationship</dt>
+                                <dt>{t("inbox.research.relationship")}</dt>
                                 <dd>{selectedThread.research.relationshipSummary}</dd>
                               </div>
                             )}
                             {!!selectedThread.research.recommendedQueries.length && (
                               <div>
-                                <dt>Look into</dt>
+                                <dt>{t("inbox.research.lookInto")}</dt>
                                 <dd>{selectedThread.research.recommendedQueries.join(" · ")}</dd>
                               </div>
                             )}
                             {!!selectedThread.research.relatedEntities?.length && (
                               <div>
-                                <dt>Related</dt>
+                                <dt>{t("inbox.research.related")}</dt>
                                 <dd>{selectedThread.research.relatedEntities.join(" · ")}</dd>
                               </div>
                             )}
                             {!!selectedThread.research.linkedChannels?.length && (
                               <div>
-                                <dt>Linked channels</dt>
+                                <dt>{t("inbox.research.linkedChannels")}</dt>
                                 <dd>
                                   {selectedThread.research.linkedChannels
                                     .map((channel) => channel.channelType || channel.handleType)
@@ -4689,7 +4849,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             {!!selectedThread.research.identityCandidates?.length &&
                               !selectedThread.research.linkedChannels?.length && (
                                 <div>
-                                  <dt>Possible matches</dt>
+                                  <dt>{t("inbox.research.possibleMatches")}</dt>
                                   <dd className="ibx-hint--warn">
                                     {selectedThread.research.identityCandidates
                                       .slice(0, 3)
@@ -4700,25 +4860,25 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               )}
                             {!!selectedThread.research.styleSignals?.length && (
                               <div>
-                                <dt>Style</dt>
+                                <dt>{t("inbox.research.style")}</dt>
                                 <dd>{selectedThread.research.styleSignals.join(" · ")}</dd>
                               </div>
                             )}
                             {!!selectedThread.research.recentSubjects?.length && (
                               <div>
-                                <dt>Recent threads</dt>
+                                <dt>{t("inbox.research.recentThreads")}</dt>
                                 <dd>{selectedThread.research.recentSubjects.join(" · ")}</dd>
                               </div>
                             )}
                             {selectedThread.research.recentOutboundExample && (
                               <div>
-                                <dt>Last outbound</dt>
+                                <dt>{t("inbox.research.lastOutbound")}</dt>
                                 <dd>{selectedThread.research.recentOutboundExample}</dd>
                               </div>
                             )}
                             {selectedThread.research.channelPreference?.recommendedReason && (
                               <div>
-                                <dt>Channel recommendation</dt>
+                                <dt>{t("inbox.research.channelRecommendation")}</dt>
                                 <dd>
                                   {selectedThread.research.channelPreference.recommendedReason}
                                 </dd>
@@ -4726,7 +4886,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             )}
                             {!!selectedThread.research.unifiedTimeline?.length && (
                               <div>
-                                <dt>Unified timeline</dt>
+                                <dt>{t("inbox.research.unifiedTimeline")}</dt>
                                 <dd>
                                   <div className="ibx-timeline">
                                     {selectedThread.research.unifiedTimeline
@@ -4746,7 +4906,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             )}
                             {!!selectedThread.research.nextSteps?.length && (
                               <div>
-                                <dt>Next</dt>
+                                <dt>{t("inbox.research.next")}</dt>
                                 <dd>{selectedThread.research.nextSteps.join(" · ")}</dd>
                               </div>
                             )}
@@ -4756,7 +4916,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
 
                       <section className="ibx-section">
                         <div className="ibx-section-head">
-                          <SectionLabel>Automations</SectionLabel>
+                          <SectionLabel>{t("inbox.automations.title")}</SectionLabel>
                           <button
                             type="button"
                             className="ibx-link-btn"
@@ -4766,7 +4926,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               setSnippetModalOpen(true);
                             }}
                           >
-                            New snippet
+                            {t("inbox.automations.newSnippet")}
                           </button>
                         </div>
                         {selectedThreadAutomations.length ? (
@@ -4779,20 +4939,26 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 {automation.kind}
                                 {" · "}
                                 {automation.status}
-                                {automation.forward?.dryRun ? " · dry-run" : ""}
+                                {automation.forward?.dryRun
+                                  ? t("inbox.automations.dryRunSuffix")
+                                  : ""}
                                 {automation.latestOutcome ? ` · ${automation.latestOutcome}` : ""}
                                 {automation.nextRunAt
-                                  ? ` · Next ${formatFullTime(automation.nextRunAt)}`
+                                  ? t("inbox.automations.nextRunSuffix", {
+                                      when: formatFullTime(automation.nextRunAt),
+                                    })
                                   : ""}
                                 {automation.latestFireAt
-                                  ? ` · Fired ${formatFullTime(automation.latestFireAt)}`
+                                  ? t("inbox.automations.firedSuffix", {
+                                      when: formatFullTime(automation.latestFireAt),
+                                    })
                                   : ""}
                               </div>
                               <div className="ibx-item-actions">
                                 {automation.kind === "forward" && (
                                   <ActionBtn
                                     size="sm"
-                                    label="Run now"
+                                    label={t("inbox.automations.runNow")}
                                     onClick={() =>
                                       void runAction(async () => {
                                         await window.electronAPI.runMailboxForward(automation.id);
@@ -4804,7 +4970,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                                 <ActionBtn
                                   size="sm"
                                   variant="ghost"
-                                  label="Remove"
+                                  label={t("inbox.automations.remove")}
                                   onClick={() =>
                                     void runAction(async () => {
                                       if (automation.kind === "rule") {
@@ -4826,14 +4992,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                             </div>
                           ))
                         ) : (
-                          <p className="ibx-hint">
-                            No automations are attached to this thread yet.
-                          </p>
+                          <p className="ibx-hint">{t("inbox.automations.empty")}</p>
                         )}
                         {snippets.length > 0 && (
                           <select
                             className="ibx-select ibx-item-actions"
-                            aria-label="Insert snippet"
+                            aria-label={t("inbox.automations.insertSnippetAria")}
                             defaultValue=""
                             onChange={(event) => {
                               const id = event.target.value;
@@ -4851,7 +5015,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                               }
                             }}
                           >
-                            <option value="">Insert snippet…</option>
+                            <option value="">
+                              {t("inbox.automations.insertSnippetPlaceholder")}
+                            </option>
                             {snippets.map((sn) => (
                               <option key={sn.id} value={sn.id}>
                                 {sn.shortcut}
@@ -4887,13 +5053,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             className="ibx-dialog"
             onClick={(event) => event.stopPropagation()}
           >
-            <h3 id="mailbox-label-similar-title">Saved view</h3>
-            <p className="ibx-dialog-sub">
-              Find threads like this one and keep them together in a view.
-            </p>
+            <h3 id="mailbox-label-similar-title">{t("inbox.savedView.title")}</h3>
+            <p className="ibx-dialog-sub">{t("inbox.savedView.subtitle")}</p>
             <div className="ibx-form">
               <label className="ibx-field">
-                <span>Name</span>
+                <span>{t("inbox.savedView.name")}</span>
                 <input
                   className="ibx-input"
                   value={labelSimilarName}
@@ -4904,7 +5068,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 />
               </label>
               <label className="ibx-field">
-                <span>Instructions</span>
+                <span>{t("inbox.savedView.instructions")}</span>
                 <textarea
                   className="ibx-textarea"
                   value={labelSimilarInstructions}
@@ -4922,18 +5086,18 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   checked={labelSimilarShowInInbox}
                   onChange={(event) => setLabelSimilarShowInInbox(event.target.checked)}
                 />
-                Show matching threads in the main inbox list
+                {t("inbox.savedView.showInInbox")}
               </label>
             </div>
             <div className="ibx-dialog-actions">
               <ActionBtn
-                label="Cancel"
+                label={t("inbox.common.cancel")}
                 variant="ghost"
                 disabled={labelSimilarBusy}
                 onClick={() => setLabelSimilarOpen(false)}
               />
               <ActionBtn
-                label="Preview matches"
+                label={t("inbox.savedView.previewMatches")}
                 disabled={labelSimilarBusy}
                 onClick={() =>
                   runAction(async () => {
@@ -4957,7 +5121,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 }
               />
               <ActionBtn
-                label="Save view"
+                label={t("inbox.savedView.saveView")}
                 variant="primary"
                 disabled={labelSimilarBusy || !labelSimilarPreviewIds.length}
                 onClick={() =>
@@ -4985,24 +5149,27 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             {labelSimilarRationale && <p className="ibx-dialog-note">{labelSimilarRationale}</p>}
             {labelSimilarPreviewIds.length > 0 && (
               <p className="ibx-dialog-note">
-                {labelSimilarPreviewIds.length} thread
-                {labelSimilarPreviewIds.length === 1 ? "" : "s"} will be linked to this view.
+                {labelSimilarPreviewIds.length === 1
+                  ? t("inbox.savedView.linkedCountOne", {
+                      count: labelSimilarPreviewIds.length,
+                    })
+                  : t("inbox.savedView.linkedCountMany", {
+                      count: labelSimilarPreviewIds.length,
+                    })}
               </p>
             )}
             {!labelSimilarBusy && !labelSimilarError && !labelSimilarDidPreview && (
               <p className="ibx-dialog-note">
-                Run Preview matches to find similar threads from your current mailbox (recent
-                slice). If none appear, try a clearer name and instructions.
+                {t("inbox.savedView.previewHint", {
+                  action: t("inbox.savedView.previewMatches"),
+                })}
               </p>
             )}
             {!labelSimilarBusy &&
               !labelSimilarError &&
               labelSimilarDidPreview &&
               labelSimilarPreviewIds.length === 0 && (
-                <p className="ibx-dialog-note">
-                  No similar threads in the current preview slice. Adjust instructions or sync more
-                  mail and try again.
-                </p>
+                <p className="ibx-dialog-note">{t("inbox.savedView.noMatches")}</p>
               )}
           </div>
         </div>
@@ -5021,11 +5188,11 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             className="ibx-dialog"
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <h3 id="mailbox-snippet-modal-title">New snippet</h3>
-            <p className="ibx-dialog-sub">Reusable text you can insert into replies.</p>
+            <h3 id="mailbox-snippet-modal-title">{t("inbox.automations.newSnippet")}</h3>
+            <p className="ibx-dialog-sub">{t("inbox.snippet.subtitle")}</p>
             <div className="ibx-form">
               <label className="ibx-field">
-                <span>Label</span>
+                <span>{t("inbox.snippet.label")}</span>
                 <input
                   className="ibx-input"
                   value={snippetShortcutDraft}
@@ -5033,7 +5200,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                 />
               </label>
               <label className="ibx-field">
-                <span>Body</span>
+                <span>{t("inbox.snippet.body")}</span>
                 <textarea
                   className="ibx-textarea"
                   value={snippetBodyDraft}
@@ -5044,12 +5211,12 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
             </div>
             <div className="ibx-dialog-actions">
               <ActionBtn
-                label="Cancel"
+                label={t("inbox.common.cancel")}
                 variant="ghost"
                 onClick={() => setSnippetModalOpen(false)}
               />
               <ActionBtn
-                label="Save"
+                label={t("inbox.common.save")}
                 variant="primary"
                 disabled={!snippetShortcutDraft.trim() || !snippetBodyDraft.trim()}
                 onClick={() => {

@@ -1,5 +1,9 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate, type Translator } from "../i18n/catalog";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { localizeOutcomeFollowUp, localizeOutcomeLabel } from "../utils/localized-status";
 import { getEffectiveTaskEventType } from "../utils/task-event-compat";
 import { ModalDialog } from "./ModalDialog";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -29,7 +33,11 @@ type TaskFeedItem = {
   kind: "log" | "tool" | "output" | "status";
 };
 
-function summarizeTaskEvent(event: TaskEvent): TaskFeedItem | null {
+function summarizeTaskEvent(
+  event: TaskEvent,
+  t: Translator,
+  language: SupportedLanguage,
+): TaskFeedItem | null {
   const type = getEffectiveTaskEventType(event);
   if (type === "log") {
     const msg = String((event.payload as Any)?.message || "").trim();
@@ -38,12 +46,12 @@ function summarizeTaskEvent(event: TaskEvent): TaskFeedItem | null {
   }
   if (type === "tool_call") {
     const tool = String((event.payload as Any)?.tool || "unknown");
-    return { text: `Using ${tool}`, kind: "tool" };
+    return { text: t("conversationFlow.toolLabels.usingTool", { name: tool }), kind: "tool" };
   }
   if (type === "file_created" || type === "artifact_created") {
     const path = String((event.payload as Any)?.path || "");
     const name = path.split("/").pop() || path;
-    return { text: `Created ${name}`, kind: "output" };
+    return { text: t("documentEditor.created", { name }), kind: "output" };
   }
   if (type === "task_status" || type === "task_completed") {
     const status = type === "task_completed" ? "completed" : String(event.payload?.status || "");
@@ -52,8 +60,13 @@ function summarizeTaskEvent(event: TaskEvent): TaskFeedItem | null {
     const outcome = classifyRunOutcome(snapshot);
     return {
       text: outcome.successful
-        ? "Edit applied successfully"
-        : [outcome.label, describeOutcomeFollowUp(snapshot, outcome)].filter(Boolean).join(" · "),
+        ? t("documentEditor.applied")
+        : [
+            localizeOutcomeLabel(language, outcome.label),
+            localizeOutcomeFollowUp(language, describeOutcomeFollowUp(snapshot, outcome)),
+          ]
+            .filter(Boolean)
+            .join(" · "),
       kind: "status",
     };
   }
@@ -75,6 +88,7 @@ export function DocumentEditorModal({
   initialFileActions,
   onClose,
 }: DocumentEditorModalProps) {
+  const { t, language } = useTranslation();
   const [session, setSession] = useState<DocumentEditorSession | null>(null);
   const [selection, setSelection] = useState<DocumentEditSelection | null>(null);
   const [instruction, setInstruction] = useState("");
@@ -108,7 +122,9 @@ export function DocumentEditorModal({
       setSession(result);
       setSelection(null);
     } catch (loadError: unknown) {
-      setError(ipcErrorMessage(loadError) || "Failed to open document editor");
+      setError(
+        ipcErrorMessage(loadError) || translate(getLanguage(), "documentEditor.openEditorFailed"),
+      );
     } finally {
       setLoading(false);
     }
@@ -179,10 +195,10 @@ export function DocumentEditorModal({
   const taskFeed = useMemo(
     () =>
       taskEvents
-        .map((event) => summarizeTaskEvent(event))
+        .map((event) => summarizeTaskEvent(event, t, language))
         .filter((value): value is TaskFeedItem => Boolean(value))
         .slice(-20),
-    [taskEvents],
+    [taskEvents, t, language],
   );
 
   useEffect(() => {
@@ -213,7 +229,11 @@ export function DocumentEditorModal({
       setActiveTask(task);
       setInstruction("");
     } catch (submitError: unknown) {
-      setError(submitError instanceof Error ? submitError.message : "Failed to start edit task");
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : translate(getLanguage(), "documentEditor.startEditFailed"),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -238,26 +258,29 @@ export function DocumentEditorModal({
           : await window.electronAPI.openFile(actionPath, workspacePath);
       setOpenError(message || null);
     } catch (reason) {
-      setOpenError(ipcErrorMessage(reason) || "Could not open this document.");
+      setOpenError(
+        ipcErrorMessage(reason) || translate(getLanguage(), "documentEditor.openFailed"),
+      );
     }
   };
   return createPortal(
     <div className="file-viewer-overlay" onClick={onClose}>
       <ModalDialog
         onClose={onClose}
-        aria-label="Document editor"
+        aria-label={t("documentEditor.modal")}
+        lang={language}
         className="document-editor-modal"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="document-editor-header">
           <div>
             <div className="document-editor-title">
-              {session?.currentFileName || "Document editor"}
+              {session?.currentFileName || t("documentEditor.modal")}
             </div>
             <div className="document-editor-subtitle">
               {session?.fileType === "pdf"
-                ? "Drag a region on the page and describe the change."
-                : "Drag across blocks to select a section and describe the change."}
+                ? t("documentEditor.selectPdf")
+                : t("documentEditor.selectDocx")}
             </div>
           </div>
           <div className="document-editor-header-actions">
@@ -265,12 +288,12 @@ export function DocumentEditorModal({
               className="file-viewer-action-btn"
               onClick={() => void openExternally()}
               disabled={!actionPath}
-              title="Open in external app"
+              title={t("documentEditor.openInApp")}
             >
-              Open
+              {t("artifactViewer.open")}
             </button>
             <button className="file-viewer-action-btn file-viewer-close-btn" onClick={onClose}>
-              Close
+              {t("artifactViewer.close")}
             </button>
           </div>
         </div>
@@ -284,7 +307,7 @@ export function DocumentEditorModal({
         <div className="document-editor-body">
           <div className="document-editor-main">
             {loading ? (
-              <div className="document-editor-empty">Loading document…</div>
+              <div className="document-editor-empty">{t("documentEditor.loadingModal")}</div>
             ) : error ? (
               <div className="document-editor-error">{error}</div>
             ) : session?.fileType === "pdf" && session.pdfDataBase64 ? (
@@ -301,13 +324,13 @@ export function DocumentEditorModal({
                 onSelectionChange={setSelection}
               />
             ) : (
-              <div className="document-editor-empty">This document is not editable inline.</div>
+              <div className="document-editor-empty">{t("documentEditor.notEditable")}</div>
             )}
           </div>
 
           <aside className="document-editor-sidebar">
             <div className="document-editor-panel">
-              <div className="document-editor-panel-title">Versions</div>
+              <div className="document-editor-panel-title">{t("documentEditor.versions")}</div>
               <div className="document-editor-versions">
                 {(session?.versions || []).map((version) => (
                   <button
@@ -323,22 +346,22 @@ export function DocumentEditorModal({
             </div>
 
             <div className="document-editor-panel">
-              <div className="document-editor-panel-title">Selection</div>
+              <div className="document-editor-panel-title">{t("documentEditor.selection")}</div>
               <div className="document-editor-selection-copy">
-                {selection?.excerpt || "Select a PDF region or DOCX blocks to begin."}
+                {selection?.excerpt || t("documentEditor.selectionHint")}
               </div>
             </div>
 
             {session?.fileType === "pdf" && session.pdfReviewSummary && (
               <div className="document-editor-panel">
-                <div className="document-editor-panel-title">PDF review</div>
+                <div className="document-editor-panel-title">{t("documentEditor.pdfReview")}</div>
                 <div className="document-editor-pdf-stats">
                   <div>
-                    <span>Pages</span>
+                    <span>{t("documentEditor.pages")}</span>
                     <strong>{session.pdfReviewSummary.pageCount}</strong>
                   </div>
                   <div>
-                    <span>Native</span>
+                    <span>{t("documentEditor.native")}</span>
                     <strong>{session.pdfReviewSummary.nativeTextPages}</strong>
                   </div>
                   <div>
@@ -347,7 +370,7 @@ export function DocumentEditorModal({
                   </div>
                   {session.pdfReviewSummary.extractionMode && (
                     <div>
-                      <span>Mode</span>
+                      <span>{t("documentEditor.mode")}</span>
                       <strong>{session.pdfReviewSummary.extractionMode}</strong>
                     </div>
                   )}
@@ -356,9 +379,9 @@ export function DocumentEditorModal({
                   {session.pdfReviewSummary.pages.slice(0, 4).map((page) => (
                     <div key={page.pageIndex} className="document-editor-pdf-page">
                       <div className="document-editor-pdf-page-label">
-                        Page {page.pageIndex + 1}
-                        {page.usedOcr ? " • OCR" : ""}
-                        {page.truncated ? " • text excerpt" : ""}
+                        {t("pdfPreview.page", { page: page.pageIndex + 1 })}
+                        {page.usedOcr ? t("documentEditor.ocrSuffix") : ""}
+                        {page.truncated ? t("documentEditor.excerptSuffix") : ""}
                       </div>
                       <div className="document-editor-pdf-page-text">{page.text}</div>
                     </div>
@@ -366,24 +389,24 @@ export function DocumentEditorModal({
                 </div>
                 {session.pdfReviewSummary.truncatedPages && (
                   <div className="document-editor-pdf-note">
-                    Preview limited to the first extracted pages.
+                    {t("documentEditor.truncatedPages")}
                   </div>
                 )}
                 {session.pdfReviewSummary.imageHeavy && (
-                  <div className="document-editor-pdf-note">
-                    Image-heavy PDF detected. OCR-first extraction was used when available.
-                  </div>
+                  <div className="document-editor-pdf-note">{t("documentEditor.imageHeavy")}</div>
                 )}
               </div>
             )}
 
             <div className="document-editor-panel">
-              <div className="document-editor-panel-title">Describe the change</div>
+              <div className="document-editor-panel-title">
+                {t("documentEditor.describeChange")}
+              </div>
               <textarea
                 className="document-editor-textarea"
                 value={instruction}
                 onChange={(event) => setInstruction(event.target.value)}
-                placeholder="Turn this section into a chart, rewrite the paragraph, tighten the language, update the title..."
+                placeholder={t("documentEditor.instructionPlaceholder")}
               />
               <button
                 type="button"
@@ -391,12 +414,12 @@ export function DocumentEditorModal({
                 onClick={() => void handleSubmit()}
                 disabled={!canSubmit || submitting}
               >
-                {submitting ? "Starting edit…" : "Apply edit"}
+                {submitting ? t("documentEditor.starting") : t("documentEditor.apply")}
               </button>
             </div>
 
             <div className="document-editor-panel">
-              <div className="document-editor-panel-title">Task timeline</div>
+              <div className="document-editor-panel-title">{t("documentEditor.timeline")}</div>
               {activeTask ? (
                 <>
                   <div className="document-editor-task-header">
@@ -414,8 +437,11 @@ export function DocumentEditorModal({
                     {taskFeed.length === 0 ? (
                       <div className="document-editor-task-item document-editor-task-item--status">
                         {outcome && outcome.exitCode !== null
-                          ? describeOutcomeFollowUp(activeTask, outcome) || outcome.label
-                          : "Waiting for updates…"}
+                          ? localizeOutcomeFollowUp(
+                              language,
+                              describeOutcomeFollowUp(activeTask, outcome),
+                            ) || localizeOutcomeLabel(language, outcome.label)
+                          : t("documentEditor.waiting")}
                       </div>
                     ) : (
                       taskFeed.map((item, index) => (
@@ -431,7 +457,7 @@ export function DocumentEditorModal({
                   </div>
                 </>
               ) : (
-                <div className="document-editor-task-empty">No edit task started yet.</div>
+                <div className="document-editor-task-empty">{t("documentEditor.noTask")}</div>
               )}
             </div>
           </aside>

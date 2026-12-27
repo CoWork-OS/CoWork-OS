@@ -1,4 +1,7 @@
 import { useLayoutEffect, useState } from "react";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { confirmLeaveArtifact } from "../utils/artifact-tabs";
 
 type Revision = string | number | null | undefined;
@@ -11,6 +14,7 @@ export function useArtifactRefresh(
   saving: boolean,
   onUnsavedChange?: (unsaved: boolean, saving?: boolean) => void,
 ) {
+  const { t, language } = useTranslation();
   const [loaded, setLoaded] = useState(incoming);
   const protectedEdit = unsaved || saving;
   useLayoutEffect(() => {
@@ -23,8 +27,8 @@ export function useArtifactRefresh(
   const changed = incoming != null && loaded !== incoming;
   const notice =
     changed && protectedEdit ? (
-      <div className="artifact-refresh-notice" role="status">
-        <span>The file changed on disk. Your edits are still here.</span>
+      <div className="artifact-refresh-notice" role="status" lang={language}>
+        <span>{t("artifactViewer.fileChanged")}</span>
         <button
           type="button"
           disabled={saving}
@@ -32,14 +36,11 @@ export function useArtifactRefresh(
             if (confirmLeaveArtifact(filePath, unsaved)) setLoaded(incoming);
           }}
         >
-          Reload file
+          {t("artifactViewer.reload")}
         </button>
       </div>
     ) : null;
   const confirmSave = () =>
-    !changed ||
-    window.confirm(
-      "This file changed since you opened it. Saving your edits may replace the newer changes. Save anyway?",
-    );
+    !changed || window.confirm(translate(getLanguage(), "artifactViewer.confirmSave"));
   return { loaded, notice, confirmSave };
 }

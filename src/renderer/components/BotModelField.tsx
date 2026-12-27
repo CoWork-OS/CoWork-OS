@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LLMModelInfo, LLMProviderType } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
 
 export interface BotModelValue {
   /** "" with an empty `modelKey`: the bot follows the default model. */
@@ -25,8 +26,9 @@ export function BotModelField({
   onChange: (value: BotModelValue) => void;
   disabled?: boolean;
 }) {
+  const { t, language } = useTranslation();
   const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [defaultLabel, setDefaultLabel] = useState("Default model");
+  const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [models, setModels] = useState<{ provider: string; list: LLMModelInfo[] } | null>(null);
 
   useEffect(() => {
@@ -40,7 +42,7 @@ export function BotModelField({
             .filter((provider) => provider.configured)
             .map((provider) => ({ type: provider.type, name: provider.name })),
         );
-        if (status.currentModel) setDefaultLabel(`Default model (${status.currentModel})`);
+        if (status.currentModel) setDefaultModel(status.currentModel);
       })
       .catch(() => {});
     return () => {
@@ -74,36 +76,40 @@ export function BotModelField({
   const knownProvider = providers.some((option) => option.type === provider);
 
   return (
-    <div className="bot-form-field">
+    <div className="bot-form-field" lang={language}>
       <span>
-        Model <small>optional</small>
+        {t("bots.model.label")} <small>{t("bots.common.optional")}</small>
       </span>
       <div className="bot-form-model">
         <select
-          aria-label="Model source"
+          aria-label={t("bots.model.sourceAria")}
           value={provider}
           disabled={disabled}
           onChange={(event) => onChange({ providerType: event.target.value, modelKey: "" })}
         >
-          <option value="">{defaultLabel}</option>
+          <option value="">
+            {defaultModel
+              ? t("bots.model.defaultWithCurrent", { model: defaultModel })
+              : t("bots.model.default")}
+          </option>
           {providers.map((option) => (
             <option key={option.type} value={option.type}>
               {option.name}
             </option>
           ))}
           {provider && !knownProvider && (
-            <option value={provider}>{provider} (not connected)</option>
+            <option value={provider}>{t("bots.model.notConnected", { provider })}</option>
           )}
         </select>
         {provider && (
           <select
-            aria-label="Model"
+            aria-label={t("bots.model.label")}
             value={value.modelKey}
             disabled={disabled}
             onChange={(event) => onChange({ providerType: provider, modelKey: event.target.value })}
           >
             <option value="" disabled>
-              {models?.provider === provider ? "Choose a model" : "Loading models…"}
+              {models?.provider === provider ? t("bots.model.choose") : t("bots.model.loading")}
             </option>
             {options.map((model) => (
               <option key={model.key} value={model.key}>
@@ -113,9 +119,7 @@ export function BotModelField({
           </select>
         )}
       </div>
-      <small className="bot-form-hint">
-        Used in all of this bot's conversations. A conversation can still pick its own model.
-      </small>
+      <small className="bot-form-hint">{t("bots.model.hint")}</small>
     </div>
   );
 }

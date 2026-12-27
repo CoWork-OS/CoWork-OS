@@ -1,4 +1,6 @@
 import type { PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 export type PdfTextItem = {
   str: string;
@@ -31,7 +33,13 @@ export function createPdfDocumentRenderer({
   let loadingTask: PDFDocumentLoadingTask | null = null;
   const renderTasks = new Set<RenderTask>();
   const reportError = (error: unknown) => {
-    if (!disposed) onError(error instanceof Error ? error.message : "Failed to render PDF");
+    if (!disposed) {
+      onError(
+        error instanceof Error
+          ? error.message
+          : translate(getLanguage(), "pdfPreview.renderFailed"),
+      );
+    }
   };
   const destroyDocument = () => {
     const task = loadingTask;
@@ -76,7 +84,9 @@ export function createPdfDocumentRenderer({
             let renderTask: RenderTask | null = null;
             try {
               const context = canvas.getContext("2d");
-              if (!context) throw new Error("Could not create a canvas for the PDF preview.");
+              if (!context) {
+                throw new Error(translate(getLanguage(), "pdfPreview.canvasFailed"));
+              }
               const pixelRatio = window.devicePixelRatio || 1;
               canvas.width = Math.floor(viewport.width * pixelRatio);
               canvas.height = Math.floor(viewport.height * pixelRatio);

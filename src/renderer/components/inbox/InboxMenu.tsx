@@ -10,6 +10,7 @@ export function Popover({
   placement = "down",
   className,
   anchorClassName,
+  lang,
 }: {
   trigger: (state: { open: boolean; toggle: () => void }) => ReactNode;
   children: (close: () => void) => ReactNode;
@@ -17,6 +18,8 @@ export function Popover({
   placement?: "down" | "up";
   className?: string;
   anchorClassName?: string;
+  /** Language of the translated chrome, applied to the anchor region. */
+  lang?: string;
 }) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -42,6 +45,7 @@ export function Popover({
     <div
       ref={anchorRef}
       className={["ibx-pop-anchor", anchorClassName || ""].filter(Boolean).join(" ")}
+      lang={lang}
     >
       {trigger({ open, toggle: () => setOpen((current) => !current) })}
       {open && (

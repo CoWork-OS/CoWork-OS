@@ -11,6 +11,9 @@ import {
   type PersonalAppsAPI,
 } from "../../../shared/personal-apps";
 import { AppError, useAppOperation } from "./PersonalAppForms";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type PersonalAppGmailAPI = Pick<
   PersonalAppsAPI,
@@ -47,7 +50,8 @@ export async function confirmPersonalAppGmailDraft(
   scope: ReceiptScope,
   review: PersonalAppGmailReview,
 ) {
-  if (review.status !== "ready") throw new Error("This draft has no pending approval.");
+  if (review.status !== "ready")
+    throw new Error(translate(getLanguage(), "personalApps.gmail.noPendingApproval"));
   try {
     const receipt = await api.createGmailDraft({
       workspaceId: scope.workspaceId,
@@ -73,23 +77,24 @@ export async function confirmPersonalAppGmailDraft(
 }
 
 function GoogleDraftSettings({ onClose }: { onClose: () => void }) {
+  const { t, language } = useTranslation();
   return createPortal(
-    <div className="mcp-modal-overlay">
+    <div className="mcp-modal-overlay" lang={language}>
       <ModalDialog
         className="cm-integration-modal"
-        aria-label="Google Workspace settings"
+        aria-label={t("personalApps.gmail.settingsAria")}
         onClose={onClose}
       >
         <header className="cm-detail-header">
           <div className="cm-detail-title">
-            <h2>Google Workspace</h2>
+            <h2>{t("personalApps.gmail.settingsTitle")}</h2>
           </div>
           <button className="button-secondary" onClick={onClose}>
-            Back to draft
+            {t("personalApps.gmail.backToDraft")}
           </button>
         </header>
         <div className="cm-integration-modal-body">
-          <Suspense fallback={<p role="status">Opening Google Workspace settings…</p>}>
+          <Suspense fallback={<p role="status">{t("personalApps.gmail.openingSettings")}</p>}>
             <GoogleWorkspaceSettings />
           </Suspense>
         </div>
@@ -117,70 +122,70 @@ export function GmailDraftReviewDetails({
   onClose: () => void;
 }) {
   const [outcome, setOutcome] = useState<"found" | "not_found" | "">("");
+  const { t, language } = useTranslation();
   const ready = review.status === "ready";
   const created = review.status === "created";
   return (
-    <section className="pa-box pa-stack" aria-label="Gmail draft review">
-      <h3>{ready ? "Review Gmail draft" : "Gmail draft receipt"}</h3>
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.gmail.reviewAria")}
+      lang={language}
+    >
+      <h3>
+        {ready ? t("personalApps.gmail.reviewHeading") : t("personalApps.gmail.receiptHeading")}
+      </h3>
       {created && (
         <p className="pa-gmail-status" role="status">
           <Check size={16} />
-          Draft created in Gmail.
+          {t("personalApps.gmail.created")}
         </p>
       )}
       {review.status === "resolved" && (
         <p role="status">
           {review.resolution === "found"
-            ? "You reported finding this draft in Gmail."
-            : "You reported that the draft was missing in Gmail."}
+            ? t("personalApps.gmail.reportedFound")
+            : t("personalApps.gmail.reportedMissing")}
         </p>
       )}
-      {review.status === "pending" && (
-        <p role="status">Draft creation is in progress. You can check its status.</p>
-      )}
-      {review.status === "unknown" && (
-        <p role="status">
-          Gmail may have created this draft. Check the account’s Drafts folder before taking any
-          further action.
-        </p>
-      )}
+      {review.status === "pending" && <p role="status">{t("personalApps.gmail.pending")}</p>}
+      {review.status === "unknown" && <p role="status">{t("personalApps.gmail.unknown")}</p>}
       <dl className="pa-gmail-envelope">
-        <dt>Gmail account</dt>
+        <dt>{t("personalApps.gmail.account")}</dt>
         <dd>{review.accountEmail}</dd>
-        <dt>Recipient</dt>
-        <dd>{review.to || "No recipient"}</dd>
-        <dt>Subject</dt>
-        <dd>{review.subject || "(No subject)"}</dd>
+        <dt>{t("personalApps.gmail.recipient")}</dt>
+        <dd>{review.to || t("personalApps.gmail.noRecipient")}</dd>
+        <dt>{t("personalApps.gmail.subject")}</dt>
+        <dd>{review.subject || t("personalApps.gmail.noSubject")}</dd>
         {created && review.draftId && (
           <>
-            <dt>Draft ID</dt>
+            <dt>{t("personalApps.gmail.draftId")}</dt>
             <dd>{review.draftId}</dd>
           </>
         )}
       </dl>
       <div>
-        <h4 className="pa-message-label">Message</h4>
+        <h4 className="pa-message-label">{t("personalApps.gmail.message")}</h4>
         <div className="pa-review-message">{review.body}</div>
       </div>
       {review.status === "unknown" && (
         <details className="pa-action-mapping">
-          <summary>Record what I found in Gmail</summary>
+          <summary>{t("personalApps.gmail.recordFoundSummary")}</summary>
           <div className="pa-stack">
             <label className="pa-label">
-              After checking the Drafts folder for {review.accountEmail}
+              {t("personalApps.gmail.checkedFolderFor", { account: review.accountEmail })}
               <select
                 disabled={busy}
                 value={outcome}
                 onChange={(e) => setOutcome(e.target.value as typeof outcome)}
               >
-                <option value="">Choose the result of your check…</option>
-                <option value="found">I found this draft</option>
-                <option value="not_found">I checked and found no matching draft</option>
+                <option value="">{t("personalApps.gmail.chooseOutcome")}</option>
+                <option value="found">{t("personalApps.gmail.outcomeFound")}</option>
+                <option value="not_found">{t("personalApps.gmail.outcomeNotFound")}</option>
               </select>
             </label>
             <div>
               <button disabled={busy || !outcome} onClick={() => outcome && onResolve(outcome)}>
-                Record my check
+                {t("personalApps.gmail.recordCheck")}
               </button>
             </div>
           </div>
@@ -191,26 +196,26 @@ export function GmailDraftReviewDetails({
           <>
             <button className="pa-primary" disabled={busy} onClick={onCreate}>
               <Mail size={15} />
-              Create Gmail draft
+              {t("personalApps.gmail.createDraft")}
             </button>
             <button disabled={busy} onClick={onEdit}>
-              Edit draft
+              {t("personalApps.gmail.editDraft")}
             </button>
           </>
         )}
         {(created || review.status === "resolved") && (
           <button onClick={onEdit} disabled={busy}>
-            New draft
+            {t("personalApps.gmail.newDraft")}
           </button>
         )}
         {(review.status === "unknown" || review.status === "pending") && (
           <button disabled={busy} onClick={onRefresh}>
             <RefreshCw size={14} />
-            Check draft status
+            {t("personalApps.gmail.checkStatus")}
           </button>
         )}
         <button disabled={busy} onClick={onClose}>
-          {ready ? "Cancel" : "Close"}
+          {ready ? t("personalApps.common.cancel") : t("personalApps.common.close")}
         </button>
       </div>
     </section>
@@ -239,6 +244,7 @@ export function PersonalAppGmailDraft({
   const [draft, setDraft] = useState(() => renderPersonalAppGmailDraft(action, row.values));
   const [review, setReview] = useState<PersonalAppGmailReview | null>(null);
   const { busy, error, run, clearError } = useAppOperation();
+  const { t, language } = useTranslation();
   const { workspaceId, id: appId, revision: expectedRevision } = app;
   useEffect(() => {
     if (!api || settingsOpen) return;
@@ -276,21 +282,18 @@ export function PersonalAppGmailDraft({
 
   if (!api)
     return (
-      <section className="pa-box pa-stack">
-        <h3>Gmail draft preview</h3>
-        <p>
-          After installation, choose a connected account and review the draft before creating it in
-          Gmail.
-        </p>
+      <section className="pa-box pa-stack" lang={language}>
+        <h3>{t("personalApps.gmail.previewHeading")}</h3>
+        <p>{t("personalApps.gmail.previewBody")}</p>
         <dl className="pa-gmail-envelope">
-          <dt>Recipient</dt>
-          <dd>{draft.to || "Choose at review"}</dd>
-          <dt>Subject</dt>
-          <dd>{draft.subject || "(No subject)"}</dd>
+          <dt>{t("personalApps.gmail.recipient")}</dt>
+          <dd>{draft.to || t("personalApps.gmail.chooseAtReview")}</dd>
+          <dt>{t("personalApps.gmail.subject")}</dt>
+          <dd>{draft.subject || t("personalApps.gmail.noSubject")}</dd>
         </dl>
         <div className="pa-review-message">{draft.body}</div>
         <div>
-          <button onClick={onClose}>Close preview</button>
+          <button onClick={onClose}>{t("personalApps.gmail.closePreview")}</button>
         </div>
       </section>
     );
@@ -364,7 +367,7 @@ export function PersonalAppGmailDraft({
       }
     >
       <Settings size={14} />
-      Open Google Workspace settings
+      {t("personalApps.gmail.openSettings")}
     </button>
   );
 
@@ -380,7 +383,8 @@ export function PersonalAppGmailDraft({
           onRefresh={() =>
             void run(async () => {
               const latest = await api.latestGmailReceipt({ ...scope, reviewId: review.reviewId });
-              if (!latest) throw new Error("This local draft receipt is unavailable.");
+              if (!latest)
+                throw new Error(translate(getLanguage(), "personalApps.gmail.receiptUnavailable"));
               setReview(latest);
             })
           }
@@ -409,25 +413,29 @@ export function PersonalAppGmailDraft({
     );
 
   return (
-    <section className="pa-box pa-stack" aria-label="Prepare Gmail draft">
-      <h3>Prepare Gmail draft</h3>
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.gmail.prepareAria")}
+      lang={language}
+    >
+      <h3>{t("personalApps.gmail.prepareHeading")}</h3>
       {accountError || accounts?.length === 0 ? (
         <>
           <AppError>{accountError}</AppError>
-          {!accountError && (
-            <p>Connect a Google Workspace account with permission to create Gmail drafts.</p>
-          )}
+          {!accountError && <p>{t("personalApps.gmail.connectAccount")}</p>}
           <div className="pa-actions">
             {settingsButton}
-            <button onClick={() => setRefresh((n) => n + 1)}>Check again</button>
-            <button onClick={onClose}>Cancel</button>
+            <button onClick={() => setRefresh((n) => n + 1)}>
+              {t("personalApps.gmail.checkAgain")}
+            </button>
+            <button onClick={onClose}>{t("personalApps.common.cancel")}</button>
           </div>
         </>
       ) : accounts === null ? (
         <>
-          <p role="status">Loading Gmail action…</p>
+          <p role="status">{t("personalApps.gmail.loadingAction")}</p>
           <div>
-            <button onClick={onClose}>Cancel</button>
+            <button onClick={onClose}>{t("personalApps.common.cancel")}</button>
           </div>
         </>
       ) : (
@@ -440,13 +448,13 @@ export function PersonalAppGmailDraft({
         >
           <fieldset className="pa-form-fields" disabled={busy}>
             <label className="pa-label">
-              Gmail account
+              {t("personalApps.gmail.accountLabel")}
               <select
                 required
                 value={accountEmail}
                 onChange={(event) => setAccountEmail(event.target.value)}
               >
-                <option value="">Choose account…</option>
+                <option value="">{t("personalApps.gmail.chooseAccount")}</option>
                 {accounts.map((account) => (
                   <option key={account.email} value={account.email}>
                     {account.email}
@@ -455,17 +463,17 @@ export function PersonalAppGmailDraft({
               </select>
             </label>
             <label className="pa-label">
-              Recipient
+              {t("personalApps.gmail.recipientLabel")}
               <input
                 type="email"
-                placeholder="Optional"
+                placeholder={t("personalApps.gmail.optional")}
                 value={draft.to}
                 onChange={(event) => setDraft({ ...draft, to: event.target.value })}
               />
             </label>
           </fieldset>
           <label className="pa-label">
-            Subject
+            {t("personalApps.gmail.subjectLabel")}
             <input
               value={draft.subject}
               maxLength={500}
@@ -474,7 +482,7 @@ export function PersonalAppGmailDraft({
             />
           </label>
           <label className="pa-label">
-            Message
+            {t("personalApps.gmail.messageLabel")}
             <textarea
               rows={5}
               value={draft.body}
@@ -488,10 +496,10 @@ export function PersonalAppGmailDraft({
           {connectionError && <div>{settingsButton}</div>}
           <div className="pa-actions">
             <button className="pa-primary" disabled={busy || !accountEmail || !draft.body.trim()}>
-              {busy ? "Preparing…" : "Review Gmail draft"}
+              {busy ? t("personalApps.gmail.preparing") : t("personalApps.gmail.reviewDraft")}
             </button>
             <button type="button" disabled={busy} onClick={onClose}>
-              Cancel
+              {t("personalApps.common.cancel")}
             </button>
           </div>
         </form>

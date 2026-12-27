@@ -11,6 +11,9 @@ import {
   type PersonalAppsAPI,
 } from "../../../shared/personal-apps";
 import { AppError, useAppOperation } from "./PersonalAppForms";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type ReminderAPI = Pick<
   PersonalAppsAPI,
@@ -59,6 +62,7 @@ export function PersonalAppReminders({
   const [reload, setReload] = useState(0);
   const firstInput = useRef<HTMLInputElement>(null);
   const { busy, error, run, clearError } = useAppOperation();
+  const { t, language } = useTranslation();
   const { id: appId, workspaceId, revision: appRevision } = app;
   const rowId = row.id;
   const actions = app.definition.actions.filter((action) => action.type === "reminder");
@@ -113,13 +117,17 @@ export function PersonalAppReminders({
     });
   const dueAt = editor ? reminderDueAt(editor.date, editor.time) : null;
   return (
-    <section className="pa-box pa-stack" aria-label="Record reminders">
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.reminders.aria")}
+      lang={language}
+    >
       <div className="pa-heading">
-        <h3>Reminders</h3>
+        <h3>{t("personalApps.reminders.title")}</h3>
         <div className="pa-actions">
           {api && (
             <button disabled={busy} onClick={() => start()}>
-              <Bell size={14} /> Add reminder
+              <Bell size={14} /> {t("personalApps.reminders.add")}
             </button>
           )}
           {actions.map((action) => (
@@ -133,22 +141,29 @@ export function PersonalAppReminders({
       <AppError>{loadError || error}</AppError>
       {loadError && (
         <div>
-          <button onClick={() => setReload((count) => count + 1)}>Retry reminders</button>
+          <button onClick={() => setReload((count) => count + 1)}>
+            {t("personalApps.reminders.retry")}
+          </button>
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
       {editor && (
         <form
           className="pa-stack"
-          aria-label={editor.revision ? "Edit reminder" : "Schedule reminder"}
+          aria-label={
+            editor.revision
+              ? t("personalApps.reminders.formAriaEdit")
+              : t("personalApps.reminders.formAriaSchedule")
+          }
           onSubmit={(event) => {
             event.preventDefault();
             if (!api) return;
             const intent = editor;
             void run(async () => {
               if (dueAt === null)
-                throw new Error("Choose a date and time that exists in your local time zone.");
-              if (dueAt <= Date.now()) throw new Error("Choose a time in the future.");
+                throw new Error(translate(getLanguage(), "personalApps.reminders.invalidTime"));
+              if (dueAt <= Date.now())
+                throw new Error(translate(getLanguage(), "personalApps.reminders.futureTime"));
               await api.saveReminder({
                 ...scope,
                 id: intent.id,
@@ -161,18 +176,25 @@ export function PersonalAppReminders({
               });
               setEditor(null);
               setReload((count) => count + 1);
-              setNotice(intent.revision ? "Reminder updated." : "Reminder scheduled.");
+              setNotice(
+                translate(
+                  getLanguage(),
+                  intent.revision
+                    ? "personalApps.reminders.updatedNotice"
+                    : "personalApps.reminders.scheduledNotice",
+                ),
+              );
             });
           }}
         >
           <p>
             {api
-              ? `CoWork will notify you once. Times are shown in ${timeZone}.`
-              : "Install this app to schedule a notification."}
+              ? t("personalApps.reminders.notifyOnce", { timeZone })
+              : t("personalApps.reminders.installToSchedule")}
           </p>
           <fieldset className="pa-form-fields" disabled={busy}>
             <label className="pa-label">
-              Date
+              {t("personalApps.reminders.dateLabel")}
               <input
                 ref={firstInput}
                 type="date"
@@ -182,7 +204,7 @@ export function PersonalAppReminders({
               />
             </label>
             <label className="pa-label">
-              Time
+              {t("personalApps.reminders.timeLabel")}
               <input
                 type="time"
                 required
@@ -192,7 +214,7 @@ export function PersonalAppReminders({
             </label>
           </fieldset>
           <label className="pa-label">
-            Reminder message
+            {t("personalApps.reminders.messageLabel")}
             <textarea
               required
               disabled={busy}
@@ -202,7 +224,9 @@ export function PersonalAppReminders({
               onChange={(event) => setEditor({ ...editor, message: event.target.value })}
             />
           </label>
-          {dueAt !== null && <p>Notification time · {timeLabel(dueAt)}</p>}
+          {dueAt !== null && (
+            <p>{t("personalApps.reminders.notificationTime", { time: timeLabel(dueAt) })}</p>
+          )}
           <div className="pa-actions">
             {api && (
               <button
@@ -210,7 +234,9 @@ export function PersonalAppReminders({
                 className="pa-primary"
                 disabled={busy || !editor.message.trim()}
               >
-                {editor.revision ? "Save changes" : "Schedule reminder"}
+                {editor.revision
+                  ? t("personalApps.reminders.saveChanges")
+                  : t("personalApps.reminders.formAriaSchedule")}
               </button>
             )}
             <button
@@ -221,7 +247,9 @@ export function PersonalAppReminders({
                 clearError();
               }}
             >
-              {api ? "Discard changes" : "Close preview"}
+              {api
+                ? t("personalApps.reminders.discardChanges")
+                : t("personalApps.reminders.closePreview")}
             </button>
           </div>
         </form>
@@ -234,10 +262,10 @@ export function PersonalAppReminders({
                 <strong>{item.message}</strong>
                 <div className="pa-status">
                   {item.status === "scheduled"
-                    ? "Scheduled"
+                    ? t("personalApps.reminders.statusScheduled")
                     : item.status === "delivered"
-                      ? "Delivered"
-                      : "Cancelled"}{" "}
+                      ? t("personalApps.reminders.statusDelivered")
+                      : t("personalApps.reminders.statusCancelled")}{" "}
                   · {timeLabel(item.dueAt)}
                 </div>
               </div>
@@ -245,7 +273,7 @@ export function PersonalAppReminders({
                 <div className="pa-actions">
                   <button
                     disabled={busy}
-                    aria-label={`Edit reminder: ${item.message}`}
+                    aria-label={t("personalApps.reminders.editAria", { message: item.message })}
                     onClick={() => {
                       clearError();
                       setNotice("");
@@ -260,11 +288,11 @@ export function PersonalAppReminders({
                       });
                     }}
                   >
-                    Edit
+                    {t("personalApps.records.edit")}
                   </button>
                   <button
                     disabled={busy}
-                    aria-label={`Cancel reminder: ${item.message}`}
+                    aria-label={t("personalApps.reminders.cancelAria", { message: item.message })}
                     onClick={() =>
                       void run(async () => {
                         await api.cancelReminder({
@@ -274,11 +302,13 @@ export function PersonalAppReminders({
                         });
                         if (editor?.id === item.id) setEditor(null);
                         setReload((count) => count + 1);
-                        setNotice("Reminder cancelled.");
+                        setNotice(
+                          translate(getLanguage(), "personalApps.reminders.cancelledNotice"),
+                        );
                       })
                     }
                   >
-                    Cancel reminder
+                    {t("personalApps.reminders.cancel")}
                   </button>
                 </div>
               )}

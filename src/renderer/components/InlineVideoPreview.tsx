@@ -1,3 +1,6 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { useEffect, useRef, useState } from "react";
 import type { FileViewerResult } from "../../electron/preload";
 import { usePreviewFileReader } from "../utils/preview-files";
@@ -26,11 +29,14 @@ export function InlineVideoPreview({
   onOpenViewer,
 }: InlineVideoPreviewProps) {
   const readFile = usePreviewFileReader();
+  const { t, language } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<
+    string | { key: "inlinePreview.playbackFailed" | "inlinePreview.videoMediaFailed" } | null
+  >(null);
   const urlReadAtRef = useRef(0);
   const renewingRef = useRef(false);
 
@@ -46,18 +52,22 @@ export function InlineVideoPreview({
         const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
-          setError(response.error || "Failed to load video preview");
+          setError(response.error || translate(getLanguage(), "inlinePreview.videoLoadFailed"));
           return;
         }
         if (response.data.fileType !== "video" || !response.data.playbackUrl) {
-          setError("File is not a previewable video.");
+          setError(translate(getLanguage(), "inlinePreview.videoUnsupported"));
           return;
         }
         urlReadAtRef.current = Date.now();
         setResult(response.data);
       } catch (e: unknown) {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : "Failed to load video preview");
+        setError(
+          e instanceof Error
+            ? e.message
+            : translate(getLanguage(), "inlinePreview.videoLoadFailed"),
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -115,12 +125,16 @@ export function InlineVideoPreview({
     const resolvedUrl = createVideoObjectUrl(nextUrl);
     if (!resolvedUrl) {
       setPlaybackUrl(null);
-      setError("Failed to prepare video playback.");
+      setError({ key: "inlinePreview.playbackFailed" });
       return;
     }
 
     setPlaybackUrl(resolvedUrl);
-    setError((current) => (current === "Failed to prepare video playback." ? null : current));
+    setError((current) =>
+      typeof current === "object" && current?.key === "inlinePreview.playbackFailed"
+        ? null
+        : current,
+    );
 
     return () => {
       if (resolvedUrl !== nextUrl) {
@@ -169,10 +183,18 @@ export function InlineVideoPreview({
   const displayTitle = title || result?.fileName || filePath.split("/").pop() || filePath;
 
   return (
-    <div className={`inline-video-preview ${className}`.trim()}>
-      {loading && <div className="inline-video-loading" role="status" aria-label="Loading video" />}
+    <div lang={language} className={`inline-video-preview ${className}`.trim()}>
+      {loading && (
+        <div
+          className="inline-video-loading"
+          role="status"
+          aria-label={t("inlinePreview.videoLoading")}
+        />
+      )}
 
-      {!loading && error && <div className="inline-video-error">{error}</div>}
+      {!loading && error && (
+        <div className="inline-video-error">{typeof error === "string" ? error : t(error.key)}</div>
+      )}
 
       {!loading && !error && playbackUrl && (
         <InlineVideoPlayer
@@ -185,11 +207,13 @@ export function InlineVideoPreview({
           onExpand={() => void handleOpen()}
           onLoaded={() =>
             setError((current) =>
-              current === "This video failed to load in the app preview." ? null : current,
+              typeof current === "object" && current?.key === "inlinePreview.videoMediaFailed"
+                ? null
+                : current,
             )
           }
           renewUrl={renewUrl}
-          onError={() => setError("This video failed to load in the app preview.")}
+          onError={() => setError({ key: "inlinePreview.videoMediaFailed" })}
         />
       )}
     </div>

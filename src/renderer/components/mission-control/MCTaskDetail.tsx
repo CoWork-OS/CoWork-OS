@@ -13,6 +13,9 @@ import type {
   UnifiedRecallResult,
   UnifiedRecallSourceType,
 } from "../../../shared/types";
+import { useTranslation } from "../../i18n/useTranslation";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import type { SupportedLanguage } from "../../i18n";
 
 interface MCTaskDetailProps {
   onOpenTask?: (id: string) => void;
@@ -20,42 +23,52 @@ interface MCTaskDetailProps {
   taskId: string;
 }
 
-const UNIFIED_RECALL_SOURCES: Array<{ value: UnifiedRecallSourceType; label: string }> = [
-  { value: "task", label: "Tasks" },
-  { value: "message", label: "Messages" },
-  { value: "conversation", label: "Conversation" },
-  { value: "file", label: "Files" },
-  { value: "workspace_note", label: "Workspace notes" },
-  { value: "memory", label: "Memory" },
-  { value: "screen_context", label: "Screen context" },
-  { value: "knowledge_graph", label: "Knowledge graph" },
+const UNIFIED_RECALL_SOURCES: Array<{
+  value: UnifiedRecallSourceType;
+  labelKey: CatalogStringKey;
+}> = [
+  { value: "task", labelKey: "missionControl.recall.tasks" },
+  { value: "message", labelKey: "missionControl.recall.messages" },
+  { value: "conversation", labelKey: "missionControl.recall.conversation" },
+  { value: "file", labelKey: "missionControl.recall.files" },
+  { value: "workspace_note", labelKey: "missionControl.recall.workspaceNotes" },
+  { value: "memory", labelKey: "missionControl.recall.memory" },
+  { value: "screen_context", labelKey: "missionControl.recall.screenContext" },
+  { value: "knowledge_graph", labelKey: "missionControl.recall.knowledgeGraph" },
 ];
 
-const ESTIMATE_OPTIONS = [
-  { value: "", label: "No estimate" },
-  { value: "15", label: "15 min" },
-  { value: "30", label: "30 min" },
-  { value: "60", label: "1 hour" },
-  { value: "120", label: "2 hours" },
-  { value: "240", label: "4 hours" },
-  { value: "480", label: "1 day" },
-  { value: "960", label: "2 days" },
-  { value: "2400", label: "1 week" },
+const ESTIMATE_OPTIONS: Array<{ value: string; labelKey: CatalogStringKey }> = [
+  { value: "", labelKey: "missionControl.taskDetail.noEstimate" },
+  { value: "15", labelKey: "missionControl.taskDetail.estimate15Min" },
+  { value: "30", labelKey: "missionControl.taskDetail.estimate30Min" },
+  { value: "60", labelKey: "missionControl.taskDetail.estimate1Hour" },
+  { value: "120", labelKey: "missionControl.taskDetail.estimate2Hours" },
+  { value: "240", labelKey: "missionControl.taskDetail.estimate4Hours" },
+  { value: "480", labelKey: "missionControl.taskDetail.estimate1Day" },
+  { value: "960", labelKey: "missionControl.taskDetail.estimate2Days" },
+  { value: "2400", labelKey: "missionControl.taskDetail.estimate1Week" },
 ];
+
+/** Localized labels for the hook-computed agent status identifiers (also used as CSS classes). */
+const AGENT_STATUS_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  working: "missionControl.agentStatus.working",
+  idle: "missionControl.agentStatus.idle",
+  offline: "missionControl.agentStatus.offline",
+};
 
 function statusTone(status: string): string {
   return `status-${status.replace(/[^a-z0-9_-]/gi, "-")}`;
 }
 
-function renderEvidenceLabel(ref: EvidenceRef): string {
+function renderEvidenceLabel(ref: EvidenceRef, language: SupportedLanguage): string {
   const prefix =
     ref.sourceType === "file"
-      ? "File"
+      ? translate(language, "missionControl.evidence.file")
       : ref.sourceType === "url"
-        ? "Link"
+        ? translate(language, "missionControl.evidence.link")
         : ref.sourceType === "screen_context"
-          ? "Screen context"
-          : "Evidence";
+          ? translate(language, "missionControl.evidence.screenContext")
+          : translate(language, "missionControl.evidence.evidence");
   return ref.snippet ? `${prefix}: ${ref.snippet}` : `${prefix}: ${ref.sourceUrlOrPath}`;
 }
 
@@ -88,10 +101,10 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
     postingComment,
     handlePostComment,
     formatRelativeTime,
-    agentContext,
     isAllWorkspacesSelected,
     getWorkspaceName,
   } = data;
+  const { t, language } = useTranslation();
 
   const task = tasks.find((t) => t.id === taskId);
   const [learningProgress, setLearningProgress] = useState<TaskLearningProgress[]>([]);
@@ -114,21 +127,39 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
     setHandoffStatus(null);
     try {
       const result = await window.electronAPI.exportSessionHandoff({ taskId: task.id });
-      const files = result.artifactsCopied === 1 ? "1 file" : `${result.artifactsCopied} files`;
-      const notes = result.warnings.length > 0 ? `, ${result.warnings.length} note(s) inside` : "";
+      // Resolve copy when the async notice is emitted, not at module load.
+      const files =
+        result.artifactsCopied === 1
+          ? translate(language, "missionControl.taskDetail.handoffOneFile")
+          : translate(language, "missionControl.taskDetail.handoffFiles", {
+              count: result.artifactsCopied,
+            });
+      const notes =
+        result.warnings.length > 0
+          ? translate(language, "missionControl.taskDetail.handoffNotes", {
+              count: result.warnings.length,
+            })
+          : "";
       setHandoffStatus({
         ok: true,
-        text: `Handoff saved to ${result.packageDir} (${files}${notes}).`,
+        text: translate(language, "missionControl.taskDetail.handoffSaved", {
+          dir: result.packageDir,
+          files,
+          notes,
+        }),
       });
     } catch (error) {
       setHandoffStatus({
         ok: false,
-        text: error instanceof Error ? error.message : "Could not export the handoff.",
+        text:
+          error instanceof Error
+            ? error.message
+            : translate(language, "missionControl.taskDetail.handoffFailed"),
       });
     } finally {
       setHandoffExporting(false);
     }
-  }, [task?.id]);
+  }, [task?.id, language]);
 
   const loadLearningProgress = useCallback(async () => {
     if (!task?.id || !window.electronAPI?.getTaskLearningProgress) return;
@@ -139,11 +170,11 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
       setLearningError(null);
     } catch (error) {
       console.error("Failed to load task learning progress:", error);
-      setLearningError("Unable to load learning progress.");
+      setLearningError(translate(language, "missionControl.taskDetail.learningError"));
     } finally {
       setLearningLoading(false);
     }
-  }, [task?.id]);
+  }, [task?.id, language]);
 
   const loadRecall = useCallback(async () => {
     if (!window.electronAPI?.queryUnifiedRecall) return;
@@ -166,11 +197,11 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
       setRecallError(null);
     } catch (error) {
       console.error("Failed to query unified recall:", error);
-      setRecallError("Unable to search CoWork memory.");
+      setRecallError(translate(language, "missionControl.taskDetail.searchError"));
     } finally {
       setRecallLoading(false);
     }
-  }, [recallQuery, recallSource, taskWorkspaceId]);
+  }, [recallQuery, recallSource, taskWorkspaceId, language]);
 
   useEffect(() => {
     void loadLearningProgress();
@@ -195,7 +226,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
     return unsubscribe;
   }, [task?.id]);
 
-  if (!task) return <div className="mc-v2-empty">{agentContext.getUiCopy("mcTaskEmpty")}</div>;
+  if (!task) return <div className="mc-v2-empty">{t("missionControl.taskDetail.empty")}</div>;
 
   const visibleLearningProgress = [...learningProgress].sort(
     (a, b) => b.completedAt - a.completedAt,
@@ -212,10 +243,12 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
   const estimate = formatTaskEstimate(task.estimatedMinutes);
   const stale = isTaskStale(task);
   const terminal = isTaskTerminal(task);
-  const result = missionTaskStatus(task);
+  const result = missionTaskStatus(task, language);
   const nextMissionColumn = getTaskNextMissionColumn(task);
-  const nextMissionLabel =
-    BOARD_COLUMNS.find((column) => column.id === nextMissionColumn)?.label || "Done";
+  const nextMissionLabel = t(
+    BOARD_COLUMNS.find((column) => column.id === nextMissionColumn)?.labelKey ??
+      "missionControl.board.columnDone",
+  );
   const ownerStatus = assignedAgent ? getAgentStatus(assignedAgent.id) : "offline";
 
   return (
@@ -229,7 +262,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           <span className={`mc-v2-status-pill status-${result.tone}`}>{result.label}</span>
         </div>
         <div className="mc-v2-detail-updated">
-          {agentContext.getUiCopy("mcTaskUpdatedAt", { time: formatRelativeTime(task.updatedAt) })}
+          {t("missionControl.common.updatedAtTask", { time: formatRelativeTime(task.updatedAt) })}
         </div>
         {attentionReason && <div className="mc-v2-task-reason">{attentionReason}</div>}
       </div>
@@ -250,7 +283,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             onClick={() => handleTriggerHeartbeat(assignedAgent.id)}
           >
             <Zap size={14} />
-            Wake owner
+            {t("missionControl.common.wakeOwner")}
           </button>
         )}
         {!workflow && !terminal && getMissionColumnForTask(task) !== "done" && (
@@ -259,7 +292,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             onClick={() => handleMoveTask(task.id, nextMissionColumn)}
           >
             <ArrowRight size={14} />
-            Move to {nextMissionLabel}
+            {t("missionControl.taskDetail.moveTo", { stage: nextMissionLabel })}
           </button>
         )}
         {!terminal && (
@@ -272,17 +305,19 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             }}
           >
             <Calendar size={14} />
-            Due today
+            {t("missionControl.taskDetail.dueToday")}
           </button>
         )}
         <button
           className="mc-v2-task-primary-action"
           onClick={() => void handleExportHandoff()}
           disabled={handoffExporting}
-          title="Save the goal, decisions, pending approvals and verified files as a handoff package"
+          title={t("missionControl.taskDetail.exportHandoffTitle")}
         >
           <PackageOpen size={14} />
-          {handoffExporting ? "Exporting…" : "Export handoff"}
+          {handoffExporting
+            ? t("missionControl.taskDetail.exporting")
+            : t("missionControl.taskDetail.exportHandoff")}
         </button>
       </div>
       {handoffStatus && (
@@ -296,43 +331,59 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
 
       <div className="mc-v2-task-summary-grid">
         <div className="mc-v2-task-summary-item">
-          <span>Owner</span>
-          <strong>{assignedAgent ? assignedAgent.displayName : "Unassigned"}</strong>
+          <span>{t("missionControl.taskDetail.owner")}</span>
+          <strong>
+            {assignedAgent ? assignedAgent.displayName : t("missionControl.common.unassigned")}
+          </strong>
           {assignedAgent && (
-            <small className={`mc-v2-summary-status ${ownerStatus}`}>{ownerStatus}</small>
+            <small className={`mc-v2-summary-status ${ownerStatus}`}>
+              {AGENT_STATUS_LABEL_KEYS[ownerStatus]
+                ? t(AGENT_STATUS_LABEL_KEYS[ownerStatus])
+                : ownerStatus}
+            </small>
           )}
         </div>
         <div className="mc-v2-task-summary-item">
-          <span>Priority</span>
-          <strong>{priority.label}</strong>
+          <span>{t("missionControl.taskDetail.priority")}</span>
+          <strong>{t(priority.labelKey)}</strong>
         </div>
         <div className="mc-v2-task-summary-item">
-          <span>Due</span>
-          <strong>{dueInfo?.label || "Not set"}</strong>
+          <span>{t("missionControl.taskDetail.due")}</span>
+          <strong>{dueInfo?.label || t("missionControl.taskDetail.notSet")}</strong>
         </div>
         <div className="mc-v2-task-summary-item">
-          <span>Estimate</span>
-          <strong>{estimate || "Not set"}</strong>
+          <span>{t("missionControl.taskDetail.estimate")}</span>
+          <strong>{estimate || t("missionControl.taskDetail.notSet")}</strong>
         </div>
         <div className="mc-v2-task-summary-item">
-          <span>Health</span>
-          <strong>{stale ? "Stale" : terminal ? "Closed" : "Active"}</strong>
+          <span>{t("missionControl.taskDetail.health")}</span>
+          <strong>
+            {stale
+              ? t("missionControl.state.stale")
+              : terminal
+                ? t("missionControl.taskDetail.closed")
+                : t("missionControl.taskDetail.active")}
+          </strong>
         </div>
         <div className="mc-v2-task-summary-item">
-          <span>Labels</span>
-          <strong>{currentLabels.length > 0 ? currentLabels.length : "None"}</strong>
+          <span>{t("missionControl.taskDetail.labels")}</span>
+          <strong>
+            {currentLabels.length > 0
+              ? currentLabels.length
+              : t("missionControl.taskDetail.noLabels")}
+          </strong>
         </div>
       </div>
 
       <div className="mc-v2-detail-meta mc-v2-detail-meta-wide">
         <label>
-          {agentContext.getUiCopy("mcTaskAssigneeLabel")}
+          {t("missionControl.common.assignee")}
           <select
             value={task.assignedAgentRoleId || ""}
             disabled={Boolean(workflow)}
             onChange={(e) => handleAssignTask(task.id, e.target.value || null)}
           >
-            <option value="">{agentContext.getUiCopy("mcTaskUnassigned")}</option>
+            <option value="">{t("missionControl.common.unassigned")}</option>
             {agents
               .filter((agent) => agent.isActive)
               .map((agent) => (
@@ -343,7 +394,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           </select>
         </label>
         <label>
-          {agentContext.getUiCopy("mcTaskStageLabel")}
+          {t("missionControl.taskDetail.stage")}
           <select
             value={getMissionColumnForTask(task)}
             disabled={Boolean(workflow)}
@@ -351,26 +402,26 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           >
             {BOARD_COLUMNS.map((column) => (
               <option key={column.id} value={column.id}>
-                {column.label}
+                {t(column.labelKey)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Priority
+          {t("missionControl.taskDetail.priority")}
           <select
             value={String(task.priority ?? 0)}
             onChange={(e) => handleSetTaskPriority(task.id, Number(e.target.value))}
           >
             {TASK_PRIORITY_OPTIONS.map((option) => (
               <option key={option.value} value={String(option.value)}>
-                {option.label}
+                {t(option.labelKey)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Estimate
+          {t("missionControl.taskDetail.estimate")}
           <select
             value={task.estimatedMinutes ? String(task.estimatedMinutes) : ""}
             onChange={(e) =>
@@ -378,14 +429,14 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             }
           >
             {ESTIMATE_OPTIONS.map((option) => (
-              <option key={option.label} value={option.value}>
-                {option.label}
+              <option key={option.value} value={option.value}>
+                {t(option.labelKey)}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Due date
+          {t("missionControl.taskDetail.dueDate")}
           <input
             type="date"
             value={task.dueDate ? new Date(task.dueDate).toISOString().slice(0, 10) : ""}
@@ -403,11 +454,11 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
         <label className="mc-v2-detail-label-manager">
           <span>
             <Tag size={12} />
-            Labels
+            {t("missionControl.taskDetail.labels")}
           </span>
           <div className="mc-v2-detail-label-controls">
             <select value={labelToAdd} onChange={(e) => setLabelToAdd(e.target.value)}>
-              <option value="">Add label</option>
+              <option value="">{t("missionControl.taskDetail.addLabel")}</option>
               {availableLabels.map((label) => (
                 <option key={label.id} value={label.id}>
                   {label.name}
@@ -423,7 +474,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
               }}
               disabled={!labelToAdd}
             >
-              Add
+              {t("missionControl.taskDetail.add")}
             </button>
           </div>
         </label>
@@ -431,14 +482,12 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
 
       <div className="mc-v2-detail-section">
         <div className="mc-v2-section-header">
-          <h4>Task controls</h4>
-          <span className="mc-v2-section-hint">
-            Move it forward without leaving the detail panel.
-          </span>
+          <h4>{t("missionControl.taskDetail.controls")}</h4>
+          <span className="mc-v2-section-hint">{t("missionControl.taskDetail.controlsHint")}</span>
         </div>
         <div className="mc-v2-label-list">
           {currentLabels.length === 0 ? (
-            <span className="mc-v2-empty-inline">No labels yet.</span>
+            <span className="mc-v2-empty-inline">{t("missionControl.taskDetail.noLabelsYet")}</span>
           ) : (
             currentLabels.map((label) => (
               <span
@@ -454,7 +503,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                 <button
                   className="mc-v2-label-remove"
                   onClick={() => handleRemoveTaskLabel(task.id, label.id)}
-                  title={`Remove ${label.name}`}
+                  title={t("missionControl.taskDetail.removeLabel", { label: label.name })}
                 >
                   <X size={10} />
                 </button>
@@ -465,7 +514,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
       </div>
 
       <div className="mc-v2-detail-section mc-v2-detail-section-brief">
-        <h4 className="mc-v2-detail-brief-title">{agentContext.getUiCopy("mcTaskBriefTitle")}</h4>
+        <h4 className="mc-v2-detail-brief-title">{t("missionControl.taskDetail.briefTitle")}</h4>
         <div className="mc-v2-detail-brief-scroll">
           <p className="mc-v2-detail-brief">{task.prompt}</p>
         </div>
@@ -473,13 +522,11 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
 
       <div className="mc-v2-detail-section mc-v2-learning-section">
         <div className="mc-v2-section-header">
-          <h4>What CoWork learned</h4>
-          <span className="mc-v2-section-hint">
-            Memory, playbook, and skill promotion are tracked here after every task.
-          </span>
+          <h4>{t("missionControl.taskDetail.learnedTitle")}</h4>
+          <span className="mc-v2-section-hint">{t("missionControl.taskDetail.learnedHint")}</span>
         </div>
         {learningLoading && learningProgress.length === 0 ? (
-          <div className="mc-v2-empty">Loading task learning progress...</div>
+          <div className="mc-v2-empty">{t("missionControl.taskDetail.learningLoading")}</div>
         ) : learningError ? (
           <div className="mc-v2-error">{learningError}</div>
         ) : visibleLearningProgress.length > 0 ? (
@@ -499,8 +546,10 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                     <h5>{progress.summary}</h5>
                   </div>
                   <div className="mc-v2-learning-next">
-                    <span>Next</span>
-                    <strong>{progress.nextAction || "No follow-up required"}</strong>
+                    <span>{t("missionControl.taskDetail.next")}</span>
+                    <strong>
+                      {progress.nextAction || t("missionControl.taskDetail.noFollowUp")}
+                    </strong>
                   </div>
                 </div>
 
@@ -520,12 +569,26 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                       {step.relatedIds && (
                         <div className="mc-v2-learning-related">
                           {step.relatedIds.memoryId && (
-                            <span>Memory: {step.relatedIds.memoryId}</span>
+                            <span>
+                              {t("missionControl.learning.memoryColon", {
+                                id: step.relatedIds.memoryId,
+                              })}
+                            </span>
                           )}
                           {step.relatedIds.proposalId && (
-                            <span>Proposal: {step.relatedIds.proposalId}</span>
+                            <span>
+                              {t("missionControl.learning.proposalColon", {
+                                id: step.relatedIds.proposalId,
+                              })}
+                            </span>
                           )}
-                          {step.relatedIds.skillId && <span>Skill: {step.relatedIds.skillId}</span>}
+                          {step.relatedIds.skillId && (
+                            <span>
+                              {t("missionControl.learning.skillColon", {
+                                id: step.relatedIds.skillId,
+                              })}
+                            </span>
+                          )}
                         </div>
                       )}
                       {step.evidenceRefs.length > 0 && (
@@ -535,7 +598,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                               <span className="mc-v2-learning-evidence-source">
                                 {ref.sourceType}
                               </span>
-                              <span>{renderEvidenceLabel(ref)}</span>
+                              <span>{renderEvidenceLabel(ref, language)}</span>
                             </li>
                           ))}
                         </ul>
@@ -547,17 +610,15 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             ))}
           </div>
         ) : (
-          <div className="mc-v2-empty">
-            No learning progress has been recorded for this task yet.
-          </div>
+          <div className="mc-v2-empty">{t("missionControl.taskDetail.learningEmpty")}</div>
         )}
       </div>
 
       <div className="mc-v2-detail-section mc-v2-recall-section">
         <div className="mc-v2-section-header">
-          <h4>Search everything</h4>
+          <h4>{t("missionControl.taskDetail.searchEverything")}</h4>
           <span className="mc-v2-section-hint">
-            Tasks, messages, files, workspace notes, memory, screen context, and knowledge graph.
+            {t("missionControl.taskDetail.searchEverythingHint")}
           </span>
         </div>
         <form
@@ -570,7 +631,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
           <input
             type="search"
             className="mc-v2-recall-input"
-            placeholder="Search CoWork memory, tasks, messages, and files"
+            placeholder={t("missionControl.taskDetail.searchPlaceholder")}
             value={recallQuery}
             onChange={(e) => setRecallQuery(e.target.value)}
           />
@@ -579,15 +640,17 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             value={recallSource}
             onChange={(e) => setRecallSource(e.target.value as UnifiedRecallSourceType | "")}
           >
-            <option value="">All sources</option>
+            <option value="">{t("missionControl.recall.allSources")}</option>
             {UNIFIED_RECALL_SOURCES.map((source) => (
               <option key={source.value} value={source.value}>
-                {source.label}
+                {t(source.labelKey)}
               </option>
             ))}
           </select>
           <button type="submit" className="mc-v2-recall-submit" disabled={recallLoading}>
-            {recallLoading ? "Searching..." : "Search"}
+            {recallLoading
+              ? t("missionControl.taskDetail.searching")
+              : t("missionControl.taskDetail.search")}
           </button>
         </form>
         {recallError && <div className="mc-v2-error">{recallError}</div>}
@@ -605,7 +668,9 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                       <span>{result.sourceLabel || result.sourceType}</span>
                       <span>{formatRelativeTime(result.timestamp)}</span>
                       {typeof result.rank === "number" && (
-                        <span>Rank {result.rank.toFixed(2)}</span>
+                        <span>
+                          {t("missionControl.taskDetail.rank", { rank: result.rank.toFixed(2) })}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -614,7 +679,9 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
                 <p>{result.snippet}</p>
                 {result.workspaceId && (
                   <div className="mc-v2-recall-result-foot">
-                    Workspace: {getWorkspaceName(result.workspaceId)}
+                    {t("missionControl.taskDetail.workspaceColon", {
+                      name: getWorkspaceName(result.workspaceId),
+                    })}
                   </div>
                 )}
               </article>
@@ -623,14 +690,14 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
         ) : (
           <div className="mc-v2-empty">
             {recallLoading
-              ? "Searching CoWork memory..."
-              : "Search everything to pull a single unified result list across tasks, messages, files, notes, memory, screen context, and the knowledge graph."}
+              ? t("missionControl.taskDetail.searchingMemory")
+              : t("missionControl.taskDetail.searchEmpty")}
           </div>
         )}
       </div>
 
       <div className="mc-v2-detail-section">
-        <h4>{agentContext.getUiCopy("mcTaskUpdatesTitle")}</h4>
+        <h4>{t("missionControl.taskDetail.updatesTitle")}</h4>
         {taskWorkspaceId && (
           <ActivityFeed
             workspaceId={taskWorkspaceId}
@@ -642,7 +709,7 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
         )}
         <div className="mc-v2-comment-box">
           <textarea
-            placeholder={agentContext.getUiCopy("mcTaskUpdatePlaceholder")}
+            placeholder={t("missionControl.taskDetail.updatePlaceholder")}
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
             rows={3}
@@ -653,20 +720,20 @@ export function MCTaskDetail({ data, taskId, onOpenTask }: MCTaskDetailProps) {
             disabled={postingComment || commentText.trim().length === 0}
           >
             {postingComment
-              ? agentContext.getUiCopy("mcTaskPosting")
-              : agentContext.getUiCopy("mcTaskPostUpdate")}
+              ? t("missionControl.taskDetail.posting")
+              : t("missionControl.taskDetail.postUpdate")}
           </button>
         </div>
       </div>
 
       <div className="mc-v2-detail-section">
-        <h4>{agentContext.getUiCopy("mcTaskMentionsTitle")}</h4>
+        <h4>{t("missionControl.taskDetail.mentionsTitle")}</h4>
         {taskWorkspaceId && (
           <>
             <MentionInput
               workspaceId={taskWorkspaceId}
               taskId={task.id}
-              placeholder={agentContext.getUiCopy("mcTaskMentionPlaceholder")}
+              placeholder={t("missionControl.taskDetail.mentionPlaceholder")}
             />
             <MentionList workspaceId={taskWorkspaceId} taskId={task.id} />
           </>

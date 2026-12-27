@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { X } from "lucide-react";
 import { FileChipIcon } from "./markdown-components";
 import { artifactTabLabels, type ArtifactTab } from "../utils/artifact-tabs";
@@ -14,10 +15,16 @@ export function ArtifactTabsBar({
   onSelect: (tab: ArtifactTab) => void;
   onClose: (tab: ArtifactTab) => void;
 }) {
+  const { t, language } = useTranslation();
   if (tabs.length < 2) return null;
   const labels = artifactTabLabels(tabs);
   return (
-    <div className="artifact-tabs" role="tablist" aria-label="Open files">
+    <div
+      lang={language}
+      className="artifact-tabs"
+      role="tablist"
+      aria-label={t("artifactViewer.openFiles")}
+    >
       {tabs.map((tab) => {
         const active = tab.path === activePath;
         const label = labels.get(tab.path) ?? tab.path;
@@ -43,7 +50,7 @@ export function ArtifactTabsBar({
               type="button"
               className="artifact-tab-close"
               onClick={() => onClose(tab)}
-              aria-label={`Close ${label}`}
+              aria-label={t("artifactViewer.closeTab", { name: label })}
             >
               <X size={12} aria-hidden="true" />
             </button>

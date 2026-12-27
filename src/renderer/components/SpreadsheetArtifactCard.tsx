@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { usePositionUpdates } from "../hooks/usePositionUpdates";
 import { getFloatingPosition, type FloatingPosition } from "../utils/floating-position";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +25,7 @@ export function SpreadsheetArtifactCard({
   workspacePath,
   onOpenViewer,
 }: SpreadsheetArtifactCardProps) {
+  const { t, language } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<FloatingPosition | null>(null);
   const actionsRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +100,7 @@ export function SpreadsheetArtifactCard({
   };
 
   return (
-    <div className="spreadsheet-artifact-card">
+    <div lang={language} className="spreadsheet-artifact-card">
       <div className="spreadsheet-artifact-icon" aria-hidden="true">
         <FileTypeIcon kind="spreadsheet" />
       </div>
@@ -109,24 +111,26 @@ export function SpreadsheetArtifactCard({
         title={fileName}
       >
         <span className="spreadsheet-artifact-name">{fileName}</span>
-        <span className="spreadsheet-artifact-meta">Spreadsheet · {formatLabel}</span>
+        <span className="spreadsheet-artifact-meta">
+          {t("artifactViewer.spreadsheetMetadata", { format: formatLabel })}
+        </span>
       </button>
       <div className="spreadsheet-artifact-actions" ref={actionsRef}>
         <button
           type="button"
           className="spreadsheet-artifact-open"
           onClick={handleOpenViewer}
-          title="Open spreadsheet preview"
+          title={t("artifactViewer.openSpreadsheetPreview")}
         >
           <ArrowUpRight size={18} strokeWidth={2} />
-          <span>Open</span>
+          <span>{t("artifactViewer.open")}</span>
         </button>
         <button
           type="button"
           className="spreadsheet-artifact-menu-btn"
           onClick={() => setMenuOpen((current) => !current)}
-          title="Open options"
-          aria-label="Open options"
+          title={t("artifactViewer.openOptions")}
+          aria-label={t("artifactViewer.openOptions")}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
         >
@@ -152,6 +156,7 @@ export function SpreadsheetArtifactCard({
         menuPosition &&
         createPortal(
           <div
+            lang={language}
             className="spreadsheet-artifact-menu"
             ref={menuRef}
             role="menu"
@@ -190,7 +195,7 @@ export function SpreadsheetArtifactCard({
               <span className="spreadsheet-artifact-app-icon finder">
                 <FolderOpen size={14} />
               </span>
-              Open in folder
+              {t("artifactViewer.openFolder")}
             </button>
           </div>,
           document.body,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { translate } from "../../../i18n/catalog";
 import type { MailboxQueuedAction } from "../../../../shared/mailbox";
 import {
   DEFAULT_INBOX_LIST_FILTERS,
@@ -42,10 +43,25 @@ function snooze(overrides: Partial<MailboxQueuedAction> = {}): MailboxQueuedActi
 
 describe("triage tabs", () => {
   it("offers Primary, Later and Archived in that order", () => {
-    expect(INBOX_TRIAGE_TAB_OPTIONS.map((option) => option.label)).toEqual([
+    expect(INBOX_TRIAGE_TAB_OPTIONS.map((option) => translate("en", option.labelKey))).toEqual([
       "Primary",
       "Later",
       "Archived",
+    ]);
+  });
+
+  it("resolves the tab labels and descriptions in Spanish", () => {
+    expect(INBOX_TRIAGE_TAB_OPTIONS.map((option) => translate("es-ES", option.labelKey))).toEqual([
+      "Principal",
+      "Más tarde",
+      "Archivados",
+    ]);
+    expect(
+      INBOX_TRIAGE_TAB_OPTIONS.map((option) => translate("es-ES", option.descriptionKey)),
+    ).toEqual([
+      "Correo que aún necesita tu atención",
+      "Correo pospuesto; vuelve a Principal cuando termina la posposición",
+      "Correo que archivaste o marcaste como hecho; una respuesta nueva lo recupera",
     ]);
   });
 
@@ -79,9 +95,24 @@ describe("triage tabs", () => {
   });
 
   it("explains an empty Later and Archived tab", () => {
-    expect(emptyTriageMessage("later").title).toBe("Nothing snoozed");
-    expect(emptyTriageMessage("archived").title).toBe("Nothing archived");
-    expect(emptyTriageMessage("primary").title).toBe("You're all caught up");
+    expect(emptyTriageMessage("en", "later").title).toBe("Nothing snoozed");
+    expect(emptyTriageMessage("en", "archived").title).toBe("Nothing archived");
+    expect(emptyTriageMessage("en", "primary").title).toBe("You're all caught up");
+  });
+
+  it("explains the empty tabs in Spanish", () => {
+    expect(emptyTriageMessage("es-ES", "later")).toEqual({
+      title: "Nada pospuesto",
+      text: "Pospón un mensaje para dejarlo para mañana por la mañana.",
+    });
+    expect(emptyTriageMessage("es-ES", "archived")).toEqual({
+      title: "Nada archivado",
+      text: "Los mensajes que archivas o marcas como hechos aparecen aquí.",
+    });
+    expect(emptyTriageMessage("es-ES", "primary")).toEqual({
+      title: "Estás al día",
+      text: "Aún no hay hilos. Sincroniza para traer correo nuevo.",
+    });
   });
 });
 
@@ -147,14 +178,29 @@ describe("buildThreadListInput", () => {
 describe("Filter state", () => {
   it("counts nothing when no filter narrows the list", () => {
     expect(activeFilterCount(DEFAULT_INBOX_LIST_FILTERS)).toBe(0);
-    expect(filterButtonTitle(DEFAULT_INBOX_LIST_FILTERS)).toBe("Filter, sort and layout");
+    expect(filterButtonTitle("en", DEFAULT_INBOX_LIST_FILTERS)).toBe("Filter, sort and layout");
   });
 
   it("names each active filter, in menu order", () => {
     const filters = { category: "promotions", focus: "commitments", domain: "work" } as const;
-    expect(activeFilterLabels(filters)).toEqual(["Promo", "Open commitments", "Work"]);
+    expect(activeFilterLabels("en", filters)).toEqual(["Promo", "Open commitments", "Work"]);
     expect(activeFilterCount(filters)).toBe(3);
-    expect(filterButtonTitle(filters)).toBe("Filter: Promo, Open commitments, Work");
+    expect(filterButtonTitle("en", filters)).toBe("Filter: Promo, Open commitments, Work");
+  });
+
+  it("names the active filters in Spanish, with the label list as a parameter", () => {
+    const filters = { category: "promotions", focus: "commitments", domain: "work" } as const;
+    expect(activeFilterLabels("es-ES", filters)).toEqual([
+      "Promos",
+      "Compromisos abiertos",
+      "Trabajo",
+    ]);
+    expect(filterButtonTitle("es-ES", filters)).toBe(
+      "Filtro: Promos, Compromisos abiertos, Trabajo",
+    );
+    expect(filterButtonTitle("es-ES", DEFAULT_INBOX_LIST_FILTERS)).toBe(
+      "Filtrar, ordenar y diseño",
+    );
   });
 
   it("treats the focus filters the panel used to show as pills as filters", () => {

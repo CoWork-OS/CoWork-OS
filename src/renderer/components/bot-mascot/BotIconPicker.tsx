@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 import { BOT_MASCOT_IDS, botMascotIcon, resolveBotMascot } from "../../../shared/bot-mascots";
-import { botIconLabel } from "../../utils/twin-icons";
+import { useTranslation } from "../../i18n/useTranslation";
+import { localizedBotIconLabel } from "../../utils/twin-icons";
 import { BotMascot } from "./BotMascot";
-import { MASCOT_CATALOG } from "./mascot-catalog";
 import type { MascotExpression } from "./mascot-eyes";
 import "./bot-icon-picker.css";
 
@@ -43,6 +43,7 @@ export function BotIconPicker({
   "aria-labelledby": labelledBy,
   className,
 }: BotIconPickerProps) {
+  const { t, language } = useTranslation();
   const selectedMascot = resolveBotMascot(value);
   // One Tab stop for the group (the selected character); arrow keys move between tiles and
   // Enter or Space picks one, as a radio group is expected to behave.
@@ -75,13 +76,14 @@ export function BotIconPicker({
     <div
       className={["bot-icon-picker", className].filter(Boolean).join(" ")}
       role="radiogroup"
+      lang={language}
       aria-labelledby={labelledBy}
-      aria-label={labelledBy ? undefined : "Character"}
+      aria-label={labelledBy ? undefined : t("bots.iconPicker.character")}
       onKeyDown={onKeyDown}
     >
       {BOT_MASCOT_IDS.map((id) => {
         const selected = selectedMascot === id;
-        const label = MASCOT_CATALOG[id].label;
+        const label = localizedBotIconLabel(language, botMascotIcon(id));
         return (
           <button
             key={id}
@@ -133,6 +135,7 @@ export function BotIconSelect({
   labelId,
   className,
 }: BotIconSelectProps) {
+  const { language } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [opensUp, setOpensUp] = useState(false);
@@ -161,7 +164,11 @@ export function BotIconSelect({
   }, [open, onOpenChange]);
 
   return (
-    <div ref={rootRef} className={["bot-icon-select", className].filter(Boolean).join(" ")}>
+    <div
+      ref={rootRef}
+      className={["bot-icon-select", className].filter(Boolean).join(" ")}
+      lang={language}
+    >
       <button
         type="button"
         className="bot-icon-select-trigger"
@@ -171,7 +178,7 @@ export function BotIconSelect({
         onClick={() => onOpenChange(!open)}
       >
         <BotIconBadge icon={value} size={24} />
-        <span className="bot-icon-select-name">{botIconLabel(value)}</span>
+        <span className="bot-icon-select-name">{localizedBotIconLabel(language, value)}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (

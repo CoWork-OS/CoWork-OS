@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Hand, LogIn, Play, X } from "lucide-react";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type DrivingState = {
   driving: { toolName: string; label: string; startedAt: number } | null;
@@ -33,6 +35,7 @@ export function AgentDrivingBanner({
   sessionId: string;
   state: DrivingState;
 }) {
+  const { language, t } = useTranslation();
   const setPaused = (paused: boolean) =>
     void window.electronAPI
       .setBrowserWorkbenchPaused?.({ taskId, sessionId, paused })
@@ -40,27 +43,27 @@ export function AgentDrivingBanner({
 
   if (state.pausedByUser) {
     return (
-      <div className="browser-workbench-driving is-paused" role="status">
+      <div className="browser-workbench-driving is-paused" role="status" lang={language}>
         <Hand size={14} aria-hidden="true" />
-        <span>You have control. CoWork is paused in this browser.</span>
+        <span>{t("browserWorkbench.driving.paused")}</span>
         <button type="button" className="is-primary" onClick={() => setPaused(false)}>
           <Play size={13} aria-hidden="true" />
-          Resume CoWork
+          {t("browserWorkbench.driving.resume")}
         </button>
       </div>
     );
   }
   if (!state.driving) return null;
   return (
-    <div className="browser-workbench-driving" role="status">
+    <div className="browser-workbench-driving" role="status" lang={language}>
       <span className="browser-workbench-driving-dot" aria-hidden="true" />
       <span>
-        CoWork is using this tab
+        {t("browserWorkbench.driving.usingTab")}
         <span className="browser-workbench-driving-label"> · {state.driving.label}</span>
       </span>
       <button type="button" onClick={() => setPaused(true)}>
         <Hand size={13} aria-hidden="true" />
-        Take over
+        {t("browserWorkbench.driving.takeOver")}
       </button>
     </div>
   );
@@ -68,10 +71,12 @@ export function AgentDrivingBanner({
 
 /** Covers the page while CoWork acts so a stray click becomes an explicit take-over. */
 export function AgentDrivingShield({ taskId, sessionId }: { taskId: string; sessionId: string }) {
+  const { language, t } = useTranslation();
   const [asking, setAsking] = useState(false);
   return (
     <div
       className="browser-workbench-driving-shield"
+      lang={language}
       onPointerDown={(event) => {
         event.preventDefault();
         setAsking(true);
@@ -79,7 +84,7 @@ export function AgentDrivingShield({ taskId, sessionId }: { taskId: string; sess
     >
       {asking && (
         <div className="browser-workbench-driving-takeover">
-          <span>CoWork is controlling this tab.</span>
+          <span>{t("browserWorkbench.shield.controlling")}</span>
           <button
             type="button"
             className="is-primary"
@@ -91,14 +96,14 @@ export function AgentDrivingShield({ taskId, sessionId }: { taskId: string; sess
                 .catch(() => undefined);
             }}
           >
-            Take over
+            {t("browserWorkbench.driving.takeOver")}
           </button>
           <button
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => setAsking(false)}
           >
-            Keep watching
+            {t("browserWorkbench.shield.keepWatching")}
           </button>
         </div>
       )}
@@ -112,6 +117,7 @@ export function AgentDrivingShield({ taskId, sessionId }: { taskId: string; sess
  * this bar asks whether to take over instead.
  */
 export function NativeTakeoverBar({ taskId, sessionId }: { taskId: string; sessionId: string }) {
+  const { language, t } = useTranslation();
   const [asking, setAsking] = useState(false);
   useEffect(() => {
     setAsking(false);
@@ -128,9 +134,13 @@ export function NativeTakeoverBar({ taskId, sessionId }: { taskId: string; sessi
   }, [sessionId, taskId]);
   if (!asking) return null;
   return (
-    <div className="browser-workbench-driving browser-workbench-driving-ask" role="alert">
+    <div
+      className="browser-workbench-driving browser-workbench-driving-ask"
+      role="alert"
+      lang={language}
+    >
       <Hand size={14} aria-hidden="true" />
-      <span>CoWork is controlling this tab. Take over to use the page yourself.</span>
+      <span>{t("browserWorkbench.takeover.message")}</span>
       <button
         type="button"
         className="is-primary"
@@ -141,10 +151,10 @@ export function NativeTakeoverBar({ taskId, sessionId }: { taskId: string; sessi
             .catch(() => undefined);
         }}
       >
-        Take over
+        {t("browserWorkbench.driving.takeOver")}
       </button>
       <button type="button" onClick={() => setAsking(false)}>
-        Keep watching
+        {t("browserWorkbench.shield.keepWatching")}
       </button>
     </div>
   );
@@ -159,6 +169,7 @@ export function SignInBanner({
   onDone: () => void;
   onDismiss: () => void;
 }) {
+  const { language, t } = useTranslation();
   let host = url;
   try {
     host = new URL(url).host;
@@ -166,15 +177,17 @@ export function SignInBanner({
     // Show the raw URL.
   }
   return (
-    <div className="browser-workbench-driving is-sign-in" role="status">
+    <div className="browser-workbench-driving is-sign-in" role="status" lang={language}>
       <LogIn size={14} aria-hidden="true" />
       <span>
-        Sign in to <strong>{host}</strong> in this tab. CoWork waits and continues when you're done.
+        {renderRichTemplate(t("browserWorkbench.signIn.message"), {
+          host: <strong>{host}</strong>,
+        })}
       </span>
       <button type="button" className="is-primary" onClick={onDone}>
-        Done
+        {t("browserWorkbench.common.done")}
       </button>
-      <button type="button" aria-label="Dismiss" onClick={onDismiss}>
+      <button type="button" aria-label={t("browserWorkbench.signIn.dismiss")} onClick={onDismiss}>
         <X size={13} aria-hidden="true" />
       </button>
     </div>

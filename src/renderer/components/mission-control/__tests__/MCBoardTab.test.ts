@@ -78,9 +78,6 @@ function makeData(taskOverrides: Partial<Task> = {}): MissionControlData {
     isTaskTerminal: () => false,
     isTaskStale: () => false,
     isTaskAttentionRequired: () => false,
-    agentContext: {
-      getUiCopy: (_key: string) => "No tasks yet",
-    },
     isAllWorkspacesSelected: false,
     getWorkspaceName: () => "Workspace One",
   } as unknown as MissionControlData;
@@ -165,8 +162,9 @@ describe("MCBoardTab", () => {
       expect(markup).toContain(`<span class="mc-v2-column-label">${label}</span>`);
     }
     // Ready to start, Working and Needs review are empty; Done is hidden in the Active view.
+    // The empty copy comes from the missionControl.board.columnEmpty catalog key.
     const emptyLaneEnd =
-      '<div class="mc-v2-column-tasks"><div class="mc-v2-column-empty">No tasks yet</div></div></div>';
+      '<div class="mc-v2-column-tasks"><div class="mc-v2-column-empty">No tasks</div></div></div>';
     expect(markup.split(emptyLaneEnd)).toHaveLength(4);
     expect(markup).not.toContain('<span class="mc-v2-column-label">Done</span>');
   });

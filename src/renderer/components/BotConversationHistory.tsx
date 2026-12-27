@@ -1,4 +1,8 @@
 import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
+import { localizeBotProjectionText } from "../utils/bot-projection-labels";
 import { Archive, Check, Clock3, MessageCircle, Plus } from "lucide-react";
 import { BotGlyph } from "./BotGlyph";
 import type { Task } from "../../shared/types";
@@ -24,7 +28,12 @@ function isArchived(task: Task): boolean {
   return task.sessionArchived === true;
 }
 
-export function getBotConversationTitle(task: Task, index: number, botName: string): string {
+export function getBotConversationTitle(
+  task: Task,
+  index: number,
+  botName: string,
+  language: SupportedLanguage = "en",
+): string {
   const title = String(task.title || "").trim();
   const genericTitle = !title || title.toLocaleLowerCase() === botName.trim().toLocaleLowerCase();
   if (!genericTitle && !isBotConversationSeedPrompt(title)) return title;
@@ -39,12 +48,14 @@ export function getBotConversationTitle(task: Task, index: number, botName: stri
     return firstMessage.length > 58 ? `${firstMessage.slice(0, 57).trimEnd()}…` : firstMessage;
   }
   if (/^reopened bot conversation$/i.test(task.branchLabel || "")) {
-    return "Reopened conversation";
+    return translate(language, "bots.history.reopened");
   }
   if (/^repaired bot conversation$/i.test(task.branchLabel || "")) {
-    return "Repaired conversation";
+    return translate(language, "bots.history.repaired");
   }
-  return index === 0 ? "New conversation" : `Conversation ${index + 1}`;
+  return index === 0
+    ? translate(language, "bots.history.newConversation")
+    : translate(language, "bots.history.numbered", { index: index + 1 });
 }
 
 function formatConversationDate(timestamp?: number): string {
@@ -61,19 +72,32 @@ function formatConversationDate(timestamp?: number): string {
 export function getBotConversationHistoryStatusLabel(
   task: RunSnapshot & Pick<Task, "status" | "error"> & Partial<Pick<Task, "resultSummary">>,
   projection?: BotConversationHistoryProjection | null,
+  language: SupportedLanguage = "en",
 ): string {
   const result = classifyRunOutcome(task);
   if (result.exitCode !== null || task.terminalStatus === "awaiting_verification")
     return result.label;
   const activityLabel = projection?.activityLabel?.trim();
-  if (projection?.state === "working") return activityLabel || "Working on latest message";
-  if (projection?.state === "waiting") return activityLabel || "Waiting on a teammate";
-  if (projection?.state === "needs_input") return activityLabel || "Needs attention";
+  if (projection?.state === "working")
+    return (
+      localizeBotProjectionText(language, activityLabel) ||
+      translate(language, "bots.history.status.working")
+    );
+  if (projection?.state === "waiting")
+    return (
+      localizeBotProjectionText(language, activityLabel) ||
+      translate(language, "bots.history.status.waiting")
+    );
+  if (projection?.state === "needs_input")
+    return (
+      localizeBotProjectionText(language, activityLabel) ||
+      translate(language, "bots.history.status.attention")
+    );
   if (task.status === "pending" || task.status === "queued") {
-    return "Ready for another message";
+    return translate(language, "bots.history.status.ready");
   }
   if (task.status === "planning" || task.status === "executing") {
-    return "Working on latest message";
+    return translate(language, "bots.history.status.working");
   }
   if (
     (task.status === "blocked" || task.status === "paused" || task.status === "interrupted") &&
@@ -83,12 +107,12 @@ export function getBotConversationHistoryStatusLabel(
         .trim(),
     )
   ) {
-    return "Waiting on a teammate";
+    return translate(language, "bots.history.status.waiting");
   }
   if (task.status === "blocked" || task.status === "paused" || task.status === "interrupted") {
-    return "Needs attention";
+    return translate(language, "bots.history.status.attention");
   }
-  return "Ready for another message";
+  return translate(language, "bots.history.status.ready");
 }
 
 export function getBotConversationHistoryTimestamp(
@@ -113,6 +137,7 @@ export function BotConversationHistory({
   onSelectConversation,
   onNewConversation,
 }: BotConversationHistoryProps) {
+  const { t, language } = useTranslation();
   const visible = conversations
     .filter(
       (task) =>
@@ -135,10 +160,14 @@ export function BotConversationHistory({
     );
 
   return (
-    <section className="bot-conversation-history" aria-label={`${botName} conversation history`}>
+    <section
+      className="bot-conversation-history"
+      aria-label={t("bots.history.titleAria", { botName })}
+      lang={language}
+    >
       <div className="bot-conversation-history-heading">
         <h2 className="bot-conversation-history-title">
-          Conversation history
+          {t("bots.history.heading")}
           {visible.length > 0 ? (
             <span className="bot-conversation-history-count">{visible.length}</span>
           ) : null}
@@ -149,20 +178,20 @@ export function BotConversationHistory({
             className="bot-conversation-new-button"
             onClick={() => void onNewConversation(botRoleId)}
           >
-            <Plus size={14} strokeWidth={2.4} /> New
+            <Plus size={14} strokeWidth={2.4} /> {t("bots.history.new")}
           </button>
         )}
       </div>
       {loading ? (
         <div className="bot-conversation-history-empty" aria-busy="true">
-          Loading conversations…
+          {t("bots.history.loading")}
         </div>
       ) : visible.length === 0 ? (
         <div className="bot-conversation-history-empty">
           <span className="bot-conversation-history-empty-icon" aria-hidden="true">
             <BotGlyph size={20} />
           </span>
-          <span>No conversations yet. Start one to keep this bot’s work together.</span>
+          <span>{t("bots.history.empty")}</span>
         </div>
       ) : (
         <ul className="bot-conversation-history-list">
@@ -196,11 +225,13 @@ export function BotConversationHistory({
                     )}
                   </span>
                   <span className="bot-conversation-history-row-copy">
-                    <strong>{getBotConversationTitle(conversation, index, botName)}</strong>
+                    <strong>
+                      {getBotConversationTitle(conversation, index, botName, language)}
+                    </strong>
                     <span>
                       {archived
-                        ? "Archived"
-                        : getBotConversationHistoryStatusLabel(conversation, projection)}
+                        ? t("bots.common.archived")
+                        : getBotConversationHistoryStatusLabel(conversation, projection, language)}
                       {date ? ` · ${date}` : ""}
                     </span>
                   </span>

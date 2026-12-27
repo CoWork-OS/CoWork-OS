@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type SnapshotNode = {
   ref: string;
@@ -15,14 +16,22 @@ type SnapshotOverlayProps = {
   onCopyRef: (ref: string) => void;
 };
 
+type SnapshotStatus =
+  | { kind: "loading" }
+  | { kind: "empty" }
+  | { kind: "stale"; reason: string }
+  | { kind: "nodes"; count: number }
+  | { kind: "unavailable" };
+
 /**
  * Boxes for the nodes of the agent's latest browser_snapshot of this tab, with
  * their refs. It shows what the agent saw; it never takes a snapshot itself,
  * so the agent's refs stay valid.
  */
 export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: SnapshotOverlayProps) {
+  const { language, t } = useTranslation();
   const [nodes, setNodes] = useState<SnapshotNode[]>([]);
-  const [status, setStatus] = useState("Loading snapshot…");
+  const [status, setStatus] = useState<SnapshotStatus>({ kind: "loading" });
 
   const load = useCallback(async () => {
     const getSnapshot = window.electronAPI.getBrowserWorkbenchSnapshot;
@@ -31,17 +40,17 @@ export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: Snapsho
       const snapshot = await getSnapshot({ taskId, sessionId, tabId });
       if (!snapshot || !snapshot.snapshotId) {
         setNodes([]);
-        setStatus("No snapshot yet. Boxes appear after CoWork calls browser_snapshot on this tab.");
+        setStatus({ kind: "empty" });
         return;
       }
       setNodes(snapshot.nodes || []);
       setStatus(
         snapshot.stale
-          ? `Snapshot is out of date (${snapshot.staleReason || "the page changed"}).`
-          : `${snapshot.nodes.length} visible nodes from the latest snapshot.`,
+          ? { kind: "stale", reason: snapshot.staleReason || "" }
+          : { kind: "nodes", count: snapshot.nodes.length },
       );
     } catch {
-      setStatus("Snapshot unavailable.");
+      setStatus({ kind: "unavailable" });
     }
   }, [sessionId, tabId, taskId]);
 
@@ -49,8 +58,21 @@ export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: Snapsho
     void load();
   }, [load]);
 
+  const statusLabel =
+    status.kind === "loading"
+      ? t("browserWorkbench.snapshot.loading")
+      : status.kind === "empty"
+        ? t("browserWorkbench.snapshot.none")
+        : status.kind === "stale"
+          ? t("browserWorkbench.snapshot.stale", {
+              reason: status.reason || t("browserWorkbench.snapshot.staleReasonFallback"),
+            })
+          : status.kind === "nodes"
+            ? t("browserWorkbench.snapshot.nodes", { count: status.count })
+            : t("browserWorkbench.snapshot.unavailable");
+
   return (
-    <div className="browser-workbench-snapshot-overlay">
+    <div className="browser-workbench-snapshot-overlay" lang={language}>
       {nodes.map((node) =>
         node.bounds ? (
           <button
@@ -63,7 +85,11 @@ export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: Snapsho
               width: node.bounds.width,
               height: node.bounds.height,
             }}
-            title={`${node.role} "${node.name}" — click to copy ${node.ref}`}
+            title={t("browserWorkbench.snapshot.nodeTitle", {
+              role: node.role,
+              name: node.name,
+              ref: node.ref,
+            })}
             onClick={() => onCopyRef(node.ref)}
           >
             <span>{node.ref.split(":").pop()}</span>
@@ -71,8 +97,12 @@ export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: Snapsho
         ) : null,
       )}
       <div className="browser-workbench-snapshot-status">
-        <span>{status}</span>
-        <button type="button" title="Refresh" onClick={() => void load()}>
+        <span>{statusLabel}</span>
+        <button
+          type="button"
+          title={t("browserWorkbench.common.refresh")}
+          onClick={() => void load()}
+        >
           <RefreshCw size={12} aria-hidden="true" />
         </button>
       </div>

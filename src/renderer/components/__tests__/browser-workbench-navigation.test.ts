@@ -70,8 +70,8 @@ describe("Browser workbench navigation controls", () => {
     expect(source).toContain('const initialNavigationUrl = normalizeUrl(initialUrl || "")');
     expect(tabView).toContain('webview.addEventListener("render-process-gone"');
     expect(tabView).toContain('webview.removeEventListener("render-process-gone"');
-    expect(source).toContain('setToolbarNotice("Only http:// and https:// URLs are supported")');
-    expect(notice).toContain("This page crashed");
+    expect(source).toContain('"browserWorkbench.workbench.notice.urlsUnsupported"');
+    expect(notice).toContain('"browserWorkbench.tabNotice.crashed"');
     expect(source).toContain("reloadCrashedTab(tab.id)");
   });
 
@@ -90,7 +90,7 @@ describe("Browser workbench navigation controls", () => {
     expect(source).toContain("VIEWPORT_PRESETS");
     // Presets live in the toolbar's More menu; a forced size shows as a chip.
     expect(source).toContain("<ToolbarMenu");
-    expect(source).toContain("viewports={VIEWPORT_PRESETS}");
+    expect(source).toContain("viewports={viewports}");
     expect(source).toContain("browser-workbench-size-chip");
     expect(source).toContain("has-controlled-viewport");
   });

@@ -72,6 +72,7 @@ vi.mock("react", async (importOriginal) => ({
   useState: hooks.useState,
   useMemo: hooks.useMemo,
   useEffect: hooks.useEffect,
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("../pdf-document-renderer", () => ({ createPdfDocumentRenderer: vi.fn() }));
 

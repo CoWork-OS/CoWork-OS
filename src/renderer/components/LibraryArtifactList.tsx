@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { File } from "lucide-react";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
+import { useTranslation } from "../i18n/useTranslation";
 import { formatSize, formatDate } from "./file-hub-format";
 import type {
   LibraryArtifactCursor,
@@ -46,23 +47,30 @@ export function LibraryArtifactRow({
   file: LibraryArtifactFile;
 }) {
   const { taskId, taskTitle, workspaceId, workspaceName, workspacePath } = file.metadata;
+  const { t, language } = useTranslation();
   return (
     <div className="library-output-row">
       <button
         type="button"
         className="library-output-preview"
         onClick={() => onPreview(file)}
-        aria-label={`Preview ${file.name} from ${taskTitle || taskId}, ${workspaceName || workspaceId}`}
+        aria-label={t("library.previewAria", {
+          name: file.name,
+          task: taskTitle || taskId,
+          workspace: workspaceName || workspaceId,
+        })}
         title={file.path}
       >
         <File size={16} aria-hidden="true" />
         <span className="library-output-details">
           <strong>{file.name}</strong>
           <span>
-            <span title={workspacePath}>Workspace · {workspaceName || workspaceId}</span>
-            <span>Task · {taskTitle || taskId}</span>
+            <span title={workspacePath}>
+              {t("library.row.workspace", { name: workspaceName || workspaceId })}
+            </span>
+            <span>{t("library.row.task", { title: taskTitle || taskId })}</span>
             <span>
-              {formatSize(file.size)} · {formatDate(file.modifiedAt)}
+              {formatSize(file.size)} · {formatDate(file.modifiedAt, language)}
             </span>
           </span>
         </span>
@@ -89,54 +97,57 @@ export function LibraryArtifactControls({
   showReuse?: boolean;
 }) {
   const { taskId, workspaceId, workspaceName } = file.metadata;
+  const { t } = useTranslation();
   const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState("");
+  // A raw adapter message renders verbatim; without one the fixed fallback is translated.
+  const [error, setError] = useState<{ message?: string } | null>(null);
   const destination = destinationName || workspaceName || workspaceId;
   async function prepareDraft() {
     if (!onUseArtifact || preparing) return;
     setPreparing(true);
-    setError("");
+    setError({});
     try {
       await onUseArtifact(file);
     } catch (reason) {
-      setError(
-        ipcErrorMessage(reason) ||
-          "This artifact could not be attached. Open the source task to review the output.",
-      );
+      setError({ message: ipcErrorMessage(reason) || undefined });
     } finally {
       setPreparing(false);
     }
   }
   return (
     <>
-      <div className="library-output-actions" role="group" aria-label={`Actions for ${file.name}`}>
+      <div
+        className="library-output-actions"
+        role="group"
+        aria-label={t("library.actionsFor", { name: file.name })}
+      >
         <button
           type="button"
           disabled={!onOpenSourceTask}
-          title={!onOpenSourceTask ? "Opening source tasks is unavailable here" : undefined}
+          title={!onOpenSourceTask ? t("library.openSourceUnavailable") : undefined}
           onClick={() => onOpenSourceTask?.(taskId)}
         >
-          Open source task
+          {t("library.openSourceTask")}
         </button>
         {showReuse && (
           <button
             type="button"
             disabled={!onUseArtifact || preparing}
-            aria-label={`Use ${file.name} in a new task in ${destination}`}
+            aria-label={t("library.useAria", { name: file.name, dest: destination })}
             title={
               onUseArtifact
-                ? `Prepare a new task in ${destination}`
-                : "Creating a task with this file is unavailable here"
+                ? t("library.prepareTitle", { dest: destination })
+                : t("library.useUnavailable")
             }
             onClick={() => void prepareDraft()}
           >
-            {preparing ? "Preparing draft…" : "Use in new task"}
+            {preparing ? t("library.preparing") : t("library.useInNewTask")}
           </button>
         )}
       </div>
       {error && (
         <div className="library-output-error" role="alert">
-          {error}
+          {error.message || t("library.attachFailed")}
         </div>
       )}
     </>
@@ -145,6 +156,7 @@ export function LibraryArtifactControls({
 
 /** The owner keys this list by workspace and query so every new search starts on the first page. */
 export function LibraryArtifactList({ workspaceId, query, ...actions }: ArtifactListProps) {
+  const { t } = useTranslation();
   const [files, setFiles] = useState<LibraryArtifactFile[]>([]);
   const [cursor, setCursor] = useState<LibraryArtifactCursor>();
   const [nextCursor, setNextCursor] = useState<LibraryArtifactCursor | null>(null);
@@ -177,12 +189,12 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
       ))}
       {status === "loading" && (
         <div className="library-output-status" role="status">
-          Loading artifacts…
+          {t("library.loading")}
         </div>
       )}
       {status === "error" && (
         <div className="library-output-status" role="alert">
-          Could not load {cursor ? "more artifacts" : "artifacts"}.
+          {cursor ? t("library.loadMoreFailed") : t("library.loadFailed")}
           <button
             type="button"
             onClick={() => {
@@ -190,13 +202,13 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
               setAttempt((value) => value + 1);
             }}
           >
-            Try again
+            {t("library.tryAgain")}
           </button>
         </div>
       )}
       {status === "ready" && files.length === 0 && (
         <div className="library-output-status" role="status">
-          {query ? "No artifacts match this filename." : "No task artifacts found."}
+          {query ? t("library.noMatching") : t("library.none")}
         </div>
       )}
       {status === "ready" && nextCursor && (
@@ -208,7 +220,7 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
               setCursor(nextCursor);
             }}
           >
-            Load more artifacts
+            {t("library.loadMore")}
           </button>
         </div>
       )}

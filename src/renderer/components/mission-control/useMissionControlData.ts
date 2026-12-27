@@ -2,6 +2,9 @@ import { canRespondToTaskRequest } from "../../../shared/run-outcome-presentatio
 import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
 import { projectTaskRunEvent, isStaleTaskRunEvent } from "../../utils/task-run-update";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { DEFAULT_LANGUAGE, type SupportedLanguage } from "../../i18n";
+import { useLanguage } from "../../i18n/useLanguage";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type {
   AgentRoleData,
@@ -69,14 +72,20 @@ type IssueRunTimeline = {
 
 export type MissionColumn = {
   id: string;
+  /** English source label, kept for data comparisons and legacy consumers. */
   label: string;
+  /** Catalog key for the user-visible label; components render `t(labelKey)`. */
+  labelKey: CatalogStringKey;
   color: string;
   boardColumn: NonNullable<Task["boardColumn"]>;
 };
 
 export type TaskPriorityMeta = {
   value: number;
+  /** English source label, kept for data comparisons and legacy consumers. */
   label: string;
+  /** Catalog key for the user-visible label; components render `t(labelKey)`. */
+  labelKey: CatalogStringKey;
   color: string;
   shortLabel: string;
 };
@@ -107,11 +116,41 @@ export interface HeartbeatStatusInfo {
 }
 
 export const BOARD_COLUMNS: MissionColumn[] = [
-  { id: "inbox", label: "Not started", color: "#91918e", boardColumn: "backlog" },
-  { id: "assigned", label: "Ready to start", color: "#f7b955", boardColumn: "todo" },
-  { id: "in_progress", label: "Working", color: "#529cca", boardColumn: "in_progress" },
-  { id: "review", label: "Needs review", color: "#b07cd8", boardColumn: "review" },
-  { id: "done", label: "Done", color: "#4db076", boardColumn: "done" },
+  {
+    id: "inbox",
+    label: "Not started",
+    labelKey: "missionControl.board.columnNotStarted",
+    color: "#91918e",
+    boardColumn: "backlog",
+  },
+  {
+    id: "assigned",
+    label: "Ready to start",
+    labelKey: "missionControl.state.readyToStart",
+    color: "#f7b955",
+    boardColumn: "todo",
+  },
+  {
+    id: "in_progress",
+    label: "Working",
+    labelKey: "conversationFlow.activityLabels.working",
+    color: "#529cca",
+    boardColumn: "in_progress",
+  },
+  {
+    id: "review",
+    label: "Needs review",
+    labelKey: "missionControl.state.needsReview",
+    color: "#b07cd8",
+    boardColumn: "review",
+  },
+  {
+    id: "done",
+    label: "Done",
+    labelKey: "missionControl.board.columnDone",
+    color: "#4db076",
+    boardColumn: "done",
+  },
 ];
 
 export const TERMINAL_TASK_STATUSES = new Set<Task["status"]>([
@@ -122,11 +161,41 @@ export const TERMINAL_TASK_STATUSES = new Set<Task["status"]>([
 ]);
 
 export const TASK_PRIORITY_OPTIONS: TaskPriorityMeta[] = [
-  { value: 0, label: "None", color: "#6b7280", shortLabel: "P0" },
-  { value: 1, label: "Low", color: "#22c55e", shortLabel: "P1" },
-  { value: 2, label: "Medium", color: "#f59e0b", shortLabel: "P2" },
-  { value: 3, label: "High", color: "#ef4444", shortLabel: "P3" },
-  { value: 4, label: "Urgent", color: "#b91c1c", shortLabel: "P4" },
+  {
+    value: 0,
+    label: "None",
+    labelKey: "missionControl.priority.none",
+    color: "#6b7280",
+    shortLabel: "P0",
+  },
+  {
+    value: 1,
+    label: "Low",
+    labelKey: "missionControl.priority.low",
+    color: "#22c55e",
+    shortLabel: "P1",
+  },
+  {
+    value: 2,
+    label: "Medium",
+    labelKey: "missionControl.priority.medium",
+    color: "#f59e0b",
+    shortLabel: "P2",
+  },
+  {
+    value: 3,
+    label: "High",
+    labelKey: "missionControl.priority.high",
+    color: "#ef4444",
+    shortLabel: "P3",
+  },
+  {
+    value: 4,
+    label: "Urgent",
+    labelKey: "missionControl.priority.urgent",
+    color: "#b91c1c",
+    shortLabel: "P4",
+  },
 ];
 
 const STALE_TASK_AGE_MS = 6 * 60 * 60 * 1000;
@@ -170,8 +239,12 @@ const DISPLAY_NAME_ALIASES: Record<string, string> = {
   "QA / System Test Engineer Twin": "System QA Twin",
 };
 
-function normalizeMissionControlAgentDisplayName(displayName: string): string {
-  return DISPLAY_NAME_ALIASES[displayName] || displayName;
+export function normalizeMissionControlAgentDisplayName(displayName: string): string {
+  // Own-property check only: names such as "constructor" or "toString" must stay literal
+  // instead of resolving to inherited Object.prototype members.
+  return Object.hasOwn(DISPLAY_NAME_ALIASES, displayName)
+    ? DISPLAY_NAME_ALIASES[displayName]
+    : displayName;
 }
 
 function normalizeMissionControlAgent(agent: AgentRole): AgentRole {
@@ -188,7 +261,11 @@ export function getTaskPriorityMeta(priority?: number): TaskPriorityMeta {
   );
 }
 
-export function getTaskDueInfo(dueDate?: number, now = Date.now()): TaskDueInfo | null {
+export function getTaskDueInfo(
+  dueDate?: number,
+  now = Date.now(),
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
+): TaskDueInfo | null {
   if (!dueDate) return null;
   const diffMs = dueDate - now;
   const diffMinutes = Math.ceil(diffMs / 60000);
@@ -196,7 +273,9 @@ export function getTaskDueInfo(dueDate?: number, now = Date.now()): TaskDueInfo 
   if (diffMinutes < 0) {
     if (Math.abs(diffMinutes) < 60) {
       return {
-        label: `${Math.abs(diffMinutes)}m overdue`,
+        label: translate(language, "missionControl.due.minutesOverdue", {
+          count: Math.abs(diffMinutes),
+        }),
         tone: "overdue",
         isOverdue: true,
         isDueSoon: false,
@@ -204,14 +283,16 @@ export function getTaskDueInfo(dueDate?: number, now = Date.now()): TaskDueInfo 
     }
     if (Math.abs(diffMinutes) < 24 * 60) {
       return {
-        label: `${Math.ceil(Math.abs(diffMinutes) / 60)}h overdue`,
+        label: translate(language, "missionControl.due.hoursOverdue", {
+          count: Math.ceil(Math.abs(diffMinutes) / 60),
+        }),
         tone: "overdue",
         isOverdue: true,
         isDueSoon: false,
       };
     }
     return {
-      label: `${Math.abs(diffDays)}d overdue`,
+      label: translate(language, "missionControl.due.daysOverdue", { count: Math.abs(diffDays) }),
       tone: "overdue",
       isOverdue: true,
       isDueSoon: false,
@@ -220,21 +301,30 @@ export function getTaskDueInfo(dueDate?: number, now = Date.now()): TaskDueInfo 
   if (diffMinutes <= 24 * 60) {
     if (diffMinutes <= 60) {
       return {
-        label: `Due in ${Math.max(diffMinutes, 1)}m`,
+        label: translate(language, "missionControl.due.dueInMinutes", {
+          count: Math.max(diffMinutes, 1),
+        }),
         tone: "soon",
         isOverdue: false,
         isDueSoon: true,
       };
     }
     return {
-      label: `Due in ${Math.ceil(diffMinutes / 60)}h`,
+      label: translate(language, "missionControl.due.dueInHours", {
+        count: Math.ceil(diffMinutes / 60),
+      }),
       tone: "soon",
       isOverdue: false,
       isDueSoon: true,
     };
   }
   if (diffDays <= 7) {
-    return { label: `Due in ${diffDays}d`, tone: "muted", isOverdue: false, isDueSoon: false };
+    return {
+      label: translate(language, "missionControl.due.dueInDays", { count: diffDays }),
+      tone: "muted",
+      isOverdue: false,
+      isDueSoon: false,
+    };
   }
   return {
     label: new Date(dueDate).toLocaleDateString(),
@@ -291,11 +381,70 @@ function isFinishedTask(task: RunSnapshot): boolean {
   return outcome.successful || outcome.kind === "cancelled";
 }
 
-export function missionTaskStatus(task: Task): { label: string; tone: string } {
+/**
+ * User-visible labels for known run outcomes, keyed by the English label `classifyRunOutcome`
+ * produces. Known identifiers are localized in both languages; unknown ones pass through raw
+ * (base behavior). Tone and CSS classes always stay identifier-based.
+ */
+const OUTCOME_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  Stopping: "sidebar.activityLabels.Stopping",
+  Cancelled: "conversationFlow.activityLabels.cancelled",
+  Failed: "conversationFlow.activityLabels.failed",
+  Interrupted: "missionControl.status.interrupted",
+  "Needs attention": "sidebar.activityLabels.NeedsAttention",
+  Verifying: "sidebar.activityLabels.Verifying",
+  Waiting: "sidebar.activityLabels.Waiting",
+  "In progress": "conversationFlow.inProgress",
+  "Verification failed": "conversationFlow.activityLabels.verificationFailed",
+  "Verification unavailable": "missionControl.status.verificationUnavailable",
+  "Partly done": "missionControl.status.partlyDone",
+  Completed: "conversationFlow.activityLabels.completed",
+  Unverified: "missionControl.status.unverified",
+  "Unknown outcome": "missionControl.status.unknownOutcome",
+};
+
+/** User-visible labels for known TaskStatus identifiers, shown when a task request can be answered. */
+const TASK_STATUS_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  pending: "conversationPanel.goalEvidence.pending",
+  queued: "sidebar.activityLabels.Queued",
+  planning: "sidebar.activityLabels.Planning",
+  executing: "sidebar.activityLabels.Running",
+  paused: "sidebar.activityLabels.Paused",
+  blocked: "conversationFlow.activityLabels.blocked",
+  completed: "conversationFlow.activityLabels.completed",
+  failed: "conversationFlow.activityLabels.failed",
+  cancelled: "conversationFlow.activityLabels.cancelled",
+  interrupted: "missionControl.status.interrupted",
+};
+
+function localizeStateLabel(
+  label: string,
+  keys: Record<string, CatalogStringKey>,
+  language: SupportedLanguage,
+): string {
+  // Own-property check only: inherited names such as "constructor" or "__proto__" must never
+  // resolve to Object.prototype members. Unknown states render their identifier literally.
+  const key = Object.hasOwn(keys, label) ? keys[label] : undefined;
+  return key ? translate(language, key) : label;
+}
+
+export function missionTaskStatus(
+  task: Task,
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
+): { id: string; label: string; tone: string } {
   const outcome = classifyRunOutcome(task);
-  if (canRespondToTaskRequest(task)) return { label: task.status, tone: task.status };
+  if (canRespondToTaskRequest(task))
+    return {
+      // `id` is the stable, language-independent key the board filter stores and compares; the
+      // label is only the visible text, so switching language keeps the selection matching the
+      // same tasks. It is the raw identifier the label derives from, like the pre-i18n filter.
+      id: task.status,
+      label: localizeStateLabel(task.status, TASK_STATUS_LABEL_KEYS, language),
+      tone: task.status,
+    };
   return {
-    label: outcome.label,
+    id: outcome.label,
+    label: localizeStateLabel(outcome.label, OUTCOME_LABEL_KEYS, language),
     tone: outcome.successful
       ? "completed"
       : outcome.kind === "failed" || outcome.kind === "verification_failed"
@@ -313,6 +462,7 @@ export function missionTaskStatus(task: Task): { label: string; tone: string } {
 export function resolveTaskDueInfo(
   task: RunSnapshot & Pick<Task, "status" | "dueDate">,
   now = Date.now(),
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
 ): TaskDueInfo | null {
   if (!task.dueDate) return null;
   if (isFinishedTask(task)) {
@@ -323,7 +473,7 @@ export function resolveTaskDueInfo(
       isDueSoon: false,
     };
   }
-  return getTaskDueInfo(task.dueDate, now);
+  return getTaskDueInfo(task.dueDate, now, language);
 }
 
 /**
@@ -347,25 +497,37 @@ export function resolveTaskAttentionReason(
   >,
   waitingReason?: string | null,
   now = Date.now(),
+  language: SupportedLanguage = DEFAULT_LANGUAGE,
 ): string | null {
   // A queue snapshot can be older than the final result. Closed approvals cannot be answered.
   const outcome = classifyRunOutcome(task);
   if (isFinishedTask(task)) return null;
-  if (outcome.exitCode !== null) return outcome.kind === "failed" ? "Run failed" : outcome.label;
+  if (outcome.exitCode !== null)
+    return outcome.kind === "failed"
+      ? translate(language, "missionControl.state.runFailed")
+      : localizeStateLabel(outcome.label, OUTCOME_LABEL_KEYS, language);
   if (task.terminalStatus === "awaiting_verification") return null;
+  // The queue's own waiting reason is data from the attention queue; it passes through raw.
   if (waitingReason) return waitingReason;
-  if (task.terminalStatus === "awaiting_approval") return "Awaiting approval";
+  if (task.terminalStatus === "awaiting_approval")
+    return translate(language, "missionControl.state.awaitingApproval");
   if (task.terminalStatus === "needs_user_action" || task.awaitingUserInputReasonCode)
-    return "Waiting on you";
-  if (task.status === "blocked") return "Blocked";
-  if (task.status === "paused") return "Paused";
-  if (task.failureClass === "dependency_unavailable") return "Dependency unavailable";
-  if (task.failureClass === "provider_quota") return "Provider quota issue";
-  if (task.failureClass === "user_blocker") return "Needs decision";
-  if (!task.assignedAgentRoleId) return "Needs owner";
-  if (resolveTaskDueInfo(task, now)?.isOverdue) return "Overdue";
-  if (resolveMissionColumnForTask(task) === "review") return "Needs review";
-  if (isTaskStaleForUi(task, now)) return "Stale";
+    return translate(language, "missionControl.state.waitingOnYou");
+  if (task.status === "blocked")
+    return translate(language, "conversationFlow.activityLabels.blocked");
+  if (task.status === "paused") return translate(language, "sidebar.activityLabels.Paused");
+  if (task.failureClass === "dependency_unavailable")
+    return translate(language, "missionControl.state.dependencyUnavailable");
+  if (task.failureClass === "provider_quota")
+    return translate(language, "missionControl.state.providerQuota");
+  if (task.failureClass === "user_blocker")
+    return translate(language, "missionControl.state.needsDecision");
+  if (!task.assignedAgentRoleId) return translate(language, "missionControl.state.needsOwner");
+  if (resolveTaskDueInfo(task, now, language)?.isOverdue)
+    return translate(language, "missionControl.state.overdue");
+  if (resolveMissionColumnForTask(task) === "review")
+    return translate(language, "missionControl.state.needsReview");
+  if (isTaskStaleForUi(task, now)) return translate(language, "missionControl.state.stale");
   return null;
 }
 
@@ -487,6 +649,8 @@ export function useMissionControlData(
   const hasLoadedInitialDataRef = useRef(false);
   const visibleWorkspaceIdsRef = useRef<Set<string>>(new Set());
   const agentContext = useAgentContext();
+  // Current UI language; helpers and formatters re-resolve strings when it changes.
+  const language = useLanguage();
 
   useEffect(() => {
     tasksRef.current = tasks;
@@ -1411,8 +1575,9 @@ export function useMissionControlData(
   );
 
   const getTaskAttentionReason = useCallback(
-    (task: Task) => resolveTaskAttentionReason(task, attentionWaiting?.get(task.id)),
-    [attentionWaiting],
+    (task: Task) =>
+      resolveTaskAttentionReason(task, attentionWaiting?.get(task.id), Date.now(), language),
+    [attentionWaiting, language],
   );
 
   const isTaskAttentionRequired = useCallback(
@@ -1435,6 +1600,13 @@ export function useMissionControlData(
       return columnOrder[currentIndex + 1];
     },
     [getMissionColumnForTask],
+  );
+
+  // Language-bound view of resolveTaskDueInfo for consumers that receive it through `data`.
+  const getTaskDueInfoLocalized = useCallback(
+    (task: Parameters<typeof resolveTaskDueInfo>[0]) =>
+      resolveTaskDueInfo(task, Date.now(), language),
+    [language],
   );
 
   const handleTriggerHeartbeat = useCallback(async (agentRoleId: string) => {
@@ -1571,10 +1743,10 @@ export function useMissionControlData(
 
   const getWorkspaceName = useCallback(
     (workspaceId?: string | null) => {
-      if (!workspaceId) return "Unknown workspace";
+      if (!workspaceId) return translate(language, "missionControl.common.unknownWorkspace");
       return workspaceNameById.get(workspaceId) || workspaceId;
     },
-    [workspaceNameById],
+    [workspaceNameById, language],
   );
 
   const pendingMentionsCount = useMemo(
@@ -1703,36 +1875,46 @@ export function useMissionControlData(
       id: item.id,
       type: item.category,
       agentId: item.agentRoleId,
-      agentName: item.agentName || agentContext.getUiCopy("activityActorSystem"),
+      agentName: item.agentName || translate(language, "missionControl.feed.systemActor"),
       content: item.decision
-        ? `${item.title} — ${item.summary} Decision: ${item.decision}`
+        ? `${item.title} — ${item.summary} ${translate(language, "missionControl.feed.decision")}: ${item.decision}`
         : `${item.title} — ${item.summary}`,
       taskId: item.taskId,
       workspaceId: item.workspaceId,
       workspaceName: item.workspaceName,
       timestamp: item.timestamp,
     }));
-  }, [agentContext, missionControlItems]);
+  }, [language, missionControlItems]);
 
   // ── Utilities ──
-  const formatRelativeTime = useCallback((timestamp?: number) => {
-    if (!timestamp) return "";
-    const now = Date.now();
-    const diff = now - timestamp;
-    const abs = Math.abs(diff);
-    const fmt = (v: number, u: string, s: string) => `${v}${u} ${s}`;
-    if (abs < 60000) return diff < 0 ? "in <1m" : "just now";
-    if (abs < 3600000) {
-      const m = Math.floor(abs / 60000);
-      return diff < 0 ? fmt(m, "m", "from now") : `${m}m ago`;
-    }
-    if (abs < 86400000) {
-      const h = Math.floor(abs / 3600000);
-      return diff < 0 ? fmt(h, "h", "from now") : `${h}h ago`;
-    }
-    const d = Math.floor(abs / 86400000);
-    return diff < 0 ? fmt(d, "d", "from now") : `${d}d ago`;
-  }, []);
+  const formatRelativeTime = useCallback(
+    (timestamp?: number) => {
+      if (!timestamp) return "";
+      const now = Date.now();
+      const diff = now - timestamp;
+      const abs = Math.abs(diff);
+      const fmt = (v: number, u: string, future: boolean) =>
+        translate(language, future ? "missionControl.time.fromNow" : "missionControl.time.ago", {
+          value: v,
+          unit: u,
+        });
+      if (abs < 60000)
+        return diff < 0
+          ? translate(language, "missionControl.time.inLessThanMinute")
+          : translate(language, "missionControl.time.justNow");
+      if (abs < 3600000) {
+        const m = Math.floor(abs / 60000);
+        return diff < 0 ? fmt(m, "m", true) : fmt(m, "m", false);
+      }
+      if (abs < 86400000) {
+        const h = Math.floor(abs / 3600000);
+        return diff < 0 ? fmt(h, "h", true) : fmt(h, "h", false);
+      }
+      const d = Math.floor(abs / 86400000);
+      return diff < 0 ? fmt(d, "d", true) : fmt(d, "d", false);
+    },
+    [language],
+  );
 
   return {
     // Core data
@@ -1884,7 +2066,7 @@ export function useMissionControlData(
     toggleMissionControlEvidence,
     formatRelativeTime,
     formatTaskEstimate,
-    getTaskDueInfo: resolveTaskDueInfo,
+    getTaskDueInfo: getTaskDueInfoLocalized,
     getTaskPriorityMeta,
     agentContext,
   };

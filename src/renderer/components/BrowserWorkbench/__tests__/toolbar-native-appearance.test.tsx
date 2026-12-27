@@ -2,6 +2,11 @@ import { isValidElement, type ComponentProps, type ReactElement, type ReactNode 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolbarMenu } from "../ToolbarMenu";
 
+vi.mock("../../../i18n/useTranslation", async () => {
+  const { createTranslator } = await import("../../../i18n/catalog");
+  return { useTranslation: () => ({ t: createTranslator("en"), language: "en" }) };
+});
+
 const hooks = vi.hoisted(() => ({ open: false }));
 // Simulate hook storage only; exercise the component's real controls and IPC handlers.
 vi.mock("react", async (importOriginal) => ({

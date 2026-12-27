@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
+import { useTranslation } from "../../i18n/useTranslation";
 import cover from "./samples/april-order-1.webp";
 import breakdown from "./samples/april-order-2.webp";
 import action from "./samples/april-order-3.webp";
@@ -22,6 +23,7 @@ const slides = [
 ];
 
 export function Presentation() {
+  const { t } = useTranslation();
   const [page, setPage] = useState(0);
   return (
     <div className="fw-slides">
@@ -29,7 +31,7 @@ export function Presentation() {
       <div className="fw-pagination">
         <button
           type="button"
-          aria-label="Previous slide"
+          aria-label={t("home.examples.previousSlide")}
           onClick={() => setPage((page + slides.length - 1) % slides.length)}
         >
           <CaretLeftIcon size={16} aria-hidden="true" />
@@ -40,7 +42,7 @@ export function Presentation() {
         </span>
         <button
           type="button"
-          aria-label="Next slide"
+          aria-label={t("home.examples.nextSlide")}
           onClick={() => setPage((page + 1) % slides.length)}
         >
           <CaretRightIcon size={16} aria-hidden="true" />
@@ -51,16 +53,17 @@ export function Presentation() {
 }
 
 export function Document() {
+  const { t } = useTranslation();
   const [text, setText] = useState(false);
   return (
     <div className="fw-document">
       <button type="button" aria-pressed={text} onClick={() => setText(!text)}>
-        Text view
+        {t("home.examples.textView")}
       </button>
       {text ? (
         <p>{transcript}</p>
       ) : (
-        <img src={handover} alt="Door team handover. Select Text view for the full text." />
+        <img src={handover} alt={t("home.examples.documentImageAlt")} />
       )}
     </div>
   );
@@ -80,13 +83,14 @@ const euros = new Intl.NumberFormat("en-IE", {
 const delta = new Intl.NumberFormat("en-IE", { signDisplay: "exceptZero" });
 
 export function Spreadsheet() {
+  const { t } = useTranslation();
   const [includeLinen, setIncludeLinen] = useState(true);
   const rows = includeLinen ? sales : sales.slice(1);
   const march = rows.reduce((total, [, value]) => total + value, 0);
   const april = rows.reduce((total, [, , value]) => total + value, 0);
   const change = april - march;
   return (
-    <section className="fw-sheet" aria-label="Sales comparison">
+    <section className="fw-sheet" aria-label={t("home.examples.salesComparisonAria")}>
       <p className="fw-kicker">Maré Studio · April sales</p>
       <h4 aria-live="polite">
         {includeLinen ? "Overall, sales " : "Without linen, sales "}

@@ -10,6 +10,8 @@ import type {
   MailboxTriageCounts,
   MailboxTriageTab,
 } from "../../../shared/mailbox";
+import type { SupportedLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
 
 export type InboxCategory =
   | "all"
@@ -38,49 +40,59 @@ export const DEFAULT_INBOX_LIST_FILTERS: Readonly<InboxListFilters> = {
 
 export const INBOX_TRIAGE_TAB_OPTIONS: ReadonlyArray<{
   id: MailboxTriageTab;
-  label: string;
-  description: string;
+  labelKey: CatalogStringKey;
+  descriptionKey: CatalogStringKey;
 }> = [
-  { id: "primary", label: "Primary", description: "Mail that still needs your attention" },
+  {
+    id: "primary",
+    labelKey: "inbox.triage.tab.primary",
+    descriptionKey: "inbox.triage.tab.primaryDescription",
+  },
   {
     id: "later",
-    label: "Later",
-    description: "Snoozed mail; it comes back to Primary when the snooze ends",
+    labelKey: "inbox.triage.tab.later",
+    descriptionKey: "inbox.triage.tab.laterDescription",
   },
   {
     id: "archived",
-    label: "Archived",
-    description: "Mail you archived or marked done; a new reply brings it back",
+    labelKey: "inbox.triage.tab.archived",
+    descriptionKey: "inbox.triage.tab.archivedDescription",
   },
 ];
 
-export const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{ id: InboxCategory; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "priority", label: "Priority" },
-  { id: "calendar", label: "Calendar" },
-  { id: "follow_up", label: "Follow-up" },
-  { id: "promotions", label: "Promo" },
-  { id: "updates", label: "Updates" },
+export const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{
+  id: InboxCategory;
+  labelKey: CatalogStringKey;
+}> = [
+  { id: "all", labelKey: "inbox.category.all" },
+  { id: "priority", labelKey: "inbox.category.priority" },
+  { id: "calendar", labelKey: "inbox.category.calendar" },
+  { id: "follow_up", labelKey: "inbox.category.followUp" },
+  { id: "promotions", labelKey: "inbox.category.promotions" },
+  { id: "updates", labelKey: "inbox.category.updates" },
 ];
 
 export const INBOX_FOCUS_OPTIONS: ReadonlyArray<{
   id: Exclude<InboxFocus, null>;
-  label: string;
+  labelKey: CatalogStringKey;
 }> = [
-  { id: "needsReply", label: "Needs reply" },
-  { id: "queue", label: "Suggested actions" },
-  { id: "commitments", label: "Open commitments" },
+  { id: "needsReply", labelKey: "inbox.focus.needsReply" },
+  { id: "queue", labelKey: "inbox.focus.queue" },
+  { id: "commitments", labelKey: "inbox.focus.commitments" },
 ];
 
-export const INBOX_DOMAIN_OPTIONS: ReadonlyArray<{ id: InboxDomain; label: string }> = [
-  { id: "all", label: "Any" },
-  { id: "travel", label: "Travel" },
-  { id: "packages", label: "Packages" },
-  { id: "receipts", label: "Receipts" },
-  { id: "bills", label: "Bills" },
-  { id: "newsletters", label: "Newsletters" },
-  { id: "shopping", label: "Shopping" },
-  { id: "work", label: "Work" },
+export const INBOX_DOMAIN_OPTIONS: ReadonlyArray<{
+  id: InboxDomain;
+  labelKey: CatalogStringKey;
+}> = [
+  { id: "all", labelKey: "inbox.domain.all" },
+  { id: "travel", labelKey: "inbox.domain.travel" },
+  { id: "packages", labelKey: "inbox.domain.packages" },
+  { id: "receipts", labelKey: "inbox.domain.receipts" },
+  { id: "bills", labelKey: "inbox.domain.bills" },
+  { id: "newsletters", labelKey: "inbox.domain.newsletters" },
+  { id: "shopping", labelKey: "inbox.domain.shopping" },
+  { id: "work", labelKey: "inbox.domain.work" },
 ];
 
 /** Triage tabs belong to received mail: Sent has no triage state and All mail shows it all. */
@@ -118,35 +130,40 @@ export function buildThreadListInput(
   };
 }
 
-/** Labels of the filters that narrow the list now, in menu order. */
-export function activeFilterLabels(filters: InboxListFilters): string[] {
+/** Labels of the filters that narrow the list now, in menu order, in the given language. */
+export function activeFilterLabels(
+  language: SupportedLanguage,
+  filters: InboxListFilters,
+): string[] {
   const labels: string[] = [];
   if (filters.category !== "all") {
-    labels.push(
-      INBOX_CATEGORY_OPTIONS.find((option) => option.id === filters.category)?.label ||
-        filters.category,
-    );
+    const option = INBOX_CATEGORY_OPTIONS.find((entry) => entry.id === filters.category);
+    labels.push(option ? translate(language, option.labelKey) : filters.category);
   }
   if (filters.focus) {
-    labels.push(
-      INBOX_FOCUS_OPTIONS.find((option) => option.id === filters.focus)?.label || filters.focus,
-    );
+    const option = INBOX_FOCUS_OPTIONS.find((entry) => entry.id === filters.focus);
+    labels.push(option ? translate(language, option.labelKey) : filters.focus);
   }
   if (filters.domain !== "all") {
-    labels.push(
-      INBOX_DOMAIN_OPTIONS.find((option) => option.id === filters.domain)?.label || filters.domain,
-    );
+    const option = INBOX_DOMAIN_OPTIONS.find((entry) => entry.id === filters.domain);
+    labels.push(option ? translate(language, option.labelKey) : filters.domain);
   }
   return labels;
 }
 
 export function activeFilterCount(filters: InboxListFilters): number {
-  return activeFilterLabels(filters).length;
+  return (
+    (filters.category !== "all" ? 1 : 0) +
+    (filters.focus ? 1 : 0) +
+    (filters.domain !== "all" ? 1 : 0)
+  );
 }
 
-export function filterButtonTitle(filters: InboxListFilters): string {
-  const labels = activeFilterLabels(filters);
-  return labels.length ? `Filter: ${labels.join(", ")}` : "Filter, sort and layout";
+export function filterButtonTitle(language: SupportedLanguage, filters: InboxListFilters): string {
+  const labels = activeFilterLabels(language, filters);
+  return labels.length
+    ? translate(language, "inbox.filter.titleWith", { labels: labels.join(", ") })
+    : translate(language, "inbox.filter.titleNone");
 }
 
 /** Tab counts are capped for display so the tab row keeps its width. */
@@ -198,19 +215,25 @@ export function moveTriageCount(
 }
 
 /** The empty-list message for a tab when nothing else narrows the list. */
-export function emptyTriageMessage(tab: MailboxTriageTab): { title: string; text: string } {
+export function emptyTriageMessage(
+  language: SupportedLanguage,
+  tab: MailboxTriageTab,
+): { title: string; text: string } {
   switch (tab) {
     case "later":
       return {
-        title: "Nothing snoozed",
-        text: "Snooze a message to put it off until tomorrow morning.",
+        title: translate(language, "inbox.empty.laterTitle"),
+        text: translate(language, "inbox.empty.laterText"),
       };
     case "archived":
       return {
-        title: "Nothing archived",
-        text: "Messages you archive or mark done show up here.",
+        title: translate(language, "inbox.empty.archivedTitle"),
+        text: translate(language, "inbox.empty.archivedText"),
       };
     default:
-      return { title: "You're all caught up", text: "No threads yet. Sync to pull in new mail." };
+      return {
+        title: translate(language, "inbox.empty.primaryTitle"),
+        text: translate(language, "inbox.empty.primaryText"),
+      };
   }
 }

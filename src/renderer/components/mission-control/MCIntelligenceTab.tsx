@@ -1,5 +1,8 @@
 import type { MissionControlCategory, MissionControlItem } from "../../../shared/types";
 import type { MissionControlData } from "./useMissionControlData";
+import { useTranslation } from "../../i18n/useTranslation";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { missionControlSeverityLabel } from "./mission-control-state-labels";
 
 interface MCIntelligenceTabProps {
   data: MissionControlData;
@@ -7,12 +10,24 @@ interface MCIntelligenceTabProps {
 
 const INTELLIGENCE_GROUPS: Array<{
   category: MissionControlCategory;
-  title: string;
-  empty: string;
+  titleKey: CatalogStringKey;
+  emptyKey: CatalogStringKey;
 }> = [
-  { category: "learnings", title: "Learnings", empty: "No grouped learnings yet." },
-  { category: "awareness", title: "Awareness", empty: "No awareness clusters yet." },
-  { category: "reviews", title: "Reviews", empty: "No review decisions yet." },
+  {
+    category: "learnings",
+    titleKey: "missionControl.categories.learnings",
+    emptyKey: "missionControl.intelligence.learningsEmpty",
+  },
+  {
+    category: "awareness",
+    titleKey: "missionControl.categories.awareness",
+    emptyKey: "missionControl.intelligence.awarenessEmpty",
+  },
+  {
+    category: "reviews",
+    titleKey: "missionControl.categories.reviews",
+    emptyKey: "missionControl.intelligence.reviewsEmpty",
+  },
 ];
 
 function IntelligenceItem({
@@ -22,6 +37,7 @@ function IntelligenceItem({
   item: MissionControlItem;
   formatRelativeTime: MissionControlData["formatRelativeTime"];
 }) {
+  const { t } = useTranslation();
   return (
     <article className="mc-v2-intelligence-row">
       <div className="mc-v2-intelligence-row-main">
@@ -29,7 +45,7 @@ function IntelligenceItem({
           <span
             className={`mc-v2-status-pill ${item.severity === "failed" ? "danger" : item.severity === "action_needed" ? "attention" : item.severity === "successful" ? "healthy" : ""}`}
           >
-            {item.severity.replace(/_/g, " ")}
+            {missionControlSeverityLabel(t, item.severity)}
           </span>
           <span className="mc-v2-feed-time">{formatRelativeTime(item.timestamp)}</span>
         </div>
@@ -47,13 +63,14 @@ function IntelligenceItem({
 }
 
 export function MCIntelligenceTab({ data }: MCIntelligenceTabProps) {
+  const { t } = useTranslation();
   const { missionControlItems, formatRelativeTime, setActiveTab, setFeedFilter } = data;
 
   return (
     <div className="mc-v2-intelligence">
       <div className="mc-v2-intelligence-header">
         <div>
-          <h1>Intelligence</h1>
+          <h1>{t("missionControl.intelligence.heading")}</h1>
         </div>
         <button
           className="mc-v2-icon-btn"
@@ -62,7 +79,7 @@ export function MCIntelligenceTab({ data }: MCIntelligenceTabProps) {
             setActiveTab("feed");
           }}
         >
-          Open Evidence Feed
+          {t("missionControl.intelligence.openFeed")}
         </button>
       </div>
 
@@ -74,11 +91,11 @@ export function MCIntelligenceTab({ data }: MCIntelligenceTabProps) {
           return (
             <section key={group.category} className="mc-v2-intelligence-section">
               <div className="mc-v2-brief-section-header">
-                <h2>{group.title}</h2>
+                <h2>{t(group.titleKey)}</h2>
                 <span>{items.length}</span>
               </div>
               {items.length === 0 ? (
-                <div className="mc-v2-empty mc-v2-empty-compact">{group.empty}</div>
+                <div className="mc-v2-empty mc-v2-empty-compact">{t(group.emptyKey)}</div>
               ) : (
                 <div className="mc-v2-intelligence-list">
                   {items.map((item) => (

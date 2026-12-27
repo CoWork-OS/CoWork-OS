@@ -17,34 +17,37 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type BrowserCapability = {
-  label: string;
+  labelKey: CatalogStringKey;
   prompt: string;
   icon: LucideIcon;
 };
 
-type CapabilityGroup = { title: string; tone: string; items: BrowserCapability[] };
+type CapabilityGroup = { titleKey: CatalogStringKey; tone: string; items: BrowserCapability[] };
 
 const CAPABILITY_GROUPS: CapabilityGroup[] = [
   {
-    title: "Research",
+    titleKey: "browserWorkbench.newTab.groupResearch",
     tone: "research",
     items: [
       {
-        label: "Research a topic",
+        labelKey: "browserWorkbench.newTab.capabilityTopicResearch",
         prompt:
           "Use the in-app browser to research the latest news on a topic of my choosing. Open the top 5 results, read each page, and summarize the key takeaways with citations. Ask me what topic to research first.",
         icon: Search,
       },
       {
-        label: "Compare sites",
+        labelKey: "browserWorkbench.newTab.capabilityCompareSites",
         prompt:
           "Browse a few sites I'll name and compare them on dimensions I care about (price, features, reviews). Use the in-app browser to visit each, then report back with a structured comparison.",
         icon: ClipboardList,
       },
       {
-        label: "Watch for changes",
+        labelKey: "browserWorkbench.newTab.capabilityWatchChanges",
         prompt:
           "Open a page in the in-app browser, capture its current state, and recheck it on a cadence I choose. Tell me when something material changes. Ask me for the URL and what to watch for.",
         icon: Repeat,
@@ -52,23 +55,23 @@ const CAPABILITY_GROUPS: CapabilityGroup[] = [
     ],
   },
   {
-    title: "Automate",
+    titleKey: "browserWorkbench.newTab.groupAutomate",
     tone: "automate",
     items: [
       {
-        label: "Fill out a form",
+        labelKey: "browserWorkbench.newTab.capabilityFillForm",
         prompt:
           "Open a form URL I'll provide in the in-app browser and help me fill it in step by step. Ask me which form and what values to enter, then walk through each field.",
         icon: FormInput,
       },
       {
-        label: "Run a workflow",
+        labelKey: "browserWorkbench.newTab.capabilityRunWorkflow",
         prompt:
           "Walk through a multi-step web workflow I'll describe — clicking buttons, filling fields, and waiting for transitions — using the in-app browser. Confirm each step before moving on.",
         icon: MousePointerClick,
       },
       {
-        label: "Data behind a login",
+        labelKey: "browserWorkbench.newTab.capabilityDataBehindLogin",
         prompt:
           "Use the in-app browser (which keeps me logged in) to open a dashboard or service I'll name and pull out the metrics I care about. Ask me for the URL and which numbers to grab.",
         icon: ScanLine,
@@ -76,23 +79,23 @@ const CAPABILITY_GROUPS: CapabilityGroup[] = [
     ],
   },
   {
-    title: "Capture",
+    titleKey: "browserWorkbench.newTab.groupCapture",
     tone: "capture",
     items: [
       {
-        label: "Extract to a sheet",
+        labelKey: "browserWorkbench.newTab.capabilityExtractSheet",
         prompt:
           "Open a URL I'll give you in the in-app browser, then extract the main table or list of items into a spreadsheet in this workspace. Ask me for the URL and what fields to capture.",
         icon: FileSpreadsheet,
       },
       {
-        label: "Annotate a page",
+        labelKey: "browserWorkbench.newTab.capabilityAnnotatePage",
         prompt:
           "Open a URL I'll give you in the in-app browser, take a screenshot of the most important section, and save it to this workspace. Ask me what to highlight.",
         icon: PencilLine,
       },
       {
-        label: "Test layouts",
+        labelKey: "browserWorkbench.newTab.capabilityTestLayouts",
         prompt:
           "Use the in-app browser to test my app at desktop, tablet, and mobile viewport sizes. Click through the main flow at each breakpoint, capture screenshots of any layout issues, and summarize what changed.",
         icon: Monitor,
@@ -165,6 +168,7 @@ export function NewTabPage({
   onSwitchTab,
   onOpenUrl,
 }: NewTabPageProps) {
+  const { language, t } = useTranslation();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const draftRef = useRef<HTMLTextAreaElement | null>(null);
@@ -177,20 +181,30 @@ export function NewTabPage({
   }, [draft]);
   const canSend = Boolean(onSendMessage) && !sending;
 
-  const send = async (message: string, label?: string) => {
+  const send = async (message: string, labelKey?: CatalogStringKey) => {
     const text = message.trim();
     if (!onSendMessage || sending || !text) return;
-    const failure = label ? "Couldn't start this task." : "Couldn't send. Your draft was kept.";
+    const failure = () =>
+      translate(
+        getLanguage(),
+        labelKey ? "browserWorkbench.newTab.errorStart" : "browserWorkbench.newTab.errorDraftKept",
+      );
     setSending(true);
     try {
       if ((await onSendMessage(text)) === false) {
-        onNotice(failure);
+        onNotice(failure());
         return;
       }
-      onNotice(label ? `Sent: ${label}` : "Sent to CoWork");
-      if (!label) setDraft((current) => (current === message ? "" : current));
+      onNotice(
+        labelKey
+          ? translate(getLanguage(), "browserWorkbench.newTab.sentWithLabel", {
+              label: translate(getLanguage(), labelKey),
+            })
+          : translate(getLanguage(), "browserWorkbench.newTab.sent"),
+      );
+      if (!labelKey) setDraft((current) => (current === message ? "" : current));
     } catch {
-      onNotice(failure);
+      onNotice(failure());
     } finally {
       setSending(false);
     }
@@ -211,17 +225,15 @@ export function NewTabPage({
   const closed = recentlyClosed.filter((page) => page.url && !seen.has(page.url)).slice(0, 5);
 
   return (
-    <div className="browser-newtab">
+    <div className="browser-newtab" lang={language}>
       <div className="browser-newtab-inner">
         <header className="browser-newtab-header">
           <span className="browser-newtab-mark" aria-hidden="true">
             <Sparkles size={16} strokeWidth={2} />
           </span>
           <div>
-            <h2 className="browser-newtab-title">Ask CoWork to use this browser</h2>
-            <p className="browser-newtab-subtitle">
-              It sees this tab and can search, click, type and read pages while you watch.
-            </p>
+            <h2 className="browser-newtab-title">{t("browserWorkbench.newTab.title")}</h2>
+            <p className="browser-newtab-subtitle">{t("browserWorkbench.newTab.subtitle")}</p>
           </div>
         </header>
         <form
@@ -245,23 +257,23 @@ export function NewTabPage({
             }}
             placeholder={
               onSendMessage
-                ? "e.g. Log into my analytics dashboard and summarize this week's traffic"
-                : "Return to the conversation to continue."
+                ? t("browserWorkbench.newTab.placeholder")
+                : t("browserWorkbench.newTab.returnToConversation")
             }
             disabled={!onSendMessage}
-            aria-label="Ask CoWork"
+            aria-label={t("browserWorkbench.newTab.ariaAsk")}
           />
           <div className="browser-newtab-composer-footer">
             <span className="browser-newtab-composer-hint">
               <Globe2 size={13} strokeWidth={2} aria-hidden="true" />
-              Uses this browser and its signed-in sites
+              {t("browserWorkbench.newTab.browserHint")}
             </span>
             <button
               type="submit"
               className="browser-newtab-send"
               disabled={!canSend || !draft.trim()}
-              aria-label="Send to CoWork"
-              title="Send (Enter)"
+              aria-label={t("browserWorkbench.newTab.sendAria")}
+              title={t("browserWorkbench.newTab.sendTitle")}
             >
               <ArrowUp size={15} strokeWidth={2.4} aria-hidden="true" />
             </button>
@@ -270,28 +282,30 @@ export function NewTabPage({
         <div className="browser-newtab-groups">
           {CAPABILITY_GROUPS.map((group) => (
             <section
-              key={group.title}
+              key={group.titleKey}
               className={`browser-newtab-group is-${group.tone}`}
-              aria-label={group.title}
+              aria-label={t(group.titleKey)}
             >
-              <h3>{group.title}</h3>
+              <h3>{t(group.titleKey)}</h3>
               {group.items.map((capability) => {
                 const Icon = capability.icon;
                 return (
                   <button
-                    key={capability.label}
+                    key={capability.labelKey}
                     type="button"
                     className="browser-newtab-idea"
-                    onClick={() => void send(capability.prompt, capability.label)}
+                    onClick={() => void send(capability.prompt, capability.labelKey)}
                     disabled={!canSend}
                     title={
-                      onSendMessage ? capability.prompt : "Return to the conversation to continue."
+                      onSendMessage
+                        ? capability.prompt
+                        : t("browserWorkbench.newTab.returnToConversation")
                     }
                   >
                     <span className="browser-newtab-idea-icon" aria-hidden="true">
                       <Icon size={14} strokeWidth={2} />
                     </span>
-                    <span className="browser-newtab-idea-label">{capability.label}</span>
+                    <span className="browser-newtab-idea-label">{t(capability.labelKey)}</span>
                     <ArrowRight
                       className="browser-newtab-idea-go"
                       size={13}
@@ -305,8 +319,11 @@ export function NewTabPage({
           ))}
         </div>
         {jumpBack.length > 0 && (
-          <section className="browser-newtab-section" aria-label="Jump back in">
-            <h3>Jump back in</h3>
+          <section
+            className="browser-newtab-section"
+            aria-label={t("browserWorkbench.newTab.jumpBackIn")}
+          >
+            <h3>{t("browserWorkbench.newTab.jumpBackIn")}</h3>
             <div className="browser-newtab-sites">
               {jumpBack.slice(0, 8).map((link) => (
                 <SiteTile key={link.key} link={link} />
@@ -315,8 +332,11 @@ export function NewTabPage({
           </section>
         )}
         {closed.length > 0 && (
-          <section className="browser-newtab-section" aria-label="Recently closed">
-            <h3>Recently closed</h3>
+          <section
+            className="browser-newtab-section"
+            aria-label={t("browserWorkbench.newTab.recentlyClosed")}
+          >
+            <h3>{t("browserWorkbench.newTab.recentlyClosed")}</h3>
             <div className="browser-newtab-closed">
               {closed.map((page, index) => (
                 <button

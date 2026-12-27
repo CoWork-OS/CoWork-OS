@@ -14,6 +14,9 @@ import {
   registerBrowserHostFolderPicker,
 } from "../../host/browser-host-folders";
 import { useHostFolderBrowser } from "../../hooks/useHostFolderBrowser";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import { ModalDialog } from "../ModalDialog";
 import "./browser-folder-picker.css";
 
@@ -77,6 +80,7 @@ export function BrowserFolderPickerDialog({
   onCancel: () => void;
   onChoose: (workspace: Workspace) => void;
 }) {
+  const { language, t } = useTranslation();
   const browser = useHostFolderBrowser(startWorkspaceId);
   const { listing } = browser;
   const [filter, setFilter] = useState("");
@@ -107,7 +111,7 @@ export function BrowserFolderPickerDialog({
   const root = listing?.roots.find((candidate) => candidate.id === listing.rootId);
   const crumbs = listing
     ? [
-        { label: root?.label ?? "Home", path: [] as string[] },
+        { label: root?.label ?? t("browserWorkbench.folderPicker.home"), path: [] as string[] },
         ...listing.path.map((name, index) => ({
           label: name,
           path: listing.path.slice(0, index + 1),
@@ -127,7 +131,11 @@ export function BrowserFolderPickerDialog({
       });
       onChoose(workspace);
     } catch (error) {
-      setChooseError(error instanceof Error ? error.message : "Could not use this folder.");
+      setChooseError(
+        error instanceof Error
+          ? error.message
+          : translate(getLanguage(), "browserWorkbench.folderPicker.chooseFailed"),
+      );
       setChoosing(false);
     }
   };
@@ -135,6 +143,7 @@ export function BrowserFolderPickerDialog({
   return (
     <div
       className="modal-overlay"
+      lang={language}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) close();
       }}
@@ -145,11 +154,11 @@ export function BrowserFolderPickerDialog({
         onClose={close}
       >
         <div className="modal-header">
-          <h2 id="browser-folder-picker-title">Choose a folder</h2>
+          <h2 id="browser-folder-picker-title">{t("browserWorkbench.folderPicker.choose")}</h2>
           <button
             type="button"
             className="modal-close"
-            aria-label="Close"
+            aria-label={t("browserWorkbench.common.close")}
             disabled={choosing}
             onClick={onCancel}
           >
@@ -160,7 +169,7 @@ export function BrowserFolderPickerDialog({
         <div className="browser-folder-picker-toolbar">
           <select
             className="browser-folder-picker-root"
-            aria-label="Location"
+            aria-label={t("browserWorkbench.folderPicker.location")}
             value={listing?.rootId ?? ""}
             disabled={!listing || choosing}
             onChange={(event) => browser.open({ rootId: event.target.value, path: [] })}
@@ -174,8 +183,8 @@ export function BrowserFolderPickerDialog({
           <button
             type="button"
             className="browser-folder-picker-up"
-            aria-label="Up one folder"
-            title="Up one folder"
+            aria-label={t("browserWorkbench.folderPicker.upOne")}
+            title={t("browserWorkbench.folderPicker.upOne")}
             disabled={!listing || listing.path.length === 0 || choosing}
             onClick={() =>
               listing && browser.open({ rootId: listing.rootId, path: listing.path.slice(0, -1) })
@@ -186,15 +195,18 @@ export function BrowserFolderPickerDialog({
           <input
             type="search"
             className="browser-folder-picker-filter"
-            aria-label="Filter folders"
-            placeholder="Filter folders"
+            aria-label={t("browserWorkbench.folderPicker.filter")}
+            placeholder={t("browserWorkbench.folderPicker.filter")}
             ref={filterRef}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
         </div>
 
-        <nav className="browser-folder-picker-crumbs" aria-label="Folder path">
+        <nav
+          className="browser-folder-picker-crumbs"
+          aria-label={t("browserWorkbench.folderPicker.path")}
+        >
           {crumbs.map((crumb, index) => {
             const current = index === crumbs.length - 1;
             return (
@@ -220,17 +232,24 @@ export function BrowserFolderPickerDialog({
             <div className="browser-folder-picker-status" role="alert">
               <span>{browser.error}</span>
               <button type="button" className="btn-secondary" onClick={browser.retry}>
-                Try again
+                {t("browserWorkbench.tabNotice.tryAgain")}
               </button>
             </div>
           ) : !listing ? (
-            <div className="browser-folder-picker-status">Loading folders…</div>
+            <div className="browser-folder-picker-status">
+              {t("browserWorkbench.folderPicker.loading")}
+            </div>
           ) : visibleFolders.length === 0 ? (
             <div className="browser-folder-picker-status">
-              {filter.trim() ? "No folders match." : "No folders here."}
+              {filter.trim()
+                ? t("browserWorkbench.folderPicker.noMatch")
+                : t("browserWorkbench.folderPicker.noFolders")}
             </div>
           ) : (
-            <ul className="browser-folder-picker-list" aria-label="Folders">
+            <ul
+              className="browser-folder-picker-list"
+              aria-label={t("browserWorkbench.folderPicker.folders")}
+            >
               {visibleFolders.map((name) => (
                 <li key={name}>
                   <button
@@ -255,7 +274,7 @@ export function BrowserFolderPickerDialog({
           )}
           {listing?.truncated && !browser.error && (
             <p className="browser-folder-picker-note">
-              This folder is large, so only part of it is listed.
+              {t("browserWorkbench.folderPicker.truncated")}
             </p>
           )}
         </div>
@@ -274,11 +293,11 @@ export function BrowserFolderPickerDialog({
               disabled={choosing}
               onChange={(event) => browser.setIncludeHidden(event.target.checked)}
             />
-            Show hidden folders
+            {t("browserWorkbench.folderPicker.showHidden")}
           </label>
           <div className="browser-folder-picker-actions">
             <button type="button" className="btn-secondary" disabled={choosing} onClick={onCancel}>
-              Cancel
+              {t("browserWorkbench.common.cancel")}
             </button>
             <button
               type="button"
@@ -286,7 +305,9 @@ export function BrowserFolderPickerDialog({
               disabled={!listing || busy || Boolean(browser.error)}
               onClick={() => void handleChoose()}
             >
-              {choosing ? "Adding…" : "Use this folder"}
+              {choosing
+                ? t("browserWorkbench.folderPicker.adding")
+                : t("browserWorkbench.folderPicker.useFolder")}
             </button>
           </div>
         </div>

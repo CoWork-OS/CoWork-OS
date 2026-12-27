@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AgentRoleData } from "../../electron/preload";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { normalizeBotDisplayName, normalizeBotProfileText } from "../utils/bot-profile";
 import { botMascotIcon, resolveBotMascot } from "../../shared/bot-mascots";
 import { normalizeBotDesktopNetwork, normalizeBotWorksOn } from "../../shared/bot-computer";
@@ -9,7 +12,6 @@ import { BotFormDialog, type BotFormValues } from "./BotFormDialog";
 import { AgentRoleEditorDialog } from "./AgentRoleEditorDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
-import { formatCount } from "../utils/plural";
 import { savableBotExamples } from "./BotExamplesField";
 import type { BotExample, BotExampleDraft } from "../../shared/bot-examples";
 
@@ -38,18 +40,24 @@ async function botMemoryEntryCount(botId: string): Promise<number> {
 export function botDeleteConfirmation(
   name: string,
   savedFacts: number,
+  language: SupportedLanguage = "en",
 ): { title: string; message: string; memoryLabel: string | null } {
+  const facts =
+    savedFacts === 1
+      ? translate(language, "bots.profile.savedFact.one")
+      : translate(language, "bots.profile.savedFact.many", { count: savedFacts });
   return {
-    title: `Delete ${name}?`,
-    message: "Existing conversations and history will be kept.",
+    title: translate(language, "bots.profile.confirm.deleteTitle", { name }),
+    message: translate(language, "bots.profile.confirm.deleteMessage"),
     memoryLabel:
       savedFacts > 0
-        ? `Also delete what ${name} remembers (${formatCount(savedFacts, "saved fact")}). Otherwise it stays in your memory folder.`
+        ? translate(language, "bots.profile.confirm.memoryLabel", { name, facts })
         : null,
   };
 }
 
 export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProfileDialogProps) {
+  const { t, language } = useTranslation();
   const [role, setRole] = useState<AgentRoleData | null>(null);
   const [values, setValues] = useState<BotFormValues>({
     displayName: "",
@@ -85,7 +93,7 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
       try {
         const loaded = await window.electronAPI.getAgentRole(botId);
         if (cancelled) return;
-        if (!loaded) throw new Error("Bot could not be found.");
+        if (!loaded) throw new Error(translate(getLanguage(), "bots.profile.error.notFound"));
         setRole(loaded);
         setValues({
           displayName: loaded.displayName || "",
@@ -123,7 +131,11 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
       } catch (cause) {
         if (!cancelled) {
           setLoadFailed(true);
-          setError(cause instanceof Error ? cause.message : "Could not load this bot.");
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translate(getLanguage(), "bots.profile.error.loadFailed"),
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -138,20 +150,20 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
     if (!role) return;
     const displayName = normalizeBotDisplayName(values.displayName);
     if (!displayName) {
-      setError("Enter a name for this bot.");
+      setError(translate(getLanguage(), "bots.form.error.nameRequired"));
       return;
     }
     if (!window.electronAPI?.updateAgentRole) {
-      setError("Bot editing is unavailable in this session.");
+      setError(translate(getLanguage(), "bots.profile.error.editUnavailable"));
       return;
     }
-    const desktopHostError = describeDesktopHostError(values);
+    const desktopHostError = describeDesktopHostError(values, getLanguage());
     if (desktopHostError) {
       setError(desktopHostError);
       return;
     }
     if (values.providerType && !values.modelKey) {
-      setError("Choose a model, or switch back to the default model.");
+      setError(translate(getLanguage(), "bots.form.error.modelRequired"));
       return;
     }
     setSaving(true);
@@ -177,7 +189,7 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
         fileAccess: values.fileAccess,
         desktopNetwork: values.desktopNetwork,
       });
-      if (!updated) throw new Error("Could not save this bot.");
+      if (!updated) throw new Error(translate(getLanguage(), "bots.profile.error.saveFailed"));
       if (examplesLoaded && window.electronAPI.saveBotExamples) {
         await window.electronAPI.saveBotExamples(role.id, savableBotExamples(examples));
       }
@@ -185,7 +197,11 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
       window.dispatchEvent(new CustomEvent(BOT_PROFILE_UPDATED_EVENT, { detail: updated }));
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save this bot.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : translate(getLanguage(), "bots.profile.error.saveFailed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -194,10 +210,10 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
   const requestDelete = async () => {
     if (!role || role.isSystem || saving) return;
     if (!window.electronAPI?.deleteAgentRole) {
-      setError("Bot deletion is unavailable in this session.");
+      setError(translate(getLanguage(), "bots.profile.error.deleteUnavailable"));
       return;
     }
-    const name = values.displayName.trim() || "this bot";
+    const name = values.displayName.trim() || translate(getLanguage(), "bots.profile.thisBot");
     // Its own memory (a file in the memory folder) is kept unless the user drops it too.
     const savedFacts = await botMemoryEntryCount(role.id);
     setDropMemory(false);
@@ -214,18 +230,26 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
     setError(null);
     try {
       const deleted = await window.electronAPI.deleteAgentRole(role.id);
-      if (!deleted) throw new Error("Could not delete this bot.");
+      if (!deleted) throw new Error(translate(getLanguage(), "bots.profile.error.deleteFailed"));
       if (removeMemory) {
         const removed = await window.electronAPI.deleteBotMemory?.({ botId: role.id });
         if (removed && !removed.ok) {
-          throw new Error(`The bot was deleted, but its memory was not: ${removed.error ?? ""}`);
+          throw new Error(
+            translate(getLanguage(), "bots.profile.error.memoryDeleteFailed", {
+              error: removed.error ?? "",
+            }),
+          );
         }
       }
       await onDeleted?.(role.id);
       window.dispatchEvent(new CustomEvent(BOT_PROFILE_DELETED_EVENT, { detail: role.id }));
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete this bot.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : translate(getLanguage(), "bots.profile.error.deleteFailed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -245,20 +269,20 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
   }
 
   const confirmation = deleteRequest
-    ? botDeleteConfirmation(deleteRequest.name, deleteRequest.savedFacts)
+    ? botDeleteConfirmation(deleteRequest.name, deleteRequest.savedFacts, language)
     : null;
 
   return (
     <>
       <BotFormDialog
-        title="Edit bot"
-        subtitle="Changes apply from its next run."
+        title={t("bots.common.editBot")}
+        subtitle={t("bots.profile.subtitle")}
         values={values}
         onChange={setValues}
         onSubmit={() => void save()}
         onClose={onClose}
-        submitLabel="Save"
-        busyLabel="Saving…"
+        submitLabel={t("bots.common.save")}
+        busyLabel={t("bots.common.saving")}
         loading={loading}
         unavailable={loadFailed}
         busy={saving}
@@ -277,7 +301,7 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
         <ConfirmDialog
           title={confirmation.title}
           message={confirmation.message}
-          confirmLabel="Delete bot"
+          confirmLabel={t("bots.common.deleteBot")}
           danger
           onConfirm={() => void deleteBot()}
           onCancel={() => setDeleteRequest(null)}

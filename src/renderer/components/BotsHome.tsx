@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { LoaderCircle, MessageSquare, Plus, Settings2 } from "lucide-react";
 import type { AgentTemplate, BotWorkView } from "../../shared/types";
 import { resolveBotMascot, type BotMascotId } from "../../shared/bot-mascots";
@@ -71,12 +74,11 @@ const REFRESH_DEBOUNCE_MS = 1500;
 /** A steady stream of task events still refreshes the counts this often. */
 const REFRESH_MAX_WAIT_MS = 5000;
 
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 /** One status per bot, in the order a person would act on it. */
-export function botHomeStatus(summary: BotSummary | undefined): {
+export function botHomeStatus(
+  summary: BotSummary | undefined,
+  language: SupportedLanguage = "en",
+): {
   label: string;
   tone: "attention" | "active" | "paused" | "quiet";
   expression: MascotExpression;
@@ -84,13 +86,31 @@ export function botHomeStatus(summary: BotSummary | undefined): {
   if (!summary) return null;
   const needsYou = summary.counts?.needs_you ?? 0;
   if (needsYou > 0) {
-    return { label: `Needs you · ${needsYou}`, tone: "attention", expression: "attention" };
+    return {
+      label: translate(language, "bots.home.status.needsYou", { count: needsYou }),
+      tone: "attention",
+      expression: "attention",
+    };
   }
   if ((summary.counts?.working ?? 0) > 0) {
-    return { label: "Working", tone: "active", expression: "working" };
+    return {
+      label: translate(language, "bots.home.status.working"),
+      tone: "active",
+      expression: "working",
+    };
   }
-  if (summary.futurePaused) return { label: "Paused", tone: "paused", expression: "sleeping" };
-  return { label: "Ready", tone: "quiet", expression: "idle" };
+  if (summary.futurePaused) {
+    return {
+      label: translate(language, "bots.home.status.paused"),
+      tone: "paused",
+      expression: "sleeping",
+    };
+  }
+  return {
+    label: translate(language, "bots.home.status.ready"),
+    tone: "quiet",
+    expression: "idle",
+  };
 }
 
 function matchesFilter(summary: BotSummary | undefined, filter: StatFilter): boolean {
@@ -133,6 +153,7 @@ export function BotsHome({
   onSelectTask,
   onOpenBotMemory,
 }: BotsHomeProps) {
+  const { t, language } = useTranslation();
   const [bots, setBots] = useState<BotRole[] | null>(null);
   const [rolesError, setRolesError] = useState<string | null>(null);
   const [loadedSummaries, setSummaries] = useState<Record<string, BotSummary>>({});
@@ -155,10 +176,12 @@ export function BotsHome({
       setBots((roles ?? []).filter(isUserCreatedBotRole));
       setRolesError(null);
     } catch (cause) {
-      setRolesError(cause instanceof Error ? cause.message : "Could not load bots.");
+      setRolesError(
+        cause instanceof Error ? cause.message : translate(language, "bots.home.error.load"),
+      );
       setBots((current) => current ?? []);
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     void loadBots();
@@ -271,10 +294,10 @@ export function BotsHome({
   }, [bots, filter, summaries]);
 
   const stats: Array<{ id: StatFilter; label: string; value: number }> = [
-    { id: "needs_you", label: "Needs you", value: totals.needs_you },
-    { id: "working", label: "Working", value: totals.working },
-    { id: "scheduled", label: "Scheduled", value: totals.scheduled },
-    { id: "paused", label: "Paused bots", value: totals.paused },
+    { id: "needs_you", label: t("bots.home.stat.needsYou"), value: totals.needs_you },
+    { id: "working", label: t("bots.home.stat.working"), value: totals.working },
+    { id: "scheduled", label: t("bots.home.stat.scheduled"), value: totals.scheduled },
+    { id: "paused", label: t("bots.home.stat.paused"), value: totals.paused },
   ];
 
   const orderedTemplates = useMemo(
@@ -295,13 +318,21 @@ export function BotsHome({
 
   const renderRow = (bot: BotRole) => {
     const summary = summaries[bot.id];
-    const status = botHomeStatus(summary);
+    const status = botHomeStatus(summary, language);
     const meta: string[] = [];
     if (summary?.nextRunAt && !summary.futurePaused) {
-      meta.push(`Next run ${formatNextRun(summary.nextRunAt)}`);
+      meta.push(
+        t("bots.home.meta.nextRun", {
+          when: formatNextRun(summary.nextRunAt, Date.now(), language),
+        }),
+      );
     }
     if (summary?.responsibilities)
-      meta.push(plural(summary.responsibilities, "responsibility", "responsibilities"));
+      meta.push(
+        summary.responsibilities === 1
+          ? t("bots.home.responsibilities.one")
+          : t("bots.home.responsibilities.many", { count: summary.responsibilities }),
+      );
     return (
       <div key={bot.id} className="bots-home-row" role="listitem">
         <BotMascot
@@ -318,7 +349,7 @@ export function BotsHome({
               <LoaderCircle
                 className="spinning bots-home-row-loading"
                 size={13}
-                aria-label="Loading"
+                aria-label={t("bots.common.loadingAria")}
               />
             )}
           </div>
@@ -332,19 +363,19 @@ export function BotsHome({
             onClick={() => void onOpenBot(bot)}
           >
             <MessageSquare size={14} aria-hidden="true" />
-            Chat
+            {t("bots.home.action.chat")}
           </button>
           {workspaceId ? (
             <button type="button" className="bots-home-row-button" onClick={() => setWorkBot(bot)}>
-              Work
+              {t("bots.home.action.work")}
             </button>
           ) : null}
           <button
             type="button"
             className="bots-home-row-icon"
             onClick={() => setEditingBot(bot)}
-            aria-label={`Edit ${bot.displayName}`}
-            title="Edit bot"
+            aria-label={t("bots.common.editNamed", { name: bot.displayName })}
+            title={t("bots.common.editBot")}
           >
             <Settings2 size={15} />
           </button>
@@ -354,11 +385,11 @@ export function BotsHome({
   };
 
   return (
-    <section className="bots-home" aria-labelledby="bots-home-title">
+    <section className="bots-home" aria-labelledby="bots-home-title" lang={language}>
       <header className="bots-home-header">
         <div>
-          <h1 id="bots-home-title">Bots</h1>
-          <p>Your bots, what they need from you, and what's next.</p>
+          <h1 id="bots-home-title">{t("bots.home.title")}</h1>
+          <p>{t("bots.home.subtitle")}</p>
         </div>
         <div className="bots-home-actions">
           {templates.length > 0 ? (
@@ -367,18 +398,18 @@ export function BotsHome({
               className="agents-secondary-btn"
               onClick={() => templatesRef.current?.scrollIntoView({ behavior: scrollBehavior() })}
             >
-              Templates
+              {t("bots.home.templates")}
             </button>
           ) : null}
           <button type="button" className="agents-primary-btn" onClick={() => setCreatePrefill({})}>
             <Plus size={16} aria-hidden="true" />
-            New bot
+            {t("bots.common.newBot")}
           </button>
         </div>
       </header>
 
       {bots && bots.length > 0 ? (
-        <div className="bots-home-stats" role="group" aria-label="Across your bots">
+        <div className="bots-home-stats" role="group" aria-label={t("bots.home.acrossAria")}>
           {stats.map((stat) => (
             <button
               key={stat.id}
@@ -397,11 +428,11 @@ export function BotsHome({
       <section className="bots-home-section" aria-labelledby="bots-home-list-title">
         <div className="bots-home-section-head">
           <h2 id="bots-home-list-title">
-            {filter ? stats.find((stat) => stat.id === filter)?.label : "Your bots"}
+            {filter ? stats.find((stat) => stat.id === filter)?.label : t("bots.home.yourBots")}
           </h2>
           {filter ? (
             <button type="button" className="bots-home-link" onClick={() => setFilter(null)}>
-              Show all bots
+              {t("bots.home.showAllBots")}
             </button>
           ) : null}
         </div>
@@ -409,33 +440,31 @@ export function BotsHome({
           <div className="bots-home-empty" role="alert">
             <span>{rolesError}</span>
             <button type="button" className="bots-home-link" onClick={() => void loadBots()}>
-              Try again
+              {t("bots.common.tryAgain")}
             </button>
           </div>
         ) : bots === null ? (
           <div className="bots-home-empty" aria-busy="true">
             <LoaderCircle className="spinning" size={18} />
-            <span>Loading bots…</span>
+            <span>{t("bots.home.loading")}</span>
           </div>
         ) : bots.length === 0 ? (
           <div className="bots-home-empty bots-home-first">
             <BotMascot mascot="assist" size={72} expression="happy" />
-            <strong>Create your first bot</strong>
-            <span>
-              A bot keeps its own chat, work, and responsibilities, and asks you before acting.
-            </span>
+            <strong>{t("bots.home.firstBotTitle")}</strong>
+            <span>{t("bots.home.firstBotHint")}</span>
             <button
               type="button"
               className="agents-primary-btn"
               onClick={() => setCreatePrefill({})}
             >
               <Plus size={16} aria-hidden="true" />
-              New bot
+              {t("bots.common.newBot")}
             </button>
           </div>
         ) : visibleBots.length === 0 ? (
           <div className="bots-home-empty">
-            <span>No bots here right now.</span>
+            <span>{t("bots.home.noBotsHere")}</span>
           </div>
         ) : (
           <div className="bots-home-list" role="list">
@@ -451,14 +480,16 @@ export function BotsHome({
           aria-labelledby="bots-home-templates-title"
         >
           <div className="bots-home-section-head">
-            <h2 id="bots-home-templates-title">Start from a template</h2>
+            <h2 id="bots-home-templates-title">{t("bots.home.startFromTemplate")}</h2>
             {orderedTemplates.length > VISIBLE_TEMPLATES ? (
               <button
                 type="button"
                 className="bots-home-link"
                 onClick={() => setShowAllTemplates((value) => !value)}
               >
-                {showAllTemplates ? "Show fewer" : `Show all ${orderedTemplates.length}`}
+                {showAllTemplates
+                  ? t("bots.home.showFewer")
+                  : t("bots.home.showAll", { count: orderedTemplates.length })}
               </button>
             ) : null}
           </div>

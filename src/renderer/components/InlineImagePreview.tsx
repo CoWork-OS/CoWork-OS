@@ -1,3 +1,6 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { usePictureRecall, usePreviewFileReader } from "../utils/preview-files";
@@ -24,6 +27,7 @@ export function InlineImagePreview({
   workspacePath,
   onOpenViewer,
 }: InlineImagePreviewProps) {
+  const { t, language } = useTranslation();
   const readFile = usePreviewFileReader();
   const recall = usePictureRecall();
   const [recalled] = useState(() => recall(filePath, workspacePath));
@@ -61,18 +65,18 @@ export function InlineImagePreview({
         const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
-          fail(response.error || "Failed to load image preview");
+          fail(response.error || translate(getLanguage(), "inlinePreview.imageLoadFailed"));
           return;
         }
         if (response.data.fileType !== "image" || !response.data.content) {
-          fail("File is not an image or cannot be previewed.");
+          fail(translate(getLanguage(), "inlinePreview.imageUnsupported"));
           return;
         }
         rememberPicture(filePath, workspacePath, response.data);
         setResult(response.data);
       } catch (e: Any) {
         if (cancelled) return;
-        fail(e?.message || "Failed to load image preview");
+        fail(e?.message || translate(getLanguage(), "inlinePreview.imageLoadFailed"));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -102,8 +106,10 @@ export function InlineImagePreview({
   };
 
   return (
-    <div className="inline-image-preview">
-      {loading && <div className="inline-image-preview-loading">Loading image…</div>}
+    <div lang={language} className="inline-image-preview">
+      {loading && (
+        <div className="inline-image-preview-loading">{t("inlinePreview.imageLoading")}</div>
+      )}
 
       {!loading && error && <div className="inline-image-preview-error">{error}</div>}
 
@@ -114,8 +120,8 @@ export function InlineImagePreview({
               className="inline-image-preview-button"
               type="button"
               onClick={handleOpen}
-              title="Click to preview"
-              aria-label="Open image preview"
+              title={t("inlinePreview.clickToPreview")}
+              aria-label={t("inlinePreview.openImage")}
             >
               <img
                 src={result.content}
@@ -137,8 +143,12 @@ export function InlineImagePreview({
               className="inline-image-preview-download-button"
               href={result.content}
               download={result.fileName || "image.png"}
-              title="Download image"
-              aria-label={`Download ${result.fileName || "image"}`}
+              title={t("inlinePreview.downloadImage")}
+              aria-label={
+                result.fileName
+                  ? t("inlinePreview.downloadNamed", { name: result.fileName })
+                  : t("inlinePreview.downloadImage")
+              }
               onClick={(event) => event.stopPropagation()}
             >
               <Download size={17} strokeWidth={2.2} aria-hidden="true" />

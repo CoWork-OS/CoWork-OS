@@ -1,5 +1,12 @@
 import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import { useMemo, useState } from "react";
+import { useTranslation } from "../i18n/useTranslation";
+import {
+  localizeBotAttentionDetail,
+  localizeBotProjectionText,
+  localizeBotStateLabel,
+  localizeBotTeammateDetail,
+} from "../utils/bot-projection-labels";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -90,6 +97,7 @@ export function BotCollaborationHeader({
   onOpenBotConversation,
   conversationProjection = null,
 }: BotCollaborationHeaderProps) {
+  const { t, language } = useTranslation();
   const mascot = resolveBotMascot(botIcon);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const derivedProjection = useMemo(
@@ -128,13 +136,14 @@ export function BotCollaborationHeader({
   }
   const stateLabel =
     projection.state === "working" && !hasTeamContext && canRespondToTaskRequest(task)
-      ? "Working"
-      : projection.stateLabel;
+      ? t("bots.common.working")
+      : localizeBotStateLabel(language, projection.state, projection.stateLabel);
 
   return (
     <section
       className={`bot-collaboration-header bot-collaboration-${projection.state}`}
-      aria-label="Bot collaboration status"
+      aria-label={t("bots.collab.aria")}
+      lang={language}
       data-testid="bot-collaboration-header"
       data-bot-state={projection.state}
     >
@@ -160,16 +169,18 @@ export function BotCollaborationHeader({
           <div
             className="bot-collaboration-activity"
             data-testid="bot-collaboration-activity"
-            title={projection.stateDetail}
+            title={localizeBotProjectionText(language, projection.stateDetail)}
             aria-live="polite"
           >
-            {projection.activityLabel}
+            {localizeBotProjectionText(language, projection.activityLabel)}
           </div>
         </div>
         {projection.collaborators.length > 0 && (
-          <div className="bot-collaboration-team" aria-label="Collaborating bots">
+          <div className="bot-collaboration-team" aria-label={t("bots.collab.collaboratingAria")}>
             <Users size={14} aria-hidden="true" />
-            <span className="bot-collaboration-team-label">Collaborating with</span>
+            <span className="bot-collaboration-team-label">
+              {t("bots.collab.collaboratingWith")}
+            </span>
             {visibleCollaborators.map((label, index) => {
               const conversationId = collaboratorConversationIds.get(
                 normalizeCollaboratorLabel(label),
@@ -182,8 +193,8 @@ export function BotCollaborationHeader({
                     <button
                       type="button"
                       className="bot-collaboration-team-link"
-                      aria-label={`Open ${label} conversation`}
-                      title={`Open ${label} conversation`}
+                      aria-label={t("bots.collab.openConversation", { label })}
+                      title={t("bots.collab.openConversation", { label })}
                       onClick={() => void onOpenBotConversation?.(conversationId!)}
                     >
                       {label}
@@ -217,8 +228,10 @@ export function BotCollaborationHeader({
             <MessageCircle size={14} aria-hidden="true" />
             <span>
               {handoffCount > 0
-                ? `${handoffCount} handoff${handoffCount === 1 ? "" : "s"}`
-                : "Details"}
+                ? handoffCount === 1
+                  ? t("bots.collab.handoff.one", { count: 1 })
+                  : t("bots.collab.handoff.many", { count: handoffCount })
+                : t("bots.collab.details")}
             </span>
             <ChevronDown
               size={14}
@@ -237,8 +250,15 @@ export function BotCollaborationHeader({
         >
           <AlertTriangle size={15} aria-hidden="true" />
           <span>
-            <strong>{projection.attention.title}</strong>
-            <span>{projection.attention.detail}</span>
+            <strong>{localizeBotProjectionText(language, projection.attention.title)}</strong>
+            <span>
+              {localizeBotAttentionDetail(
+                language,
+                projection.attention,
+                task.error,
+                projection.handoffs,
+              )}
+            </span>
           </span>
         </div>
       )}
@@ -247,13 +267,20 @@ export function BotCollaborationHeader({
         <div id="bot-collaboration-details" className="bot-collaboration-details">
           {outcome && (
             <div className="bot-collaboration-outcome" data-testid="bot-collaboration-outcome">
-              <span className="bot-collaboration-detail-label">Latest outcome</span>
+              <span className="bot-collaboration-detail-label">
+                {t("bots.collab.latestOutcome")}
+              </span>
               <span>{outcome.summary}</span>
             </div>
           )}
           {projection.handoffs.length > 0 && (
-            <div className="bot-collaboration-handoffs" aria-label="Recent bot handoffs">
-              <span className="bot-collaboration-detail-label">Recent handoffs</span>
+            <div
+              className="bot-collaboration-handoffs"
+              aria-label={t("bots.collab.recentHandoffsAria")}
+            >
+              <span className="bot-collaboration-detail-label">
+                {t("bots.collab.recentHandoffs")}
+              </span>
               {projection.handoffs.map((handoff) => (
                 <div
                   className="bot-collaboration-handoff"
@@ -267,7 +294,7 @@ export function BotCollaborationHeader({
                     {handoff.preview && <small>{handoff.preview}</small>}
                   </span>
                   <span className={`bot-collaboration-handoff-state state-${handoff.state}`}>
-                    {formatHandoffReplyState(handoff)}
+                    {formatHandoffReplyState(handoff, language)}
                   </span>
                 </div>
               ))}
@@ -275,19 +302,24 @@ export function BotCollaborationHeader({
           )}
           {projection.collaborators.length > 0 && (
             <div className="bot-collaboration-detail-team">
-              <span className="bot-collaboration-detail-label">Team</span>
+              <span className="bot-collaboration-detail-label">{t("bots.collab.team")}</span>
               <span>{projection.collaborators.join(" · ")}</span>
             </div>
           )}
           {projection.teammates.length > 0 && (
             <div className="bot-collaboration-detail-team">
-              <span className="bot-collaboration-detail-label">Teammate status</span>
-              <div className="bot-collaboration-teammates" aria-label="Teammate status">
+              <span className="bot-collaboration-detail-label">
+                {t("bots.collab.teammateStatus")}
+              </span>
+              <div
+                className="bot-collaboration-teammates"
+                aria-label={t("bots.collab.teammateStatus")}
+              >
                 {projection.teammates.map((teammate) => (
                   <div className="bot-collaboration-teammate" key={teammate.id}>
                     <span>{teammate.label}</span>
                     <span className={`teammate-state teammate-state-${teammate.state}`}>
-                      {teammate.detail}
+                      {localizeBotTeammateDetail(language, teammate)}
                     </span>
                   </div>
                 ))}

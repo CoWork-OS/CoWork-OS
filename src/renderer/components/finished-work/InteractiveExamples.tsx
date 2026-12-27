@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { ArrowClockwiseIcon, ArrowRightIcon } from "@phosphor-icons/react";
+import { useTranslation } from "../../i18n/useTranslation";
 import { splitBill } from "./samples/split-bill";
 import { recordNight, type Report } from "./samples/door-log";
 
@@ -7,6 +8,7 @@ const euros = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR
 const money = (cents: number) => euros.format(cents / 100);
 
 export function Software() {
+  const { t } = useTranslation();
   const [amount, setAmount] = useState("128.05");
   const [people, setPeople] = useState(3);
   const id = useId();
@@ -14,7 +16,7 @@ export function Software() {
   const error = result.error;
 
   return (
-    <section className="fw-bill" aria-label="Bill calculator">
+    <section className="fw-bill" aria-label={t("home.examples.billCalculatorAria")}>
       <h4>Split the bill</h4>
       <div className="fw-fields">
         <label>
@@ -98,6 +100,7 @@ const explanations = {
 };
 
 export function Automation() {
+  const { t } = useTranslation();
   const [step, setStep] = useState(0);
   // Replaying the prefix uses the same pure transition as the downloaded code.
   const current = reports
@@ -108,7 +111,7 @@ export function Automation() {
     } as ReturnType<typeof recordNight>);
   const next = reports[step + 1];
   return (
-    <section className="fw-log" aria-label="Door log dry run">
+    <section className="fw-log" aria-label={t("home.examples.doorLogDryRunAria")}>
       <p className="fw-kicker">
         Local simulation · Step {step + 1} of {reports.length}
       </p>

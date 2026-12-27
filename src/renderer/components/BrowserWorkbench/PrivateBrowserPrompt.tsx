@@ -1,16 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { LockKeyhole } from "lucide-react";
-import {
-  BROWSER_VAULT_FIELD_LABELS,
-  type BrowserVaultAnswer,
-  type BrowserVaultFields,
-  type BrowserVaultPrompt,
+import type {
+  BrowserVaultAnswer,
+  BrowserVaultFields,
+  BrowserVaultKind,
+  BrowserVaultPrompt,
 } from "../../../shared/browser-vault";
 import "./private-browser-prompt.css";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 const SECRET_FIELDS = new Set(["password", "otpSecret", "cardNumber", "cvc", "code"]);
+
+const FIELD_LABEL_KEYS: Record<BrowserVaultKind, Record<string, CatalogStringKey>> = {
+  login: {
+    username: "browserWorkbench.vault.fields.emailOrUsername",
+    password: "browserWorkbench.vault.fields.password",
+    otpSecret: "browserWorkbench.vault.fields.otpSecret",
+  },
+  payment: {
+    cardholder: "browserWorkbench.vault.fields.cardholder",
+    cardNumber: "browserWorkbench.vault.fields.cardNumber",
+    expMonth: "browserWorkbench.vault.fields.expMonth",
+    expYear: "browserWorkbench.vault.fields.expYear",
+    cvc: "browserWorkbench.vault.fields.securityCode",
+    postalCode: "browserWorkbench.vault.fields.billingPostalCode",
+  },
+  address: {
+    name: "browserWorkbench.vault.fields.fullName",
+    addressLine1: "browserWorkbench.vault.fields.addressLine1",
+    addressLine2: "browserWorkbench.vault.fields.addressLine2",
+    city: "browserWorkbench.vault.fields.city",
+    state: "browserWorkbench.vault.fields.stateOrRegion",
+    postalCode: "browserWorkbench.vault.fields.postalCode",
+    country: "browserWorkbench.vault.fields.countryCode",
+  },
+};
 
 export function PrivateBrowserPromptDialog({
   prompt,
@@ -21,6 +49,7 @@ export function PrivateBrowserPromptDialog({
   onRespond: (answer: BrowserVaultAnswer | null) => Promise<boolean>;
   onDismiss?: () => void;
 }) {
+  const { language, t } = useTranslation();
   const formRef = useRef<HTMLFormElement>(null);
   const [fields, setFields] = useState<BrowserVaultFields>({});
   const canRemember = prompt.canRemember !== false;
@@ -29,26 +58,29 @@ export function PrivateBrowserPromptDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const host = new URL(prompt.origin).host;
-  const labels =
+  const labels: Record<string, string> =
     prompt.kind === "unlock"
-      ? { password: "Master password" }
+      ? { password: t("browserWorkbench.vault.fields.masterPassword") }
       : prompt.kind === "code"
-        ? { code: "Verification code" }
+        ? { code: t("browserWorkbench.vault.fields.verificationCode") }
         : prompt.kind === "card_code"
-          ? { cvc: "Security code" }
-          : BROWSER_VAULT_FIELD_LABELS[prompt.kind];
+          ? { cvc: t("browserWorkbench.vault.fields.securityCode") }
+          : Object.fromEntries(
+              Object.entries(FIELD_LABEL_KEYS[prompt.kind]).map(([field, key]) => [field, t(key)]),
+            );
+  const manager = prompt.source === "onepassword" ? "1Password" : "Bitwarden";
   const title =
     prompt.kind === "unlock"
-      ? `Unlock ${prompt.source === "onepassword" ? "1Password" : "Bitwarden"}`
+      ? t("browserWorkbench.vault.titleUnlock", { manager })
       : prompt.kind === "code"
-        ? `Verification code for ${host}`
+        ? t("browserWorkbench.vault.titleVerification", { host })
         : prompt.kind === "card_code"
-          ? `Card security code for ${host}`
+          ? t("browserWorkbench.vault.titleCardCode", { host })
           : prompt.kind === "login"
-            ? `Sign in to ${host} privately`
+            ? t("browserWorkbench.vault.titleSignIn", { host })
             : prompt.kind === "payment"
-              ? `Payment card for ${host}`
-              : `Address for ${host}`;
+              ? t("browserWorkbench.vault.titlePayment", { host })
+              : t("browserWorkbench.vault.titleAddress", { host });
   const send = async (answer: BrowserVaultAnswer | null) => {
     flushSync(() => {
       setFields({});
@@ -57,9 +89,11 @@ export function PrivateBrowserPromptDialog({
     });
     try {
       const accepted = await onRespond(answer);
-      if (!accepted) setError("This request expired or the page changed. Close it and try again.");
+      if (!accepted) {
+        setError(translate(getLanguage(), "browserWorkbench.vault.expiredError"));
+      }
     } catch {
-      setError("Could not submit. Your input has been cleared; try again.");
+      setError(translate(getLanguage(), "browserWorkbench.vault.submitError"));
     } finally {
       setFields({});
       setBusy(false);
@@ -85,7 +119,11 @@ export function PrivateBrowserPromptDialog({
     [prompt.id],
   );
   return (
-    <div className="modal-overlay browser-private-overlay" data-private-input="true">
+    <div
+      className="modal-overlay browser-private-overlay"
+      data-private-input="true"
+      lang={language}
+    >
       <form
         ref={formRef}
         onKeyDown={(event) => {
@@ -116,17 +154,12 @@ export function PrivateBrowserPromptDialog({
         <LockKeyhole size={22} aria-hidden="true" />
         <h2 id="browser-private-title">{title}</h2>
         <p>
-          Destination: <strong>{prompt.origin}</strong>
+          {t("browserWorkbench.vault.destination")} <strong>{prompt.origin}</strong>
         </p>
-        <p>
-          CoWork enters secret fields directly on this site. Passwords, codes, payment details and
-          addresses stay out of chat and AI model input.
-        </p>
-        {prompt.kind === "login" && (
-          <p>Saved usernames may appear when CoWork lists matching accounts.</p>
-        )}
+        <p>{t("browserWorkbench.vault.securityNote")}</p>
+        {prompt.kind === "login" && <p>{t("browserWorkbench.vault.savedUsernames")}</p>}
         {prompt.kind === "unlock" && prompt.source === "onepassword" && (
-          <p>Leave the password empty to use 1Password desktop app integration.</p>
+          <p>{t("browserWorkbench.vault.onePasswordEmpty")}</p>
         )}
         {Object.entries(labels).map(([field, label], index) => (
           <label key={field}>
@@ -166,41 +199,29 @@ export function PrivateBrowserPromptDialog({
               checked={remember}
               onChange={(event) => setRemember(event.target.checked)}
             />
-            Remember on this device for this site
+            {t("browserWorkbench.vault.remember")}
           </label>
         )}
         {["login", "payment", "address"].includes(prompt.kind) && !canRemember && (
-          <p>
-            Encrypted storage is unavailable. Your input will be used once and will not be saved.
-          </p>
+          <p>{t("browserWorkbench.vault.oneUseNotice")}</p>
         )}
-        {prompt.kind === "unlock" && (
-          <p>
-            Install and sign in to the manager CLI first. Access locks after 30 minutes idle, or
-            when you choose Lock in the autofill menu.
-          </p>
-        )}
-        {prompt.kind === "payment" && (
-          <p>
-            The security code is used once and never saved. Filling card details requires approval;
-            placing an order needs separate approval.
-          </p>
-        )}
+        {prompt.kind === "unlock" && <p>{t("browserWorkbench.vault.managerCliHint")}</p>}
+        {prompt.kind === "payment" && <p>{t("browserWorkbench.vault.paymentHint")}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="browser-private-actions">
           <button type="button" disabled={busy} onClick={() => void send(null)}>
-            Cancel
+            {t("browserWorkbench.common.cancel")}
           </button>
           <button type="submit" disabled={busy}>
             {busy
-              ? "Continuing…"
+              ? t("browserWorkbench.vault.continuing")
               : prompt.kind === "unlock"
-                ? "Unlock"
+                ? t("browserWorkbench.common.unlock")
                 : prompt.kind === "login"
                   ? shouldRemember
-                    ? "Save & sign in"
-                    : "Sign in once"
-                  : "Continue privately"}
+                    ? t("browserWorkbench.vault.saveAndSignIn")
+                    : t("browserWorkbench.vault.signInOnce")
+                  : t("browserWorkbench.vault.continuePrivately")}
           </button>
         </div>
       </form>

@@ -4,6 +4,7 @@ import { Hand, Maximize2, Minus, Monitor, X } from "lucide-react";
 import type { ComputerViewFrame, ComputerViewState } from "../../shared/computer-view";
 import { useComputerView } from "../hooks/useComputerView";
 import { usePageVisible } from "../hooks/usePageVisible";
+import { useTranslation } from "../i18n/useTranslation";
 import { ModalDialog } from "./ModalDialog";
 import "./computer-use-live-card.css";
 
@@ -86,18 +87,19 @@ export function ComputerUseLiveCardView({
   onTakeOver,
   onHandBack,
 }: ComputerUseLiveCardViewProps) {
+  const { t, language } = useTranslation();
   const held = state.status === "held";
   const waiting = state.status === "waiting";
   const request = !held ? state.takeoverRequest : undefined;
   const frame = state.frame;
-  const where = frame?.label || "this computer";
+  const where = frame?.label || t("settings.computerUse.thisComputer");
   const tone = held || request ? "attention" : waiting ? "waiting" : live ? "live" : "quiet";
   const status = held
-    ? "You have control"
+    ? t("settings.computerUse.youHaveControl")
     : request
-      ? `${agentName} needs you`
+      ? t("settings.computerUse.needsYou", { agentName })
       : waiting
-        ? "Waiting for this computer"
+        ? t("settings.computerUse.waiting")
         : where;
   const dot = <span className={`computer-use-live-dot is-${tone}`} aria-hidden="true" />;
   const control = held ? (
@@ -107,7 +109,7 @@ export function ComputerUseLiveCardView({
       onClick={onHandBack}
       disabled={busy}
     >
-      Hand back
+      {t("settings.computerUse.handBack")}
     </button>
   ) : (
     <button
@@ -115,8 +117,8 @@ export function ComputerUseLiveCardView({
       className={`computer-use-live-icon-button${request ? " is-primary" : ""}`}
       onClick={onTakeOver}
       disabled={busy || waiting}
-      title={`Take over: ${agentName} stops using this computer until you hand it back`}
-      aria-label="Take over"
+      title={t("settings.computerUse.takeOverTitle", { agentName })}
+      aria-label={t("settings.computerUse.takeOverAria")}
     >
       <Hand size={13} />
     </button>
@@ -128,7 +130,8 @@ export function ComputerUseLiveCardView({
         type="button"
         className="computer-use-live-trigger"
         onClick={() => onCollapse(false)}
-        title={`Show what ${agentName} is doing`}
+        title={t("settings.computerUse.showWhat", { agentName })}
+        lang={language}
       >
         {dot}
         <Monitor size={12} aria-hidden="true" />
@@ -142,7 +145,8 @@ export function ComputerUseLiveCardView({
       className={["computer-use-live", held && "is-held", frame && behind.length > 0 && "has-stack"]
         .filter(Boolean)
         .join(" ")}
-      aria-label={`What ${agentName} is doing on this computer`}
+      aria-label={t("settings.computerUse.cardAria", { agentName })}
+      lang={language}
     >
       <div className="computer-use-live-bar">
         {dot}
@@ -156,8 +160,8 @@ export function ComputerUseLiveCardView({
               type="button"
               className="computer-use-live-icon-button"
               onClick={() => onEnlarge(true)}
-              title="Make larger"
-              aria-label="Make larger"
+              title={t("settings.computerUse.makeLarger")}
+              aria-label={t("settings.computerUse.makeLarger")}
             >
               <Maximize2 size={13} />
             </button>
@@ -166,8 +170,8 @@ export function ComputerUseLiveCardView({
             type="button"
             className="computer-use-live-icon-button"
             onClick={() => onCollapse(true)}
-            title="Minimize"
-            aria-label="Minimize"
+            title={t("settings.computerUse.minimize")}
+            aria-label={t("settings.computerUse.minimize")}
           >
             <Minus size={13} />
           </button>
@@ -188,9 +192,9 @@ export function ComputerUseLiveCardView({
             type="button"
             className="computer-use-live-screen"
             onClick={() => onEnlarge(true)}
-            title="Make larger"
+            title={t("settings.computerUse.makeLarger")}
           >
-            <img src={frame.dataUrl} alt={`Live view of ${where}`} />
+            <img src={frame.dataUrl} alt={t("settings.computerUse.liveView", { where })} />
           </button>
         </div>
       ) : null}
@@ -204,7 +208,8 @@ export function ComputerUseLiveCardView({
         ? createPortal(
             <ModalDialog
               className="computer-use-live-overlay"
-              aria-label={`Live view of ${where}`}
+              aria-label={t("settings.computerUse.liveView", { where })}
+              lang={language}
               onClose={() => onEnlarge(false)}
               onClick={(event) => {
                 if (event.target === event.currentTarget) onEnlarge(false);
@@ -222,8 +227,8 @@ export function ComputerUseLiveCardView({
                       type="button"
                       className="computer-use-live-icon-button"
                       onClick={() => onEnlarge(false)}
-                      title="Close"
-                      aria-label="Close"
+                      title={t("settings.computerUse.close")}
+                      aria-label={t("settings.computerUse.close")}
                     >
                       <X size={14} />
                     </button>
@@ -232,7 +237,7 @@ export function ComputerUseLiveCardView({
                 <img
                   className="computer-use-live-overlay-image"
                   src={frame.dataUrl}
-                  alt={`Live view of ${where}`}
+                  alt={t("settings.computerUse.liveView", { where })}
                 />
               </div>
             </ModalDialog>,

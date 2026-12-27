@@ -1,6 +1,7 @@
 import { hasHostMethod } from "../../host/browser-capabilities";
 import type { AttentionItem } from "../../../shared/attention";
 import "./mission-control.css";
+import { useTranslation } from "../../i18n/useTranslation";
 import { useMissionControlData } from "./useMissionControlData";
 import { MCTopBar } from "./MCTopBar";
 import { MCOverviewTab } from "./MCOverviewTab";
@@ -33,6 +34,7 @@ export function MissionControlPanel({
   onOpenTask,
   agentsLabel,
 }: MissionControlPanelProps) {
+  const { t, language } = useTranslation();
   const data = useMissionControlData(initialCompanyId, initialIssueId);
 
   const {
@@ -44,24 +46,23 @@ export function MissionControlPanel({
     agents,
     tasks,
     setDetailPanel,
-    agentContext,
     detailPanel,
   } = data;
 
   if (loading) {
     return (
-      <div className="mc-v2">
-        <div className="mc-v2-loading">{agentContext.getUiCopy("mcLoading")}</div>
+      <div className="mc-v2" lang={language}>
+        <div className="mc-v2-loading">{t("missionControl.loading")}</div>
       </div>
     );
   }
 
   return (
-    <div className="mc-v2">
+    <div className="mc-v2" lang={language}>
       <MCTopBar data={data} onOpenAgents={onOpenAgents} agentsLabel={agentsLabel} />
       {!hasHostMethod("getAllHeartbeatStatus") && (
         <p role="status" className="settings-description">
-          This host does not run agent heartbeats. Heartbeat status and controls are unavailable.
+          {t("missionControl.heartbeatUnavailable")}
         </p>
       )}
 
@@ -100,7 +101,7 @@ export function MissionControlPanel({
               }}
             >
               <button className="mc-v2-icon-btn" onClick={() => setTeamsOpen(false)}>
-                Close
+                {t("missionControl.close")}
               </button>
             </div>
           </div>

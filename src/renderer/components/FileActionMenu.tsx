@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
 import { getSidePanelViewerKind } from "../utils/open-file-in-panel";
 import { useKeepFileCurrent } from "./KeepFileCurrent/keep-file-current-context";
+import { useTranslation } from "../i18n/useTranslation";
 import "./file-action-menu.css";
 
 type FileActionMenuState = { path: string; x: number; y: number };
@@ -23,6 +24,7 @@ function FileActionMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState({ top: state.y, left: state.x });
   const { path } = state;
+  const { t, language } = useTranslation();
   const opensInPanel = Boolean(getSidePanelViewerKind(path));
   const keepCurrent = useKeepFileCurrent();
   const kept = keepCurrent?.keptCurrent(path) ?? null;
@@ -77,13 +79,16 @@ function FileActionMenu({
       ref={menuRef}
       className="file-action-menu"
       role="menu"
-      aria-label={`Actions for ${path.split(/[\\/]/).pop() || path}`}
+      lang={language}
+      aria-label={t("fileHub.menu.actionsFor", {
+        name: path.split(/[\\/]/).pop() || path,
+      })}
       style={{ top: position.top, left: position.left }}
     >
       {onOpenInPanel && (
         <button type="button" role="menuitem" onClick={() => run(() => onOpenInPanel(path))}>
           <PanelRight size={14} aria-hidden="true" />
-          {opensInPanel ? "Open in side panel" : "Preview"}
+          {opensInPanel ? t("fileHub.menu.openInSidePanel") : t("fileHub.menu.preview")}
         </button>
       )}
       <button
@@ -92,7 +97,7 @@ function FileActionMenu({
         onClick={() => run(() => window.electronAPI.openFile(path, workspacePath))}
       >
         <ExternalLink size={14} aria-hidden="true" />
-        Open with default app
+        {t("fileHub.menu.openWithDefaultApp")}
       </button>
       <button
         type="button"
@@ -100,12 +105,12 @@ function FileActionMenu({
         onClick={() => run(() => window.electronAPI.showInFinder(path, workspacePath))}
       >
         <FolderOpen size={14} aria-hidden="true" />
-        Show in Finder
+        {t("fileHub.showInFinder")}
       </button>
       {keepCurrent?.canKeepCurrent(path) && (
         <button type="button" role="menuitem" onClick={() => run(() => keepCurrent.open(path))}>
           <RefreshCw size={14} aria-hidden="true" />
-          {kept ? "Kept current…" : "Keep current…"}
+          {kept ? t("fileHub.menu.keptCurrent") : t("fileHub.menu.keepCurrent")}
         </button>
       )}
       <div className="file-action-menu-separator" role="separator" />
@@ -115,7 +120,7 @@ function FileActionMenu({
         onClick={() => run(() => navigator.clipboard.writeText(path))}
       >
         <Copy size={14} aria-hidden="true" />
-        Copy path
+        {t("fileHub.menu.copyPath")}
       </button>
     </div>,
     document.body,

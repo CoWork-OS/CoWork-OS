@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpreadsheetPreview } from "../../../shared/spreadsheet-preview";
+import { changeLanguage } from "../../i18n";
 import { SpreadsheetArtifactViewer } from "../SpreadsheetArtifactViewer";
 
 // Follow the PDF surface lifecycle tests: run the viewer's real event handlers
@@ -75,6 +76,7 @@ vi.mock("react", async (importOriginal) => ({
   useCallback: hooks.useCallback,
   useEffect: hooks.useEffect,
   useLayoutEffect: hooks.useEffect,
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("../../hooks/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle" }) }));
 vi.mock("../MainContent", () => ({ ModelDropdown: () => null }));
@@ -121,20 +123,21 @@ const fileData = {
 };
 const updateSpreadsheetFile = vi.fn();
 const onClose = vi.fn();
+const onExitFullscreen = vi.fn();
 const confirmDiscard = vi.fn();
 let gridFocus: ReturnType<typeof vi.fn>;
 
-function render(refreshKey?: string) {
+function render(refreshKey?: string, mode: "sidebar" | "fullscreen" = "sidebar") {
   hooks.begin();
   const nodes = elements(
     SpreadsheetArtifactViewer({
       filePath: fileData.path,
       workspacePath: "/workspace",
       refreshKey,
-      mode: "sidebar",
+      mode,
       onClose,
       onFullscreen: () => {},
-      onExitFullscreen: () => {},
+      onExitFullscreen,
     }),
   );
   const grid = nodes.find((node) => node.props.className === "spreadsheet-viewer-grid-wrap");
@@ -164,6 +167,7 @@ beforeEach(() => {
   hooks.reset();
   gridFocus = vi.fn();
   onClose.mockReset();
+  onExitFullscreen.mockReset();
   confirmDiscard.mockReset().mockReturnValue(false);
   updateSpreadsheetFile.mockReset().mockResolvedValue({ success: true, data: fileData });
   vi.stubGlobal("window", {
@@ -177,12 +181,35 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   hooks.dispose();
   vi.unstubAllGlobals();
+  await changeLanguage("en");
 });
 
 describe("spreadsheet cell editing", () => {
+  it("switches a loaded editor to Spanish and returns from full screen without changing workbook data", async () => {
+    await loadViewer();
+    cell(render()).props.onDoubleClick();
+    await changeLanguage("es-ES");
+    const fullscreen = render(undefined, "fullscreen");
+    expect(fullscreen[0].props.lang).toBe("es-ES");
+    expect(editor(fullscreen).props.value).toBe("Original");
+    expect(fullscreen.some((node) => node.props.title === "Seleccionar columna A")).toBe(true);
+    expect(fullscreen.some((node) => node.props.children === "Costs")).toBe(true);
+    const exit = fullscreen.find(
+      (node) => node.props["aria-label"] === "Salir de pantalla completa",
+    );
+    expect(exit).toBeDefined();
+    exit?.props.onClick();
+    expect(onExitFullscreen).toHaveBeenCalledOnce();
+    expect(
+      render().some(
+        (node) => node.props["aria-label"] === "Abrir la hoja de cálculo en pantalla completa",
+      ),
+    ).toBe(true);
+    expect(window.electronAPI.readFileForViewer).toHaveBeenCalledOnce();
+  });
   it("preserves an in-progress edit on a file change until reload is confirmed", async () => {
     cell(await loadViewer()).props.onDoubleClick();
     editor(render()).props.onChange({ target: { value: "Keep my local value" } });

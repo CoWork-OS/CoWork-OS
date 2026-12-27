@@ -14,6 +14,9 @@ import {
   PRIMARY_PERSONAL_APP_COLLECTION,
 } from "../../../shared/personal-apps";
 import { PersonalAppRecords } from "./PersonalAppRecords";
+import { getLanguage } from "../../i18n";
+import { translate, type Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 function exampleValue(field: PersonalAppField) {
   if (field.default !== undefined) return field.default;
@@ -94,7 +97,7 @@ function makePreviewApi(
     },
     async getRow({ rowId }) {
       const row = rows.get(rowId);
-      if (!row) throw new Error("This linked record was outside the preview sample.");
+      if (!row) throw new Error(translate(getLanguage(), "personalApps.interactive.outsideSample"));
       return display(row);
     },
     async linkedRecords({ rowId }) {
@@ -106,7 +109,10 @@ function makePreviewApi(
             .filter((field) => field.targetCollectionId && row.values[field.id] === rowId)
             .map((field) => ({
               id: row.id,
-              label: String((title && row.values[title]) || "Untitled record"),
+              label: String(
+                (title && row.values[title]) ||
+                  translate(getLanguage(), "personalApps.fields.untitledRecord"),
+              ),
               collectionName: collection.name,
               fieldName: field.label,
               fieldId: field.id,
@@ -140,7 +146,7 @@ function makePreviewApi(
           (!target || !inCollection(target, field.targetCollectionId)) &&
           prior?.values[field.id] !== value
         )
-          throw new Error("Choose a record from the target collection.");
+          throw new Error(translate(getLanguage(), "personalApps.interactive.chooseTargetRecord"));
       }
       rows.set(id, saved);
       return display(saved);
@@ -153,22 +159,22 @@ function makePreviewApi(
             (field) => field.type === "relation" && row.values[field.id] === rowId,
           )
         )
-          throw new Error(
-            "Other records link to this record. Remove those links before deleting it.",
-          );
+          throw new Error(translate(getLanguage(), "personalApps.interactive.linkedRecordsRemain"));
       }
       rows.delete(rowId);
     },
     async extract() {
-      throw new Error("Install the app before using model extraction.");
+      throw new Error(translate(getLanguage(), "personalApps.interactive.installBeforeExtract"));
     },
   };
 }
 
-function revisionChanges(prior: PersonalAppDefinition, next: PersonalAppDefinition) {
+function revisionChanges(prior: PersonalAppDefinition, next: PersonalAppDefinition, t: Translator) {
   const changes: string[] = [];
-  if (prior.name !== next.name) changes.push(`Rename app to ${next.name}`);
-  if (prior.description !== next.description) changes.push("Update description");
+  if (prior.name !== next.name)
+    changes.push(t("personalApps.interactive.renameApp", { name: next.name }));
+  if (prior.description !== next.description)
+    changes.push(t("personalApps.interactive.updateDescription"));
   function compare<T extends { id: string }>(
     before: T[],
     after: T[],
@@ -178,22 +184,33 @@ function revisionChanges(prior: PersonalAppDefinition, next: PersonalAppDefiniti
     const old = new Map(before.map((item) => [item.id, item]));
     for (const item of after) {
       const prev = old.get(item.id);
-      if (!prev) changes.push(`Add ${kind}: ${name(item)}`);
+      if (!prev) changes.push(t("personalApps.interactive.addItem", { kind, name: name(item) }));
       else if (JSON.stringify(prev) !== JSON.stringify(item))
-        changes.push(`Change ${kind}: ${name(item)}`);
+        changes.push(t("personalApps.interactive.changeItem", { kind, name: name(item) }));
       old.delete(item.id);
     }
-    for (const item of old.values()) changes.push(`Remove ${kind}: ${name(item)}`);
+    for (const item of old.values())
+      changes.push(t("personalApps.interactive.removeItem", { kind, name: name(item) }));
   }
   compare(
     prior.collections ?? [],
     next.collections ?? [],
-    "collection",
+    t("personalApps.interactive.kindCollection"),
     (collection) => collection.name,
   );
-  compare(prior.fields, next.fields, "field", (field) => field.label);
-  compare(prior.views, next.views, "view", (view) => view.name);
-  compare(prior.actions, next.actions, "action", (action) => action.label);
+  compare(
+    prior.fields,
+    next.fields,
+    t("personalApps.interactive.kindField"),
+    (field) => field.label,
+  );
+  compare(prior.views, next.views, t("personalApps.interactive.kindView"), (view) => view.name);
+  compare(
+    prior.actions,
+    next.actions,
+    t("personalApps.interactive.kindAction"),
+    (action) => action.label,
+  );
   return changes;
 }
 
@@ -208,6 +225,7 @@ export function PersonalAppPreview({
 }) {
   const [previewApi, setPreviewApi] = useState<ReturnType<typeof makePreviewApi> | null>(null);
   const [error, setError] = useState("");
+  const { t, language } = useTranslation();
   useEffect(() => {
     let current = true;
     setError("");
@@ -243,12 +261,16 @@ export function PersonalAppPreview({
     pinned: false,
     definition,
   };
-  const changes = app && revisionChanges(app.definition, definition);
+  const changes = app && revisionChanges(app.definition, definition, t);
   return (
-    <section className="pa-box pa-stack" aria-label="Interactive preview">
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.interactive.aria")}
+      lang={language}
+    >
       {changes && (
         <div>
-          <h3>Proposed changes</h3>
+          <h3>{t("personalApps.interactive.proposedChanges")}</h3>
           {changes.length ? (
             <ul>
               {changes.map((text, i) => (
@@ -256,17 +278,15 @@ export function PersonalAppPreview({
               ))}
             </ul>
           ) : (
-            <p>No definition changes.</p>
+            <p>{t("personalApps.interactive.noDefinitionChanges")}</p>
           )}
         </div>
       )}
       <div>
-        <h3>Try the app</h3>
+        <h3>{t("personalApps.interactive.tryApp")}</h3>
         <p>
-          {app
-            ? "Preview uses a copy of up to 25 records per existing collection."
-            : "Preview uses example data."}{" "}
-          Edits here are discarded.
+          {app ? t("personalApps.interactive.copyBody") : t("personalApps.interactive.exampleBody")}{" "}
+          {t("personalApps.interactive.editsDiscarded")}
         </p>
       </div>
       {error && <p role="alert">{error}</p>}

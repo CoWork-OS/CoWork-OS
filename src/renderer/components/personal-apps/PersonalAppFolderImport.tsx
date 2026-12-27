@@ -18,19 +18,24 @@ import {
   type FolderImportAPI,
 } from "./folder-import";
 
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
+
 export function folderCandidateStatus(item: FolderCandidate) {
-  if (item.skipped) return "Skipped";
-  if (item.reviewed && item.state !== "save_failed") return "Reviewed";
+  if (item.skipped) return translate(getLanguage(), "personalApps.folderImport.status.skipped");
+  if (item.reviewed && item.state !== "save_failed")
+    return translate(getLanguage(), "personalApps.folderImport.status.reviewed");
   const labels = {
-    ready: "Ready",
-    extracted: "Extracted",
-    unreadable: "Read failed",
-    failed: "Extraction failed",
-    save_failed: "Save failed",
-    duplicate: "Duplicate",
-    saved: "Saved",
-  };
-  return labels[item.state];
+    ready: "personalApps.folderImport.status.ready",
+    extracted: "personalApps.folderImport.status.extracted",
+    unreadable: "personalApps.folderImport.status.unreadable",
+    failed: "personalApps.folderImport.status.failed",
+    save_failed: "personalApps.folderImport.status.save_failed",
+    duplicate: "personalApps.folderImport.status.duplicate",
+    saved: "personalApps.folderImport.status.saved",
+  } as const;
+  return translate(getLanguage(), labels[item.state]);
 }
 
 export function PersonalAppFolderImport({
@@ -49,12 +54,18 @@ export function PersonalAppFolderImport({
   const [stage, setStage] = useState<"choose" | "review">("choose");
   const [candidates, setCandidates] = useState<FolderCandidate[]>([]);
   const [activeId, setActiveId] = useState("");
-  const [activity, setActivity] = useState("");
+  const [activity, setActivity] = useState<"reading" | "extracting" | "saving" | "">("");
   const [progress, setProgress] = useState("");
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState("");
   const current = useRef<AbortController | null>(null);
   const { busy, error, run, clearError } = useAppOperation();
+  const { t, language } = useTranslation();
+  const activityLabels = {
+    reading: t("personalApps.folderImport.activityReading"),
+    extracting: t("personalApps.folderImport.activityExtracting"),
+    saving: t("personalApps.folderImport.activitySaving"),
+  } as const;
   useEffect(
     () => () => {
       current.current?.abort();
@@ -69,11 +80,14 @@ export function PersonalAppFolderImport({
   function patch(id: string, changes: Partial<FolderCandidate>) {
     setCandidates((rows) => rows.map((row) => (row.file.id === id ? { ...row, ...changes } : row)));
   }
-  function operate(label: string, job: (signal: AbortSignal) => Promise<void>) {
+  function operate(
+    kind: "reading" | "extracting" | "saving",
+    job: (signal: AbortSignal) => Promise<void>,
+  ) {
     void run(async () => {
       const controller = new AbortController();
       current.current = controller;
-      setActivity(label);
+      setActivity(kind);
       setProgress("");
       setStopping(false);
       setNotice("");
@@ -92,7 +106,7 @@ export function PersonalAppFolderImport({
   }
 
   const read = () =>
-    operate("Reading selected files locally…", async (signal) => {
+    operate("reading", async (signal) => {
       const files = folder.files.filter((file) => picked.has(file.id));
       setStage("review");
       await readFolderSelection(
@@ -108,7 +122,7 @@ export function PersonalAppFolderImport({
       );
     });
   const extract = () =>
-    operate("Extracting selected files…", async (signal) => {
+    operate("extracting", async (signal) => {
       await extractFolderSelection(
         api,
         app,
@@ -118,19 +132,20 @@ export function PersonalAppFolderImport({
         (file, delay) => {
           setProgress(
             delay
-              ? "Waiting for model capacity. " +
-                  file.name +
-                  " resumes after " +
-                  new Date(Date.now() + delay).toLocaleTimeString() +
-                  "."
-              : "Extracting " + file.name + "…",
+              ? translate(getLanguage(), "personalApps.folderImport.progressWaiting", {
+                  fileName: file.name,
+                  time: new Date(Date.now() + delay).toLocaleTimeString(),
+                })
+              : translate(getLanguage(), "personalApps.folderImport.progressExtracting", {
+                  fileName: file.name,
+                }),
           );
         },
         collectionId,
       );
     });
   const save = (items: FolderCandidate[]) =>
-    operate("Saving reviewed records…", async (signal) => {
+    operate("saving", async (signal) => {
       let count = 0;
       for (const item of items) {
         signal.throwIfAborted();
@@ -142,7 +157,9 @@ export function PersonalAppFolderImport({
             savedRow: row,
             reviewed: false,
             selected: false,
-            message: row.alreadyImported ? "Already imported into this app." : "",
+            message: row.alreadyImported
+              ? translate(getLanguage(), "personalApps.folderImport.alreadyImportedMessage")
+              : "",
           });
           if (!row.alreadyImported) count++;
         } catch (cause) {
@@ -154,7 +171,11 @@ export function PersonalAppFolderImport({
           });
         }
       }
-      setNotice(count === 1 ? "1 record saved." : count + " records saved.");
+      setNotice(
+        count === 1
+          ? translate(getLanguage(), "personalApps.folderImport.savedOne")
+          : translate(getLanguage(), "personalApps.folderImport.savedMany", { count }),
+      );
     });
 
   function review(event: FormEvent<HTMLFormElement>) {
@@ -167,7 +188,11 @@ export function PersonalAppFolderImport({
       if (button?.value === "save") save([active]);
       else {
         patch(active.file.id, { reviewed: true, selected: false, message: "" });
-        setNotice(active.file.name + " marked reviewed.");
+        setNotice(
+          translate(getLanguage(), "personalApps.folderImport.markedReviewed", {
+            name: active.file.name,
+          }),
+        );
       }
     } catch (cause) {
       patch(active.file.id, { message: cause instanceof Error ? cause.message : String(cause) });
@@ -175,16 +200,24 @@ export function PersonalAppFolderImport({
   }
 
   return (
-    <section className="pa-stack pa-folder-import" aria-label="Folder import">
+    <section
+      className="pa-stack pa-folder-import"
+      aria-label={t("personalApps.folderImport.aria")}
+      lang={language}
+    >
       <header className="pa-heading">
         <div>
           <h3>
-            <FolderOpen size={17} /> Import from {folder.folderName}
+            <FolderOpen size={17} />{" "}
+            {t("personalApps.folderImport.importFrom", { folderName: folder.folderName })}
           </h3>
           <p>
-            {folder.files.length} supported {folder.files.length === 1 ? "file" : "files"}
-            {folder.skipped > 0 && " · " + folder.skipped + " entries skipped"}
-            {folder.truncated && " · Folder listing limit reached"}
+            {folder.files.length === 1
+              ? t("personalApps.folderImport.fileCountOne", { count: folder.files.length })
+              : t("personalApps.folderImport.fileCountMany", { count: folder.files.length })}
+            {folder.skipped > 0 &&
+              t("personalApps.folderImport.skippedSuffix", { count: folder.skipped })}
+            {folder.truncated && t("personalApps.folderImport.truncatedSuffix")}
           </p>
         </div>
         <button
@@ -193,7 +226,7 @@ export function PersonalAppFolderImport({
             onClose();
           }}
         >
-          Close folder import
+          {t("personalApps.folderImport.close")}
         </button>
       </header>
       {stage === "choose" ? (
@@ -201,7 +234,7 @@ export function PersonalAppFolderImport({
           {folder.files.length ? (
             <>
               <div className="pa-heading">
-                <h4>Select files to read locally</h4>
+                <h4>{t("personalApps.folderImport.selectFilesHeading")}</h4>
                 <button
                   onClick={() =>
                     setPicked(
@@ -211,10 +244,12 @@ export function PersonalAppFolderImport({
                     )
                   }
                 >
-                  {picked.size === folder.files.length ? "Clear selection" : "Select all"}
+                  {picked.size === folder.files.length
+                    ? t("personalApps.folderImport.clearSelection")
+                    : t("personalApps.folderImport.selectAll")}
                 </button>
               </div>
-              <p>Each selected file becomes one record, including CSV files.</p>
+              <p>{t("personalApps.folderImport.eachFileNote")}</p>
               <div className="pa-pick-list">
                 {folder.files.map((file) => (
                   <label key={file.id}>
@@ -237,14 +272,14 @@ export function PersonalAppFolderImport({
               </div>
               <div>
                 <button className="pa-primary" disabled={busy || !picked.size} onClick={read}>
-                  Review selected files
+                  {t("personalApps.folderImport.reviewSelected")}
                 </button>
               </div>
             </>
           ) : (
             <div className="pa-empty">
-              <h4>No supported files</h4>
-              <p>Choose a folder containing text-based PDFs, text files, Markdown or CSV.</p>
+              <h4>{t("personalApps.folderImport.noSupportedFiles")}</h4>
+              <p>{t("personalApps.folderImport.noSupportedFilesBody")}</p>
             </div>
           )}
         </>
@@ -252,20 +287,18 @@ export function PersonalAppFolderImport({
         <>
           <section className="pa-box pa-stack">
             <div className="pa-heading">
-              <h4>Extract or enter records</h4>
-              <span className="pa-version">{selectedCount} selected for extraction</span>
+              <h4>{t("personalApps.folderImport.extractHeading")}</h4>
+              <span className="pa-version">
+                {t("personalApps.folderImport.selectedForExtraction", { count: selectedCount })}
+              </span>
             </div>
-            <p>
-              Review the source text below. Extraction sends each selected file’s displayed text and
-              this app’s field definitions to your configured model. You can also enter the fields
-              yourself.
-            </p>
+            <p>{t("personalApps.folderImport.reviewNote")}</p>
             <div className="pa-actions">
               <button disabled={busy || !selectedCount} onClick={extract}>
                 <Sparkles size={15} />
-                Extract selected with model
+                {t("personalApps.folderImport.extractSelected")}
               </button>
-              {activity === "Extracting selected files…" && (
+              {activity === "extracting" && (
                 <button
                   disabled={stopping}
                   onClick={() => {
@@ -273,21 +306,28 @@ export function PersonalAppFolderImport({
                     current.current?.abort();
                   }}
                 >
-                  Stop extraction
+                  {t("personalApps.folderImport.stopExtraction")}
                 </button>
               )}
               <button disabled={busy || !reviewed.length} onClick={() => save(reviewed)}>
                 <Check size={15} />
-                Save reviewed records
+                {t("personalApps.folderImport.saveReviewed")}
               </button>
             </div>
           </section>
           {activity && (
-            <p role="status">{stopping ? "Stopping extraction…" : progress || activity}</p>
+            <p role="status">
+              {stopping
+                ? t("personalApps.folderImport.stopping")
+                : progress || activityLabels[activity]}
+            </p>
           )}
           {candidates.length > 0 && (
             <div className="pa-import-layout">
-              <div className="pa-import-list" aria-label="Selected files">
+              <div
+                className="pa-import-list"
+                aria-label={t("personalApps.folderImport.selectedFilesAria")}
+              >
                 {candidates.map((item) => (
                   <div
                     key={item.file.id}
@@ -295,14 +335,18 @@ export function PersonalAppFolderImport({
                   >
                     <input
                       type="checkbox"
-                      aria-label={"Include " + item.file.name + " in extraction"}
+                      aria-label={t("personalApps.folderImport.includeInExtractionAria", {
+                        name: item.file.name,
+                      })}
                       disabled={busy || !canExtract(item)}
                       checked={item.selected && canExtract(item)}
                       onChange={(event) => patch(item.file.id, { selected: event.target.checked })}
                     />
                     <button
                       aria-pressed={item.file.id === active?.file.id}
-                      aria-label={"Review " + item.file.name}
+                      aria-label={t("personalApps.folderImport.reviewFileAria", {
+                        name: item.file.name,
+                      })}
                       onClick={() => {
                         setActiveId(item.file.id);
                         setNotice("");
@@ -317,7 +361,9 @@ export function PersonalAppFolderImport({
               {active && (
                 <section
                   className="pa-box pa-stack"
-                  aria-label={"File review for " + active.file.name}
+                  aria-label={t("personalApps.folderImport.fileReviewAria", {
+                    name: active.file.name,
+                  })}
                 >
                   <div className="pa-heading">
                     <h4>{active.file.name}</h4>
@@ -332,13 +378,15 @@ export function PersonalAppFolderImport({
                           })
                         }
                       >
-                        {active.skipped ? "Include file" : "Skip file"}
+                        {active.skipped
+                          ? t("personalApps.folderImport.includeFile")
+                          : t("personalApps.folderImport.skipFile")}
                       </button>
                     )}
                   </div>
                   {active.source && (
                     <label className="pa-label">
-                      Source text
+                      {t("personalApps.recordForm.sourceTextLabel")}
                       <textarea rows={4} readOnly value={active.source} />
                     </label>
                   )}
@@ -357,7 +405,7 @@ export function PersonalAppFolderImport({
                   )}
                   {savedRow && (
                     <details className="pa-action-mapping" key={active.file.id}>
-                      <summary>View saved record</summary>
+                      <summary>{t("personalApps.folderImport.viewSavedRecord")}</summary>
                       <dl className="pa-record-detail">
                         {app.definition.fields.map((field) => (
                           <div key={field.id}>
@@ -388,10 +436,10 @@ export function PersonalAppFolderImport({
                       />
                       <div className="pa-actions">
                         <button type="submit" value="review" disabled={busy || active.reviewed}>
-                          Mark reviewed
+                          {t("personalApps.folderImport.markReviewed")}
                         </button>
                         <button type="submit" value="save" className="pa-primary" disabled={busy}>
-                          Save record
+                          {t("personalApps.folderImport.saveRecord")}
                         </button>
                       </div>
                     </form>

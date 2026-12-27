@@ -9,6 +9,9 @@ import {
 } from "../../../shared/personal-apps";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { AppError, useAppOperation } from "./PersonalAppForms";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type AttachmentAPI = Pick<
   PersonalAppsAPI,
@@ -17,11 +20,12 @@ export type AttachmentAPI = Pick<
 
 function encodeFile(file: File): Promise<string> {
   if (file.size > PERSONAL_APP_ATTACHMENT_MAX_BYTES)
-    return Promise.reject(new Error("Choose a file of 2 MiB or less."));
+    return Promise.reject(new Error(translate(getLanguage(), "personalApps.attachments.tooLarge")));
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-    reader.onerror = reader.onabort = () => reject(new Error("Could not read the selected file."));
+    reader.onerror = reader.onabort = () =>
+      reject(new Error(translate(getLanguage(), "personalApps.attachments.readError")));
     reader.readAsDataURL(file);
   });
 }
@@ -52,6 +56,7 @@ export function PersonalAppAttachments({
   const [removing, setRemoving] = useState<PersonalAppAttachment>();
   const [notice, setNotice] = useState("");
   const { busy, error, run } = useAppOperation();
+  const { t, language } = useTranslation();
   const refresh = () => setVersion((previous) => previous + 1);
   useEffect(() => {
     let active = true;
@@ -70,16 +75,20 @@ export function PersonalAppAttachments({
   }, [api, workspaceId, appId, rowId, version]);
   const scope = { workspaceId, appId, rowId };
   return (
-    <section className="pa-box pa-stack" aria-label="Record attachments">
+    <section
+      className="pa-box pa-stack"
+      aria-label={t("personalApps.attachments.aria")}
+      lang={language}
+    >
       <div className="pa-heading">
-        <h3>Attachments</h3>
+        <h3>{t("personalApps.attachments.title")}</h3>
         <label className="pa-attachment-picker">
           <span>
-            <Paperclip size={14} /> Attach a file
+            <Paperclip size={14} /> {t("personalApps.attachments.attach")}
           </span>
           <input
             type="file"
-            aria-label="Attach a file"
+            aria-label={t("personalApps.attachments.attach")}
             disabled={busy || items.length >= PERSONAL_APP_ATTACHMENT_MAX_PER_RECORD}
             onChange={(event) => {
               const file = event.target.files?.[0];
@@ -93,20 +102,23 @@ export function PersonalAppAttachments({
                     content: await encodeFile(file),
                   });
                   refresh();
-                  setNotice("Attachment saved.");
+                  setNotice(translate(getLanguage(), "personalApps.attachments.savedNotice"));
                 });
             }}
           />
         </label>
       </div>
       <p>
-        {items.length} of {PERSONAL_APP_ATTACHMENT_MAX_PER_RECORD} files · up to 2 MiB each
+        {t("personalApps.attachments.count", {
+          count: items.length,
+          max: PERSONAL_APP_ATTACHMENT_MAX_PER_RECORD,
+        })}
       </p>
       {notice && <p role="status">{notice}</p>}
       <AppError>{loadError || error}</AppError>
       {loadError && (
         <div>
-          <button onClick={refresh}>Retry attachments</button>
+          <button onClick={refresh}>{t("personalApps.attachments.retry")}</button>
         </div>
       )}
       {items.length > 0 && (
@@ -119,7 +131,7 @@ export function PersonalAppAttachments({
               <div className="pa-actions">
                 <button
                   disabled={busy}
-                  aria-label={`Download ${item.name}`}
+                  aria-label={t("personalApps.attachments.downloadAria", { name: item.name })}
                   onClick={() =>
                     void run(async () => {
                       downloadAttachment(
@@ -128,14 +140,14 @@ export function PersonalAppAttachments({
                     })
                   }
                 >
-                  <Download size={14} /> Download
+                  <Download size={14} /> {t("personalApps.attachments.download")}
                 </button>
                 <button
                   disabled={busy}
-                  aria-label={`Remove ${item.name}`}
+                  aria-label={t("personalApps.attachments.removeAria", { name: item.name })}
                   onClick={() => setRemoving(item)}
                 >
-                  Remove
+                  {t("personalApps.attachments.remove")}
                 </button>
               </div>
             </li>
@@ -144,9 +156,10 @@ export function PersonalAppAttachments({
       )}
       {removing && (
         <ConfirmDialog
-          title="Remove this attachment?"
-          message={`Remove the saved copy of ${removing.name} from this record?`}
-          confirmLabel="Remove attachment"
+          title={t("personalApps.attachments.removeDialogTitle")}
+          message={t("personalApps.attachments.removeDialogMessage", { name: removing.name })}
+          confirmLabel={t("personalApps.attachments.removeDialogConfirm")}
+          cancelLabel={t("personalApps.common.cancel")}
           danger
           onCancel={() => setRemoving(undefined)}
           onConfirm={() => {
@@ -155,7 +168,7 @@ export function PersonalAppAttachments({
             void run(async () => {
               await api.removeAttachment({ ...scope, attachmentId });
               refresh();
-              setNotice("Attachment removed.");
+              setNotice(translate(getLanguage(), "personalApps.attachments.removedNotice"));
             });
           }}
         />

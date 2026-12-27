@@ -1,3 +1,6 @@
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+
 /** Close only after the user explicitly discards edits; saving must finish first. */
 export function requestArtifactClose({
   fileName,
@@ -13,9 +16,7 @@ export function requestArtifactClose({
   if (saving) return;
   if (
     hasUnsavedChanges &&
-    !window.confirm(
-      `Discard unsaved changes to "${fileName}"?\nCancel keeps the editor open so you can save your changes.`,
-    )
+    !window.confirm(translate(getLanguage(), "artifactViewer.confirmClose", { name: fileName }))
   ) {
     return;
   }

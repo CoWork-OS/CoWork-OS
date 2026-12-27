@@ -1,48 +1,55 @@
 import type { Task, TaskEvent } from "../../shared/types";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import type { BotHandoffProjection } from "../../shared/bot-lifecycle";
 import { isBotHandoffMessageDelivered } from "../../shared/bot-handoff";
 
-function formatHandoffState(state: string): string {
+function formatHandoffState(state: string, language: SupportedLanguage = "en"): string {
   switch (state) {
     case "queued":
-      return "Queued";
+      return translate(language, "bots.collab.handoffState.queued");
     case "delivered":
-      return "Delivered";
+      return translate(language, "bots.collab.handoffState.delivered");
     case "started":
-      return "Started";
+      return translate(language, "bots.collab.handoffState.started");
     case "failed":
-      return "Failed";
+      return translate(language, "bots.collab.handoffState.failed");
     case "quarantined":
-      return "Quarantined";
+      return translate(language, "bots.collab.handoffState.quarantined");
     case "accepted":
-      return "Accepted";
+      return translate(language, "bots.collab.handoffState.accepted");
     default:
       return state;
   }
 }
 
-export function formatHandoffReplyState(handoff: {
-  state: string;
-  replyState?: "pending" | "received" | "timed_out";
-  isReply?: boolean;
-}): string {
+export function formatHandoffReplyState(
+  handoff: {
+    state: string;
+    replyState?: "pending" | "received" | "timed_out";
+    isReply?: boolean;
+  },
+  language: SupportedLanguage = "en",
+): string {
   // A receiver-side durable reply is stronger evidence than the sender's
   // possibly stale delivery projection. During the queue/delivery race the
   // handoff can still read queued or started even though the teammate has
   // already replied; never hide that result behind the older state.
   if (handoff.replyState === "received") {
-    return "Reply received";
+    return translate(language, "bots.collab.replyReceived");
   }
   if (handoff.isReply) {
-    return `Reply ${formatHandoffState(handoff.state).toLowerCase()}`;
+    return translate(language, "bots.collab.replyState", {
+      state: formatHandoffState(handoff.state, language).toLocaleLowerCase(),
+    });
   }
   if (handoff.state === "delivered" && handoff.replyState === "pending") {
-    return "Waiting for reply";
+    return translate(language, "bots.collab.waitingForReply");
   }
   if (handoff.replyState === "timed_out") {
-    return "No reply — partial result";
+    return translate(language, "bots.collab.noReplyPartial");
   }
-  return formatHandoffState(handoff.state);
+  return formatHandoffState(handoff.state, language);
 }
 
 export function normalizeCollaboratorLabel(value: string): string {

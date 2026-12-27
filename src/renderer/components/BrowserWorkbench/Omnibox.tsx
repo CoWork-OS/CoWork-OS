@@ -1,5 +1,8 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Globe2, History, Laptop, Lock, Search, ShieldAlert, ShieldOff } from "lucide-react";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import {
   type OmniboxSource,
   type OmniboxSuggestion,
@@ -49,6 +52,7 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
   },
   ref,
 ) {
+  const { language, t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -65,8 +69,8 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
   }));
 
   const suggestions = useMemo<OmniboxSuggestion[]>(
-    () => (editing && open ? buildOmniboxSuggestions(text, source, engine) : []),
-    [editing, engine, open, source, text],
+    () => (editing && open ? buildOmniboxSuggestions(text, source, engine, 8, language) : []),
+    [editing, engine, language, open, source, text],
   );
 
   const commit = (suggestion?: OmniboxSuggestion) => {
@@ -99,19 +103,20 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
             : Globe2;
   const securityLabel =
     security === "secure"
-      ? "Connection is secure"
+      ? t("browserWorkbench.omnibox.secure")
       : security === "insecure"
-        ? "Not secure"
+        ? t("browserWorkbench.omnibox.notSecure")
         : security === "blocked"
-          ? "Blocked by access settings"
+          ? t("browserWorkbench.omnibox.blocked")
           : security === "local"
-            ? "Local page"
+            ? t("browserWorkbench.omnibox.local")
             : "";
   const zoomPercent = zoomLevelToPercent(zoomLevel);
 
   return (
     <form
       className="browser-workbench-url-form browser-workbench-omnibox"
+      lang={language}
       onSubmit={(event) => {
         event.preventDefault();
         commit(suggestions[highlight] && highlight > 0 ? suggestions[highlight] : undefined);
@@ -121,17 +126,27 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
         <button
           type="button"
           className={`browser-workbench-security is-${security}`}
-          title={`${securityLabel ? `${securityLabel}. ` : ""}Click to copy the address`}
-          aria-label={`${securityLabel || "Page"}: copy address`}
+          title={
+            securityLabel
+              ? t("browserWorkbench.omnibox.copyTitleWithLabel", { label: securityLabel })
+              : t("browserWorkbench.omnibox.copyTitle")
+          }
+          aria-label={t("browserWorkbench.omnibox.copyAria", {
+            label: securityLabel || t("browserWorkbench.omnibox.pageFallback"),
+          })}
           onClick={() => {
             void navigator.clipboard
               ?.writeText(url)
-              .then(() => onNotice("Address copied"))
-              .catch(() => onNotice("Copy failed"));
+              .then(() =>
+                onNotice(translate(getLanguage(), "browserWorkbench.omnibox.addressCopied")),
+              )
+              .catch(() =>
+                onNotice(translate(getLanguage(), "browserWorkbench.workbench.notice.copyFailed")),
+              );
           }}
         >
           <SecurityIcon size={13} aria-hidden="true" />
-          {security === "insecure" && <span>Not secure</span>}
+          {security === "insecure" && <span>{t("browserWorkbench.omnibox.notSecure")}</span>}
         </button>
       )}
       <input
@@ -176,8 +191,10 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
             setHighlight((current) => (current - 1 + suggestions.length) % suggestions.length);
           }
         }}
-        placeholder={`Search ${SEARCH_ENGINES[engine].label} or enter address`}
-        aria-label="Browser URL"
+        placeholder={t("browserWorkbench.omnibox.placeholder", {
+          engine: SEARCH_ENGINES[engine].label,
+        })}
+        aria-label={t("browserWorkbench.omnibox.urlAria")}
         aria-autocomplete="list"
         aria-expanded={suggestions.length > 0}
         spellCheck={false}
@@ -188,7 +205,7 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
         <button
           type="button"
           className="browser-workbench-zoom-badge"
-          title="Reset zoom"
+          title={t("browserWorkbench.omnibox.resetZoom")}
           onClick={onResetZoom}
         >
           {zoomPercent}%
@@ -219,7 +236,9 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
               </span>
               <span className="browser-workbench-suggestion-label">{suggestion.label}</span>
               {suggestion.kind === "switch-tab" && (
-                <span className="browser-workbench-suggestion-detail">Switch to tab</span>
+                <span className="browser-workbench-suggestion-detail">
+                  {t("browserWorkbench.omnibox.switchToTab")}
+                </span>
               )}
               {suggestion.kind === "page" && (
                 <span className="browser-workbench-suggestion-detail">
@@ -232,7 +251,7 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(function Omnibox(
             className="browser-workbench-suggestions-footer"
             onMouseDown={(event) => event.stopPropagation()}
           >
-            Search engine
+            {t("browserWorkbench.omnibox.searchEngine")}
             <select
               value={engine}
               onMouseDown={(event) => event.stopPropagation()}

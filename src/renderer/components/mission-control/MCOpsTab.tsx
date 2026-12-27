@@ -10,23 +10,26 @@ import type { MissionControlData, OpsSubTab } from "./useMissionControlData";
 import { hasHostMethod, hasHostMethods } from "../../host/browser-capabilities";
 import { botIconText } from "../../../shared/bot-mascots";
 import { OpsHygiene } from "./MCOpsHygiene";
+import { useTranslation } from "../../i18n/useTranslation";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
 
 interface MCOpsTabProps {
   data: MissionControlData;
 }
 
-const OPS_TABS: { id: OpsSubTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "harness", label: "Core Harness" },
-  { id: "operators", label: "Operators" },
-  { id: "outputs", label: "Outputs & Review" },
-  { id: "execution", label: "Execution Map" },
-  { id: "planner", label: "Planner" },
-  { id: "automation", label: "Automation" },
-  { id: "hygiene", label: "Hygiene" },
+const OPS_TABS: { id: OpsSubTab; labelKey: CatalogStringKey }[] = [
+  { id: "overview", labelKey: "missionControl.ops.tabs.overview" },
+  { id: "harness", labelKey: "missionControl.ops.tabs.harness" },
+  { id: "operators", labelKey: "missionControl.ops.tabs.operators" },
+  { id: "outputs", labelKey: "missionControl.ops.tabs.outputs" },
+  { id: "execution", labelKey: "missionControl.ops.tabs.execution" },
+  { id: "planner", labelKey: "missionControl.ops.tabs.planner" },
+  { id: "automation", labelKey: "missionControl.ops.tabs.automation" },
+  { id: "hygiene", labelKey: "missionControl.ops.tabs.hygiene" },
 ];
 
 export function MCOpsTab({ data }: MCOpsTabProps) {
+  const { t } = useTranslation();
   const {
     opsSubTab,
     setOpsSubTab,
@@ -64,7 +67,7 @@ export function MCOpsTab({ data }: MCOpsTabProps) {
 
   // Core Harness and Hygiene cover the whole profile, not one company.
   if (!selectedCompany && opsSubTab !== "harness" && opsSubTab !== "hygiene") {
-    return <div className="mc-v2-empty">Loading operations...</div>;
+    return <div className="mc-v2-empty">{t("missionControl.ops.loading")}</div>;
   }
 
   return (
@@ -76,7 +79,7 @@ export function MCOpsTab({ data }: MCOpsTabProps) {
             className={`mc-v2-ops-subtab ${opsSubTab === tab.id ? "active" : ""}`}
             onClick={() => setOpsSubTab(tab.id)}
           >
-            {tab.label}
+            {t(tab.labelKey)}
           </button>
         ))}
       </nav>
@@ -174,36 +177,53 @@ function OpsHarness({
   learnings,
   formatRelativeTime,
 }: OpsHarnessProps) {
+  const { t } = useTranslation();
   return (
     <div className="mc-v2-ops-stack">
       <div className="mc-v2-ops-stats">
         {[
-          { label: "Failure records", value: failures.length },
-          { label: "Failure clusters", value: clusters.length },
-          { label: "Living evals", value: evalCases.length },
-          { label: "Experiments", value: experiments.length },
-          { label: "Learnings", value: learnings.length },
+          {
+            labelKey: "missionControl.ops.harness.failureRecords" as const,
+            value: failures.length,
+          },
+          {
+            labelKey: "missionControl.ops.harness.failureClusters" as const,
+            value: clusters.length,
+          },
+          { labelKey: "missionControl.ops.harness.livingEvals" as const, value: evalCases.length },
+          {
+            labelKey: "missionControl.ops.harness.experiments" as const,
+            value: experiments.length,
+          },
+          // "Learnings" here is the category label, not a harness-specific string.
+          { labelKey: "missionControl.categories.learnings" as const, value: learnings.length },
         ].map((stat) => (
-          <div key={stat.label} className="mc-v2-ops-stat-card">
+          <div key={stat.labelKey} className="mc-v2-ops-stat-card">
             <span className="mc-v2-ops-stat-value">{stat.value}</span>
-            <span className="mc-v2-ops-stat-label">{stat.label}</span>
+            <span className="mc-v2-ops-stat-label">{t(stat.labelKey)}</span>
           </div>
         ))}
       </div>
       <div>
-        <h3 className="mc-v2-ops-heading">Recurring failures</h3>
+        <h3 className="mc-v2-ops-heading">{t("missionControl.ops.harness.recurringFailures")}</h3>
         <div className="mc-v2-ops-list">
           {clusters.length === 0 ? (
-            <div className="mc-v2-empty mc-v2-empty-compact">No clustered core failures yet.</div>
+            <div className="mc-v2-empty mc-v2-empty-compact">
+              {t("missionControl.ops.harness.noClusters")}
+            </div>
           ) : (
             clusters.slice(0, 8).map((cluster) => (
               <div key={cluster.id} className="mc-v2-ops-row">
                 <div>
                   <div className="mc-v2-ops-row-title">{cluster.rootCauseSummary}</div>
                   <div className="mc-v2-ops-row-subtitle">
-                    {cluster.category} · recurred {cluster.recurrenceCount}x
+                    {t("missionControl.ops.harness.recurred", {
+                      category: cluster.category,
+                      count: cluster.recurrenceCount,
+                    })}
                   </div>
                 </div>
+                {/* cluster.status is a protocol identifier; it stays raw. */}
                 <span className="mc-v2-ops-pill">{cluster.status}</span>
               </div>
             ))
@@ -211,11 +231,11 @@ function OpsHarness({
         </div>
       </div>
       <div>
-        <h3 className="mc-v2-ops-heading">Recent failure records</h3>
+        <h3 className="mc-v2-ops-heading">{t("missionControl.ops.harness.recentRecords")}</h3>
         <div className="mc-v2-ops-list">
           {failures.length === 0 ? (
             <div className="mc-v2-empty mc-v2-empty-compact">
-              No core failure records captured yet.
+              {t("missionControl.ops.harness.noRecords")}
             </div>
           ) : (
             failures.slice(0, 6).map((failure) => (
@@ -223,6 +243,7 @@ function OpsHarness({
                 <div>
                   <div className="mc-v2-ops-row-title">{failure.summary}</div>
                   <div className="mc-v2-ops-row-subtitle">
+                    {/* category, severity and sourceSurface are protocol identifiers; raw. */}
                     {failure.category} · {failure.severity} · {failure.sourceSurface}
                   </div>
                 </div>
@@ -233,11 +254,11 @@ function OpsHarness({
         </div>
       </div>
       <div>
-        <h3 className="mc-v2-ops-heading">Eval and experiment activity</h3>
+        <h3 className="mc-v2-ops-heading">{t("missionControl.ops.harness.evalActivity")}</h3>
         <div className="mc-v2-ops-list">
           {[...evalCases.slice(0, 4), ...experiments.slice(0, 4)].length === 0 ? (
             <div className="mc-v2-empty mc-v2-empty-compact">
-              No eval or experiment activity yet.
+              {t("missionControl.ops.harness.noEvalActivity")}
             </div>
           ) : (
             <>
@@ -246,9 +267,13 @@ function OpsHarness({
                   <div>
                     <div className="mc-v2-ops-row-title">{item.title}</div>
                     <div className="mc-v2-ops-row-subtitle">
-                      passes {item.passCount} · fails {item.failCount}
+                      {t("missionControl.ops.harness.passesFails", {
+                        passes: item.passCount,
+                        fails: item.failCount,
+                      })}
                     </div>
                   </div>
+                  {/* item.status is a protocol identifier; it stays raw. */}
                   <span className="mc-v2-ops-pill">{item.status}</span>
                 </div>
               ))}
@@ -256,6 +281,7 @@ function OpsHarness({
                 <div key={item.id} className="mc-v2-ops-row">
                   <div>
                     <div className="mc-v2-ops-row-title">{item.summary || item.changeKind}</div>
+                    {/* changeKind is a protocol identifier; it stays raw. */}
                     <div className="mc-v2-ops-row-subtitle">{item.changeKind}</div>
                   </div>
                   <span className="mc-v2-ops-pill">{item.status}</span>
@@ -266,15 +292,18 @@ function OpsHarness({
         </div>
       </div>
       <div>
-        <h3 className="mc-v2-ops-heading">Recent learnings</h3>
+        <h3 className="mc-v2-ops-heading">{t("missionControl.ops.harness.recentLearnings")}</h3>
         <div className="mc-v2-ops-list">
           {learnings.length === 0 ? (
-            <div className="mc-v2-empty mc-v2-empty-compact">No core learnings recorded yet.</div>
+            <div className="mc-v2-empty mc-v2-empty-compact">
+              {t("missionControl.ops.harness.noLearnings")}
+            </div>
           ) : (
             learnings.slice(0, 8).map((entry) => (
               <div key={entry.id} className="mc-v2-ops-row">
                 <div>
                   <div className="mc-v2-ops-row-title">{entry.summary}</div>
+                  {/* entry.kind is a protocol identifier; it stays raw. */}
                   <div className="mc-v2-ops-row-subtitle">{entry.kind}</div>
                 </div>
                 <span className="mc-v2-ops-pill">{formatRelativeTime(entry.createdAt)}</span>
@@ -289,20 +318,36 @@ function OpsHarness({
 
 // ── Ops Overview ──
 function OpsOverview({ summary }: { summary: MissionControlData["commandCenterSummary"] }) {
-  if (!summary) return <div className="mc-v2-empty">Loading operations data...</div>;
+  const { t } = useTranslation();
+  if (!summary) return <div className="mc-v2-empty">{t("missionControl.ops.loadingData")}</div>;
   return (
     <div className="mc-v2-ops-kpis">
       <div className="mc-v2-ops-stats">
         {[
-          { label: "Active goals", value: summary.overview.activeGoalCount },
-          { label: "Active projects", value: summary.overview.activeProjectCount },
-          { label: "Open issues", value: summary.overview.openIssueCount },
-          { label: "Pending review", value: summary.overview.pendingReviewCount },
-          { label: "Valuable outputs", value: summary.overview.valuableOutputCount },
+          {
+            labelKey: "missionControl.ops.overview.activeGoals" as const,
+            value: summary.overview.activeGoalCount,
+          },
+          {
+            labelKey: "missionControl.ops.overview.activeProjects" as const,
+            value: summary.overview.activeProjectCount,
+          },
+          {
+            labelKey: "missionControl.ops.overview.openIssues" as const,
+            value: summary.overview.openIssueCount,
+          },
+          {
+            labelKey: "missionControl.ops.overview.pendingReview" as const,
+            value: summary.overview.pendingReviewCount,
+          },
+          {
+            labelKey: "missionControl.ops.overview.valuableOutputs" as const,
+            value: summary.overview.valuableOutputCount,
+          },
         ].map((stat) => (
-          <div key={stat.label} className="mc-v2-ops-stat-card">
+          <div key={stat.labelKey} className="mc-v2-ops-stat-card">
             <span className="mc-v2-ops-stat-value">{stat.value}</span>
-            <span className="mc-v2-ops-stat-label">{stat.label}</span>
+            <span className="mc-v2-ops-stat-label">{t(stat.labelKey)}</span>
           </div>
         ))}
       </div>
@@ -325,6 +370,7 @@ function OpsAutomation({
 }) {
   const [retryingOutcomeId, setRetryingOutcomeId] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const { t, language } = useTranslation();
   const stats = summary || { total: 0, actionable: 0, informational: 0, lowValue: 0, failed: 0 };
 
   const retry = async (outcomeId: string) => {
@@ -334,7 +380,12 @@ function OpsAutomation({
     try {
       await retryAutomationOutcome(outcomeId);
     } catch (cause) {
-      setRetryError(cause instanceof Error ? cause.message : "Unable to retry notification.");
+      // Resolve the localized fallback when the async error surfaces.
+      setRetryError(
+        cause instanceof Error
+          ? cause.message
+          : translate(language, "missionControl.ops.automation.retryFailed"),
+      );
     } finally {
       setRetryingOutcomeId(null);
     }
@@ -344,24 +395,34 @@ function OpsAutomation({
     <div className="mc-v2-ops-stack">
       <div className="mc-v2-ops-stats">
         {[
-          { label: "Runs", value: stats.total },
-          { label: "Actionable", value: stats.actionable },
-          { label: "Informational", value: stats.informational },
-          { label: "Low value", value: stats.lowValue },
-          { label: "Failed", value: stats.failed },
+          { labelKey: "missionControl.ops.automation.runs" as const, value: stats.total },
+          {
+            labelKey: "missionControl.ops.automation.actionable" as const,
+            value: stats.actionable,
+          },
+          {
+            labelKey: "missionControl.ops.automation.informational" as const,
+            value: stats.informational,
+          },
+          { labelKey: "missionControl.ops.automation.lowValue" as const, value: stats.lowValue },
+          // "Failed" here is the run outcome label, not an automation-specific string.
+          {
+            labelKey: "conversationFlow.activityLabels.failed" as const,
+            value: stats.failed,
+          },
         ].map((stat) => (
-          <div key={stat.label} className="mc-v2-ops-stat-card">
+          <div key={stat.labelKey} className="mc-v2-ops-stat-card">
             <span className="mc-v2-ops-stat-value">{stat.value}</span>
-            <span className="mc-v2-ops-stat-label">{stat.label}</span>
+            <span className="mc-v2-ops-stat-label">{t(stat.labelKey)}</span>
           </div>
         ))}
       </div>
       <div>
-        <h3 className="mc-v2-ops-heading">Recent Automation Outcomes</h3>
+        <h3 className="mc-v2-ops-heading">{t("missionControl.ops.automation.recentOutcomes")}</h3>
         <div className="mc-v2-ops-list">
           {outcomes.length === 0 ? (
             <div className="mc-v2-empty mc-v2-empty-compact">
-              No automation outcomes recorded yet.
+              {t("missionControl.ops.automation.noOutcomes")}
             </div>
           ) : (
             outcomes.map((outcome) => {
@@ -382,11 +443,16 @@ function OpsAutomation({
                     >
                       <div className="mc-v2-ops-row-title">{outcome.title}</div>
                       <div className="mc-v2-ops-row-subtitle">
+                        {/* outcome.source is protocol data; it stays raw. */}
                         {outcome.source} · {formatRelativeTime(outcome.createdAt)}
                       </div>
                       <div className="mc-v2-ops-row-subtitle">{outcome.summary}</div>
                       {outcome.nextAction && (
-                        <div className="mc-v2-ops-row-subtitle">Next: {outcome.nextAction}</div>
+                        <div className="mc-v2-ops-row-subtitle">
+                          {t("missionControl.ops.automation.nextAction", {
+                            action: outcome.nextAction,
+                          })}
+                        </div>
                       )}
                     </button>
                   ) : (
@@ -397,16 +463,23 @@ function OpsAutomation({
                       </div>
                       <div className="mc-v2-ops-row-subtitle">{outcome.summary}</div>
                       {outcome.nextAction && (
-                        <div className="mc-v2-ops-row-subtitle">Next: {outcome.nextAction}</div>
+                        <div className="mc-v2-ops-row-subtitle">
+                          {t("missionControl.ops.automation.nextAction", {
+                            action: outcome.nextAction,
+                          })}
+                        </div>
                       )}
                     </div>
                   )}
                   <div className="mc-v2-ops-row-actions">
+                    {/* usefulness is wired protocol data; the label stays raw. */}
                     <span className={`mc-v2-ops-pill status-${outcome.usefulness}`}>
                       {String(outcome.usefulness).replace("_", " ")}
                     </span>
                     {outcome.notificationSkippedAt ? (
-                      <span className="mc-v2-ops-row-subtitle">Notification skipped</span>
+                      <span className="mc-v2-ops-row-subtitle">
+                        {t("missionControl.ops.automation.notificationSkipped")}
+                      </span>
                     ) : null}
                     {canRetry ? (
                       <button
@@ -415,7 +488,9 @@ function OpsAutomation({
                         onClick={() => void retry(outcome.id)}
                         disabled={Boolean(retryingOutcomeId)}
                       >
-                        {retryingOutcomeId === outcome.id ? "Retrying…" : "Retry notification"}
+                        {retryingOutcomeId === outcome.id
+                          ? t("missionControl.ops.automation.retrying")
+                          : t("missionControl.ops.automation.retryNotification")}
                       </button>
                     ) : null}
                   </div>
@@ -438,7 +513,9 @@ function OpsOperators({
   operators: MissionControlData["commandCenterOperators"];
   formatRelativeTime: (t?: number) => string;
 }) {
-  if (operators.length === 0) return <div className="mc-v2-empty">No operator agents yet.</div>;
+  const { t } = useTranslation();
+  if (operators.length === 0)
+    return <div className="mc-v2-empty">{t("missionControl.ops.operators.empty")}</div>;
   return (
     <div className="mc-v2-ops-operators">
       {operators.map((op) => (
@@ -450,19 +527,30 @@ function OpsOperators({
               </span>
             </div>
             <div className="mc-v2-ops-row-subtitle">
-              {(op.operatorMandate || "No mandate set") +
-                (op.currentBottleneck ? ` · Bottleneck: ${op.currentBottleneck}` : "")}
+              {(op.operatorMandate || t("missionControl.ops.operators.noMandate")) +
+                (op.currentBottleneck
+                  ? t("missionControl.ops.operators.bottleneck", { value: op.currentBottleneck })
+                  : "")}
             </div>
             <div className="mc-v2-ops-row-subtitle">
-              Last useful output{" "}
-              {op.lastUsefulOutputAt ? formatRelativeTime(op.lastUsefulOutputAt) : "never"} ·
-              heartbeat {op.heartbeatStatus || "idle"}
+              {t("missionControl.ops.operators.lastUsefulOutput", {
+                time: op.lastUsefulOutputAt
+                  ? formatRelativeTime(op.lastUsefulOutputAt)
+                  : t("missionControl.ops.operators.never"),
+              })}{" "}
+              {/* heartbeatStatus is wired protocol data; the value stays raw. */}
+              {t("missionControl.ops.operators.heartbeat", {
+                status: op.heartbeatStatus || "idle",
+              })}
             </div>
           </div>
           <span className="mc-v2-ops-pill">
             {typeof op.operatorHealthScore === "number"
-              ? `${Math.round(op.operatorHealthScore * 100)} health`
-              : op.activeLoop || "idle"}
+              ? t("missionControl.ops.operators.health", {
+                  count: Math.round(op.operatorHealthScore * 100),
+                })
+              : // activeLoop is wired protocol data; the value stays raw.
+                op.activeLoop || "idle"}
           </span>
         </div>
       ))}
@@ -486,6 +574,7 @@ function OpsOutputs({
   formatRelativeTime: MissionControlData["formatRelativeTime"];
   selectedIssueId: MissionControlData["selectedIssueId"];
 }) {
+  const { t } = useTranslation();
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <div>
@@ -499,12 +588,12 @@ function OpsOutputs({
             textTransform: "uppercase" as const,
           }}
         >
-          Operations Feed
+          {t("missionControl.ops.outputs.feedTitle")}
         </h3>
         <div className="mc-v2-ops-list">
           {outputs.length === 0 ? (
             <div className="mc-v2-empty" style={{ padding: "12px 0" }}>
-              No valuable outputs yet.
+              {t("missionControl.ops.outputs.empty")}
             </div>
           ) : (
             outputs.map((output) => (
@@ -529,6 +618,7 @@ function OpsOutputs({
                     )}
                   </div>
                   <div className="mc-v2-ops-row-subtitle">
+                    {/* outputType and valueReason are protocol data; they stay raw. */}
                     {output.outputType} · {output.valueReason}
                   </div>
                   {(output.whatChanged || output.nextStep) && (
@@ -538,7 +628,9 @@ function OpsOutputs({
                   )}
                 </div>
                 <span className={`mc-v2-ops-pill status-${output.status || "idle"}`}>
-                  {output.reviewRequired ? "review" : output.outputType}
+                  {output.reviewRequired
+                    ? t("missionControl.ops.outputs.reviewPill")
+                    : output.outputType}
                 </span>
               </button>
             ))
@@ -556,12 +648,12 @@ function OpsOutputs({
             textTransform: "uppercase" as const,
           }}
         >
-          Review Queue
+          {t("missionControl.ops.reviewQueue.title")}
         </h3>
         <div className="mc-v2-ops-list">
           {reviewQueue.length === 0 ? (
             <div className="mc-v2-empty" style={{ padding: "12px 0" }}>
-              No human review gates queued.
+              {t("missionControl.ops.reviewQueue.empty")}
             </div>
           ) : (
             reviewQueue.map((item) => (
@@ -612,8 +704,9 @@ function OpsExecutionMap({
   setDetailPanel: MissionControlData["setDetailPanel"];
   selectedIssueId: MissionControlData["selectedIssueId"];
 }) {
+  const { t } = useTranslation();
   if (executionMap.length === 0)
-    return <div className="mc-v2-empty">No execution lineage yet.</div>;
+    return <div className="mc-v2-empty">{t("missionControl.ops.execution.empty")}</div>;
   return (
     <div className="mc-v2-ops-execution-map">
       {executionMap.slice(0, 20).map((entry) => (
@@ -639,6 +732,7 @@ function OpsExecutionMap({
               {[
                 entry.goalTitle,
                 entry.projectName,
+                // outputType and taskStatus are protocol data; they stay raw.
                 entry.outputType,
                 entry.taskStatus ? `task:${entry.taskStatus}` : undefined,
               ]
@@ -647,7 +741,7 @@ function OpsExecutionMap({
             </div>
           </div>
           <span className={`mc-v2-ops-pill status-${entry.issueStatus}`}>
-            {entry.stale ? "stale" : entry.issueStatus}
+            {entry.stale ? t("missionControl.ops.execution.stalePill") : entry.issueStatus}
           </span>
         </button>
       ))}
@@ -699,24 +793,33 @@ function OpsPlanner({
   canRun: boolean;
   canReadRuns: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="mc-v2-planner-config">
       <div className="mc-v2-planner-status-row">
-        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Strategic Planner</h3>
+        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>
+          {t("missionControl.ops.planner.title")}
+        </h3>
         <span className={`mc-v2-planner-status-badge ${config?.enabled ? "enabled" : "disabled"}`}>
-          {config?.enabled ? "Enabled" : "Disabled"}
+          {config?.enabled
+            ? t("missionControl.ops.planner.enabled")
+            : t("missionControl.ops.planner.disabled")}
         </span>
         {saving && (
-          <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>Saving...</span>
+          <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
+            {t("missionControl.ops.planner.saving")}
+          </span>
         )}
         {loading && (
-          <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>Loading...</span>
+          <span style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
+            {t("missionControl.ops.planner.loading")}
+          </span>
         )}
       </div>
 
       {!canEditConfig && (
         <div className="mc-v2-empty" role="status">
-          Planner settings are not available in this browser session.
+          {t("missionControl.ops.planner.settingsUnavailable")}
         </div>
       )}
 
@@ -729,7 +832,7 @@ function OpsPlanner({
               checked={config.enabled}
               onChange={(e) => void onConfigChange({ enabled: e.target.checked })}
             />
-            <span>Schedule runs</span>
+            <span>{t("missionControl.ops.planner.scheduleRuns")}</span>
           </label>
           <label className="mc-v2-planner-field checkbox">
             <input
@@ -738,10 +841,10 @@ function OpsPlanner({
               checked={config.autoDispatch}
               onChange={(e) => void onConfigChange({ autoDispatch: e.target.checked })}
             />
-            <span>Auto-dispatch</span>
+            <span>{t("missionControl.ops.planner.autoDispatch")}</span>
           </label>
           <label className="mc-v2-planner-field">
-            <span>Interval</span>
+            <span>{t("missionControl.ops.planner.interval")}</span>
             <input
               type="number"
               disabled={!canEditConfig || saving}
@@ -754,13 +857,13 @@ function OpsPlanner({
             />
           </label>
           <label className="mc-v2-planner-field">
-            <span>Workspace</span>
+            <span>{t("missionControl.common.workspaceLabel")}</span>
             <select
               disabled={!canEditConfig || saving}
               value={config.planningWorkspaceId || ""}
               onChange={(e) => void onConfigChange({ planningWorkspaceId: e.target.value || null })}
             >
-              <option value="">None</option>
+              <option value="">{t("missionControl.ops.planner.noWorkspace")}</option>
               {workspaces.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name}
@@ -769,13 +872,13 @@ function OpsPlanner({
             </select>
           </label>
           <label className="mc-v2-planner-field">
-            <span>Agent</span>
+            <span>{t("missionControl.ops.planner.agent")}</span>
             <select
               disabled={!canEditConfig || saving}
               value={config.plannerAgentRoleId || ""}
               onChange={(e) => void onConfigChange({ plannerAgentRoleId: e.target.value || null })}
             >
-              <option value="">Auto-pick</option>
+              <option value="">{t("missionControl.ops.planner.autoPick")}</option>
               {agents
                 .filter((a) => a.isActive)
                 .map((a) => (
@@ -786,7 +889,7 @@ function OpsPlanner({
             </select>
           </label>
           <label className="mc-v2-planner-field">
-            <span>Approval</span>
+            <span>{t("missionControl.ops.planner.approval")}</span>
             <select
               disabled={!canEditConfig || saving}
               value={config.approvalPreset}
@@ -796,34 +899,36 @@ function OpsPlanner({
                   void onConfigChange({ approvalPreset: value });
               }}
             >
-              <option value="manual">Manual</option>
-              <option value="safe_autonomy">Safe autonomy</option>
-              <option value="founder_edge">Founder edge</option>
+              <option value="manual">{t("missionControl.ops.planner.approvalManual")}</option>
+              <option value="safe_autonomy">{t("missionControl.ops.planner.approvalSafe")}</option>
+              <option value="founder_edge">
+                {t("missionControl.ops.planner.approvalFounder")}
+              </option>
             </select>
           </label>
           <button
             className="mc-v2-icon-btn"
             onClick={() => void onRun()}
             disabled={running || !canRun}
-            title={
-              !canRun ? "Planner execution is not available in this browser session." : undefined
-            }
+            title={!canRun ? t("missionControl.ops.planner.runUnavailable") : undefined}
           >
-            {running ? "Running..." : "Run Planner"}
+            {running
+              ? t("missionControl.ops.planner.running")
+              : t("missionControl.ops.planner.runPlanner")}
           </button>
         </div>
       )}
 
       <div className="mc-v2-detail-section">
-        <h4>Recent Runs</h4>
+        <h4>{t("missionControl.ops.planner.recentRuns")}</h4>
         <div className="mc-v2-planner-runs">
           {!canReadRuns ? (
             <div className="mc-v2-empty" style={{ padding: "12px 0" }} role="status">
-              Planner run history is not available in this browser session.
+              {t("missionControl.ops.planner.historyUnavailable")}
             </div>
           ) : runs.length === 0 ? (
             <div className="mc-v2-empty" style={{ padding: "12px 0" }}>
-              No planner runs yet.
+              {t("missionControl.ops.planner.noRuns")}
             </div>
           ) : (
             runs.map((run) => (
@@ -846,10 +951,14 @@ function OpsPlanner({
                 type="button"
               >
                 <div className="mc-v2-planner-run-main">
+                  {/* run.status is a protocol identifier; it also drives the CSS class. */}
                   <span className={`mc-v2-planner-run-status ${run.status}`}>{run.status}</span>
                   <span className="mc-v2-planner-run-summary">
                     {run.summary ||
-                      `${run.createdIssueCount} created, ${run.dispatchedTaskCount} dispatched`}
+                      t("missionControl.ops.planner.runSummary", {
+                        created: run.createdIssueCount,
+                        dispatched: run.dispatchedTaskCount,
+                      })}
                   </span>
                 </div>
                 <span className="mc-v2-planner-run-time">
@@ -870,8 +979,11 @@ function OpsPlanner({
         <div className="mc-v2-planner-run-detail">
           <div className="mc-v2-ops-row">
             <div>
-              <div className="mc-v2-ops-row-title">{selectedRun.summary || "Planner cycle"}</div>
+              <div className="mc-v2-ops-row-title">
+                {selectedRun.summary || t("missionControl.ops.planner.cycle")}
+              </div>
               <div className="mc-v2-ops-row-subtitle">
+                {/* trigger is protocol data; it stays raw. */}
                 {selectedRun.trigger} · {formatRelativeTime(selectedRun.createdAt)}
               </div>
             </div>
@@ -880,14 +992,22 @@ function OpsPlanner({
             </span>
           </div>
           <div className="mc-v2-planner-run-metrics">
-            <span>{selectedRun.createdIssueCount} created</span>
-            <span>{selectedRun.updatedIssueCount} updated</span>
-            <span>{selectedRun.dispatchedTaskCount} dispatched</span>
+            <span>
+              {t("missionControl.ops.planner.created", { count: selectedRun.createdIssueCount })}
+            </span>
+            <span>
+              {t("missionControl.ops.planner.updated", { count: selectedRun.updatedIssueCount })}
+            </span>
+            <span>
+              {t("missionControl.ops.planner.dispatched", {
+                count: selectedRun.dispatchedTaskCount,
+              })}
+            </span>
           </div>
           <div className="mc-v2-ops-list">
             {runIssues.length === 0 ? (
               <div className="mc-v2-empty" style={{ padding: "8px 0" }}>
-                No issue details for this planner cycle.
+                {t("missionControl.ops.planner.noIssueDetails")}
               </div>
             ) : (
               runIssues.map((issue) => (
@@ -903,9 +1023,12 @@ function OpsPlanner({
                   <div>
                     <div className="mc-v2-ops-row-title">{issue.title}</div>
                     <div className="mc-v2-ops-row-subtitle">
-                      {issue.projectId ? "Project-linked" : "Goal-linked"}
+                      {issue.projectId
+                        ? t("missionControl.ops.planner.projectLinked")
+                        : t("missionControl.ops.planner.goalLinked")}
                     </div>
                   </div>
+                  {/* issue.status is a protocol identifier; it also drives the CSS class. */}
                   <span className={`mc-v2-ops-pill status-${issue.status}`}>{issue.status}</span>
                 </button>
               ))

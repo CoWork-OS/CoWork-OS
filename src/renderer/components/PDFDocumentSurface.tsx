@@ -1,3 +1,4 @@
+import { useTranslation } from "../i18n/useTranslation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PdfRegionSelection } from "../../shared/types";
 import {
@@ -55,6 +56,7 @@ export function PDFDocumentSurface({
   onPageRendered,
   onRenderError,
 }: PDFDocumentSurfaceProps) {
+  const { t, language } = useTranslation();
   const pageLayers = useRef<Array<HTMLDivElement | null>>([]);
   const pageTextItems = useRef<Array<PdfTextItem[]>>([]);
   const onPageCountChangeRef = useRef(onPageCountChange);
@@ -181,14 +183,22 @@ export function PDFDocumentSurface({
   };
 
   if (loading) {
-    return <div className="document-editor-empty">Rendering PDF…</div>;
+    return (
+      <div lang={language} className="document-editor-empty">
+        {t("pdfPreview.rendering")}
+      </div>
+    );
   }
   if (error) {
-    return <div className="document-editor-error">{error}</div>;
+    return (
+      <div lang={language} className="document-editor-error">
+        {error}
+      </div>
+    );
   }
 
   return (
-    <div className="pdf-document-surface">
+    <div lang={language} className="pdf-document-surface">
       {pageRenders.map((page, pageIndex) => {
         if (typeof visiblePageIndex === "number" && pageIndex !== visiblePageIndex) return null;
         const showSelection =
@@ -196,7 +206,7 @@ export function PDFDocumentSurface({
           (selection && selection.pageIndex === pageIndex);
         return (
           <div key={pageIndex} className="pdf-page-card">
-            <div className="pdf-page-label">Page {pageIndex + 1}</div>
+            <div className="pdf-page-label">{t("pdfPreview.page", { page: pageIndex + 1 })}</div>
             <div
               className="pdf-page-layer"
               ref={(node) => {

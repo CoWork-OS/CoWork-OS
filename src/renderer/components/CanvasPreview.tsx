@@ -1,3 +1,6 @@
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { useRef, useEffect, useState, useCallback, useMemo, memo } from "react";
 import {
   AppWindow,
@@ -27,6 +30,12 @@ import type { CanvasSession } from "../../shared/types";
 import { useAgentContext } from "../hooks/useAgentContext";
 import { ResizableDividerHandle } from "./ResizableDividerHandle";
 
+class EmptyCanvasSnapshotError extends Error {
+  constructor() {
+    super("Empty snapshot received");
+  }
+}
+
 interface CanvasPreviewProps {
   session: CanvasSession;
   onClose?: () => void;
@@ -48,12 +57,7 @@ interface ConsoleLogEntry {
 
 // Refresh rate options
 type RefreshRate = 1000 | 2000 | 5000 | 0; // 0 = manual only
-const REFRESH_RATE_OPTIONS: { value: RefreshRate; label: string }[] = [
-  { value: 1000, label: "1s" },
-  { value: 2000, label: "2s" },
-  { value: 5000, label: "5s" },
-  { value: 0, label: "Manual" },
-];
+const REFRESH_RATE_OPTIONS: readonly RefreshRate[] = [1000, 2000, 5000, 0];
 
 // Number of times to retry initial snapshot before showing error
 const MAX_INITIAL_RETRIES = 3;
@@ -119,6 +123,7 @@ const CanvasImage = memo(function CanvasImage({
   historyTimestamp,
   onOpenWindow,
 }: CanvasImageProps) {
+  const { t, language } = useTranslation();
   const formatTime = (timestamp: number) => {
     const date = new Date(timestamp);
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -126,11 +131,12 @@ const CanvasImage = memo(function CanvasImage({
 
   return (
     <div
+      lang={language}
       className="canvas-preview-image-wrapper"
       onClick={onOpenWindow}
-      title="Click to open in window (O)"
+      title={t("canvasPreview.clickOpen")}
     >
-      <img src={src} alt="Canvas Preview" className="canvas-preview-image" />
+      <img src={src} alt={t("canvasPreview.imageAlt")} className="canvas-preview-image" />
       {dimensions.width > 0 && (
         <div className="canvas-preview-dimensions">
           {dimensions.width} × {dimensions.height}
@@ -140,7 +146,7 @@ const CanvasImage = memo(function CanvasImage({
         </div>
       )}
       {isLoading && historyIndex < 0 && (
-        <div className="canvas-preview-updating" aria-label="Updating">
+        <div className="canvas-preview-updating" aria-label={t("canvasPreview.updating")}>
           <LoaderCircle className="spinner" size={14} strokeWidth={2} />
         </div>
       )}
@@ -154,6 +160,10 @@ export function CanvasPreview({
   forceSnapshot = false,
   onOpenBrowser,
 }: CanvasPreviewProps) {
+  const { t, language } = useTranslation();
+  const [snapshotHintBefore, snapshotHintAfter] = t("canvasPreview.snapshotHint").split(
+    "{shortcut}",
+  );
   const isBrowserCanvas = session.mode === "browser";
   const agentContext = useAgentContext();
   const [imageData, setImageData] = useState<string | null>(null);
@@ -242,8 +252,8 @@ export function CanvasPreview({
 
       // Check if session is closed
       if (sessionStatus === "closed") {
-        setError("Canvas session closed");
-        setErrorDetails("The canvas session has been terminated");
+        setError(translate(getLanguage(), "canvasPreview.sessionClosed"));
+        setErrorDetails(translate(getLanguage(), "canvasPreview.terminated"));
         setInitialLoadComplete(true);
         return;
       }
@@ -309,7 +319,7 @@ export function CanvasPreview({
           }
           retryCountRef.current = 0;
         } else {
-          throw new Error("Empty snapshot received");
+          throw new EmptyCanvasSnapshotError();
         }
       } catch (err) {
         if (!mountedRef.current) return;
@@ -332,22 +342,27 @@ export function CanvasPreview({
         }
 
         // Parse error for better user feedback
-        let userError = "Failed to capture canvas";
+        let userError = translate(getLanguage(), "canvasPreview.captureFailed");
         let details = errorMessage;
+        if (err instanceof EmptyCanvasSnapshotError) {
+          details = translate(getLanguage(), "canvasPreview.emptySnapshot");
+        } else if (!(err instanceof Error)) {
+          details = translate(getLanguage(), "canvasPreview.unknownError");
+        }
 
         if (errorMessage.includes("not found") || errorMessage.includes("not open")) {
-          userError = "Canvas window not available";
-          details = "The canvas window may have been closed or not yet created";
+          userError = translate(getLanguage(), "canvasPreview.windowUnavailable");
+          details = translate(getLanguage(), "canvasPreview.windowMayBeClosed");
         } else if (errorMessage.includes("timeout") || errorMessage.includes("timed out")) {
-          userError = "Snapshot timed out";
-          details = "The canvas took too long to respond. Try refreshing.";
+          userError = translate(getLanguage(), "canvasPreview.timedOut");
+          details = translate(getLanguage(), "canvasPreview.slow");
         } else if (errorMessage.includes("destroyed")) {
-          userError = "Canvas window destroyed";
-          details = "The canvas window has been closed";
+          userError = translate(getLanguage(), "canvasPreview.destroyed");
+          details = translate(getLanguage(), "canvasPreview.windowClosed");
           setSessionStatus("closed");
         } else if (errorMessage.includes("closed")) {
-          userError = "Canvas session closed";
-          details = "The canvas session is no longer available";
+          userError = translate(getLanguage(), "canvasPreview.sessionClosed");
+          details = translate(getLanguage(), "canvasPreview.sessionUnavailable");
           setSessionStatus("closed");
         }
 
@@ -412,8 +427,8 @@ export function CanvasPreview({
       switch (event.type) {
         case "session_closed":
           setSessionStatus("closed");
-          setError("Canvas session closed");
-          setErrorDetails("The canvas session has been terminated");
+          setError(translate(getLanguage(), "canvasPreview.sessionClosed"));
+          setErrorDetails(translate(getLanguage(), "canvasPreview.terminated"));
           if (refreshIntervalRef.current) {
             clearInterval(refreshIntervalRef.current);
             refreshIntervalRef.current = null;
@@ -560,11 +575,11 @@ export function CanvasPreview({
 
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 
-      setCopyFeedback("Copied!");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.copied"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to copy to clipboard:", err);
-      setCopyFeedback("Failed to copy");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.copyFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [imageData, historyIndex, snapshotHistory]);
@@ -582,11 +597,11 @@ export function CanvasPreview({
       link.click();
       document.body.removeChild(link);
 
-      setCopyFeedback("Saved!");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.saved"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to save snapshot:", err);
-      setCopyFeedback("Failed to save");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.saveFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [imageData, session.id, historyIndex, snapshotHistory]);
@@ -618,11 +633,11 @@ export function CanvasPreview({
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      setCopyFeedback("Exported!");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.exported"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to export HTML:", err);
-      setCopyFeedback("Export failed");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.exportFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [session.id]);
@@ -633,11 +648,19 @@ export function CanvasPreview({
     try {
       const result = await window.electronAPI.canvasExportToFolder({ sessionId: session.id });
       if (!result) return;
-      setCopyFeedback(`Exported ${result.files.length} files`);
+      setCopyFeedback(
+        translate(
+          getLanguage(),
+          result.files.length === 1
+            ? "canvasPreview.exportedFiles.one"
+            : "canvasPreview.exportedFiles.many",
+          { count: result.files.length },
+        ),
+      );
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to export canvas folder:", err);
-      setCopyFeedback("Export failed");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.exportFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [session.id]);
@@ -647,11 +670,11 @@ export function CanvasPreview({
     setShowMoreMenu(false);
     try {
       await window.electronAPI.canvasOpenInBrowser(session.id);
-      setCopyFeedback("Opened in browser");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.openedBrowser"));
       setTimeout(() => setCopyFeedback(null), 2000);
     } catch (err) {
       console.error("Failed to open in browser:", err);
-      setCopyFeedback("Failed to open");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.openFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [session.id]);
@@ -660,7 +683,7 @@ export function CanvasPreview({
   const handleOpenBrowserCanvas = useCallback(() => {
     setShowMoreMenu(false);
     if (!onOpenBrowser) {
-      setCopyFeedback("Browser view unavailable");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.browserViewUnavailable"));
       setTimeout(() => setCopyFeedback(null), 2000);
       return;
     }
@@ -686,12 +709,12 @@ export function CanvasPreview({
       const sessionDir = await window.electronAPI.canvasGetSessionDir(session.id);
       if (sessionDir) {
         await window.electronAPI.showInFinder(sessionDir);
-        setCopyFeedback("Opened folder");
+        setCopyFeedback(translate(getLanguage(), "canvasPreview.openedFolder"));
         setTimeout(() => setCopyFeedback(null), 2000);
       }
     } catch (err) {
       console.error("Failed to open folder:", err);
-      setCopyFeedback("Failed to open");
+      setCopyFeedback(translate(getLanguage(), "canvasPreview.openFailed"));
       setTimeout(() => setCopyFeedback(null), 2000);
     }
   }, [session.id]);
@@ -866,25 +889,25 @@ export function CanvasPreview({
   }, [showMoreMenu]);
 
   // One quiet status label: a tone dot plus a word. Interactive mode pauses
-  // snapshots, so it reads as "Interactive" rather than "Paused".
+  // snapshots, so it reads as t("canvasPreview.interactive") rather than t("canvasPreview.paused").
   const getStatusIndicator = () => {
     let tone: "live" | "paused" | "history" | "closed";
     let label: string;
     if (historyIndex >= 0) {
       tone = "history";
-      label = "History";
+      label = t("canvasPreview.history");
     } else if (sessionStatus === "closed") {
       tone = "closed";
-      label = "Closed";
+      label = t("canvasPreview.closed");
     } else if (sessionStatus === "active" && isInteractiveMode) {
       tone = "live";
-      label = "Interactive";
+      label = t("canvasPreview.interactive");
     } else if (sessionStatus === "active" && !isPaused) {
       tone = "live";
-      label = "Live";
+      label = t("canvasPreview.live");
     } else if (sessionStatus === "active" || sessionStatus === "paused") {
       tone = "paused";
-      label = "Paused";
+      label = t("canvasPreview.paused");
     } else {
       return null;
     }
@@ -946,6 +969,7 @@ export function CanvasPreview({
 
   return (
     <div
+      lang={language}
       className={`canvas-preview-container ${isMinimized ? "minimized" : ""} ${isResizing ? "resizing" : ""}`}
       ref={containerRef}
       tabIndex={0}
@@ -960,7 +984,7 @@ export function CanvasPreview({
           <span className="canvas-title-icon" aria-hidden="true">
             <ImageIcon size={14} strokeWidth={1.75} />
           </span>
-          <span className="canvas-title-text">{session.title || "Live Canvas"}</span>
+          <span className="canvas-title-text">{session.title || t("canvasPreview.title")}</span>
           {getStatusIndicator()}
         </div>
         <div className="canvas-preview-actions">
@@ -971,7 +995,7 @@ export function CanvasPreview({
           )}
           {historyIndex >= 0 && (
             <button className="canvas-go-live-btn" onClick={handleGoLive}>
-              Back to live
+              {t("canvasPreview.backToLive")}
             </button>
           )}
           {!isMinimized && currentDisplayImage && (
@@ -982,12 +1006,12 @@ export function CanvasPreview({
               aria-pressed={isInteractiveMode}
               title={
                 isBrowserCanvas
-                  ? "Interactive preview unavailable for browser pages. Use Open in window."
+                  ? t("canvasPreview.browserUnavailable")
                   : forceSnapshot
-                    ? "Snapshot locked for previous canvases"
+                    ? t("canvasPreview.snapshotLocked")
                     : isInteractiveMode
-                      ? "Switch to snapshot view (I)"
-                      : "Interact with the page (I)"
+                      ? t("canvasPreview.snapshotMode")
+                      : t("canvasPreview.interact")
               }
             >
               <MousePointer2 size={15} strokeWidth={1.75} />
@@ -998,7 +1022,7 @@ export function CanvasPreview({
               <button
                 className="canvas-action-btn"
                 onClick={handleTogglePause}
-                title={isPaused ? "Resume auto-refresh (P)" : "Pause auto-refresh (P)"}
+                title={isPaused ? t("canvasPreview.resume") : t("canvasPreview.pause")}
               >
                 {isPaused ? (
                   <Play size={15} strokeWidth={1.75} />
@@ -1009,7 +1033,7 @@ export function CanvasPreview({
               <button
                 className="canvas-action-btn"
                 onClick={handleRefresh}
-                title="Refresh snapshot (R)"
+                title={t("canvasPreview.refresh")}
               >
                 <RotateCw size={15} strokeWidth={1.75} />
               </button>
@@ -1018,7 +1042,7 @@ export function CanvasPreview({
           <button
             className="canvas-action-btn"
             onClick={handleOpenWindow}
-            title="Open in window (O)"
+            title={t("canvasPreview.openWindow")}
           >
             <ExternalLink size={15} strokeWidth={1.75} />
           </button>
@@ -1029,7 +1053,7 @@ export function CanvasPreview({
                 onClick={() => setShowMoreMenu((prev) => !prev)}
                 aria-haspopup="menu"
                 aria-expanded={showMoreMenu}
-                title="More (E)"
+                title={t("canvasPreview.more")}
               >
                 <Ellipsis size={15} strokeWidth={1.75} />
               </button>
@@ -1046,7 +1070,7 @@ export function CanvasPreview({
                         }}
                       >
                         <Copy size={14} strokeWidth={1.75} />
-                        <span className="canvas-menu-label">Copy image</span>
+                        <span className="canvas-menu-label">{t("canvasPreview.copyImage")}</span>
                         <kbd className="canvas-menu-kbd">C</kbd>
                       </button>
                       <button
@@ -1058,7 +1082,7 @@ export function CanvasPreview({
                         }}
                       >
                         <Download size={14} strokeWidth={1.75} />
-                        <span className="canvas-menu-label">Save as PNG</span>
+                        <span className="canvas-menu-label">{t("canvasPreview.savePng")}</span>
                         <kbd className="canvas-menu-kbd">S</kbd>
                       </button>
                       <div className="canvas-menu-separator" role="separator" />
@@ -1066,15 +1090,15 @@ export function CanvasPreview({
                   )}
                   <button className="canvas-menu-item" role="menuitem" onClick={handleExportHTML}>
                     <FileCode2 size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Export HTML</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.exportHtml")}</span>
                   </button>
                   <button className="canvas-menu-item" role="menuitem" onClick={handleExportFolder}>
                     <FolderDown size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Export folder with media</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.exportFolder")}</span>
                   </button>
                   <button className="canvas-menu-item" role="menuitem" onClick={handleOpenFolder}>
                     <FolderOpen size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Show in Finder</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.showFinder")}</span>
                   </button>
                   <div className="canvas-menu-separator" role="separator" />
                   <button
@@ -1083,7 +1107,9 @@ export function CanvasPreview({
                     onClick={handleOpenInBrowser}
                   >
                     <Globe size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Open in default browser</span>
+                    <span className="canvas-menu-label">
+                      {t("canvasPreview.openDefaultBrowser")}
+                    </span>
                     <kbd className="canvas-menu-kbd">B</kbd>
                   </button>
                   <button
@@ -1092,7 +1118,7 @@ export function CanvasPreview({
                     onClick={handleOpenBrowserCanvas}
                   >
                     <AppWindow size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Open in browser view</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.openBrowserView")}</span>
                   </button>
                   <div className="canvas-menu-separator" role="separator" />
                   <button
@@ -1105,7 +1131,7 @@ export function CanvasPreview({
                     }}
                   >
                     <History size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Snapshot history</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.snapshotHistory")}</span>
                     {showHistory ? (
                       <Check className="canvas-menu-check" size={14} strokeWidth={2} />
                     ) : (
@@ -1122,7 +1148,7 @@ export function CanvasPreview({
                     }}
                   >
                     <SquareTerminal size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Console</span>
+                    <span className="canvas-menu-label">{t("canvasPreview.console")}</span>
                     {showConsole ? (
                       <Check className="canvas-menu-check" size={14} strokeWidth={2} />
                     ) : (
@@ -1132,17 +1158,21 @@ export function CanvasPreview({
                   {sessionStatus === "active" && !isInteractiveMode && (
                     <>
                       <div className="canvas-menu-separator" role="separator" />
-                      <div className="canvas-menu-section-label">Auto-refresh</div>
+                      <div className="canvas-menu-section-label">
+                        {t("canvasPreview.autoRefresh")}
+                      </div>
                       <div className="canvas-refresh-segmented" role="radiogroup">
                         {REFRESH_RATE_OPTIONS.map((option) => (
                           <button
-                            key={option.value}
+                            key={option}
                             role="radio"
-                            aria-checked={refreshRate === option.value}
-                            className={`canvas-refresh-option ${refreshRate === option.value ? "active" : ""}`}
-                            onClick={() => handleRefreshRateChange(option.value)}
+                            aria-checked={refreshRate === option}
+                            className={`canvas-refresh-option ${refreshRate === option ? "active" : ""}`}
+                            onClick={() => handleRefreshRateChange(option)}
                           >
-                            {option.label}
+                            {option === 0
+                              ? t("canvasPreview.manual")
+                              : t("canvasPreview.seconds", { count: option / 1000 })}
                           </button>
                         ))}
                       </div>
@@ -1156,7 +1186,7 @@ export function CanvasPreview({
           <button
             className="canvas-action-btn"
             onClick={handleMinimize}
-            title={isMinimized ? "Expand (M)" : "Collapse (M)"}
+            title={isMinimized ? t("canvasPreview.expand") : t("canvasPreview.collapse")}
           >
             {isMinimized ? (
               <ChevronsUpDown size={15} strokeWidth={1.75} />
@@ -1164,7 +1194,11 @@ export function CanvasPreview({
               <ChevronsDownUp size={15} strokeWidth={1.75} />
             )}
           </button>
-          <button className="canvas-action-btn" onClick={handleClose} title="Close canvas">
+          <button
+            className="canvas-action-btn"
+            onClick={handleClose}
+            title={t("canvasPreview.close")}
+          >
             <X size={15} strokeWidth={1.75} />
           </button>
         </div>
@@ -1189,13 +1223,13 @@ export function CanvasPreview({
             placeholder="https://example.com"
           />
           <button className="canvas-browser-btn" onClick={handleSubmitBrowserUrl}>
-            Open
+            {t("artifactViewer.open")}
           </button>
           <button
             className="canvas-browser-btn ghost"
             onClick={() => setShowBrowserUrlInput(false)}
           >
-            Cancel
+            {t("canvasPreview.cancel")}
           </button>
         </div>
       )}
@@ -1206,7 +1240,13 @@ export function CanvasPreview({
             {!isInteractiveMode && isLoading && !currentDisplayImage && (
               <div className="canvas-preview-loading">
                 <LoaderCircle className="spinner" size={20} strokeWidth={1.75} />
-                <span>{agentContext.getUiCopy("canvasLoading")}</span>
+                <span>
+                  {t(
+                    agentContext.persona === "companion"
+                      ? "canvasPreview.preparing"
+                      : "canvasPreview.loading",
+                  )}
+                </span>
               </div>
             )}
             {!isInteractiveMode && error && !currentDisplayImage && (
@@ -1215,7 +1255,7 @@ export function CanvasPreview({
                 <span className="canvas-error-title">{error}</span>
                 {errorDetails && <span className="canvas-error-details">{errorDetails}</span>}
                 <button className="canvas-retry-btn" onClick={handleRefresh}>
-                  Try again
+                  {t("canvasPreview.retry")}
                 </button>
               </div>
             )}
@@ -1251,9 +1291,11 @@ export function CanvasPreview({
           {isInteractiveMode && (
             <div className="canvas-preview-footer">
               <span className="canvas-footer-hint">
-                <kbd>I</kbd> snapshot view
+                {snapshotHintBefore}
+                <kbd>I</kbd>
+                {snapshotHintAfter}
               </span>
-              <span className="canvas-footer-hint">Drag the edge below to resize</span>
+              <span className="canvas-footer-hint">{t("canvasPreview.resizeHint")}</span>
             </div>
           )}
 
@@ -1262,14 +1304,14 @@ export function CanvasPreview({
             <div className="canvas-history-panel">
               <div className="canvas-history-header">
                 <span>
-                  Snapshot history
+                  {t("canvasPreview.snapshotHistory")}
                   <span className="canvas-history-count">{snapshotHistory.length}</span>
                 </span>
                 <button
                   className={`canvas-history-live-btn ${historyIndex < 0 ? "active" : ""}`}
                   onClick={handleGoLive}
                 >
-                  Live
+                  {t("canvasPreview.live")}
                 </button>
               </div>
               <div className="canvas-history-slider">
@@ -1293,7 +1335,10 @@ export function CanvasPreview({
                       onClick={() => handleHistoryChange(actualIndex)}
                       title={formatHistoryTime(entry.timestamp)}
                     >
-                      <img src={entry.imageData} alt={`Snapshot ${actualIndex + 1}`} />
+                      <img
+                        src={entry.imageData}
+                        alt={t("canvasPreview.snapshot", { number: actualIndex + 1 })}
+                      />
                     </button>
                   );
                 })}
@@ -1305,14 +1350,14 @@ export function CanvasPreview({
           {showConsole && (
             <div className="canvas-console-panel">
               <div className="canvas-console-header">
-                <span>Console</span>
+                <span>{t("canvasPreview.console")}</span>
                 <button className="canvas-console-clear" onClick={handleClearConsole}>
-                  Clear
+                  {t("canvasPreview.clear")}
                 </button>
               </div>
               <div className="canvas-console-logs">
                 {consoleLogs.length === 0 ? (
-                  <div className="canvas-console-empty">No console output</div>
+                  <div className="canvas-console-empty">{t("canvasPreview.consoleEmpty")}</div>
                 ) : (
                   consoleLogs.map((log, idx) => (
                     <div key={idx} className={`console-log console-${log.type}`}>
@@ -1330,7 +1375,7 @@ export function CanvasPreview({
             className="canvas-resize-handle"
             orientation="horizontal"
             onMouseDown={handleResizeStart}
-            title="Drag to resize"
+            title={t("canvasPreview.resize")}
           />
         </>
       )}

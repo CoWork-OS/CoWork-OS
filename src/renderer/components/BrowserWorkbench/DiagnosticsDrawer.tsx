@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw, Send, Trash2 } from "lucide-react";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type DiagnosticsKind = "console" | "network" | "downloads" | "storage" | "trace";
 
@@ -23,12 +26,12 @@ type DiagnosticsDrawerProps = {
   onSendToAgent?: (message: string) => void;
 };
 
-const KINDS: Array<{ id: DiagnosticsKind; label: string }> = [
-  { id: "console", label: "Console" },
-  { id: "network", label: "Network" },
-  { id: "downloads", label: "Downloads" },
-  { id: "storage", label: "Storage" },
-  { id: "trace", label: "Trace" },
+const KINDS: Array<{ id: DiagnosticsKind; labelKey: CatalogStringKey }> = [
+  { id: "console", labelKey: "browserWorkbench.diagnostics.tabConsole" },
+  { id: "network", labelKey: "browserWorkbench.diagnostics.tabNetwork" },
+  { id: "downloads", labelKey: "browserWorkbench.downloads.heading" },
+  { id: "storage", labelKey: "browserWorkbench.diagnostics.tabStorage" },
+  { id: "trace", labelKey: "browserWorkbench.diagnostics.tabTrace" },
 ];
 
 const POLL_MS = 1500;
@@ -55,6 +58,7 @@ export function DiagnosticsDrawer({
   tabId,
   onSendToAgent,
 }: DiagnosticsDrawerProps) {
+  const { language, t } = useTranslation();
   const [kind, setKind] = useState<DiagnosticsKind>("console");
   const [entries, setEntries] = useState<DiagnosticsEntry[]>([]);
   const [storage, setStorage] = useState<unknown>(null);
@@ -72,7 +76,9 @@ export function DiagnosticsDrawer({
       try {
         const result = await getDiagnostics({ taskId, sessionId, tabId, kind, clear });
         if (!result?.success) {
-          setError(result?.error || "Diagnostics are unavailable for this tab.");
+          setError(
+            result?.error || translate(getLanguage(), "browserWorkbench.diagnostics.unavailable"),
+          );
           return;
         }
         setError("");
@@ -80,7 +86,11 @@ export function DiagnosticsDrawer({
         if (kind === "storage") setStorage(result.storage ?? null);
         else setEntries(result.entries || []);
       } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : "Diagnostics failed.");
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : translate(getLanguage(), "browserWorkbench.diagnostics.failed"),
+        );
       }
     },
     [kind, sessionId, tabId, taskId],
@@ -129,15 +139,25 @@ export function DiagnosticsDrawer({
       action: traceActive ? "stop" : "start",
     });
     if (!result?.success) {
-      setTraceMessage(result?.error || "Trace failed.");
+      setTraceMessage(
+        result?.error || translate(getLanguage(), "browserWorkbench.diagnostics.traceFailed"),
+      );
       return;
     }
     setTraceActive(!traceActive);
-    setTraceMessage(result.message || (traceActive ? "Trace stopped." : "Recording a trace…"));
+    setTraceMessage(
+      result.message ||
+        translate(
+          getLanguage(),
+          traceActive
+            ? "browserWorkbench.diagnostics.traceStopped"
+            : "browserWorkbench.diagnostics.recordingTrace",
+        ),
+    );
   };
 
   return (
-    <div className="browser-workbench-diagnostics">
+    <div className="browser-workbench-diagnostics" lang={language}>
       <div className="browser-workbench-diagnostics-tabs" role="tablist">
         {KINDS.map((entry) => (
           <button
@@ -149,7 +169,7 @@ export function DiagnosticsDrawer({
             onClick={() => setKind(entry.id)}
           >
             {entry.id === "downloads" && <Download size={13} aria-hidden="true" />}
-            {entry.label}
+            {t(entry.labelKey)}
           </button>
         ))}
         <span className="browser-workbench-diagnostics-spacer" />
@@ -158,18 +178,18 @@ export function DiagnosticsDrawer({
             <input
               className="browser-workbench-diagnostics-filter"
               value={filter}
-              placeholder="Filter"
-              aria-label="Filter diagnostics"
+              placeholder={t("browserWorkbench.diagnostics.filterPlaceholder")}
+              aria-label={t("browserWorkbench.diagnostics.filterAria")}
               onChange={(event) => setFilter(event.target.value)}
             />
             {kind === "console" ? (
               <select
                 value={level}
-                aria-label="Console level"
+                aria-label={t("browserWorkbench.diagnostics.consoleLevel")}
                 onChange={(event) => setLevel(event.target.value === "errors" ? "errors" : "all")}
               >
-                <option value="all">All levels</option>
-                <option value="errors">Errors</option>
+                <option value="all">{t("browserWorkbench.diagnostics.allLevels")}</option>
+                <option value="errors">{t("browserWorkbench.diagnostics.errors")}</option>
               </select>
             ) : (
               <label className="browser-workbench-diagnostics-check">
@@ -178,23 +198,31 @@ export function DiagnosticsDrawer({
                   checked={failedOnly}
                   onChange={(event) => setFailedOnly(event.target.checked)}
                 />
-                Failed only
+                {t("browserWorkbench.diagnostics.failedOnly")}
               </label>
             )}
-            <button type="button" title="Clear" onClick={() => void load(true)}>
+            <button
+              type="button"
+              title={t("browserWorkbench.common.clear")}
+              onClick={() => void load(true)}
+            >
               <Trash2 size={13} aria-hidden="true" />
             </button>
           </>
         )}
         {kind === "storage" && (
-          <button type="button" title="Refresh" onClick={() => void load()}>
+          <button
+            type="button"
+            title={t("browserWorkbench.common.refresh")}
+            onClick={() => void load()}
+          >
             <RefreshCw size={13} aria-hidden="true" />
           </button>
         )}
         {kind === "console" && errors.length > 0 && onSendToAgent && (
           <button
             type="button"
-            title="Send console errors to CoWork"
+            title={t("browserWorkbench.diagnostics.sendErrorsTitle")}
             onClick={() =>
               onSendToAgent(
                 `The page in the browser logged these console errors. Please look into them:\n\n${errors
@@ -205,7 +233,7 @@ export function DiagnosticsDrawer({
             }
           >
             <Send size={13} aria-hidden="true" />
-            Send errors
+            {t("browserWorkbench.diagnostics.sendErrors")}
           </button>
         )}
       </div>
@@ -215,17 +243,21 @@ export function DiagnosticsDrawer({
         ) : kind === "trace" ? (
           <div className="browser-workbench-diagnostics-trace">
             <button type="button" onClick={() => void toggleTrace()}>
-              {traceActive ? "Stop trace" : "Start trace"}
+              {traceActive
+                ? t("browserWorkbench.diagnostics.stopTrace")
+                : t("browserWorkbench.diagnostics.startTrace")}
             </button>
             {traceMessage && <span>{traceMessage}</span>}
           </div>
         ) : kind === "storage" ? (
           <pre className="browser-workbench-diagnostics-storage">
-            {storage ? JSON.stringify(storage, null, 2) : "Loading…"}
+            {storage ? JSON.stringify(storage, null, 2) : t("browserWorkbench.diagnostics.loading")}
           </pre>
         ) : visible.length === 0 ? (
           <div className="browser-workbench-diagnostics-empty">
-            {kind === "downloads" ? "No downloads in this tab." : "Nothing recorded yet."}
+            {kind === "downloads"
+              ? t("browserWorkbench.diagnostics.noDownloads")
+              : t("browserWorkbench.diagnostics.nothingRecorded")}
           </div>
         ) : (
           <ul className={`browser-workbench-diagnostics-list kind-${kind}`}>
@@ -247,7 +279,9 @@ export function DiagnosticsDrawer({
                 ) : (
                   <>
                     <span className="browser-workbench-diagnostics-level">
-                      {entry.failed ? "failed" : entry.status || entry.method || ""}
+                      {entry.failed
+                        ? t("browserWorkbench.diagnostics.failedStatus")
+                        : entry.status || entry.method || ""}
                     </span>
                     <span className="browser-workbench-diagnostics-text" title={entry.url}>
                       {entry.resourceType ? `[${entry.resourceType}] ` : ""}

@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { UserRound } from "lucide-react";
+import { getLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 
 type BrowserDataType = "cookies" | "cache" | "storage" | "history";
 
-const RANGES: Array<{ label: string; ms: number }> = [
-  { label: "Last hour", ms: 60 * 60_000 },
-  { label: "Last 24 hours", ms: 24 * 60 * 60_000 },
-  { label: "Last 7 days", ms: 7 * 24 * 60 * 60_000 },
-  { label: "All time", ms: 0 },
+const RANGES: Array<{ labelKey: CatalogStringKey; ms: number }> = [
+  { labelKey: "browserWorkbench.profileMenu.rangeLastHour", ms: 60 * 60_000 },
+  { labelKey: "browserWorkbench.profileMenu.rangeLast24Hours", ms: 24 * 60 * 60_000 },
+  { labelKey: "browserWorkbench.profileMenu.rangeLast7Days", ms: 7 * 24 * 60 * 60_000 },
+  { labelKey: "browserWorkbench.profileMenu.rangeAllTime", ms: 0 },
 ];
 
 /**
@@ -27,6 +30,7 @@ export function ProfileMenu({
   onOpenSettings?: () => void;
   onNotice: (message: string) => void;
 }) {
+  const { language, t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [types, setTypes] = useState<Record<BrowserDataType, boolean>>({
@@ -85,7 +89,7 @@ export function ProfileMenu({
             decision: value,
           });
     void request
-      ?.then(() => onNotice("Reload the page for the change to take effect"))
+      ?.then(() => onNotice(translate(getLanguage(), "browserWorkbench.profileMenu.reloadNotice")))
       .catch(() => undefined);
   };
 
@@ -106,18 +110,22 @@ export function ProfileMenu({
     const result = await window.electronAPI
       .clearBrowserData?.({ workspaceId, types: selected, since })
       .catch(() => null);
-    onNotice(result?.success ? "Browsing data cleared" : "Could not clear browsing data");
+    onNotice(
+      result?.success
+        ? translate(getLanguage(), "browserWorkbench.profileMenu.dataCleared")
+        : translate(getLanguage(), "browserWorkbench.profileMenu.clearFailed"),
+    );
     setOpen(false);
     setClearing(false);
   };
 
   return (
-    <div className="browser-workbench-profile-menu" ref={rootRef}>
+    <div className="browser-workbench-profile-menu" ref={rootRef} lang={language}>
       <button
         type="button"
         className="browser-workbench-icon-btn"
-        title="Browser profile"
-        aria-label="Browser profile"
+        title={t("browserWorkbench.profileMenu.title")}
+        aria-label={t("browserWorkbench.profileMenu.title")}
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
@@ -126,8 +134,8 @@ export function ProfileMenu({
       {open && (
         <div className="browser-workbench-tab-menu browser-workbench-profile-popover" role="menu">
           <div className="browser-workbench-profile-heading">
-            <strong>Workspace browser profile</strong>
-            <span>Cookies, sign-ins, history and site permissions for this workspace.</span>
+            <strong>{t("browserWorkbench.profileMenu.heading")}</strong>
+            <span>{t("browserWorkbench.profileMenu.description")}</span>
           </div>
           {clearing ? (
             <div className="browser-workbench-clear-data">
@@ -141,33 +149,32 @@ export function ProfileMenu({
                     }
                   />
                   {type === "history"
-                    ? "Browsing history"
+                    ? t("browserWorkbench.profileMenu.typeHistory")
                     : type === "cookies"
-                      ? "Cookies (signs you out of sites)"
+                      ? t("browserWorkbench.profileMenu.typeCookies")
                       : type === "cache"
-                        ? "Cached images and files"
-                        : "Site storage"}
+                        ? t("browserWorkbench.profileMenu.typeCache")
+                        : t("browserWorkbench.profileMenu.typeStorage")}
                 </label>
               ))}
               <label>
-                Time range
+                {t("browserWorkbench.profileMenu.timeRange")}
                 <select value={range} onChange={(event) => setRange(Number(event.target.value))}>
                   {RANGES.map((entry) => (
-                    <option key={entry.label} value={entry.ms}>
-                      {entry.label}
+                    <option key={entry.labelKey} value={entry.ms}>
+                      {t(entry.labelKey)}
                     </option>
                   ))}
                 </select>
               </label>
               {range ? (
                 <span className="browser-workbench-clear-data-note">
-                  Cookies and site storage are cleared for the sites you visited in this range.
-                  Cached files are cleared for all time.
+                  {t("browserWorkbench.profileMenu.clearNote")}
                 </span>
               ) : null}
               <div className="browser-workbench-notice-actions">
                 <button type="button" onClick={() => setClearing(false)}>
-                  Cancel
+                  {t("browserWorkbench.common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -179,7 +186,7 @@ export function ProfileMenu({
                     )
                   }
                 >
-                  Clear data
+                  {t("browserWorkbench.profileMenu.clearData")}
                 </button>
               </div>
             </div>
@@ -187,32 +194,38 @@ export function ProfileMenu({
             <>
               {siteOrigin && workspaceId && (
                 <label className="browser-workbench-site-setting">
-                  Notifications from {new URL(siteOrigin).host}
+                  {t("browserWorkbench.profileMenu.notificationsFrom", {
+                    host: new URL(siteOrigin).host,
+                  })}
                   <select
                     value={notifications}
                     onChange={(event) =>
                       updateNotifications(event.target.value as "ask" | "allow" | "block")
                     }
                   >
-                    <option value="ask">Ask</option>
-                    <option value="allow">Allow</option>
-                    <option value="block">Block</option>
+                    <option value="ask">{t("browserWorkbench.common.ask")}</option>
+                    <option value="allow">{t("browserWorkbench.common.allow")}</option>
+                    <option value="block">{t("browserWorkbench.common.block")}</option>
                   </select>
                 </label>
               )}
               <button type="button" role="menuitem" onClick={() => setClearing(true)}>
-                Clear browsing data…
+                {t("browserWorkbench.profileMenu.clearBrowsingData")}
               </button>
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  if (window.confirm("Sign out of all sites in this workspace's browser?")) {
+                  if (
+                    window.confirm(
+                      translate(getLanguage(), "browserWorkbench.profileMenu.signOutConfirm"),
+                    )
+                  ) {
                     void clearData(["cookies", "storage"]);
                   }
                 }}
               >
-                Sign out of all sites
+                {t("browserWorkbench.profileMenu.signOutAll")}
               </button>
               <button
                 type="button"
@@ -223,7 +236,7 @@ export function ProfileMenu({
                   setOpen(false);
                 }}
               >
-                Open page in system browser
+                {t("browserWorkbench.profileMenu.openSystemBrowser")}
               </button>
               {onOpenSettings && (
                 <>
@@ -236,7 +249,7 @@ export function ProfileMenu({
                       setOpen(false);
                     }}
                   >
-                    Browser settings
+                    {t("browserWorkbench.profileMenu.browserSettings")}
                   </button>
                 </>
               )}

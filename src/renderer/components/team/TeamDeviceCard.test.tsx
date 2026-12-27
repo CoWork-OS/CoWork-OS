@@ -3,6 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { TeamDevice } from "../../utils/team-view";
 import { TeamDeviceCard } from "./TeamDeviceCard";
 
+// This test calls the component as a function to read its button handler, so keep the
+// translation hook plain instead of using React's hook dispatcher.
+vi.mock("../../i18n/useTranslation", () => ({
+  useTranslation: () => ({ t: (key: string) => key, language: "en" }),
+}));
+
 const local: TeamDevice = {
   id: "local",
   name: "This Mac",

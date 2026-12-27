@@ -14,6 +14,7 @@ import {
   Sun,
   SunMoon,
 } from "lucide-react";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type ToolbarViewportOption = {
   label: string;
@@ -62,6 +63,7 @@ export function ToolbarMenu({
   onToggleSnapshotOverlay: () => void;
   onToggleDiagnostics: () => void;
 }) {
+  const { language, t } = useTranslation();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const useNativeMenu = nativeMenu && Boolean(window.electronAPI?.popupBrowserToolbarMenu);
@@ -171,12 +173,12 @@ export function ToolbarMenu({
   );
 
   return (
-    <div className="browser-workbench-toolbar-menu" ref={rootRef}>
+    <div className="browser-workbench-toolbar-menu" ref={rootRef} lang={language}>
       <button
         type="button"
         className={`browser-workbench-nav-btn ${open ? "is-active" : ""}`}
-        title="More"
-        aria-label="More"
+        title={t("browserWorkbench.toolbar.more")}
+        aria-label={t("browserWorkbench.toolbar.more")}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => void toggleMenu()}
@@ -185,25 +187,40 @@ export function ToolbarMenu({
       </button>
       {open && !useNativeMenu && (
         <div className="browser-workbench-tab-menu browser-workbench-toolbar-popover" role="menu">
-          {item("Annotate screenshot", ImagePlus, onAnnotateScreenshot, { disabled: !hasPage })}
-          {item("Save screenshot", Camera, onScreenshot, { disabled: !hasPage })}
-          {item("Open in system browser", ExternalLink, onOpenExternal, { disabled: !hasPage })}
+          {item(t("browserWorkbench.toolbar.annotateScreenshot"), ImagePlus, onAnnotateScreenshot, {
+            disabled: !hasPage,
+          })}
+          {item(t("browserWorkbench.toolbar.saveScreenshot"), Camera, onScreenshot, {
+            disabled: !hasPage,
+          })}
+          {item(t("browserWorkbench.toolbar.openInSystemBrowser"), ExternalLink, onOpenExternal, {
+            disabled: !hasPage,
+          })}
           <div className="browser-workbench-tab-menu-separator" />
-          <div className="browser-workbench-menu-heading">Appearance</div>
-          {item("Match app", SunMoon, () => onColorScheme(null), {
+          <div className="browser-workbench-menu-heading">
+            {t("browserWorkbench.toolbar.appearanceHeading")}
+          </div>
+          {item(t("browserWorkbench.toolbar.matchApp"), SunMoon, () => onColorScheme(null), {
             checked: colorScheme === null,
           })}
-          {item("Light", Sun, () => onColorScheme("light"), {
+          {item(t("browserWorkbench.toolbar.light"), Sun, () => onColorScheme("light"), {
             checked: colorScheme === "light",
           })}
-          {item("Dark", Moon, () => onColorScheme("dark"), {
+          {item(t("browserWorkbench.toolbar.dark"), Moon, () => onColorScheme("dark"), {
             checked: colorScheme === "dark",
           })}
           <div className="browser-workbench-tab-menu-separator" />
-          <div className="browser-workbench-menu-heading">Page size</div>
-          {item("Fit to panel", Maximize, () => onViewport(null), {
-            checked: activeViewport === null,
-          })}
+          <div className="browser-workbench-menu-heading">
+            {t("browserWorkbench.toolbar.pageSizeHeading")}
+          </div>
+          {item(
+            t("browserWorkbench.workbench.viewport.fitToPanel"),
+            Maximize,
+            () => onViewport(null),
+            {
+              checked: activeViewport === null,
+            },
+          )}
           {viewports.map((viewport) => (
             <span key={viewport.label} className="browser-workbench-menu-row">
               {item(viewport.label, viewport.icon, () => onViewport(viewport), {
@@ -215,10 +232,12 @@ export function ToolbarMenu({
             </span>
           ))}
           <div className="browser-workbench-tab-menu-separator" />
-          {item("Element outlines", ScanLine, onToggleSnapshotOverlay, {
+          {item(t("browserWorkbench.toolbar.elementOutlines"), ScanLine, onToggleSnapshotOverlay, {
             checked: snapshotOverlay,
           })}
-          {item("Diagnostics", Activity, onToggleDiagnostics, { checked: diagnosticsOpen })}
+          {item(t("browserWorkbench.toolbar.diagnostics"), Activity, onToggleDiagnostics, {
+            checked: diagnosticsOpen,
+          })}
         </div>
       )}
     </div>

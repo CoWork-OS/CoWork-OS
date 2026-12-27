@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { CaseSensitive, ChevronDown, ChevronUp, X } from "lucide-react";
 import type { BrowserFindResult } from "./BrowserTabView";
+import { useTranslation } from "../../i18n/useTranslation";
 
 export type FindBarHandle = { focus: () => void; findNext: (forward: boolean) => void };
 export type BrowserFindOptions = { forward: boolean; findNext: boolean; matchCase: boolean };
@@ -17,6 +18,7 @@ export const FindBar = forwardRef<FindBarHandle, FindBarProps>(function FindBar(
   { result, onFind, onClear, onClose },
   ref,
 ) {
+  const { language, t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [text, setText] = useState("");
   const [matchCase, setMatchCase] = useState(false);
@@ -40,15 +42,20 @@ export const FindBar = forwardRef<FindBarHandle, FindBarProps>(function FindBar(
   }, []);
 
   const count =
-    text && result ? `${result.matches ? result.activeMatchOrdinal : 0} of ${result.matches}` : "";
+    text && result
+      ? t("browserWorkbench.find.count", {
+          position: result.matches ? result.activeMatchOrdinal : 0,
+          count: result.matches,
+        })
+      : "";
 
   return (
-    <div className="browser-workbench-findbar" role="search">
+    <div className="browser-workbench-findbar" role="search" lang={language}>
       <input
         ref={inputRef}
         value={text}
-        placeholder="Find in page"
-        aria-label="Find in page"
+        placeholder={t("browserWorkbench.find.placeholder")}
+        aria-label={t("browserWorkbench.find.placeholder")}
         onChange={(event) => {
           const nextText = event.target.value;
           setText(nextText);
@@ -71,7 +78,7 @@ export const FindBar = forwardRef<FindBarHandle, FindBarProps>(function FindBar(
       <button
         type="button"
         className={matchCase ? "is-active" : ""}
-        title="Match case"
+        title={t("browserWorkbench.find.matchCase")}
         aria-pressed={matchCase}
         onClick={() => {
           setMatchCase((current) => !current);
@@ -80,13 +87,21 @@ export const FindBar = forwardRef<FindBarHandle, FindBarProps>(function FindBar(
       >
         <CaseSensitive size={14} aria-hidden="true" />
       </button>
-      <button type="button" title="Previous match" onClick={() => find(false, true)}>
+      <button
+        type="button"
+        title={t("browserWorkbench.find.previousMatch")}
+        onClick={() => find(false, true)}
+      >
         <ChevronUp size={14} aria-hidden="true" />
       </button>
-      <button type="button" title="Next match" onClick={() => find(true, true)}>
+      <button
+        type="button"
+        title={t("browserWorkbench.find.nextMatch")}
+        onClick={() => find(true, true)}
+      >
         <ChevronDown size={14} aria-hidden="true" />
       </button>
-      <button type="button" title="Close find bar" onClick={onClose}>
+      <button type="button" title={t("browserWorkbench.find.close")} onClick={onClose}>
         <X size={14} aria-hidden="true" />
       </button>
     </div>

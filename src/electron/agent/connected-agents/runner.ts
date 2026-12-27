@@ -185,7 +185,10 @@ export class ConnectedAgentRunner {
       });
     }
     active.connection = connection;
-    const earlier = await this.openConversation(agent, connection);
+    const continued = Boolean(connection.sessionId);
+    const saved = continued ? undefined : this.input.loadSessionId(agent.id);
+    const earlier = await this.openConversation(agent, connection, saved);
+    const isNew = !continued && connection.sessionId !== saved;
     const own =
       connection.ownChoices ?? Object.fromEntries(agent.options.map((o) => [o.id, o.current]));
     const missing = await applyChoices(connection, this.input.getChoices(), own);
@@ -207,7 +210,9 @@ export class ConnectedAgentRunner {
       },
       ...images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
     ];
-    const { stopReason } = await this.converse(agent, connection, content, active);
+    const { stopReason } = await this.converse(agent, connection, content, active, () => {
+      if (isNew) this.input.saveSessionId(agent.id, connection.sessionId!);
+    });
     const cancelled = stopReason === "cancelled";
     const result = await active.turn!.finish(cancelled);
     if (connection.rpc.isClosed) void connection.stop();
@@ -221,12 +226,14 @@ export class ConnectedAgentRunner {
   }
 
   /** Continues the saved conversation or makes a new one; returns what the new one must be told. */
-  private async openConversation(agent: SavedAgent, connection: AgentConnection): Promise<string> {
+  private async openConversation(
+    agent: SavedAgent,
+    connection: AgentConnection,
+    saved: string | undefined,
+  ): Promise<string> {
     if (connection.sessionId) return "";
-    const saved = this.input.loadSessionId(agent.id);
     if (saved && (await connection.continueSession(saved))) return "";
     await connection.newSession();
-    this.input.saveSessionId(agent.id, connection.sessionId!);
     const earlier = this.first ? "" : this.input.earlierConversation();
     if (earlier) {
       this.say(
@@ -244,6 +251,7 @@ export class ConnectedAgentRunner {
     connection: AgentConnection,
     prompt: Array<Record<string, unknown>>,
     active: ActiveTurn,
+    onSent: () => void,
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
@@ -311,7 +319,10 @@ export class ConnectedAgentRunner {
     signal.addEventListener("abort", onAbort, { once: true });
     touch();
     try {
-      const answer = await connection.rpc.request("session/prompt", { sessionId, prompt });
+      const answering = connection.rpc.request("session/prompt", { sessionId, prompt });
+      // Saved any earlier, a turn that fails first would leave a conversation without its history.
+      if (!connection.rpc.isClosed) onSent();
+      const answer = await answering;
       const stopReason = isRecord(answer) ? text(answer.stopReason) : "";
       return { stopReason: signal.aborted ? "cancelled" : stopReason || "end_turn" };
     } catch (error) {

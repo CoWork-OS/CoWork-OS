@@ -87,6 +87,7 @@ const handlers = {
     options = options.map((option) =>
       option.id === configId ? { ...option, currentValue: value } : option,
     );
+    if (configId === "model") options.push(...(plan.optionsWith?.[value] ?? []));
     return { configOptions: options };
   },
   "session/set_model": () => ({}),

@@ -38,6 +38,21 @@ type Update = Record<string, unknown>;
 /** Some file tools call their operation "command". It is not one, and the path is what counts. */
 const FILE_OPERATION = /^(?:view|create|str_replace|insert|undo_edit|write|edit|delete)$/;
 
+/** Where a move or a copy goes. */
+const DESTINATION = [
+  "destination",
+  "destination_path",
+  "destinationPath",
+  "dest",
+  "destPath",
+  "new_path",
+  "newPath",
+  "move_path",
+  "movePath",
+  "target_path",
+  "targetPath",
+];
+
 const first = (record: Update, ...keys: string[]): string => {
   for (const key of keys) if (text(record[key]).trim()) return text(record[key]);
   return "";
@@ -99,6 +114,7 @@ export function readToolCall(update: Update): AgentToolCall {
     ...changes.map((change) => change.path),
     ...locations.map((location) => text(location.path)),
     first(input, "filePath", "file_path", "filepath", "notebook_path", "path"),
+    ...DESTINATION.map((key) => text(input[key])),
   ].filter((value) => value.trim());
   const operation = commandOf(input);
   const command = paths.length > 0 && FILE_OPERATION.test(operation) ? "" : operation;

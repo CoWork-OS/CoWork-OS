@@ -92,6 +92,9 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
   const places = before.flatMap(({ access }) => (access ? [access] : []));
   const outside = places.filter((access) => access.reason !== "workspace_path");
   if (reads && outside.length === 0) return YES;
+  const files = [...new Set(places.map((access) => access.path))];
+  // A move without its other end does not say what it does.
+  if (call.kind === "move" && files.length < 2) return decideUnknown(call, deps, files);
 
   const verb = reads
     ? "read"
@@ -120,8 +123,9 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
     details: {
       tool: reads ? "read_file" : verb === "delete" ? "delete_file" : "edit_file",
       path: main,
+      rulePaths: files,
       operation: reads ? "read" : verb === "delete" ? "delete" : "write",
-      params: { path: main },
+      params: files.length > 1 ? { path: main, paths: files } : { path: main },
       approvalPreview: {
         label: changes ? "Change" : "Path",
         text: changes || places.map((access) => access.path).join("\n"),
@@ -160,6 +164,8 @@ async function decideWeb(call: AgentToolCall, deps: AgentPermissionDeps): Promis
 async function decideUnknown(
   call: AgentToolCall,
   deps: AgentPermissionDeps,
+  /** Files it is known to touch, so a rule that denies one of them still counts. */
+  files: string[] = [],
 ): Promise<AgentVerdict> {
   const input = Object.keys(call.input).length > 0 ? JSON.stringify(call.input, null, 2) : "";
   const full = [call.title, input].filter(Boolean).join("\n\n");
@@ -171,6 +177,7 @@ async function decideUnknown(
     description: `${deps.name} asks for permission: ${call.title.slice(0, 200) || call.kind}.`,
     details: {
       tool: "connected_agent_action",
+      ...(files.length > 0 ? { path: files[0], rulePaths: files } : {}),
       params: { action: call.title || call.kind },
       approvalPreview: { label: "Request", text: shown },
     },
@@ -178,6 +185,24 @@ async function decideUnknown(
   });
   return approved ? YES : NOT_APPROVED;
 }
+
+const SEARCH_WORDS = new Set(["pattern", "query", "include", "glob"]);
+/** An absolute path, a home folder or a step up, also inside a pattern such as {a,/b}. */
+const LEADS_ELSEWHERE = /(?:^|[{,])\s*(?:[/~]|\\\\|[A-Za-z]:[\\/])|\.\./;
+
+/** Without a path a search covers the session's folder, unless its input may name another place. */
+const searchesOwnFolder = (call: AgentToolCall): boolean =>
+  call.kind === "search" &&
+  call.paths.length === 0 &&
+  !call.url &&
+  Boolean(call.query) &&
+  Object.entries(call.input).every(
+    ([key, value]) =>
+      value === null ||
+      ["number", "boolean"].includes(typeof value) ||
+      (typeof value === "string" &&
+        (!value.trim() || (SEARCH_WORDS.has(key) && !LEADS_ELSEWHERE.test(value)))),
+  );
 
 export async function decideAgentPermission(
   call: AgentToolCall,
@@ -192,6 +217,9 @@ export async function decideAgentPermission(
       const unclear = ["execute", "switch_mode"].includes(call.kind) || (files && call.url);
       if (files && !unclear) return decideFiles(call, deps);
       if (call.url && !unclear) return decideWeb(call, deps);
+      if (searchesOwnFolder(call)) {
+        return decideFiles({ ...call, paths: [deps.workspace.path] }, deps);
+      }
       return decideUnknown(call, deps);
     })();
     return deps.signal.aborted ? no("the task was stopped") : verdict;

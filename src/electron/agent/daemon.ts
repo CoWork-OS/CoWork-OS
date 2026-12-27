@@ -9822,7 +9822,7 @@ export class AgentDaemon extends EventEmitter {
         // Unavailable or unknown drivers retain ordinary MCP policy.
       }
     }
-    let evaluation = PermissionEngine.evaluate({
+    const engineRequest: Parameters<typeof PermissionEngine.evaluate>[0] = {
       trustedLocalComputerUse,
       askInFullAccess: details?.askInFullAccess === true,
       startsInOwnFolder: details?.startsInOwnFolder === true,
@@ -9876,7 +9876,15 @@ export class AgentDaemon extends EventEmitter {
             ),
           )
         : undefined,
-    });
+    };
+    let evaluation = PermissionEngine.evaluate(engineRequest);
+    // One action on several files is only as free as the file with the strictest rule.
+    for (const rulePath of Array.isArray(details?.rulePaths) ? details.rulePaths : []) {
+      if (evaluation.decision === "deny") break;
+      if (typeof rulePath !== "string" || rulePath === engineRequest.path) continue;
+      const other = PermissionEngine.evaluate({ ...engineRequest, path: rulePath });
+      if (other.decision === "deny" || evaluation.decision === "allow") evaluation = other;
+    }
     const scope = PermissionEngine.inferScope({
       workspace:
         workspace ||

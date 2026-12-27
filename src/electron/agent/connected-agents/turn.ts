@@ -166,7 +166,6 @@ export class AgentTurn {
 
   /** The turn is over; reports what it said last and which files it made or changed. */
   async finish(cancelled: boolean): Promise<{ assistantText: string; changedPaths: string[] }> {
-    this.flush();
     this.stop();
     const made = cancelled ? [] : await this.files.finish(this.lastText).catch(() => []);
     const reported = this.changed.changedPaths().map((file) => resolveInWorkspace(this.cwd, file));
@@ -176,7 +175,9 @@ export class AgentTurn {
     };
   }
 
+  /** Also after a crash, so what the agent said until then stays in the conversation. */
   stop(): void {
+    if (!this.ended) this.flush();
     this.ended = true;
     this.progress.clear();
     this.commands.stop();

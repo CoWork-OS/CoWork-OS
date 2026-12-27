@@ -90,15 +90,22 @@ export async function applyChoices(
   own: ConnectedAgentChoices,
 ): Promise<string[]> {
   const missing: string[] = [];
-  for (const id of session.options.map((option) => option.id)) {
-    const option = session.options.find((current) => current.id === id);
-    if (!option) continue;
+  const seen = new Set<string>();
+  // Looked up again each time, because a choice can change which options there are.
+  while (seen.size < MAX_OPTIONS * 2) {
+    const option = session.options.find((current) => !seen.has(current.id));
+    if (!option) break;
+    const { id } = option;
+    seen.add(id);
     const offers = (value: string | undefined) =>
       value !== undefined && option.values.some((entry) => entry.value === value);
     const chosen = choices[id];
     if (chosen !== undefined && !offers(chosen)) missing.push(`${option.name}: ${chosen}`);
     const wanted = offers(chosen) ? chosen : own[id];
     if (offers(wanted) && wanted !== option.current) await session.choose(option, wanted);
+  }
+  for (const [id, chosen] of Object.entries(choices)) {
+    if (!seen.has(id)) missing.push(`${id}: ${chosen}`);
   }
   return missing;
 }

@@ -356,11 +356,82 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(notes().join()).toContain("too many files");
   });
 
+  it("has the rules judge every file of one action", async () => {
+    const files = ["a.ts", "infra/main.tf"].map((file) => path.join(root, file));
+    const locations = files.map((file) => ({ path: file }));
+    plan({ turns: [[permission({ kind: "edit", locations })]] });
+    await run("Go");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0][0].details).toMatchObject({ path: files[0], rulePaths: files });
+  });
+
+  it("checks where a move goes, and asks when that is not known", async () => {
+    const locations = [{ path: path.join(root, "notes.txt") }];
+    const hook = path.join(root, ".git/hooks/pre-commit");
+    const move = (rawInput: object) =>
+      permission({ kind: "move", title: "Move", locations, rawInput });
+    plan({
+      turns: [
+        [
+          move({ path: "notes.txt", destination: hook }),
+          move({ path: "notes.txt", destination: "b.txt" }),
+          move({ path: "notes.txt", somewhere: "b.txt" }),
+        ],
+      ],
+    });
+    await run("Go");
+    expect(answers().map(({ optionId }) => optionId)).toEqual(["no", "once", "once"]);
+    expect(ask.mock.calls.map(([question]) => question.unrecognized)).toEqual([undefined, true]);
+    expect(ask.mock.calls[0][0].details.rulePaths).toEqual([
+      path.join(root, "notes.txt"),
+      path.join(root, "b.txt"),
+    ]);
+  });
+
+  it("allows a search without a path, unless it may look elsewhere", async () => {
+    const search = (rawInput: object) => permission({ kind: "search", title: "Search", rawInput });
+    plan({
+      turns: [
+        [search({ pattern: "\\bTODO", include: "*.ts" }), search({ pattern: "TODO", path: "" })],
+      ],
+    });
+    await run("Go");
+    expect(ask).not.toHaveBeenCalled();
+    expect(answers().map(({ optionId }) => optionId)).toEqual(["once", "once"]);
+    const unclear = [
+      { pattern: "/etc/*" },
+      { pattern: "{a,/etc}/*" },
+      { pattern: "../*" },
+      { pattern: "x", directory: "link" },
+      { pattern: "x", folders: ["/etc"] },
+    ];
+    plan({ turns: [unclear.map(search)] });
+    await closeTaskConnection("t1");
+    await run("Go");
+    expect(ask.mock.calls.map(([question]) => question.unrecognized)).toEqual(
+      unclear.map(() => true),
+    );
+  });
+
+  it("tells the history again when the first turn ended before it was sent", async () => {
+    plan({ sessionCapabilities: { resume: {} } });
+    earlier = "User: Hello";
+    const runner = create();
+    runner.admitTurn();
+    const picture = { type: "image", data: "AA==", mimeType: "image/png" } as const;
+    await expect(runner.prompt("Look", [picture])).rejects.toThrow("can't take pictures");
+    expect(saved).toBeUndefined();
+    await run("Go on", runner);
+    expect(calls("session/prompt")[0].params.prompt[0].text).toContain("User: Hello");
+    expect(saved).toBe("session-1");
+  });
+
   it("sends nothing to an agent that was turned off while it started", async () => {
     plan({ turns: [[say("Hi")]] });
     const runner = create({
-      saveSessionId: () => {
+      earlierConversation: () => {
         stored = { ...agent, enabled: false };
+        return "";
       },
     });
     await expect(run("Go", runner)).rejects.toThrow("OpenCode is turned off");
@@ -452,6 +523,21 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(notes().join()).toContain("no longer offers Model: gone");
   });
 
+  it("sets an option that appears only with the chosen model", async () => {
+    const effort = { ...model("small"), id: "effort", name: "Effort", category: "thought_level" };
+    plan({ configOptions: [model("small")], optionsWith: { big: [effort] } });
+    choices = { model: "big", effort: "big" };
+    await run("One");
+    expect(calls("session/set_config_option").map(({ params }) => params.configId)).toEqual([
+      "model",
+      "effort",
+    ]);
+    expect(notes().join()).not.toContain("no longer offers");
+    choices = { model: "small", speed: "fast" };
+    await run("Two");
+    expect(notes().join()).toContain("no longer offers speed: fast");
+  });
+
   it("leaves the agent's own mode alone", async () => {
     plan({
       configOptions: [
@@ -510,6 +596,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
   it("explains a crash, a missing sign-in and a program that can't start", async () => {
     plan({ turns: [[say("Working"), { exit: 1 }]] });
     await expect(run("Go")).rejects.toThrow("stopped before it finished");
+    expect(said("assistant_message")).toEqual([{ message: "Working" }]);
     plan({ needsSignIn: true });
     saved = undefined;
     await expect(run("Go")).rejects.toThrow(/isn't signed in.*code ABCD/);

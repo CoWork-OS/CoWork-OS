@@ -612,12 +612,19 @@ const FILE_EXTENSIONS = new Set([
   "webp",
   "svg",
   "bmp",
+  "tif",
   "tiff",
+  "heic",
+  "heif",
+  "avif",
   "mp3",
   "wav",
   "m4a",
   "mp4",
   "mov",
+  "m4v",
+  "mpg",
+  "mpeg",
   "avi",
   "mkv",
   "zip",
@@ -735,7 +742,7 @@ function normalizeFileHref(href: string): string {
 
 const INLINE_IMAGE_LINK_EXT_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
-const FILE_CHIP_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|heic)$/i;
+const FILE_CHIP_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|hei[cf]|avif|tiff?)$/i;
 const FILE_CHIP_DATA_EXT_RE = /\.(csv|tsv|xlsx?|numbers|parquet|sqlite|db)$/i;
 const FILE_CHIP_DOC_EXT_RE = /\.(md|mdx|txt|rtf|pdf|docx?|pages|pptx?|key)$/i;
 const FILE_CHIP_CODE_EXT_RE =

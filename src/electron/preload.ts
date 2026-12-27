@@ -1564,6 +1564,7 @@ interface ReadFileForViewerOptions {
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
+  textOnly?: boolean;
   includePdfBase64?: boolean;
   presentationRenderMode?: "fast" | "full";
 }

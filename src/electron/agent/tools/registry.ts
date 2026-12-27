@@ -18,6 +18,7 @@ import {
 import { PLAN_STEP_FIELD_SCHEMA } from "../plan-step-fields";
 import { mayChangeWorkspace } from "../executor-finish-hooks";
 import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
+import { appDisplayName, type AppAccessRequest } from "../../../shared/approval-app-card";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -3139,6 +3140,7 @@ export class ToolRegistry {
     description: string,
     details: Any,
     signal?: AbortSignal,
+    appAccess?: AppAccessRequest,
   ): Promise<boolean> {
     if (signal?.aborted || this.codexConsentClosed) {
       this.codexTaskConsents?.clear();
@@ -3162,7 +3164,12 @@ export class ToolRegistry {
       "external_service",
       description,
       details,
-      { allowAutoApprove: false, requireExplicitApproval: true, signal },
+      {
+        allowAutoApprove: false,
+        requireExplicitApproval: true,
+        signal,
+        ...(appAccess ? { appAccess } : {}),
+      },
     );
     if (!approved || signal?.aborted || this.codexConsentClosed) return false;
     const current = snapshot ? await snapshot(this.taskId, details) : null;
@@ -3479,9 +3486,15 @@ export class ToolRegistry {
         context.request.name,
         context.request.input,
       );
+      const opensApp =
+        context.request.name === "open_application" &&
+        Boolean(appDisplayName(context.request.input?.appName));
       const approvalDetails = {
         tool: context.request.name,
-        params: context.request.input ?? null,
+        // Why the agent wants the app open is for the card only, not part of what is approved.
+        params: opensApp
+          ? { appName: context.request.input?.appName }
+          : (context.request.input ?? null),
         // A workspace skill file the skill tool would change; an external target below wins.
         ...(skillWorkspaceTarget ? { path: skillWorkspaceTarget } : {}),
         ...(context.request.name === PROOF_LAB_TOOL_NAME && this.approvedProofLabCase
@@ -3748,10 +3761,12 @@ export class ToolRegistry {
               ? "Allow CoWork OS to access your current location once?"
               : mcpApproval
                 ? mcpApproval.description
-                : describeToolApprovalRequest(
-                    context.request.name,
-                    asksOnMainTask ? "a sub-agent" : undefined,
-                  );
+                : opensApp
+                  ? `Open ${appDisplayName(context.request.input.appName)} on this computer?`
+                  : describeToolApprovalRequest(
+                      context.request.name,
+                      asksOnMainTask ? "a sub-agent" : undefined,
+                    );
           // A local connector that can describe its write is asked what it would do, so the
           // approval shows the effect rather than raw arguments (WP13).
           const connectorPreview = mcpApproval
@@ -3797,6 +3812,15 @@ export class ToolRegistry {
             // One approval covers one paid call in a game context: no saved rule, recurring
             // approval or always-allowed app may answer it.
             ...(gameSpendGate ? { noStandingApproval: true } : {}),
+            ...(opensApp
+              ? {
+                  appAccess: {
+                    name: context.request.input.appName,
+                    level: "open" as const,
+                    purpose: context.request.input.purpose,
+                  },
+                }
+              : {}),
           };
           const authorizer = (this.daemon as Any)?.authorizeToolAction;
           // Set when a deny rule refused the call without asking anyone (receipt "blocked").
@@ -7802,6 +7826,7 @@ ${skillDescriptions}`;
                 taskConsentScope: `reading, clicking, typing, and dragging in ${app.name}`,
               },
               signal,
+              { name: app.name, bundleId: app.id, level: "connected" },
             );
             return approved ? { action: "accept", content: {} } : { action: "decline" };
           }

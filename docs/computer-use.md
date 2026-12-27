@@ -134,6 +134,20 @@ granting those OS permissions does not widen the task's filesystem, network,
 or command-tool profile. A remote or fallback computer-use route cannot use
 its transport to bypass the local profile.
 
+## The card that asks for an app
+
+When CoWork needs your approval to open or control an app, it shows one card with the app's icon and name, the agent's own reason in quotes, how far the access goes and how long it lasts:
+
+| On the card            | What a yes covers                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| **Open only**          | `open_application` starts the app once. Clicking or typing in it is a separate question.                                |
+| **Background control** | Seeing, clicking and typing in that app until the task ends, without bringing it to the front (`native_app`).           |
+| **Live control**       | The same during a [live session](live-session.md), also while the app is in front.                                      |
+| **Mouse and keyboard** | Using your real mouse and keyboard in that one window until the task ends.                                              |
+| **App control**        | Control through a connected computer-use server until the task ends.                                                    |
+
+A warning is added for apps that hold passwords, run commands, reach your files or change system settings. **Esc** denies. **⌘Enter** (**Ctrl+Enter** on Windows and Linux) allows, unless you have a message typed. When **Always allow** is offered, the card says what it covers: on **Open only** it is every app in that workspace, on the others the app shown. Whether CoWork asks at all still depends on the [access profile](access-profiles.md); **Full access** doesn't ask. The icon is read from the installed app on macOS; elsewhere the card shows a plain window.
+
 ## Always allowed apps
 
 When computer use asks to control an app (once per task for background control with `native_app`, or per window before visible control), the approval card offers **Always allow** next to **Allow for this task**. Choosing it puts the app on **Settings > Built-in Tools > Computer Use (macOS) > Always allowed apps**, and from then on that app is controlled without asking, in the background and visibly:

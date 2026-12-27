@@ -542,6 +542,7 @@ import { admitFirstTask } from "./first-task-admission";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { setupAppIconHandlers } from "./app-icon-handlers";
 import { setupSidebarIconHandlers } from "./sidebar-icon-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
 import { setupLiveSessionHandlers } from "./live-session-handlers";
@@ -5888,6 +5889,8 @@ export async function setupIpcHandlers(
     findTask: (taskId) => taskRepo.findById(taskId),
     sessions: sessionRetentionService,
   });
+
+  setupAppIconHandlers({ assertTrustedSender: assertTrustedMailboxSender });
 
   setupSidebarIconHandlers({
     findTask: (id) => taskRepo.findById(id),

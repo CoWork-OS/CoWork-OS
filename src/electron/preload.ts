@@ -4144,6 +4144,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_LIST) as Promise<
       AlwaysAllowedComputerUseApp[]
     >,
+  getAppIcon: (app: { bundleId?: string; name?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_APP_ICON, app) as Promise<string | null>,
   removeAlwaysAllowedApp: (bundleId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_REMOVE, bundleId) as Promise<
       AlwaysAllowedComputerUseApp[]
@@ -8301,6 +8303,8 @@ export interface ElectronAPI {
   /** Apps computer use controls without asking in sessions the user started. */
   listAlwaysAllowedApps: () => Promise<AlwaysAllowedComputerUseApp[]>;
   removeAlwaysAllowedApp: (bundleId: string) => Promise<AlwaysAllowedComputerUseApp[]>;
+  /** The installed app's icon as a data URL, or null when there is none to show. */
+  getAppIcon: (app: { bundleId?: string; name?: string }) => Promise<string | null>;
   getBuiltinToolsCategories: () => Promise<Record<string, string[]>>;
   getChronicleSettings: () => Promise<ChronicleSettings>;
   saveChronicleSettings: (

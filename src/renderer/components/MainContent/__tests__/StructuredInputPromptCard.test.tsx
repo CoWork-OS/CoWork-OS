@@ -428,3 +428,38 @@ describe("StructuredInputPromptCard calendar action card", () => {
     expect(html).not.toContain("approval-action-card");
   });
 });
+
+describe("StructuredInputPromptCard app card", () => {
+  const app = request(ASSISTANT_APPROVAL_QUESTION_ID, ["Deny", "Always allow", "Allow once"]);
+  app.questions[0].appCard = {
+    name: "TextEdit",
+    level: "open",
+    purpose: "Show the letter.",
+    alwaysCovers: "Always allow covers opening any app in this workspace.",
+  };
+  const render = (value: InputRequest) =>
+    renderToStaticMarkup(
+      createElement(StructuredInputPromptCard, {
+        request: value,
+        onSubmit: vi.fn(),
+        onDismiss: vi.fn(),
+      }),
+    );
+
+  it("shows the app, the reason, the limits and the three answers", () => {
+    const html = render(app);
+    expect(html).toContain("CoWork wants to open TextEdit");
+    expect(html).toContain("“Show the letter.”");
+    expect(html).toContain("Open only");
+    expect(html).toContain("Always allow covers opening any app in this workspace.");
+    expect(html).toMatch(/Deny<kbd[^>]*>Esc<\/kbd>/);
+    expect(html).toMatch(/>Always allow<\/button>/);
+    expect(html).toMatch(/Allow once<kbd/);
+  });
+
+  it("is only for approvals: an agent's own question never draws one", () => {
+    const own = request("choose_app", ["Yes", "No"]);
+    own.questions[0].appCard = app.questions[0].appCard;
+    expect(render(own)).not.toContain("CoWork wants to open");
+  });
+});
